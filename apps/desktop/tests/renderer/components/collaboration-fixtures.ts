@@ -24,10 +24,11 @@ export function port() {
       case 'history': return { stage: 'history', page: { items: [history(), history('member-history')], nextCursor: 'next' } };
       case 'read-history': return { stage: 'history-body', history: { ...input.input, artifact: artifact() } };
       case 'publications': { const { artifact: _, ...metadata } = publication(); return { stage: 'publications', page: { items: [{ ...metadata, policyRevision: 2 }], nextCursor: null } }; }
-      case 'grants': return { stage: 'grants', page: { items: [grant()], nextCursor: null, constraints: { ...grantConstraints(), externalSharingAllowed: { value: true, source: 'project' }, externalDownloadAllowed: { value: false, source: 'project' } } } };
+      case 'grants': return { stage: 'grants', page: { items: [{ ...grant(), publicationId: input.input.publicationId }], nextCursor: null, constraints: { ...grantConstraints(), externalSharingAllowed: { value: true, source: 'project' }, externalDownloadAllowed: { value: false, source: 'project' } } } };
       case 'create-grant': case 'rotate-grant': return { stage: 'grant', grant: grant(), keyAvailable: true };
       case 'revoke-grant': return { stage: 'revoked' };
-      case 'copy-grant': return { stage: 'copied' };
+      case 'read-publication': return { stage: 'publication', publication: publication() };
+      case 'copy-member': case 'copy-grant': return { stage: 'copied' };
       case 'reconcile-grant': return { stage: 'grant-reconciled', receipt: { grantId: '42', command: 'create', revision: 1, generation: 1, keyObtained: false } };
       case 'reconcile-publication': return { stage: 'publication-reconciled', receipt: { publicationIntentId: 'intent', state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) } };
       default: throw new Error('Unexpected collaboration test operation');

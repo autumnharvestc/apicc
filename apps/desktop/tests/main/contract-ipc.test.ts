@@ -1032,6 +1032,40 @@ describe("complete-locator IPC bridge", () => {
     } finally { await temporary.dispose(); }
   });
 
+  it("versions the local plan library separately and restores a deleted ID without changing the project", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      await persistWorkspace(temporary.path,makeWorkspace());
+      const session = createSession();
+      await session.open(temporary.path);
+      const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+      const project = locators().project;
+      const { StressPlanSchema } = await import("@apicc/core");
+      const plan = StressPlanSchema.parse({ formatVersion:1, target:{ kind:"workflow", workflowId:IDS.workflow },
+        load:{ kind:"constant-vus", vus:1 }, termination:{ maxIterations:1 } });
+      const saved = await deps.handle(IpcChannel.StressPlansSave,null,project,{ name:"Library plan",plan });
+      const scope={kind:"local" as const,root:session.root!,locator:project,library:true as const};
+      const before=(await session.localRevision({scope,operation:"list"})).entries!;
+      expect(before.map(item=>item.source)).toEqual(["edit","observed"]);
+      const revision=await session.localRevision({scope,operation:"read",version:before[0]!.version});
+      expect(revision.project!.stressPlans?.[0]?.id).toBe(saved.id);
+      await deps.handle(IpcChannel.StressPlansRemove,null,project,saved.id,{name:saved.name,plan:saved.plan});
+      const restore={scope,operation:"restore" as const,version:"2",expectedVersion:"2",draft:revision.project};
+      await expect(session.localRevision(restore)).rejects.toThrow("version_conflict");
+      await session.localRevision({...restore,expectedVersion:"3"});
+      expect((await session.localRevision({scope,operation:"list"})).entries?.map(row=>row.source))
+        .toEqual(["restore","delete","edit","observed"]);
+      expect((await deps.handle(IpcChannel.StressPlansList,null,project)).map(item=>item.id)).toEqual([saved.id]);
+      expect(session.locateProject(project)!.project.stressPlans??[]).toHaveLength(0);
+      const other=await deps.handle(IpcChannel.StressPlansSave,null,project,{name:"Library plan",plan:{...plan,termination:{maxIterations:10}}});
+      const latest=(await session.localRevision({scope,operation:"read",version:"5"})).project!;
+      latest.stressPlans!.find(row=>row.id===other.id)!.plan=plan;
+      await expect(session.localRevision({...restore,expectedVersion:"5",draft:latest})).rejects.toThrow("revision-identity-conflict");
+      expect((await deps.handle(IpcChannel.StressPlansGet,null,project,other.id))!.plan).toEqual(other.plan);
+      expect((await session.localRevision({scope,operation:"list"})).entries).toHaveLength(5);
+    } finally { await temporary.dispose(); }
+  });
+
   it("protects local library references from workflow deletion through both the list and the directory", async () => {
     const temporary = await makeTempRoot();
     try {

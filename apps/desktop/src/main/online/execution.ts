@@ -1,10 +1,11 @@
-import { PreparationRefusalSchema } from "../../shared/online/execution.js";
+import { AttachmentBindingsSchema, AttachmentUsesSchema, PreparationRefusalSchema } from "../../shared/online/execution.js";
+import { ProjectCollaborationAccessSchema } from "@apicc/execution/client/collaboration";
 import { applicablePrivateVariables, type DebugIdentity } from "@apicc/core";
 import { privateStore, remoteAddress } from "../privateVariables.js";
 import { z } from "zod";
 import { fleetApproval, prepareFleet } from "../../shared/online/stressFleet.js";
 import { createHash } from "node:crypto";
-import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, selectCredentialRequests, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
+import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, StressRunConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig } from "@apicc/execution/contract";
 import { AttachmentPreparationError } from "@apicc/execution/contract";
 import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget } from "@apicc/execution/host";
@@ -26,7 +27,8 @@ import { createOnlineDebugHistory } from './debugHistory.js';
 import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 
 type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
-export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'] }) {
+export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'];
+  saveRecovery?: import("../saveRecovery.js").SaveRecovery }) {
   const history = deps.debugHistory && createOnlineDebugHistory(deps.debugHistory, deps.debugHistoryPreferences);
   async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T, owner?:DebugIdentity): Promise<T> {
     const local = OnlineLocalResultSchema.safeParse(value);
@@ -41,7 +43,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
     }
     return value;
   }
-  const saveAssetEdit = createOnlineAssetEditor(deps.fetch);
+  const saveAssetEdit = createOnlineAssetEditor(deps.fetch, deps.saveRecovery);
   const localRuns = new Map<string, LocalRun>();
   let closed = false;
   const trimHistory = () => { const terminal = [...localRuns].filter(([, run]) => run.settled); for (const [id] of terminal.slice(0, Math.max(0, terminal.length - 100))) localRuns.delete(id); };
@@ -188,7 +190,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             binding.assertCurrent(); checkAlive();
             if (agent) return result as z.infer<typeof OnlineJobSchema>;
             const workerCount = prepared.prepared.stressRunConfig?.workerCount;
-            return OnlineLocalResultSchema.parse({ location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(workerCount ? { localStress: { workerCount, processBudget: workerCount === 1 ? 1 : workerCount + 1, runtime: { coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId },...(processObservation?{processObservation}:{}) } } : {}), output: JSON.parse(JSON.stringify(result)) });
+            return OnlineLocalResultSchema.parse({ ...(Object.keys(input.materials.attachmentPaths ?? {}).length ? { attachmentPaths: input.materials.attachmentPaths } : {}), location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(workerCount ? { localStress: { workerCount, processBudget: workerCount === 1 ? 1 : workerCount + 1, runtime: { coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId },...(processObservation?{processObservation}:{}) } } : {}), output: JSON.parse(JSON.stringify(result)) });
           }).then(result => { if (run) run.result = OnlineLocalResultSchema.parse(result); return result; }, error => {
             if (run) {
               const rawCode = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message.split(":", 1)[0]! : "";
@@ -248,7 +250,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
             if (error instanceof ExecutionHttpError && error.status === 401) throw new Error("online-not-signed-in");
             if (error instanceof ExecutionHttpError && [403, 404, 410].includes(error.status)) {
               binding.invalidateTree();
-              throw new Error("online-project-access-lost");
+              throw new Error(error.status === 403 ? "online-project-access-lost" : "online-project-gone");
             }
             throw error;
           }
@@ -352,12 +354,26 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?
           if (!dataset) throw new Error("dataset-not-found");
           return exportDatasetContent(dataset, input.format);
         }
+        case "jobAttachmentPaths": {
+          const rows = await request("GET", path + "/attachment-uses?jobId=" + input.jobId, undefined, AttachmentUsesSchema);
+          return { jobId:input.jobId, attachmentPaths:rows.find(item => item.kind === "job" && item.id === input.jobId)?.attachmentPaths ?? {} };
+        }
         case "materials": {
+          const { capabilities } = await request("GET", path + "/access", undefined, ProjectCollaborationAccessSchema);
+          if (!capabilities.includes("material.read")) return { capabilities, credentials: [], attachments: [] };
           const client = memberMaterials(); const signal = new AbortController().signal;
           const credentials = await materialResponse(client.listCredentials(input.context.scope, signal));
           const attachments = await materialResponse(client.listAttachments(input.context.scope, signal));
-          return { credentials, attachments };
+          const defaults = await request("GET", path + "/attachment-bindings", undefined, AttachmentBindingsSchema);
+          const uses = input.withUsage && capabilities.includes("history.read")
+            ? await request("GET", path + "/attachment-uses", undefined, AttachmentUsesSchema) : undefined;
+          return { capabilities, credentials, attachments, defaults, uses };
         }
+        case "attachmentRemove":
+          await materialResponse(memberMaterials().removeAttachment(input.context.scope, input.refId, input.expectedVersion, new AbortController().signal));
+          return { ok: true };
+        case "saveAttachmentBindings":
+          return request("PUT", path + "/attachment-bindings", { expectedVersion: input.expectedVersion, attachmentPaths: input.attachmentPaths }, AttachmentBindingsSchema);
         case "attachmentUpload":
           return materialResponse(memberMaterials().putAttachment(input.context.scope, input.attachment, new AbortController().signal));
         case "credential": {

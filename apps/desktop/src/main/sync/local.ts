@@ -114,7 +114,7 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
     if (requestDigest && operation.requestDigest !== requestDigest) throw new Error("SYNC_INTENT_MISMATCH");
     return operation.receipt;
   }
-  async function commit(location: LocalSyncLocation, loaded: LoadedSync, files: Map<string, string>, deletions: string[] = [], lifetime?: { signal: AbortSignal; deadlineAtMs: number }): Promise<void> {
+  async function commit(location: LocalSyncLocation, loaded: LoadedSync, files: Map<string, string>, deletions: string[] = [], lifetime?: { signal: AbortSignal; deadlineAtMs: number }, revisionSource?: { source: 'sync' | 'rollback'; ref: string }): Promise<void> {
     files.set(syncStateFilePath(location), encodeSyncState(loaded.state, limits));
     const retained = new Set(syncContentReferences(loaded.state).map(r => r.digest));
     for (const reference of loaded.beforeReferences) if (!retained.has(reference.digest)) deletions.push(syncContentFilePath(location, reference));
@@ -124,7 +124,7 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
       if (Date.now() >= lifetime.deadlineAtMs) throw new Error("SYNC_DEADLINE");
       if (lifetime.signal.aborted) throw new Error("SYNC_CANCELLED");
     }
-    await commitWritePlan(root, { files }, { expectedRevision: loaded.storageRevision, deletions: [...new Set(deletions)].filter(path => !files.has(path)), faultInjector: deps.writeFault, assertDirectory: loaded.assertDirectory });
+    await commitWritePlan(root, { files }, { expectedRevision: loaded.storageRevision, revisionSource, deletions: [...new Set(deletions)].filter(path => !files.has(path)), faultInjector: deps.writeFault, assertDirectory: loaded.assertDirectory });
   }
   function addContent(location: LocalSyncLocation, files: Map<string, string>, value: SyncPlanInput["localFiles"]): SyncContentRef {
     const content = encodeSyncContent(value, limits); files.set(syncContentFilePath(location, content.reference), content.text); return content.reference;
@@ -155,7 +155,7 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
     loaded.state.history = loaded.state.history.filter(h => h.createdAtMs >= now() - policy.historyRetentionDays * 86400000).reverse().filter(h => {
       const count = perSource.get(h.sourceId) ?? 0; perSource.set(h.sourceId, count + 1); return count < policy.historyMaxEntries;
     }).reverse();
-    await commit(location, loaded, files, plan.deletions.map(path => prefix + path)); return result;
+    await commit(location, loaded, files, plan.deletions.map(path => prefix + path), undefined, { source: kind === 'apply' ? 'sync' : 'rollback', ref: intentId }); return result;
   }
   async function prepareRollback(location: LocalSyncLocation, loaded: LoadedSync, historyId: string) {
       const history = loaded.state.history.find(h => h.id === historyId); if (!history) throw new Error("SYNC_HISTORY_NOT_FOUND");
@@ -167,23 +167,59 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
       const plan = await buildSyncRollback({ history, currentFiles: encodeSyncProject(loaded.project), currentStamp, beforeFiles: beforeFiles!, afterFiles: afterFiles!, mapping: entry.mapping, baselineFiles: baselineFiles!, otherSourceMappings: loaded.state.sources.filter(s => s.source.id !== entry.source.id).map(s => s.mapping), budget: compareBudget });
       return { history, entry, plan };
   }
+  function bindingImpact(loaded: LoadedSync, sourceId: string) {
+    const entry = source(loaded, sourceId);
+    const history = loaded.state.history.filter(item => item.sourceId === sourceId);
+    return {
+      sourceId, sourceRevision: entry.source.revision, scheduleEnabled: false, activeChecks: 0,
+      digest: hash([stamp(loaded, entry), entry.mapping, history.map(item => item.id)]),
+      historyCount: history.length,
+      apiKeys: entry.mapping.entries.filter(item => item.entityKind === "api").map(item => item.externalKey.replace(/^\/apis\/([A-Z]+)\/([^/]+)$/, (_, method, path) => method + " " + path.replace(/~1/g, "/").replace(/~0/g, "~"))),
+      exclusiveMappings: entry.mapping.entries.filter(item => item.ownership === "source").length,
+    };
+  }
   const api: LocalSync = {
+    archivedSources(location) { return run(location, false, loaded => loaded.state.archivedSources ?? []); },
+    bindingImpact(location, id) { return run(location, false, loaded => bindingImpact(loaded, id)); },
+    changeBinding(location, id, action, digest, moduleId) { return run(location, true, async loaded => {
+      const entry = source(loaded, id);
+      if (bindingImpact(loaded, id).digest !== digest) throw new Error("SYNC_SOURCE_REVISION_CHANGED");
+      let saved = null;
+      if (action === "pause" || action === "resume") {
+        if (!!entry.source.paused === (action === "pause")) throw new Error("SYNC_SOURCE_REVISION_CHANGED");
+        saved = entry.source = { ...entry.source, revision: increment(entry.source.revision), paused: action === "pause" };
+      } else {
+        (loaded.state.archivedSources ??= []).push(entry.source);
+        loaded.state.sources = loaded.state.sources.filter(item => item !== entry);
+        if (action === "move") {
+          if (!moduleId || entry.source.moduleId === moduleId || !loaded.project.collections.some(item => item.id === moduleId))
+            throw new Error("SYNC_SOURCE_MODULE_MISMATCH");
+          const sourceId = randomUUID();
+          saved = { ...entry.source, id: sourceId, revision: "1", moduleId };
+          loaded.state.sources.push({ source: saved, mapping: { formatVersion: 1, sourceId, namespace: sourceId, revision: "0", algorithm: "apicc-sync-id-v1", entries: [] }, baselineRevision: "0", baselineContent: null });
+        }
+      }
+      await commit(location, loaded, new Map());
+      return saved;
+    }); },
     previewRollback(location, historyId) { return run(location, false, async loaded => {
       const { plan, history } = await prepareRollback(location, loaded, historyId);
-      return { sourceId: history.sourceId, historyId, stamp: plan.stamp, digest: plan.candidateDigest, changes: plan.rollbackChanges! };
+      return { sourceId: history.sourceId, historyId, stamp: plan.stamp, digest: plan.candidateDigest, changes: plan.rollbackChanges!,
+        ...(plan.stamp.definitionRevision !== history.after.definitionRevision ? { historyDigest: history.integritySha256 } : {}) };
     }); },
     sources(location) { return run(location, false, loaded => loaded.state.sources.map(s => s.source)); },
     saveSource(location, input, expectedRevision) { return run(location, true, async loaded => {
       const next = SyncSourceSchema.parse(input), existing = loaded.state.sources.find(s => s.source.id === next.id);
       if ((existing?.source.revision ?? "0") !== expectedRevision || next.revision !== increment(expectedRevision)) throw new Error("SYNC_SOURCE_REVISION_CHANGED");
       if (!loaded.project.collections.some(c => c.id === next.moduleId)) throw new Error("SYNC_SOURCE_MODULE_MISMATCH");
+      if (loaded.state.archivedSources?.some(source => source.id === next.id) || existing && !!existing.source.paused !== !!next.paused) throw new Error("SYNC_SOURCE_REVISION_CHANGED");
       if (existing && existing.source.moduleId !== next.moduleId) throw new Error("SYNC_SOURCE_MODULE_CHANGE_UNSUPPORTED");
       if (existing) existing.source = next;
       else loaded.state.sources.push({ source: next, mapping: { formatVersion: 1, sourceId: next.id, namespace: next.id, revision: "0", algorithm: "apicc-sync-id-v1", entries: [] }, baselineRevision: "0", baselineContent: null });
       await commit(location, loaded, new Map()); return next;
     }); },
     async check(location, sourceId, callerSignal) {
-      const initial = await run(location, true, loaded => { source(loaded, sourceId); return loaded; }, callerSignal), entry = source(initial, sourceId), capturedStamp = stamp(initial, entry);
+      const initial = await run(location, true, loaded => { if (source(loaded, sourceId).source.paused) throw new Error("SYNC_SOURCE_PAUSED"); return loaded; }, callerSignal), entry = source(initial, sourceId), capturedStamp = stamp(initial, entry);
       await initial.assertDirectory();
       const slot = admission.acquire(canonical([...admissionRoot, location.projectId]), policy.projectConcurrency, policy.hostConcurrency);
       const abort = new AbortController(), cancel = () => abort.abort(); callerSignal?.addEventListener("abort", cancel, { once: true }); if (callerSignal?.aborted) cancel();
@@ -242,6 +278,8 @@ export async function openLocalSync(directory: string, deps: LocalSyncDependenci
     rollback(location, historyId, intentId, previewDigest) { return run(location, true, async loaded => {
       const requestDigest = hash(["apicc-local-sync-rollback-v1", location.projectId, historyId]), prior = receipt(loaded, intentId, requestDigest); if (prior) return prior;
       const { history, entry, plan } = await prepareRollback(location, loaded, historyId);
+      if (!previewDigest && (plan.before.definitionRevision !== history.after.definitionRevision || plan.before.manifestDigest !== history.after.manifestDigest))
+        throw new Error("SYNC_ROLLBACK_CURRENT_CHANGED");
       if (previewDigest && plan.candidateDigest !== previewDigest) throw new Error("SYNC_ROLLBACK_STAMP_MISMATCH");
       return persistOperation(location, loaded, entry, plan, history.upstream, intentId, requestDigest, "rollback");
     }); },

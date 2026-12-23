@@ -3,14 +3,14 @@ import { hash } from '@apicc/core/sync';
 import { createMemberExecutionRequest, ExecutionHttpError } from '@apicc/execution/client';
 import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
 import { SyncSourceSchema, SyncSourceSaveInputSchema, SyncCandidateViewSchema, SyncFixedDetailSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncApplicationInputSchema, SyncRollbackRequestSchema, SyncCheckRequestSchema, SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, CredentialMetadataSchema, SchedulePreviewSchema, syncErrorCodeValues } from '@apicc/execution/contract';
-import { SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
+import { SyncBindingImpactSchema, SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
 import type { OnlineSession } from './session.js';
 import { onlineWriteRefusalCodes } from '../sync/writeRefusals.js';
 const staleCheckCodes = ["SYNC_PROJECT_ASSETS_CHANGED", "SYNC_SOURCE_REVISION_CHANGED"];
 const detailErrorCodes = new Set<string>(syncErrorCodeValues);
 
 /** Remote materials and source reads never fall back to the current computer. */
-export async function handleOnlineSynchronization(deps: { session: OnlineSession; fetch?: typeof fetch }, raw: SynchronizationInput): Promise<unknown> {
+export async function handleOnlineSynchronization(deps: { session: OnlineSession; fetch?: typeof fetch; openExternal?: (url: string) => Promise<void> }, raw: SynchronizationInput): Promise<unknown> {
   const input = SynchronizationInputSchema.parse(raw); if (input.scope.kind !== 'online') throw Error('SYNC_CONTEXT_CHANGED');
   const binding = deps.session.captureExecution(input.scope.context), scope = input.scope.context.scope;
   const previewCodes = [...onlineWriteRefusalCodes, 'sync_history_not_found', 'sync_source_not_found', 'sync_history_integrity_mismatch'];
@@ -20,6 +20,19 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
   try {
     switch (input.operation) {
       case 'activate': return null;
+      case 'openPolicy': {
+        const permissions = await request('GET', `${project}/access`, undefined, ProjectCollaborationAccessSchema);
+        binding.assertCurrent();
+        if (!permissions.capabilities.includes('sync.manage')) throw Error('forbidden');
+        if (!deps.openExternal) throw Error('SYNC_OPERATION_UNAVAILABLE');
+        const origin = binding.serverId.replace(/\/api\/v1$/, '');
+        await deps.openExternal(`${origin}/${project}/sync-policy`);
+        return null;
+      }
+      case 'archivedSources': return request('GET', `${path}/sources/archived`, undefined, z.array(SyncSourceSchema));
+      case 'bindingImpact': return request('GET', `${path}/sources/${input.sourceId}/binding`, undefined, SyncBindingImpactSchema);
+      case 'changeBinding': return request('PUT', `${path}/sources/${input.sourceId}/binding`,
+        { formatVersion: 1, action: input.action, digest: input.digest, moduleId: input.moduleId ?? null }, SyncSourceSchema.nullable());
       case 'sources': return request('GET', `${path}/sources`, undefined, z.array(SyncSourceSchema));
       case 'saveSource': return request(input.expectedRevision === '0' ? 'POST' : 'PUT', `${path}/sources${input.expectedRevision === '0' ? '' : '/' + input.source.id}`, SyncSourceSaveInputSchema.parse({ formatVersion: 1, intentId: input.intentId, expectedSourceRevision: input.expectedRevision, expectedAssetVersion: input.expectedAssetVersion, source: input.source }), SyncSourceSchema);
       case 'check': return await request('POST', `${path}/sources/${input.sourceId}/checks`, SyncCheckRequestSchema.parse(expected), SyncCheckAcceptedSchema);
@@ -39,7 +52,7 @@ export async function handleOnlineSynchronization(deps: { session: OnlineSession
       case 'operation': try { return await request('GET', `${path}/operations/${input.intentId}`, undefined, SyncReceiptSchema); } catch (error) { if (error instanceof ExecutionHttpError && error.status === 404) return null; throw error; }
       case 'history': return request('GET', `${path}/history`, undefined, z.array(SyncHistoryEntrySchema));
       case 'schedule': return request('GET', `${path}/sources/${input.sourceId}/schedule`, undefined, SyncScheduleViewSchema);
-      case 'saveSchedule': return request('PUT', `${path}/sources/${input.sourceId}/schedule`, { formatVersion: 1, expectedSourceRevision: input.expectedSourceRevision, expectedGeneration: input.expectedGeneration, enabled: input.enabled, rule: input.rule }, SyncScheduleViewSchema);
+      case 'saveSchedule': return request('PUT', `${path}/sources/${input.sourceId}/schedule`, { formatVersion: 1, expectedSourceRevision: input.expectedSourceRevision, expectedGeneration: input.expectedGeneration, enabled: input.enabled, rule: input.rule, validUntilUtc: input.validUntilUtc }, SyncScheduleViewSchema);
       case 'previewSchedule': return request('POST', `${path}/sources/${input.sourceId}/schedule/preview`, { formatVersion: 1, rule: input.rule, afterUtc: input.afterUtc }, SchedulePreviewSchema);
       case 'policy': return request('GET', `${path}/policy`, undefined, SyncPolicyViewSchema);
       case 'access': return request('GET', `${project}/access`, undefined, ProjectCollaborationAccessSchema);

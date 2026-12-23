@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
@@ -871,6 +872,7 @@ async function saveRequest(requestOnly: boolean) {
       <a-input v-model:value="metadata.name" data-testid="asset-metadata-name" :disabled="editor.readOnly" :placeholder="t('contract.metadataName')" />
       <a-input v-model:value="metadata.description" data-testid="asset-metadata-description" :disabled="editor.readOnly" :placeholder="t('contract.metadataDescription')" />
       <a-input :value="metadata.tags.join(', ')" data-testid="asset-metadata-tags" :disabled="editor.readOnly" :placeholder="t('contract.metadataTags')" @update:value="metadataTags" />
+      <RevisionLink kind="api" :asset-id="editor.api?.contract.id" />
       <a-input v-model:value="metadata.version" data-testid="asset-metadata-version" :disabled="editor.readOnly" :placeholder="t('contract.metadataVersion')" />
       <a-select v-model:value="metadata.status" data-testid="asset-metadata-status" :disabled="editor.readOnly" :options="['draft', 'published', 'deprecated'].map((value) => ({ label: t(`contract.status.${value}`), value }))" />
     </section>

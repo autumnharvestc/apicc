@@ -92,6 +92,16 @@ export function createStressPlanRepository(root: string) {
       const saved = SavedStressPlanSchema.parse({ formatVersion: 1, id, name: input.name, updatedAt: Date.now(), plan: input.plan });
       mkdirSync(directory(scope, true), { recursive: true }); atomicStressWrite(path(scope, id), JSON.stringify(saved, null, 2)); return saved;
     },
+    // Revision restore holds the workspace lease. A missing file can be
+    // recreated at its historical UUID, but a corrupt file may never be replaced.
+    restore(scope:ProjectLocator, plan:SavedStressPlan) {
+      const saved=SavedStressPlanSchema.parse({...plan,updatedAt:Date.now()});
+      const id=z.string().uuid().parse(saved.id);
+      if(existsSync(path(scope,id))&&!get(scope,id))throw Error("revision-identity-conflict");
+      mkdirSync(directory(scope,true),{recursive:true});
+      atomicStressWrite(path(scope,id),JSON.stringify(saved,null,2));
+      return saved;
+    },
     remove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline): SavedStressPlan | null {
       const saved = get(scope, id);
       assertStressPlanBaseline(saved, baseline);

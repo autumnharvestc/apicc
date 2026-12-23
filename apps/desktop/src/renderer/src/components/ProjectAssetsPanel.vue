@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { computed, onBeforeUnmount, ref, shallowReactive, shallowRef, watch } from "vue";
 import { InboxOutlined, LeftOutlined, RightOutlined, MenuFoldOutlined, MenuUnfoldOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -571,6 +572,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
             <h3 :title="selectedModelDraft.value.name || t('contract.newModel')">{{ selectedModelDraft.value.name || t('contract.newModel') }}</h3>
             <span v-if="selectedModelDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
             <button v-if="selectedModelDirty" type="button" class="ghost-button" data-testid="asset-model-discard" :disabled="savingModel" @click="requestAction(selectedModelDraft.value, 'discard')">{{ newModel ? t('common.cancel') : copy.discard }}</button>
+            <RevisionLink v-if="!newModel" kind="model" :asset-id="selectedModelDraft.value.id" />
             <button type="button" class="primary" data-testid="asset-model-save" :disabled="readOnly || modelConflict || invalidModelSchema || savingModel" @click="saveModel">{{ t(savingModel ? 'nav.saving' : 'contract.assetSave') }}</button>
             <AssetMenu v-if="!newModel" :label="selectedModelDraft.value.name || t('contract.newModel')" test-id="asset-model-delete"
               :disabled="readOnly || modelConflict || savingModel" @remove="requestAction(selectedModelDraft.value, 'delete')" />
@@ -632,6 +634,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
             <h3 :title="componentWorking?.name || t('contract.newComponent')">{{ componentWorking?.name || t('contract.newComponent') }}</h3>
             <span v-if="selectedComponentDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
             <button v-if="selectedComponentDirty && componentWorking" type="button" class="ghost-button" data-testid="asset-component-discard" :disabled="savingComponent" @click="requestAction(componentWorking, 'discard')">{{ newComponent ? t('common.cancel') : copy.discard }}</button>
+            <RevisionLink v-if="!newComponent" kind="component" :asset-id="componentWorking?.id" />
             <button type="button" class="primary" data-testid="asset-component-save" :disabled="readOnly || componentConflict || !!componentValidation || invalidComponentControls || savingComponent" @click="saveComponent">{{ t(savingComponent ? 'nav.saving' : 'contract.assetSave') }}</button>
             <AssetMenu v-if="!newComponent && componentWorking" :label="componentWorking?.name || t('contract.newComponent')" test-id="asset-component-delete"
               :disabled="readOnly || componentConflict || savingComponent" @remove="requestAction(componentWorking, 'delete')" />

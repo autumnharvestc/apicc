@@ -72,6 +72,7 @@ export interface LocalFolderTreeNodeDTO extends LocalBase<"folder", FolderLocato
 
 export interface ResponseSummary { key:string; status:string; description:string; missing:boolean }
 export interface LocalApiTreeNodeDTO extends LocalBase<"api", ApiLocator> {
+  tags?: string[];
   responseSummaries?: ResponseSummary[];
   protocol: "http" | "websocket" | "soap";
   method?: string;

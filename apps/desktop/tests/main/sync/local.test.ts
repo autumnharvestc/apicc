@@ -1,13 +1,66 @@
 import { describe, expect, it } from "vitest";
 import { cp, realpath, rename, stat, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { createProjectSnapshot, fileStorage } from "@apicc/core";
+import { createProjectSnapshot, projectRevisions, fileStorage } from "@apicc/core";
 import { decodeContractWorkspace, defaultSyncPolicyValues } from "@apicc/core/sync";
 import { deferred, id, withLocalSync } from "./fixtures.js";
 import { createLocalSyncAdmission, openLocalSync } from "../../../src/main/sync/local.js";
 import { createSession } from "../../../src/main/session.js";
 
 describe("main local synchronization authority and durable transactions", () => {
+  it("S01-2 rechecks an unrelated edit, rejects stale and absent consent, and preserves globals", async () => {
+    await withLocalSync(async f => {
+      const result = await f.apply();
+      const old = await f.client.previewRollback(f.location, result.historyId);
+      await f.editAssets();
+      const before = await f.state();
+      await expect(f.client.rollback(f.location, result.historyId, f.newIntent(), old.digest)).rejects.toThrow("SYNC_ROLLBACK_STAMP_MISMATCH");
+      await expect(f.rollback(result.historyId)).rejects.toThrow("SYNC_ROLLBACK_CURRENT_CHANGED");
+      expect(await f.state()).toEqual(before);
+      const current = await f.client.previewRollback(f.location, result.historyId);
+      expect(current.historyDigest).toBe(before.history[0]!.integritySha256);
+      expect(current.digest).not.toBe(old.digest);
+      await f.client.rollback(f.location, result.historyId, f.newIntent(), current.digest);
+      expect(f.readProject().variables).toEqual({edited:"yes"});
+      expect((await f.state()).history).toHaveLength(2);
+    });
+  });
+  it("pauses, resumes, rebinds and detaches a source without reusing ownership or deleting imported assets", async () => {
+    await withLocalSync(async f => {
+      const applied = await f.apply();
+      const before = createProjectSnapshot(f.readProject()).definitionRevision;
+      const source = f.source.id;
+      const impact = await f.client.bindingImpact(f.location, source);
+      expect(impact.historyCount).toBe(1); expect(impact.apiKeys.join()).toContain("/pets");
+      expect(impact.exclusiveMappings).toBeGreaterThan(0);
+      await f.client.changeBinding(f.location, source, "pause", impact.digest);
+      await expect(f.check()).rejects.toThrow("SYNC_SOURCE_PAUSED");
+      expect(f.requests).toHaveLength(0);
+      await expect(f.client.changeBinding(f.location, source, "resume", impact.digest)).rejects.toThrow("SYNC_SOURCE_REVISION_CHANGED");
+      await f.client.changeBinding(f.location, source, "resume", (await f.client.bindingImpact(f.location,source)).digest);
+      const active = await f.client.changeBinding(f.location, source, "move", (await f.client.bindingImpact(f.location,source)).digest, id(824));
+      expect(active?.id).not.toBe(source);
+      expect((await f.state()).sources[0]).toMatchObject({ baselineContent: null, mapping: { entries: [] } });
+      await f.client.changeBinding(f.location, active!.id, "detach", (await f.client.bindingImpact(f.location,active!.id)).digest);
+      await f.reopen();
+      expect(await f.client.sources(f.location)).toEqual([]);
+      expect((await f.client.archivedSources(f.location)).map(item => item.id)).toContain(source);
+      expect((await f.client.history(f.location))[0]?.id).toBe(applied.historyId);
+      expect(createProjectSnapshot(f.readProject()).definitionRevision).toBe(before);
+    });
+  });
+  it("links apply and rollback revisions to the exact synchronization intent", async () => {
+    await withLocalSync(async f => {
+      const apply = await f.apply();
+      const preview = await f.client.previewRollback(f.location, apply.historyId);
+      const rollback = await f.client.rollback(f.location, apply.historyId, f.newIntent(), preview.digest);
+      const revisions = await projectRevisions(f.root, {workspaceId:f.session.workspace!.id,groupId:f.location.groupId,projectId:f.location.projectId}).list();
+      expect(revisions.slice(0, 2)).toMatchObject([
+        { source: "rollback", sourceRef: rollback.intentId },
+        { source: "sync", sourceRef: apply.intentId },
+      ]);
+    });
+  });
   it("previews a bound rollback without writing and rechecks authorization at confirmation", async () => {
     await withLocalSync(async f => {
       const result = await f.apply();

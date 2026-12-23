@@ -89,8 +89,12 @@ function replayDraftValue(before:unknown,draft:unknown,saved:unknown,path:string
 }
 
 /** Rebase only unsaved edits. Incomplete editor values are retained without schema validation. */
+export function rebaseDraftFields<T>(submitted:T, draft:T, actual:T):T {
+  return replayDraftValue(submitted,draft,actual,[]) as T;
+}
+
 export function rebaseOnlineApiDraft(receipt:ContractProject,target:ProjectApiTarget,submitted:ApiAsset,draft:ApiAsset):ApiAsset {
   const actual=findProjectSaveApi(receipt,target);
   if(!actual)throw new Error('online-project-unavailable');
-  return replayDraftValue(submitted,draft,actual,[]) as ApiAsset;
+  return rebaseDraftFields(submitted,draft,actual);
 }

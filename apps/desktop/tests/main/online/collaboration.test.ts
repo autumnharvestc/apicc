@@ -145,7 +145,7 @@ async function fixture() {
   const history = createDesktopDebugHistoryStore({ privateRoot: join(root, '.apicc', 'private-history') });
   const key = createDebugHistoryOwnerKey(realpathSync(root), debugOwner);
   const record = (await history.append(debugResult(), { ownerKey: key }))!;
-  const requests: { url: string; method: string; body: any }[] = []; const copied: string[] = []; let serverArtifact: any; let loginUser = '7';
+  const requests: { url: string; method: string; body: any }[] = []; const copied: string[] = [], opened: string[] = []; let serverArtifact: any; let loginUser = '7';
   let interceptor: ((request: { url: string; method: string; body: any }) => Response | undefined | Promise<Response | undefined>) | undefined;
   const transport: typeof fetch = async (url, init) => {
     if (String(url).endsWith('/auth/login')) return Response.json({ token: 'synthetic-token', expiresAt: '2027-01-01T00:00:00Z', user: { id: loginUser, username: 'member', displayName: 'Member' } });
@@ -164,9 +164,9 @@ async function fixture() {
   const nativeReport = runReport(), reportDigest = await aiReportDigest(nativeReport);
   const currentReport = { context: session.captureDraftWriteContext(), project: structuredClone(project), report: nativeReport, digest: reportDigest };
   const onlineResult = { context: structuredClone(context), result: OnlineLocalResultSchema.parse({ location: { kind: 'local' }, runId: '40000000-0000-4000-8000-000000000019', snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'compatible', scriptTimeoutMs: 3000, output: { kind: 'suite', result: nativeReport } }) };
-  const restart = () => createCollaborationHost({ pendingRoot: join(root, 'private'), session: online, localSession: session, fetch: transport, readOnlineResult: (sender: object) => sender === owner ? onlineResult : undefined, readCurrentReport: (sender: object) => sender === owner ? currentReport : undefined, writeClipboard: (text: string) => { copied.push(text); }, readDebugHistory: async (id: string, ownerKey: string) => { reads++; readIds.push(id); const gate = readGate; readGate = undefined; if (gate) { gate.entered(); await gate.wait; } return history.getOwned(id, ownerKey); } });
+  const restart = () => createCollaborationHost({ pendingRoot: join(root, 'private'), session: online, localSession: session, fetch: transport, readOnlineResult: (sender: object) => sender === owner ? onlineResult : undefined, readCurrentReport: (sender: object) => sender === owner ? currentReport : undefined, openExternal: async (url:string)=>{opened.push(url);}, writeClipboard: (text: string) => { copied.push(text); }, readDebugHistory: async (id: string, ownerKey: string) => { reads++; readIds.push(id); const gate = readGate; readGate = undefined; if (gate) { gate.entered(); await gate.wait; } return history.getOwned(id, ownerKey); } });
   const input = { operation: 'preview-local' as const, context, title: 'Selected debug', source: { kind: 'debug' as const, historyId: record.historyId, owner: debugOwner, project } };
-  return { root, session, online, host: restart(), restart, history, owner, context, input, requests, copied, reportDigest, currentReport, onlineResult, readIds, get reads() { return reads; },
+  return { root, session, online, host: restart(), restart, history, owner, context, input, requests, copied, opened, reportDigest, currentReport, onlineResult, readIds, get reads() { return reads; },
     async switchLocalSession() {
       const previous = session.captureDraftWriteContext();
       const alternate = join(root, '.apicc', 'alternate-workspace');
@@ -379,9 +379,12 @@ it('uploads only the locally confirmed selected safe item then separately confir
 
 const accessView = { accountEnabled: true, member: true, workspaceRole: 'EDITOR', projectOverride: null, overrideState: 'inherited', effectiveRole: 'EDITOR', capabilities: ['history.read','history.publish','publication.manage'], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null };
 const readCases = [
+  { operation: 'read-publication', input: { publicationId: '41' }, route: '/collaboration/publications/41', stage: 'publication', key: 'publication',
+    value: { id: '41', version: 1, digest: 'b'.repeat(64), kind: 'document', trust: 'saved-contract', createdBy: '7', createdAt: '2026-11-02T00:00:00Z', revision: 1, enabled: true,
+      source: { kind: 'document', revision: '12', digest: 'c'.repeat(64), uploadId: null, uploadedBy: null, jobId: null }, artifact: safeDocument() } },
   { operation: 'access', input: {}, route: '/access', stage: 'access', key: 'access', value: accessView },
-  { operation: 'history', input: { source: 'member-history', limit: 50 }, route: '/collaboration/history?source=member-history&limit=50', stage: 'history', key: 'page', value: { items: [], nextCursor: 'sparse-next' } },
-  { operation: 'publications', input: { limit: 50 }, route: '/collaboration/publications?limit=50', stage: 'publications', key: 'page', value: { items: [], nextCursor: '' } },
+  { operation: 'history', input: { source: 'member-history', limit: 50 }, route: '/collaboration/history?source=member-history&limit=50&definition=1', stage: 'history', key: 'page', value: { items: [], nextCursor: 'sparse-next' } },
+  { operation: 'publications', input: { limit: 50 }, route: '/collaboration/publications?limit=50&summary=1', stage: 'publications', key: 'page', value: { items: [], nextCursor: '' } },
   { operation: 'grants', input: { publicationId: '41', limit: 50 }, route: '/collaboration/publications/41/grants?limit=50', stage: 'grants', key: 'page', value: { items: [], nextCursor: '', constraints: grantConstraints() } },
   { operation: 'audit', input: { limit: 50 }, route: '/collaboration/audit?limit=50', stage: 'audit', key: 'page', value: { access: [], execution: [], collaboration: [], nextCursor: 'sparse-next', scannedCount: 50, pageLimit: 50 } },
   { operation: 'mock-logs', input: { publicationId: '41', limit: 50 }, route: '/collaboration/publications/41/mock-logs?limit=50', stage: 'mock-logs', key: 'page', value: { items: [], nextCursor: '', scannedCount: 0, pageLimit: 50, discarded: 0, state: 'observations-missing', integrityLabel: '本服务启动以来发生观测缺失，可能涉及本版本', maxEntries: 200, retentionMs: 86400000 } },
@@ -614,7 +617,19 @@ it('copies a recovered members-view locator without a transferable key', async (
     f.intercept(r => r.method === 'GET' ? Response.json({ items: [grant], nextCursor: null, constraints: grantConstraints() }) : undefined);
     expect((await f.host.handle({ operation: 'grants', context: f.context, input: { publicationId: '41' } }, f.owner)).page.items[0].audience).toBe('members');
     expect(await f.host.handle({ operation: 'copy-grant', context: f.context, input: { grantId: '42' } }, f.owner)).toEqual({ stage: 'copied' });
-    expect(f.copied).toEqual(['https://control.test/api/v1/workspaces/11/projects/33/collaboration/publications/41']);
+    expect(f.copied).toEqual(['https://control.test/workspaces/11/projects/33/publications/41']);
+  } finally { f.close(); }
+});
+it('C02 copies only a current authenticated location without creating a grant or exposing the API URL', async () => {
+  const f = await fixture();
+  try {
+    const publication = readCases[0]!.value;
+    f.intercept(() => Response.json(publication));
+    for (let i = 0; i < 2; i++) {
+      expect(await f.host.handle({ operation: 'copy-member', context: f.context, input: { publicationId: '41' } }, f.owner)).toEqual({ stage: 'copied' });
+    }
+    expect(f.copied).toEqual(Array(2).fill('https://control.test/workspaces/11/projects/33/publications/41'));
+    expect(f.requests.map(row => row.method)).toEqual(['GET', 'GET']);
   } finally { f.close(); }
 });
 it('copies Mock access as base URL and dedicated header, never as a proxy or query key', async () => {
@@ -787,4 +802,32 @@ it('labels the local product ceiling separately from unknown current server cons
     const local = await f.host.handle(f.input, f.owner); expect(local.stage).toBe('local');
     expect(local.localLimits).toEqual({ source: 'product-hard-ceiling', maxSourceBytes: 67108864, maxArtifactBytes: 33554432, maxFieldBytes: 65536, evidenceIncluded: false, serverPolicyKnown: false });
   } finally { f.close(); }
+});
+
+it('C12 cancellation releases only the uploaded server preview and never commits its content', async () => {
+  const f = await fixture();
+  try {
+    const context=f.context, local=await f.host.handle(f.input,f.owner);
+    const preview=await f.host.handle({ operation:'confirm-upload',context,candidateId:local.candidateId },f.owner);
+    f.intercept(request=>request.method==='DELETE' ? new Response(null,{status:204}) : undefined);
+    await f.host.handle({operation:'cancel-preview',context},f.owner);
+    await f.host.handle({operation:'cancel-preview',context},f.owner);
+    expect(f.requests.map(r=>[r.method,r.url.split('/collaboration/')[1]])).toEqual([['POST','previews'],['DELETE','previews/40']]);
+    await expect(f.host.handle({operation:'confirm-publication',context,candidateId:preview.candidateId},f.owner)).rejects.toThrow('collaboration-candidate-unavailable');
+    expect(f.requests).toHaveLength(2);
+  } finally { f.close(); }
+});
+
+it('C03 opens only the current verified project policy and never forwards a return URL or credentials',async()=>{
+  const f=await fixture();
+  try{
+    const input={operation:'open-policy',context:f.context};
+    let role='EDITOR';f.intercept(()=>Response.json({...accessView,effectiveRole:role}));
+    await expect(f.host.handle(input,f.owner)).rejects.toThrow('collaboration-policy-denied');
+    expect(f.opened).toHaveLength(0);
+    role='ADMIN';await f.host.handle(input,f.owner);
+    expect(f.opened).toEqual(['https://control.test/workspaces/11/projects/33/collaboration#policy']);
+    await expect(f.host.handle({...input,url:'https://example.invalid'},f.owner)).rejects.toThrow('collaboration-invalid-input');
+    expect(f.opened).toHaveLength(1);
+  } finally {f.close();}
 });

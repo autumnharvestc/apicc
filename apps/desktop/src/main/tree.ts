@@ -16,6 +16,7 @@ function apiNode(locator: ApiLocator, asset: ApiAsset, project: ContractProject)
     id: asset.contract.id,
     key: localTreeNodeKey(identity),
     label: asset.contract.metadata.name,
+    ...(asset.contract.metadata.tags?.length ? {tags:[...asset.contract.metadata.tags]} : {}),
     ...(asset.contract.responses?.length ? {responseSummaries:asset.contract.responses.map(r=>responseSummary(r,project.components??[]))} : {}),
     protocol,
     ...(method === undefined ? {} : { method }),

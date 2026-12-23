@@ -12,9 +12,10 @@ import {
 import { redactAiText, safeAiValue } from "@apicc/core/ai/contract-view";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
+import DraftConflictReview from "../DraftConflictReview.vue";
 
 const props = defineProps<{ subject?: string; execution: Pick<OnlineExecutionStore, "hasProjectUpdates" | "updatePreview" | "openUpdatePreview"
-  | "closeUpdatePreview" | "applyUpdatePreview" | "saveFeedback" | "verifyAssetSave" | "dismissSaveFeedback" | "projectReadIssue" | "view"> }>();
+  | "closeUpdatePreview" | "applyUpdatePreview" | "saveFeedback" | "verifyAssetSave" | "dismissSaveFeedback" | "projectReadIssue" | "view" | "checkForUpdates"> }>();
 const { t, te } = useI18n();
 const feedback = computed(() => props.execution.saveFeedback);
 const conflict = computed(() => feedback.value?.conflict);
@@ -96,6 +97,7 @@ const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "remov
     <div v-if="execution.projectReadIssue === 'online-project-content-unavailable'" class="update-line" data-tone="warn" role="status" data-testid="online-update-unreadable">
       <ExclamationCircleOutlined class="update-icon" aria-hidden="true" />
       <span class="update-text">{{ t(execution.view?.project ? 'onlineProjectUpdate.contentUnavailable' : 'onlineProjectUpdate.initialContentUnavailable') }}</span>
+      <a-button size="small" type="link" data-testid="online-update-retry" @click="execution.checkForUpdates()">{{ t('projectTools.retry') }}</a-button>
     </div>
     <div v-if="execution.hasProjectUpdates" class="update-line" data-tone="info" role="status" data-testid="online-project-updates">
       <CloudSyncOutlined class="update-icon" aria-hidden="true" />
@@ -112,6 +114,7 @@ const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "remov
       </span>
       <a-button v-if="feedback.status === 'unknown'" size="small" class="update-action" data-testid="online-verify-save" @click="execution.verifyAssetSave()">{{ t("onlineProjectUpdate.verify") }}</a-button>
       <a-button v-else-if="feedback.status !== 'saving'" size="small" type="text" class="update-action" @click="execution.dismissSaveFeedback()">{{ t("onlineProjectUpdate.dismiss") }}</a-button>
+      <DraftConflictReview v-if="feedback.review" :review="feedback.review" />
       <details v-if="conflict?.reason === 'same-field' && details" class="save-details">
         <summary>{{ t("onlineProjectUpdate.compare") }}</summary>
         <div class="compare-grid">

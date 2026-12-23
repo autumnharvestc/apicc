@@ -5,16 +5,17 @@ import type { createSession } from '../session.js';
 import type { OnlineSession } from './session.js';
 import { projectPublication, type PublicArtifactDto } from '@apicc/core/collaboration';
 import { createHash, randomUUID } from 'node:crypto';
-import { createMemberCollaborationClient, ExecutionHttpError, CollaborationPreviewInputSchema, CollaborationGrantMetadataSchema, type CollaborationPreview } from '@apicc/execution/client';
+import { memberPublicationPath, createMemberCollaborationClient, ExecutionHttpError, CollaborationPreviewInputSchema, CollaborationGrantMetadataSchema, type CollaborationPreview } from '@apicc/execution/client';
 import type { DraftWriteContext } from '../session.js';
 import type { OnlineExecutionContext, OnlineLocalResult } from '../../shared/online/execution.js';
+import { tryMock } from './mockTrial.js';
 import { sharingJournal } from './pendingSharing.js';
 import { type PendingSharingOperation, CollaborationInputSchema, COLLABORATION_LOCAL_LIMITS } from '../../shared/online/collaboration.js';
 import type { ProjectLocator } from '../../shared/locations.js';
 import { readScopedRun, readScopedStressRun } from '../runs.js';
 
 type OwnedLocalResult = { context: OnlineExecutionContext; result: OnlineLocalResult };
-export function createCollaborationHost(deps: { pendingRoot: string; session: OnlineSession; localSession: ReturnType<typeof createSession>; fetch?: typeof fetch; readOnlineResult?(owner: object, runId: string): OwnedLocalResult | undefined | Promise<OwnedLocalResult | undefined>; readCurrentReport?(owner: object): { context: DraftWriteContext; project: ProjectLocator; report: RunResult; digest: string } | undefined; writeClipboard?(text: string): void | Promise<void>; readDebugHistory(id: string, ownerKey: string): Promise<DebugHistoryReadResult> }) {
+export function createCollaborationHost(deps: { pendingRoot: string; session: OnlineSession; localSession: ReturnType<typeof createSession>; fetch?: typeof fetch; readOnlineResult?(owner: object, runId: string): OwnedLocalResult | undefined | Promise<OwnedLocalResult | undefined>; readCurrentReport?(owner: object): { context: DraftWriteContext; project: ProjectLocator; report: RunResult; digest: string } | undefined; openExternal?(url:string): Promise<void>; writeClipboard?(text: string): void | Promise<void>; readDebugHistory(id: string, ownerKey: string): Promise<DebugHistoryReadResult> }) {
   const client = createMemberCollaborationClient(deps);
   type Candidate = { candidateId: string; title: string; artifact: PublicArtifactDto; preview?: CollaborationPreview; publicationIntentId: string;
     context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']>; localContext?: DraftWriteContext; generation: number; expiresAt: number; digest: string; readCurrent?: () => Promise<unknown>; attempted?: boolean };
@@ -78,10 +79,30 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     const parsed = CollaborationInputSchema.safeParse(raw);
     if (!parsed.success) throw new Error('collaboration-invalid-input');
     const input = parsed.data;
+    if (input.operation === 'open-policy') {
+      const binding = deps.session.captureExecution(input.context);
+      const access = await client.readAccess(input.context, {});
+      const allowed = access.member && access.accountEnabled && [access.workspaceRole, access.effectiveRole].some(role => role === 'OWNER' || role === 'ADMIN');
+      const server = new URL(binding.serverId);
+      if (!allowed || server.protocol !== 'https:' || !deps.openExternal) throw new Error('collaboration-policy-denied');
+      const { workspaceId, projectId } = input.context.scope;
+      binding.assertCurrent();
+      await deps.openExternal(server.origin + '/workspaces/' + encodeURIComponent(workspaceId) + '/projects/' + encodeURIComponent(projectId) + '/collaboration#policy');
+      return { stage: 'idle' };
+    }
     if (input.operation === 'access') return { stage: 'access', access: await client.readAccess(input.context, input.input) };
-    if (input.operation === 'history') return { stage: 'history', page: await client.listHistory(input.context, input.input) };
+    if (input.operation === 'history') return { stage: 'history', page: await client.listHistory(input.context, { ...input.input, definition:'1' }) };
     if (input.operation === 'read-history') return { stage: 'history-body', history: await client.readHistory(input.context, input.input) };
-    if (input.operation === 'publications') return { stage: 'publications', page: await client.listPublications(input.context, input.input) };
+    if (input.operation === 'read-origin') return { stage: 'origin', origin: await client.readOrigin(input.context, input.input) };
+    if (input.operation === 'read-publication' || input.operation === 'copy-member') {
+      const publication = await client.readPublication(input.context, input.input);
+      if (input.operation === 'read-publication') return { stage: 'publication', publication };
+      if (!('artifact' in publication) || !deps.writeClipboard) throw new Error('collaboration-key-unavailable');
+      const { workspaceId, projectId } = input.context.scope;
+      await deps.writeClipboard(new URL(memberPublicationPath(workspaceId, projectId, publication.id), input.context.serverId).href);
+      return { stage: 'copied' };
+    }
+    if (input.operation === 'publications') return { stage: 'publications', page: await client.listPublications(input.context, { ...input.input, summary:'1' }) };
     if (input.operation === 'grants') {
       const binding = deps.session.captureExecution(input.context), page = await client.listGrants(input.context, input.input);
       grantSecrets.set(owner, { grants: new Map(page.items.map(grant => [grant.id, { grant }])), binding, context: structuredClone(input.context) });
@@ -103,14 +124,19 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
       const kind = input.operation === 'reconcile-publication' ? 'publication' : 'grant';
       return reconcile(input.context, lookup(owner, input.context, kind, input.input?.intentId));
     }
-    if (input.operation === 'copy-grant') {
+    if (input.operation === 'copy-grant' || input.operation === 'try-mock') {
       const secret = grantSecrets.get(owner);
       const selected = secret?.grants.get(input.input.grantId);
       if (!secret || !selected || JSON.stringify(secret.context) !== JSON.stringify(input.context)) throw new Error('collaboration-key-unavailable');
       try { secret.binding.assertCurrent(); } catch { throw new Error('collaboration-key-unavailable'); }
       const { grant, key } = selected;
+      if (input.operation === 'try-mock') {
+        const result = await tryMock(grant, key ?? '', secret.binding, input.input);
+        if (secret !== grantSecrets.get(owner)) throw changed();
+        return { stage:'trial', ...result };
+      }
       if (!key && !grant.memberPath) throw new Error('collaboration-key-unavailable');
-      await deps.writeClipboard?.(grant.memberPath ? new URL(grant.memberPath, input.context.serverId).href : grant.purpose === 'call' ? `${grant.baseUrl}\nX-Apicc-Mock-Key: ${key}` : `${grant.publicUrl}#key=${encodeURIComponent(key!)}`);
+      await deps.writeClipboard?.(grant.memberPath ? new URL(memberPublicationPath(input.context.scope.workspaceId, input.context.scope.projectId, grant.publicationId), input.context.serverId).href : grant.purpose === 'call' ? `${grant.baseUrl}\nX-Apicc-Mock-Key: ${key}` : `${grant.publicUrl}#key=${encodeURIComponent(key!)}`);
       return { stage: 'copied' };
     }
     if (input.operation === 'revoke-grant') { await client.revokeGrant(input.context, input.input); grantSecrets.delete(owner); return { stage: 'revoked' }; }
@@ -138,7 +164,18 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
       if (input.operation === 'activate') { generations.set(owner, (generations.get(owner) ?? 0) + 1); grantSecrets.delete(owner); }
       return { stage: 'idle', pending: sharingJournal(deps.pendingRoot, input.context).list() };
     }
-    if (input.operation === 'cancel-preview') { clearOwner(owner); return { stage: 'idle' }; }
+    if (input.operation === 'cancel-preview') {
+      const candidate = candidates.get(owner);
+      clearOwner(owner);
+      // Never cancel a publication whose write could still commit, or borrow a new login.
+      if (candidate?.preview && !candidate.attempted && JSON.stringify(candidate.context) === JSON.stringify(input.context)) {
+        try {
+          candidate.binding.assertCurrent();
+          await client.cancelPreview(candidate.context, { previewId: candidate.preview.id });
+        } catch { throw new Error('collaboration-cancel-unconfirmed'); }
+      }
+      return { stage: 'idle' };
+    }
     if (input.operation === 'confirm-upload') {
       const local = await candidateFor(input, owner);
       if (local.preview) throw new Error('collaboration-already-uploaded');

@@ -158,6 +158,7 @@ onBeforeUnmount(() => { mounted = false; props.execution.invalidateStressConfirm
 
 function failure(error: unknown) {
   const text = launchError(error, label);
+  if (/(?:^|Error: )local-run-cancelled$/.test(text)) return t('runRecords.cancelledLocal');
   if (text === 'stress-confirmation-required') return t('onlineStress.originsRequired');
   const session = onlineSessionErrorKey(text);
   const code = text.match(/(?:^|Error: )([a-z][a-z-]+)(?:$|:)/)?.[1];

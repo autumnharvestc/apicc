@@ -7,6 +7,7 @@ import type { TestingEnvironment } from "../../../shared/testing.js";
 import { effectiveStressChoices, type StressChoice } from "../execution/stressTargets.js";
 import { prepareTransfer, readTransfer, referenceKey, references, resolveTransfer, transferLimit, type StressTransfer } from "../execution/stressTransfer.js";
 import { stressTransferMessages } from "./stressTransferMessages.js";
+import { useProjectDialog } from "./projectDialog.js";
 
 const props = defineProps<{
   mode: "local" | "online"; projectName?: string; revision: string;
@@ -26,7 +27,7 @@ function scenarioLabel(row: Scenario) {
 }
 const { t: msg } = useI18n({ useScope: "local", messages: stressTransferMessages });
 const picker = ref<HTMLInputElement>();
-const dialog = ref<HTMLDialogElement>();
+const dialog = useProjectDialog();
 const importing = ref(false), busy = ref(false), error = ref("");
 const file = shallowRef<StressTransfer>();
 const saved = computed(() => props.plans.find(item => item.id === props.selected));
@@ -87,7 +88,6 @@ function preview(transfer?: StressTransfer, failure = "") {
     return props.targets.filter(item => referenceKey(item.target) === key).length === 1 ? key : "";
   });
   environment.value = "";
-  void nextTick(() => dialog.value?.showModal?.());
 }
 function openExport() {
   if (!saved.value || props.disabled || props.dirty || busy.value) return;

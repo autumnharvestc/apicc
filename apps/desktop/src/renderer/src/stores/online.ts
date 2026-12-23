@@ -22,6 +22,7 @@ import { OnlineDirectoryResultSchema, OnlineExecutionContextSchema, type OnlineD
 import { onlineTreeToDto } from "../../../shared/online/tree.js";
 import { onlineProjectTree } from "../onlineDirectory.js";
 import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
+import { apiConflictReview } from "./apiConflictReview.js";
 import { clearAssetControlDrafts, hasAssetControlDrafts, hasOnlineEditorDrafts, invalidApiControlDrafts, type AssetControlDraft, type ProtocolDraftOwner } from './assetDrafts.js';
 
 /**
@@ -485,7 +486,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         this.error = null;
         this.workspaces = [];
         execution.invalidateStressConfirmation();
-        schedules.invalidatePreview();
+        execution.invalidateMaterialAccess();
+        schedules.invalidateSession(event.baseUrl.replace(/\/$/, '') + '/api/v1', event.userId);
         this.dialogOpen = true;
       },
 
@@ -664,6 +666,13 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
               }
               if (execution.context && execution.visible && !await execution.checkForUpdates()) {
                 throw new Error("online-recheck-failed");
+              }
+              if (execution.context && execution.visible) {
+                // A member can lose metadata access without any change to their role or project.
+                await execution.reloadMaterials(true).catch(() => { /* Keep the protected list unavailable. */ });
+                if (schedules.recheckOptions && schedules.context && schedules.visible) {
+                  await schedules.load(schedules.context);
+                }
               }
             }
             if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
@@ -1056,7 +1065,24 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
                 }
                 buffer.snapshot=JSON.stringify(actual);
                 formalBaselines.set(buffer, { context, project:acceptOnlineApiBaseline(project,destination.target,actual), version: receipt.assets.version });
-              }, captured?.version);
+              }, captured?.version, (view, conflict) => {
+                const remote = view.project;
+                const current = () => session.buffers[path] === buffer && session.activeEditorPath === path
+                  && this.user?.id === context.ownerId && this.canWriteDirectory(context) && !this.saving
+                  && !!buffer.api && sameProjectSaveValue(JSON.parse(buffer.snapshot), baseline);
+                if (!remote || !buffer.api || !current()) return;
+                const latest = locateOnlineApi(remote, path.slice(context.scope.projectId.length + 1))?.asset;
+                const draft = JSON.parse(JSON.stringify(buffer.api)) as ApiAsset;
+                const dependency = conflict.reason === "dependency-changed";
+                return apiConflictReview({ baseline, latest, draft, scope: "api", dependency, commit: (next, accepted) => {
+                  if (!current() || !buffer.api || !sameProjectSaveValue(buffer.api, draft)) return false;
+                  buffer.api = carryBodyDrafts(buffer.api, next);
+                  buffer.snapshot = JSON.stringify(accepted);
+                  formalBaselines.set(buffer, { context, project: acceptOnlineApiBaseline(dependency ? remote : project, destination.target, accepted),
+                    version: view.assets.version });
+                  return true;
+                } });
+              }, buffer);
             return;
           }
           const content = stringifyYaml(JSON.parse(JSON.stringify(parsed.data)) as Record<string, unknown>);

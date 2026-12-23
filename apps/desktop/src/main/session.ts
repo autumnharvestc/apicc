@@ -1,3 +1,5 @@
+import { projectRevisions, encodeContractWorkspace } from "@apicc/core";
+import type { RevisionInput, RevisionResult } from "../shared/revisions.js";
 import {subtreeAssets} from "../shared/directoryTransfer.js";
 import { assertContractPreview, contractPreview, type ContractPreview } from "../shared/contractPreview.js";
 import { rankDuplicate, applyDirectoryChange, type DirectoryChange, type DirectoryReceipt } from "../shared/directoryChange.js";
@@ -37,7 +39,7 @@ import {
   fileStorage,
   readStableContractWorkspace,
   WorkspaceStorageError,
-  withWorkspaceSnapshotLock,
+  withWorkspaceSnapshotLock, calculateWorkspaceRevision,
   getSourceApiRevision,
   listContractWorkspaceDefinitionFiles,
   mergedEnvVars,
@@ -136,6 +138,7 @@ export interface ComponentLocation { component: ComponentAsset; project: Contrac
 export interface ProjectGlobalSettings extends ProjectGlobals { variables: Record<string, string> }
 
 export interface SessionOptions {
+  saveRecovery?: import("./saveRecovery.js").SaveRecovery;
   storage?: StorageAdapter;
   listLocalPlans?: (root: string, scope: ProjectLocator) => NonNullable<ContractProject["stressPlans"]>;
   readStable?: typeof readStableContractWorkspace;
@@ -750,13 +753,29 @@ export function createSession(options: SessionOptions = {}) {
     return promise;
   }
 
-  function writeWorkspaceSidecar<T>(write: (root: string) => T): Promise<T> {
+  function writeWorkspaceSidecar<T>(write: (root: string) => T, plans?:{scope:ProjectLocator;source:"edit"|"delete"}): Promise<T> {
     return enqueue(async () => {
       const current = requireActive();
       if (current.readOnly) throw new WorkspaceStorageError("read-only", "工作区处于只读模式，不能写入");
       await verifyWorkspaceDirectory(current.directory);
-      return withWorkspaceSnapshotLock(current.root, async () => write(current.root),
-        () => verifyWorkspaceDirectory(current.directory));
+      return withWorkspaceSnapshotLock(current.root, async lease => {
+        if(!plans)return write(current.root);
+        if(!locateProject(plans.scope))throw Error("revision-project-unavailable");
+        if(await calculateWorkspaceRevision(current.root)!==current.revision)throw Error("version_conflict");
+        const repo=createStressPlanRepository(current.root);
+        const history=projectRevisions(current.root,{...plans.scope,library:true});
+        await history.observeLibrary(repo.list(plans.scope),lease);
+        await lease();
+        const result=write(current.root);
+        // The sidecar was atomically replaced. A missing index entry can be
+        // reconstructed on the next observation, a replayed write cannot.
+        try {
+          await history.observeLibrary(repo.list(plans.scope),lease,plans.source);
+        } catch {
+          console.warn("stress-library-history-update-deferred");
+        }
+        return result;
+      }, () => verifyWorkspaceDirectory(current.directory));
     });
   }
 
@@ -841,28 +860,47 @@ export function createSession(options: SessionOptions = {}) {
     }
   }
 
-  function mutate<T>(operation: (candidate: ContractWorkspace, current: ActiveSession, replaying?: true) => MutationResult<T>, unit?: WorkspaceWriteUnit): Promise<T> {
+  function mutate<T>(operation: (candidate: ContractWorkspace, current: ActiveSession, replaying?: true, merged?: ApiAsset) => MutationResult<T>, unit?: WorkspaceWriteUnit): Promise<T> {
     return enqueue(async () => {
       const current = requireActive();
       if (current.readOnly) throw new WorkspaceStorageError("read-only", "工作区处于只读模式，不能写入");
       const candidate = clone(current.workspace);
-      const result = operation(candidate, current);
+      let result = operation(candidate, current);
       if (result.noCommit) return clone(result.value);
-      const parsed = ContractWorkspaceSchema.parse(candidate);
+      let parsed = ContractWorkspaceSchema.parse(candidate);
       checkWorkflowDependencies(current.workspace,parsed);
       if (unit && storage === fileStorage) {
         const disk = await stableWorkspace(current);
         let proposed = parsed;
         let deletions = result.deletions ?? [];
         if (!sameProjectSaveValue(disk.workspace, current.workspace)) {
-          assertIndependentWorkspaceSave(current.root, current.workspace, parsed, disk.workspace, unit);
+          const merged = assertIndependentWorkspaceSave(current.root, current.workspace, parsed, disk.workspace, unit);
           const rebased = clone(disk.workspace);
-          const replayed = operation(rebased, current, true);
+          const replayed = operation(rebased, current, true, merged);
           proposed = ContractWorkspaceSchema.parse(rebased);
           checkWorkflowDependencies(disk.workspace,proposed);
           deletions = replayed.deletions ?? [];
+          if (merged) {
+            // Return the merged write unit, without applying unrelated disk
+            // updates to the open session before the user reviews them.
+            parsed = clone(current.workspace);
+            result = operation(parsed, current, true, merged);
+            parsed = ContractWorkspaceSchema.parse(parsed);
+            checkWorkflowDependencies(current.workspace, parsed);
+          }
         }
         const delta = workspaceDefinitionDelta(disk.workspace, proposed, deletions);
+        let clearRecovery: (() => Promise<void>) | undefined;
+        if (options.saveRecovery && unit.kind !== "project-asset" && (delta.files.size || delta.deletions.length)) {
+          const locator = ApiLocatorSchema.parse({
+            workspaceId: unit.locator.workspaceId, groupId: unit.locator.groupId, projectId: unit.locator.projectId,
+            collectionId: unit.locator.collectionId, folderIds: unit.locator.folderIds, apiId: unit.locator.apiId,
+          });
+          clearRecovery = await options.saveRecovery.track({ kind: "local", root: current.root, locator }, {
+            baseline: locateApiInCandidate(disk.workspace, locator).api, submitted: locateApiInCandidate(proposed, locator).api,
+            unit: unit.kind === "case" ? { caseId: unit.case.id, scope: unit.case.scope } : unit.requestOnly ? "request" : "api",
+          });
+        }
         const saved = delta.files.size || delta.deletions.length
           ? await commitWritePlan(current.root, { files: delta.files }, { expectedRevision: disk.revision,
             deletions: delta.deletions, assertDirectory: () => verifyWorkspaceDirectory(current.directory) })
@@ -870,6 +908,7 @@ export function createSession(options: SessionOptions = {}) {
         await verifyWorkspaceDirectory(current.directory);
         active = { root: current.root, directory: current.directory, workspace: parsed, revision: saved.revision,
           problems: current.problems, readOnly: current.readOnly, ...(sameProjectSaveValue(parsed, proposed) ? {} : { partial: true as const }) };
+        await clearRecovery?.();
         return clone(result.value);
       }
       await verifyWorkspaceDirectory(current.directory);
@@ -904,7 +943,7 @@ export function createSession(options: SessionOptions = {}) {
       const afterFiles = listContractWorkspaceDefinitionFiles(parsed);
       const addedDefinitionFiles = afterFiles.filter((file) => !beforeFiles.has(file));
       await verifyWorkspaceDirectory(current.directory);
-      const saved = await storage.save(current.root, parsed, await workspaceSaveOptions(current, result.deletions ?? []));
+      const saved = await storage.save(current.root, parsed, {...await workspaceSaveOptions(current, result.deletions ?? []), revisionSource:{source:"import"}} as Parameters<typeof fileStorage.save>[2]);
       active = { ...current, partial: undefined, workspace: parsed, revision: saved.revision };
       return {
         value: clone(result.value), committed: true, beforeWorkspace,
@@ -1392,8 +1431,9 @@ function setContainerOperations(
     preview?: ContractPreview,
   ): Promise<{ api: ApiAsset; sourceApiRevision: string; sourceProjectRevision: string }> {
     const locator = parseLocator(ApiLocatorSchema, locatorValue, "API");
-    const input = ApiAssetSchema.parse(clone(inputValue));
-    return mutate((candidate, current) => {
+    const submitted = ApiAssetSchema.parse(clone(inputValue));
+    return mutate((candidate, current, replaying, merged) => {
+      const input = merged ?? submitted;
       if (draftWriteContext) assertDraftWriteContext(draftWriteContext, current);
       if (containsKnownCredentialLiteral(input, knownCredentialLiterals)) {
         throw new Error("拒绝保存包含已知凭据字面值的接口资源。");
@@ -1406,7 +1446,7 @@ function setContainerOperations(
         folderIds: locator.folderIds,
         apiId: locator.apiId,
       });
-      if (expectedSourceApiRevision) {
+      if (expectedSourceApiRevision && !replaying) {
         const actualRevision = getSourceApiRevision(located.api);
         if (actualRevision !== expectedSourceApiRevision) {
           throw new WorkspaceStorageError("revision-conflict", `API source revision conflict at ${JSON.stringify(locator)}: expected ${expectedSourceApiRevision}, received ${actualRevision}`);
@@ -1457,9 +1497,10 @@ function setContainerOperations(
     fields: readonly DebugFieldState[] = [],
   ): Promise<CaseDraftSaveResult> {
     const locator = parseLocator(CaseLocatorSchema, locatorValue, "case");
-    const input = ApiTestCaseSchema.parse(clone(inputValue));
+    const submitted = ApiTestCaseSchema.parse(clone(inputValue));
     if (!expectedSourceApiRevision) throw new Error("API source revision is required to save a case");
-    return mutate((candidate, current, replaying) => {
+    return mutate((candidate, current, replaying, merged) => {
+      const input = merged?.cases.find(item => item.id === locator.caseId && item.scope === locator.scope) ?? submitted;
       if (draftWriteContext) assertDraftWriteContext(draftWriteContext, current);
       if (input.id !== locator.caseId || input.scope !== locator.scope) throw new Error("Case id and scope must match its locator");
       if (fields.some((field) => field.needsInput)) throw new Error("请先补齐调试恢复字段，再保存用例。");
@@ -1495,13 +1536,14 @@ function setContainerOperations(
     draftWriteContext?: DraftWriteContext,
   ): Promise<ApiRequestDraftSaveResult> {
     const locator = parseLocator(ApiLocatorSchema, locatorValue, "API");
-    const request = ApiRequestSchema.parse(clone(requestValue));
+    const submitted = ApiRequestSchema.parse(clone(requestValue));
     if (!expectedSourceApiRevision) throw new Error("API source revision is required to save a request draft");
-    return mutate((candidate, current) => {
+    return mutate((candidate, current, replaying, merged) => {
+      const request = merged?.contract.request ?? submitted;
       if (draftWriteContext) assertDraftWriteContext(draftWriteContext, current);
       const located = locateApiInCandidate(candidate, locator);
       const actualRevision = getSourceApiRevision(located.api);
-      if (actualRevision !== expectedSourceApiRevision) {
+      if (!replaying && actualRevision !== expectedSourceApiRevision) {
         throw new WorkspaceStorageError("revision-conflict", `API source revision conflict at ${JSON.stringify(locator)}: expected ${expectedSourceApiRevision}, received ${actualRevision}`);
       }
       if (fields.some((field) => field.needsInput)) throw new Error("请先补齐调试恢复字段，再保存请求草稿。");
@@ -1528,7 +1570,7 @@ function setContainerOperations(
       container.apis[index] = updated;
       return { value: { request: updated.contract.request, sourceApiRevision: getSourceApiRevision(updated),
         sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision } };
-    }, { kind: "api", locator });
+    }, { kind: "api", locator, requestOnly: true });
   }
 
   async function saveDraftCase(
@@ -1541,14 +1583,15 @@ function setContainerOperations(
     fields: readonly DebugFieldState[] = [],
   ): Promise<CaseDraftSaveResult> {
     const locator = parseLocator(CaseLocatorSchema, locatorValue, "case");
-    const input = ApiTestCaseSchema.parse(clone(inputValue));
+    const submitted = ApiTestCaseSchema.parse(clone(inputValue));
     const deletedCases = deletedCasesValue.map((identity) => ({ caseId: identity.caseId, scope: identity.scope }));
     if (deletedCases.some((identity) => !identity.caseId || !identity.scope)
       || new Set(deletedCases.map((identity) => `${identity.caseId}\0${identity.scope}`)).size !== deletedCases.length) {
       throw new TypeError("Invalid physical case deletion list.");
     }
     if (!expectedSourceApiRevision) throw new Error("API source revision is required to save a case draft");
-    return mutate((candidate, current, replaying) => {
+    return mutate((candidate, current, replaying, merged) => {
+      const input = merged?.cases.find(item => item.id === locator.caseId && item.scope === locator.scope) ?? submitted;
       if (draftWriteContext) assertDraftWriteContext(draftWriteContext, current);
       if (input.id !== locator.caseId || input.scope !== locator.scope) throw new Error("Case id and scope must match its locator");
       const located = locateApiInCandidate(candidate, locator);
@@ -2328,9 +2371,105 @@ function setContainerOperations(
     get workspace(): ContractWorkspace | null { return active ? clone(active.workspace) : null; },
     get readOnly(): boolean { return active?.readOnly ?? false; },
     get revision(): string | null { return active?.revision ?? null; },
+    verifyInterruptedApi(root: string, locator: ApiLocator) {
+      const generation = activeContextGeneration;
+      return enqueue(async () => {
+        const current = requireActive();
+        if (generation !== activeContextGeneration || current.root !== root || current.readOnly) throw Error("save-target-changed");
+        const disk = await stableWorkspace(current);
+        if (requireActive() !== current) throw Error("save-target-changed");
+        return clone(locateApiInCandidate(disk.workspace, locator).api);
+      }, "read");
+    },
     withWorkspaceCommand,
     writeWorkspaceSidecar,
     captureDraftWriteContext,
+    localRevision(input: RevisionInput): Promise<RevisionResult> {
+      const context = captureDraftWriteContext();
+      return enqueue(async () => {
+        assertDraftWriteContext(context);
+        const current = requireActive();
+        const {scope} = input;
+        if (input.operation === "resolveSnapshot" || storage !== fileStorage || scope.kind !== "local" || current.root !== scope.root
+          || !locateProject(scope.locator)) throw Error("revision-project-unavailable");
+        const projectId = scope.locator.projectId;
+        const assertOwner = async () => {
+          assertDraftWriteContext(context);
+          await verifyWorkspaceDirectory(current.directory);
+        };
+        const history = projectRevisions(current.root, {...scope.locator,library:scope.library}, assertOwner);
+        if(input.operation==="list"){
+          try {
+            if(!scope.library)return {entries:await history.list()};
+            const repo=createStressPlanRepository(current.root);
+            return await withWorkspaceSnapshotLock(current.root,async lease=>({
+              entries:await history.observeLibrary(repo.list(scope.locator),lease)
+            }),assertOwner);
+          } catch(error) {
+            if(!(error instanceof Error)||error.message!=="revision-capacity")throw error;
+            return {entries:await history.retained(),capacity:true};
+          }
+        }
+        if (input.operation === "read") return {project:await history.read(input.version)};
+        if (current.readOnly) throw Error("revision-read-only");
+        if (input.operation === "pin") { await history.pin(input.version,input.name,input.note); return {}; }
+        if (input.operation === "unpin") { await history.unpin(input.version,input.name); return {}; }
+        if(scope.library) {
+          if(!input.draft||input.draft.id!==projectId)throw Error("revision-identity-conflict");
+          const draft=input.draft;
+          const source=await history.read(input.version);
+          const previous=await history.read(input.expectedVersion);
+          const repo=createStressPlanRepository(current.root);
+          const observe=()=>withWorkspaceSnapshotLock(current.root,lease=>history.observeLibrary(repo.list(scope.locator),lease),assertOwner);
+          const head=(await observe())[0];
+          if(!head||head.version!==input.expectedVersion)throw Error("version_conflict");
+          const original=previous.stressPlans??[],next=draft.stressPlans??[];
+          const changed=next.filter(row=>!original.some(old=>sameProjectSaveValue(old,row)));
+          const plan=changed[0];
+          if(changed.length!==1||!plan||new Set(next.map(row=>row.id)).size!==next.length||
+            original.some(old=>!next.some(row=>row.id===old.id))||
+            (input.planCopySource && (original.some(old=>old.id===plan.id)||source.stressPlans?.some(old=>old.id===plan.id)))||
+            !source.stressPlans?.some(old=>old.id===(input.planCopySource??plan.id)&&sameProjectSaveValue(old.plan,plan.plan)))
+            throw Error("revision-identity-conflict");
+          const {validateRevisionDependencies}=await import("../shared/revisionChanges.js");
+          const disk=await stableWorkspace(current);
+          const project=findProject(disk.workspace,scope.locator)?.project;
+          if(!project||!sameProjectSaveValue(current.workspace,disk.workspace))throw Error("version_conflict");
+          validateRevisionDependencies({...project,stressPlans:next},"stress",plan.id);
+          if(!head.checkpoint)await history.pin(head.version,"恢复前 · "+head.version);
+          return withWorkspaceSnapshotLock(current.root,async lease=>{
+            const entries=await history.observeLibrary(repo.list(scope.locator),lease);
+            if(entries[0]?.version!==head.version||await calculateWorkspaceRevision(current.root)!==disk.revision)throw Error("version_conflict");
+            await lease();
+            const saved=repo.restore(scope.locator,plan);
+            const plans=next.map(row=>row.id===saved.id?saved:row);
+            const restored=await history.observeLibrary(plans,lease,"restore").catch(()=>undefined);
+            return {project:{...draft,stressPlans:plans},version:restored?.[0]?.version};
+          },assertOwner);
+        }
+        const disk = await stableWorkspace(current);
+        const entries = await history.list();
+        const head = entries[0];
+        if (!head || head.version !== input.expectedVersion || !sameProjectSaveValue(current.workspace, disk.workspace))
+          throw Error("version_conflict");
+        const original = await history.read(input.version);
+        const replacement = input.draft ?? original;
+        if (replacement.id !== projectId) throw Error("revision-identity-conflict");
+        const candidate = clone(disk.workspace);
+        const target = findProject(candidate, scope.locator);
+        if (!target) throw Error("revision-project-unavailable");
+        target.group.projects[target.group.projects.indexOf(target.project)] = replacement;
+        const parsed = ContractWorkspaceSchema.parse(candidate);
+        checkWorkflowDependencies(disk.workspace,parsed);
+        const delta = workspaceDefinitionDelta(disk.workspace,parsed,[...encodeContractWorkspace(disk.workspace).files.keys()]);
+        if (!delta.files.size && !delta.deletions.length) throw Error("revision-unchanged");
+        if (!head.checkpoint) await history.pin(head.version,"恢复前 · "+head.version);
+        const saved = await commitWritePlan(current.root,{files:delta.files},{expectedRevision:disk.revision,
+          deletions:delta.deletions,assertDirectory:assertOwner,revisionSource:{source:"restore",ref:input.version}});
+        active = {...current, workspace:parsed, revision:saved.revision, partial:undefined};
+        return {project:replacement};
+      });
+    },
     runSyncContext,
     assertDraftWriteContext,
     resolveRoot,

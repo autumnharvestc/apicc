@@ -133,7 +133,7 @@ async function selectObservation(record: Record<string, any>) {
         <button v-if="pane==='launch'" class="btn-secondary" @click="pane='records'">{{ t("runRecords.details") }}</button>
         <button v-if="launcher?.canCancel" type="button" class="btn-secondary" data-testid="launch-cancel" @click="launcher?.cancel()">{{ label("cancel") }}</button>
       </div>
-      <LocalRunLaunch ref="launcher" v-show="pane === 'launch'" v-bind="props" @records="openRecord" @open-debug-record="id => emit('open-debug-record', id)"
+      <LocalRunLaunch ref="launcher" v-show="pane === 'launch'" v-bind="props" @records="openRecord" @collaboration="emit('collaboration', $event)" @open-debug-record="id => emit('open-debug-record', id)"
         @selection="(kind, id) => { previewModule = kind === 'module' ? id : null; }" />
       <LocalRunRecords @open-debug-record="id => emit('open-debug-record', id)" v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
         :ai="ai" :report-error="reportError" @launch="pane = 'launch'" @locate-evidence="emit('locate-evidence', $event)" @collaboration="emit('collaboration', $event)" />

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { decodeContractProjectFiles, encodeContractProjectFiles, type ContractProject } from "@apicc/core";
-import { applyProjectSave } from "@apicc/core/collaboration/project-save";
+import { applyProjectSave, findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import type { SaveRecovery } from "../saveRecovery.js";
 import { createMemberExecutionRequest, ExecutionHttpError } from "@apicc/execution/client";
 import { ProjectAssetsSchema, type AssetDelta, type ProjectAssets } from "@apicc/execution/contract";
 import { projectAssetsManifestHash } from "@apicc/execution/host";
@@ -19,7 +20,8 @@ class IncompatibleProject extends Error {
 function rejection(error: unknown): Rejected | undefined {
   if (error instanceof IncompatibleProject) return reject(error.reason);
   if (!(error instanceof ExecutionHttpError) || error.status < 400 || error.status >= 500 || error.status === 408) return;
-  if (error.status === 401 || error.status === 403) return reject("authorization");
+  if (error.status === 401) return reject("session-expired");
+  if (error.status === 403) return reject("authorization");
   if (error.status === 404 || error.status === 410) return reject("removed");
   if (error.code === "project_scope_conflict") return reject("scope");
   if (error.code === "contract_identity_conflict") return reject("identity");
@@ -62,9 +64,10 @@ async function deltaFor(before: OnlineProjectView & { project: ContractProject }
     expectedGroupId: before.assets.groupId, changes, deletes };
 }
 
-type Intent = { fingerprint: string; phase: "ready" | "unknown" | "saved" | "finished"; active?: Promise<OnlineAssetEditResult> };
+type Intent = { fingerprint: string; phase: "ready" | "unknown" | "saved" | "finished"; active?: Promise<OnlineAssetEditResult>;
+  clearRecovery?: () => Promise<void> };
 
-export function createOnlineAssetEditor(fetcher?: typeof fetch) {
+export function createOnlineAssetEditor(fetcher?: typeof fetch, recovery?: SaveRecovery) {
   const intents = new Map<string, Intent>();
   return function save(input: OnlineAssetEditWrite, binding: Binding, projectPath: string): Promise<OnlineAssetEditResult> {
     const key = JSON.stringify([input.context.serverId, input.context.ownerId, input.context.scope.workspaceId,
@@ -102,7 +105,7 @@ export function createOnlineAssetEditor(fetcher?: typeof fetch) {
         return { status: "saved", view, disposition: "recovered" };
       } catch (error) {
         const refusal = rejection(error);
-        return refusal && ["authorization", "removed", "scope", "identity"].includes(refusal.reason)
+        return refusal && ["session-expired", "authorization", "removed", "scope", "identity"].includes(refusal.reason)
           ? { status: "unknown", reason: refusal.reason } : unknown;
       }
     }
@@ -117,6 +120,15 @@ export function createOnlineAssetEditor(fetcher?: typeof fetch) {
         if (!decision.changed) return { status: "saved", view: before, disposition: "converged" };
         const delta = await deltaFor({ ...before, project: before.project }, decision.project);
         if (!delta) return reject("invalid");
+        const change = input.change;
+        if (recovery && change.kind !== "workflow-create") {
+          const baseline = findProjectSaveApi(before.project, change.target);
+          const submitted = findProjectSaveApi(decision.project, change.target);
+          if (!baseline || !submitted) return reject("identity");
+          savedIntent.clearRecovery = await recovery.track({ kind: "online", context: input.context, projectId: input.contractProjectId,
+            target: change.target }, { baseline, submitted, unit: change.kind === "api" ? "api"
+              : { caseId: change.submitted.id, scope: change.submitted.scope } }, input.intentId);
+        }
         try { binding.assertCurrent(); } catch { return reject("authorization"); }
         try {
           const receipt = await verifiedProject(await request("PUT", path, delta, ProjectAssetsSchema), input);
@@ -126,6 +138,8 @@ export function createOnlineAssetEditor(fetcher?: typeof fetch) {
           return { status: "saved", view: receipt, disposition: "written" };
         } catch (error) {
           if (error instanceof ExecutionHttpError && error.status === 409 && error.code === "version_conflict") {
+            await savedIntent.clearRecovery?.();
+            delete savedIntent.clearRecovery;
             if (attempt === 0) continue;
             try { return { status: "busy", view: await latest() }; }
             catch (readError) { return rejection(readError) ?? { status: "busy" }; }
@@ -141,10 +155,14 @@ export function createOnlineAssetEditor(fetcher?: typeof fetch) {
       return { status: "busy" };
     }
     const operation = input.verifyOnly || savedIntent.phase === "saved" ? verify : submit;
-    savedIntent.active = operation().then(result => {
+    savedIntent.active = operation().then(async result => {
       if (result.status === "saved") savedIntent.phase = "saved";
       else if (result.status === "unknown" || savedIntent.phase === "unknown" || input.verifyOnly) savedIntent.phase = "unknown";
       else savedIntent.phase = "finished";
+      if (savedIntent.phase !== "unknown") {
+        await savedIntent.clearRecovery?.();
+        delete savedIntent.clearRecovery;
+      }
       return result;
     }).finally(() => { delete savedIntent.active; });
     return savedIntent.active;

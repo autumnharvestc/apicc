@@ -60,6 +60,9 @@ export function createSynchronizationHost(deps: {
     assertCurrent();
     let result: unknown;
     switch (input.operation) {
+      case 'archivedSources': result = await client.archivedSources(location); break;
+      case 'bindingImpact': result = await client.bindingImpact(location, input.sourceId); break;
+      case 'changeBinding': result = await client.changeBinding(location, input.sourceId, input.action, input.digest, input.moduleId); break;
       case 'sources': result = await client.sources(location); break;
       case 'saveSource': result = await client.saveSource(location, input.source, input.expectedRevision); break;
       case 'check': {

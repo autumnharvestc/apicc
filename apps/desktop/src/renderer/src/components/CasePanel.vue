@@ -1,4 +1,5 @@
 <script lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 type SavedOverride = {
   request?:TestCase["requestOverride"]; settings?:TestCase["requestSettingsOverride"];
   parameters:TestCase["parameters"]; raw:string; error:string;
@@ -708,6 +709,7 @@ function removeOp(kind: "pre" | "post", index: number) {
             </a-button>
             <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent"
               @click="saveCases()">{{ t("case.save") }}</a-button>
+            <RevisionLink kind="case" :parent="editor.locator?.apiId" :asset-id="selected.id" :scope="selected.scope" />
             <ActionMenu test-id="case-detail-more" :label="t('requestWorkbench.more')"
               :items="[...caseActions(selected).filter(item => item.key === 'copy' || item.key === 'edit' || item.key === 'delete'), ...(suggestCases ? [{ key: 'suggest', label: t('ai.suggestBtn'), disabled: readOnly || ai?.suggestLoading }] : [])]"
               @select="onCaseAction($event, selected!)"><EllipsisOutlined /></ActionMenu>

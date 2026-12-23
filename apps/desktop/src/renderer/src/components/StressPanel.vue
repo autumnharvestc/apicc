@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -403,6 +404,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
           </template>
         </div>
         <footer v-if="(pane !== 'report' && stress.plan) || stress.running || stress.error || (stress.planPendingOrigin && !stress.planConfirmation?.saved)" class="run-controls">
+          <RevisionLink v-if="stress.savedPlanId" kind="stress" :asset-id="stress.savedPlanId" />
           <StressPlanSummary v-if="stress.plan?.scenarios" :plan="stress.plan" :location="t('onlineExecution.local')" :name="stress.planName" />
           <span v-else class="target-name" :title="targetIdentity">{{ targetTitle }} · {{ t("onlineExecution.local") }}</span>
           <span v-show="stress.planState!=='idle' && (stress.running || !!stress.planPendingOrigin)" class="plan-state" :class="'tone-' + planStateTone" data-testid="stress-plan-state">{{ t('stress.workbench.state.' + stress.planState) }}</span>

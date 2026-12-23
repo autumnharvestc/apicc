@@ -8,10 +8,10 @@ import type { ApiccApi } from '../../../../shared/types.js';
 import type { SyncScope, SyncMaterialStatus } from '../../../../shared/synchronization.js';
 import type { SyncSourceDraft } from '../../stores/synchronization.js';
 import { readableReason } from './presentation.js';
-const props = defineProps<{ draft?: SyncSourceDraft; sessionEpoch?: number; source: SyncSource | null; modules: { id: string; name: string }[]; scope: SyncScope; materials: SyncMaterialStatus[]; api?: ApiccApi; contractProjectId?: string; disabled?: boolean; savingSource?: boolean; canManageMaterials?: boolean }>();
+const props = defineProps<{ draft?: SyncSourceDraft; sessionEpoch?: number; source: SyncSource | null; modules: { id: string; name: string }[]; scope: SyncScope; materials: SyncMaterialStatus[]; api?: ApiccApi; contractProjectId?: string; disabled?: boolean; savingSource?: boolean; canReadMaterials?: boolean; canManageMaterials?: boolean }>();
 const emit = defineEmits<{ draft: [value: SyncSourceDraft]; busy: [value: boolean]; save: [source: SyncSource, expectedRevision: string]; materialSaved: []; cancel: [] }>();
 const { t, te, locale } = useI18n();
-const form = reactive({ kind: 'url' as SyncSource['kind'], moduleId: '', url: '', repositoryUrl: '', ref: 'main', filePath: 'openapi.yaml', authRef: '', networkProfileRef: '', privateKeyRef: '', knownHostsRef: '', passphraseRef: '' });
+const form = reactive({ alias: '', kind: 'url' as SyncSource['kind'], moduleId: '', url: '', repositoryUrl: '', ref: 'main', filePath: 'openapi.yaml', authRef: '', networkProfileRef: '', privateKeyRef: '', knownHostsRef: '', passphraseRef: '' });
 const error = ref(''), savingMaterial = ref(false), materialFeedback = ref(''), headerName = ref('Authorization'), materialValue = ref(''), purpose = ref<'authRef' | 'privateKeyRef' | 'knownHostsRef' | 'passphraseRef' | 'networkProfileRef'>('authRef');
 const tlsDraft = () => ({ caPem: '', clientCertPem: '', clientKeyPem: '', clientKeyPassphrase: '' });
 const network = reactive({ kind: 'direct' as 'direct' | 'proxy', name: '', proxyUrl: '', username: '', password: '', targetOrigin: '', target: tlsDraft(), proxy: tlsDraft() });
@@ -22,13 +22,15 @@ onBeforeUnmount(() => { epoch++; materialValue.value = ''; clearNetworkSecrets()
 const revision = ref('0');
 watch([() => props.source?.id, () => props.scope], () => { epoch++; newSourceId = crypto.randomUUID(); error.value = ''; materialValue.value = ''; clearNetworkSecrets(); materialFeedback.value = ''; const source = props.source;
   revision.value = props.draft?.revision ?? source?.revision ?? '0';
-  Object.assign(form, props.draft ?? { kind: source?.kind ?? 'url', moduleId: source?.moduleId ?? props.modules[0]?.id ?? '', url: source?.kind === 'url' ? source.url : '', repositoryUrl: source && source.kind !== 'url' ? source.repositoryUrl : '', ref: source && source.kind !== 'url' ? source.ref : 'main', filePath: source && source.kind !== 'url' ? source.filePath : 'openapi.yaml', authRef: source && source.kind !== 'git-ssh' ? source.authRef ?? '' : '', networkProfileRef: source?.networkProfileRef ?? '', privateKeyRef: source?.kind === 'git-ssh' ? source.privateKeyRef : '', knownHostsRef: source?.kind === 'git-ssh' ? source.knownHostsRef : '', passphraseRef: source?.kind === 'git-ssh' ? source.passphraseRef ?? '' : '' });
+  Object.assign(form, props.draft ?? { alias: source?.alias ?? '', kind: source?.kind ?? 'url', moduleId: source?.moduleId ?? props.modules[0]?.id ?? '', url: source?.kind === 'url' ? source.url : '', repositoryUrl: source && source.kind !== 'url' ? source.repositoryUrl : '', ref: source && source.kind !== 'url' ? source.ref : 'main', filePath: source && source.kind !== 'url' ? source.filePath : 'openapi.yaml', authRef: source && source.kind !== 'git-ssh' ? source.authRef ?? '' : '', networkProfileRef: source?.networkProfileRef ?? '', privateKeyRef: source?.kind === 'git-ssh' ? source.privateKeyRef : '', knownHostsRef: source?.kind === 'git-ssh' ? source.knownHostsRef : '', passphraseRef: source?.kind === 'git-ssh' ? source.passphraseRef ?? '' : '' });
 }, { immediate: true });
 watch(form, () => emit('draft', { ...form, revision: revision.value }), { flush: 'sync' });
 watch(savingMaterial, value => emit('busy', value), { flush: 'sync' });
 watch(() => props.sessionEpoch, () => { epoch++; savingMaterial.value = false; materialValue.value = ''; clearNetworkSecrets(); });
 const stale = computed(() => revision.value !== (props.source?.revision ?? '0'));
-const blocked = computed(() => !!props.disabled || !!props.savingSource || savingMaterial.value || stale.value || !!props.source?.schedule.enabled);
+const acceptPause = ref(false);
+watch([form, () => props.sessionEpoch, () => props.source?.revision], () => { acceptPause.value = false; }, { flush: 'sync' });
+const blocked = computed(() => !!props.disabled || !!props.savingSource || savingMaterial.value || stale.value);
 watch(() => form.kind, kind => { purpose.value = kind === 'git-ssh' ? 'privateKeyRef' : 'authRef'; materialValue.value = ''; }, { immediate: true });
 const materialRef = computed(() => form[purpose.value]);
 const pinned = ref('0'), conflict = ref(false), removed = ref(false);
@@ -55,11 +57,11 @@ async function reloadMaterial() {
   } catch { if (token === epoch) error.value = t('onlineMaterials.conflict'); }
   finally { if (token === epoch) savingMaterial.value = false; }
 }
-function status(refId: string, network = false) { if (!refId) return t('sync.noMaterials'); const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return `${t('sync.' + (found?.status ?? 'missing'))}${found?.version ? ' · ' + t('sync.revision') + ' ' + found.version : ''}`; }
-function statusTone(refId: string, network = false) { if (!refId) return 'is-muted'; const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return found?.status === 'available' ? 'is-pass' : found?.status === 'registered' ? 'is-info' : found?.status === 'missing' ? 'is-fail' : 'is-warn'; }
+function status(refId: string, network = false) { if (props.canReadMaterials === false) return t('onlineMaterials.noAccess'); if (!refId) return t('sync.noMaterials'); const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return `${t('sync.' + (found?.status ?? 'missing'))}${found?.version ? ' · ' + t('sync.revision') + ' ' + found.version : ''}`; }
+function statusTone(refId: string, network = false) { if (props.canReadMaterials === false || !refId) return 'is-muted'; const found = props.materials.find(m => m.refId === refId && (props.scope.kind === 'online' || m.kind === (network ? 'network-profile' : 'credential'))); return found?.status === 'available' ? 'is-pass' : found?.status === 'registered' ? 'is-info' : found?.status === 'missing' ? 'is-fail' : 'is-warn'; }
 function save() {
-  if (blocked.value) return;
-  const source = props.source, expected = source?.revision ?? '0', base = { formatVersion: 1, id: source?.id ?? newSourceId, revision: (BigInt(expected) + 1n).toString(), moduleId: form.moduleId, ...(form.networkProfileRef ? { networkProfileRef: form.networkProfileRef } : {}), schedule: { enabled: false, rule: source?.schedule.rule ?? { kind: 'cron', expression: '0 0 * * * *', timeZone: 'UTC', dstOverlap: 'first' } } };
+  if (blocked.value || props.source?.schedule.enabled && !acceptPause.value) return;
+  const source = props.source, expected = source?.revision ?? '0', base = { formatVersion: 1, id: source?.id ?? newSourceId, revision: (BigInt(expected) + 1n).toString(), moduleId: form.moduleId, ...(form.alias.trim() ? { alias: form.alias.trim() } : {}), ...(source?.paused ? { paused: true } : {}), ...(form.networkProfileRef ? { networkProfileRef: form.networkProfileRef } : {}), schedule: { enabled: false, rule: source?.schedule.rule ?? { kind: 'cron', expression: '0 0 * * * *', timeZone: 'UTC', dstOverlap: 'first' } } };
   const parsed = SyncSourceSchema.safeParse(form.kind === 'url' ? { ...base, kind: form.kind, url: form.url, ...(form.authRef ? { authRef: form.authRef } : {}) } : form.kind === 'git-https' ? { ...base, kind: form.kind, repositoryUrl: form.repositoryUrl, ref: form.ref, filePath: form.filePath, ...(form.authRef ? { authRef: form.authRef } : {}) } : { ...base, kind: form.kind, repositoryUrl: form.repositoryUrl, ref: form.ref, filePath: form.filePath, privateKeyRef: form.privateKeyRef, knownHostsRef: form.knownHostsRef, ...(form.passphraseRef ? { passphraseRef: form.passphraseRef } : {}) });
   if (!parsed.success) { error.value = t('sync.unknownReason') + ' · ' + parsed.error.issues.map(i => i.path.join('.')).join(', '); return; } error.value = ''; emit('save', parsed.data, expected);
 }
@@ -67,7 +69,7 @@ function saveNetworkMaterial() {
   const tls = (draft: ReturnType<typeof tlsDraft>) => ({ caPems: draft.caPem ? [draft.caPem] : [], clientCertPems: draft.clientCertPem ? [draft.clientCertPem] : [], ...(draft.clientKeyPem ? { clientKeyPem: draft.clientKeyPem } : {}), ...(draft.clientKeyPassphrase ? { clientKeyPassphrase: draft.clientKeyPassphrase } : {}) });
   const base = { name: network.name, targetTlsBindings: network.targetOrigin || Object.values(network.target).some(Boolean) ? [{ origin: network.targetOrigin, tls: tls(network.target) }] : [] };
   const result = SyncNetworkCredentialSchema.safeParse({ formatVersion: 1, kind: 'network-profile', profile: network.kind === 'direct' ? { ...base, kind: 'direct' } : { ...base, kind: 'proxy', proxyUrl: network.proxyUrl, ...(network.username ? { username: network.username } : {}), ...(network.password ? { password: network.password } : {}), proxyTLS: tls(network.proxy) } });
-  clearNetworkSecrets(); if (!result.success) { error.value = readableReason('SYNC_MATERIAL_INVALID', t, te); return; }
+  clearNetworkSecrets(); if (!result.success) { error.value = readableReason('SYNC_MATERIAL_INVALID', t, te, locale.value); return; }
   return saveMaterial(false, JSON.stringify(result.data));
 }
 async function saveMaterial(importFile = false, networkValue?: string, remove = false) {
@@ -95,7 +97,7 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
       removed.value = remove;
     }
     if (token === epoch) { materialFeedback.value = t(remove ? 'onlineMaterials.removed' : 'sync.materialSaved'); emit('materialSaved'); }
-  } catch (cause) { if (token === epoch) error.value = readableReason(cause instanceof Error ? cause.message : 'SYNC_MATERIAL_INVALID', t, te); }
+  } catch (cause) { if (token === epoch) error.value = readableReason(cause instanceof Error ? cause.message : 'SYNC_MATERIAL_INVALID', t, te, locale.value); }
   finally { if (token === epoch) savingMaterial.value = false; }
 }
 </script>
@@ -108,7 +110,7 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
     <p class="sync-note">{{ t('sync.referencesOnly') }}</p>
     <p v-if="stale" class="sync-alert" role="alert">{{ locale === 'en' ? 'The source has changed. Compare your draft before discarding it and reopening the source.' : '来源已更新。请先核对草稿，放弃修改后重新打开来源。' }}</p>
     <p v-if="materialFeedback" role="status" class="sync-note">{{ materialFeedback }} · {{ locale === 'en' ? 'Source edits are separate. Discarding them will not undo the material change.' : '来源需单独保存。放弃来源修改不会撤销已保存的材料变更。' }}</p>
-    <p v-if="source?.schedule.enabled" class="sync-reason">{{ t('sync.editEnabled') }}</p>
+    <p v-if="source?.schedule.enabled" class="sync-reason">{{ locale === 'en' ? 'Saving this source pauses scheduled checks. Reauthorize the edited source to resume.' : '保存来源将暂停定时检查。修改后需重新授权才能恢复。' }}</p>
     <form @submit.prevent="save">
       <fieldset :disabled="blocked">
         <div class="sync-field-group">
@@ -116,6 +118,7 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
           <div class="sync-field-grid">
             <label class="sync-field">{{ t('sync.sourceType') }}<select v-model="form.kind"><option value="url">URL</option><option value="git-https">Git HTTPS</option><option value="git-ssh">Git SSH</option></select></label>
             <label class="sync-field">{{ t('sync.module') }}<select v-model="form.moduleId" :disabled="!!source"><option v-for="module in modules" :key="module.id" :value="module.id">{{ module.name }}</option></select></label>
+            <label class="sync-field">{{ locale === 'en' ? 'Alias' : '来源别名' }}<input v-model="form.alias" maxlength="128" data-testid="sync-alias" /></label>
             <label v-if="form.kind === 'url'" class="sync-field sync-field-wide">{{ t('sync.url') }}<input v-model="form.url" type="url" required /></label>
             <template v-else>
               <label class="sync-field sync-field-wide">{{ t('sync.repository') }}<input v-model="form.repositoryUrl" required /></label>
@@ -153,10 +156,11 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
             </template>
           </div>
         </div>
-        <div class="sync-form-actions"><button type="submit" class="is-primary">{{ t('sync.save') }}</button></div>
+        <label v-if="source?.schedule.enabled" class="sync-confirm"><input v-model="acceptPause" type="checkbox" data-testid="sync-pause-accept" />{{ locale === 'en' ? 'Pause this schedule when saving the source' : '同意保存来源时暂停此计划' }}</label>
+        <div class="sync-form-actions"><button type="submit" :disabled="source?.schedule.enabled && !acceptPause" class="is-primary">{{ t('sync.save') }}</button></div>
       </fieldset>
     </form>
-    <details v-if="api" class="sync-material-setup"><summary>{{ t('sync.materialSetup') }}</summary><p class="sync-note">{{ t('sync.materialEditPermission') }}</p>
+    <details v-if="api && canManageMaterials" class="sync-material-setup"><summary>{{ t('sync.materialSetup') }}</summary><p class="sync-note">{{ t('sync.materialEditPermission') }}</p>
       <label class="sync-field">{{ t('sync.materialPurpose') }}<select v-model="purpose" @change="materialValue = ''"><option v-if="form.kind !== 'git-ssh'" value="authRef">{{ t('sync.authRef') }}</option><template v-else><option value="privateKeyRef">{{ t('sync.privateKeyRef') }}</option><option value="knownHostsRef">{{ t('sync.knownHostsRef') }}</option><option value="passphraseRef">{{ t('sync.passphraseRef') }}</option></template><option v-if="scope.kind === 'online'" value="networkProfileRef">{{ t('sync.networkMaterial') }}</option></select></label>
       <p class="sync-note sync-mono">{{ materialRef || t('sync.missing') }}</p>
       <p v-if="scope.kind === 'online' && materialRef" class="sync-note">{{ pinned === '0' ? t('onlineMaterials.create') : t('onlineMaterials.version', { version: pinned }) }}</p>

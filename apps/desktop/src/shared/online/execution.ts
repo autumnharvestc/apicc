@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ApiAssetSchema, ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { ProjectSaveConflictSchema, ProjectSaveOperationSchema } from "@apicc/core/collaboration/project-save";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../credentials.js";
+import { ProjectRelativePathSchema, AttachmentPathsSchema, MaterialRefSchema } from "@apicc/execution/contract";
 import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, CandidateMaterialSelectionSchema, AssetDeltaSchema, FixedNetworkInputSchema, ProjectExecutionAgentsSchema, ConfigVersionSchema, CredentialMetadataSchema, AttachmentMetadataSchema, AttachmentWriteSchema } from "@apicc/execution/contract";
 
 const base = { context: OnlineExecutionContextSchema };
@@ -51,8 +52,11 @@ export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
   z.object({ ...base, operation: z.literal("agents") }).strict(),
   z.object({ ...base, operation: z.literal("datasetImport"), content: z.string().max(10 * 1024 * 1024), format: z.enum(["csv", "json"]) }).strict(),
   z.object({ ...base, operation: z.literal("datasetExport"), expectedVersion:z.string().min(1), datasetId: z.string().uuid(), format: z.enum(["csv", "json"]) }).strict(),
-  z.object({ ...base, operation: z.literal("materials") }).strict(),
+  z.object({ ...base, operation: z.literal("materials"), withUsage: z.boolean().optional() }).strict(),
+  z.object({ ...base, operation: z.literal("jobAttachmentPaths"), jobId: EntityIdSchema }).strict(),
   z.object({ ...base, operation: z.literal("attachmentUpload"), attachment: AttachmentWriteSchema }).strict(),
+  z.object({ ...base, operation: z.literal("attachmentRemove"), refId: MaterialRefSchema, expectedVersion: EntityIdSchema }).strict(),
+  z.object({ ...base, operation: z.literal("saveAttachmentBindings"), expectedVersion: ConfigVersionSchema, attachmentPaths: AttachmentPathsSchema }).strict(),
   z.object({ ...base, operation: z.literal("credential"), action: z.enum(["status", "put", "remove"]), ref: SecretRefSchema, storage: z.enum(["project", "local"]), contractProjectId: z.string().uuid(), expectedVersion: ConfigVersionSchema.optional(), value: z.string().optional() }).strict(),
   z.object({ ...base, operation: z.literal("run"), fleetApproval: z.string().min(1).max(16384).optional(), peerAgentIds: z.array(EntityIdSchema).min(1).max(7).optional(), runId: z.string().uuid(), location: ExecutionLocationSchema, target: TaskTargetSchema, expectedVersion: ConfigVersionSchema, environmentId: z.string().uuid().optional(), debugSessionId: z.string().min(1).optional(), runConfig: RunConfigSchema, materials: CandidateMaterialSelectionSchema, localOnlyRefIds: z.array(z.string()), network: FixedNetworkInputSchema.optional() }).strict(),
   z.object({ ...base, operation: z.literal("stressBatch"), jobId: EntityIdSchema }).strict(),
@@ -61,7 +65,12 @@ export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
   z.object({ ...base, operation: z.enum(["status", "cancel", "report"]), location: ExecutionLocationSchema, runId: z.string().min(1) }).strict(),
 ]);
 export type OnlineExecutionInput = z.infer<typeof OnlineExecutionInputSchema>;
-export const OnlineMaterialsMetadataSchema = z.object({ credentials: z.array(CredentialMetadataSchema), attachments: z.array(AttachmentMetadataSchema) }).strict();
+export const AttachmentBindingsSchema = z.object({ version: ConfigVersionSchema, attachmentPaths: AttachmentPathsSchema }).strict();
+export const AttachmentUsesSchema = z.array(z.object({ kind: z.enum(["job","schedule"]), id: EntityIdSchema, attachmentPaths: AttachmentPathsSchema }).strict());
+export const OnlineMaterialsMetadataSchema = z.object({
+  credentials: z.array(CredentialMetadataSchema), attachments: z.array(AttachmentMetadataSchema),
+  capabilities: z.array(z.string()).optional(), defaults: AttachmentBindingsSchema.optional(), uses: AttachmentUsesSchema.optional(),
+}).strict();
 export const OnlineDatasetContentSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.record(z.string(), JsonValueSchema)) }).strict();
 export const OnlinePublishResultSchema = z.object({ scope: ServerProjectScopeSchema, view: OnlineProjectViewSchema }).strict();
 export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
@@ -72,7 +81,7 @@ export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
     references: z.array(z.object({ kind: z.enum(["workflow", "suite", "stress-plan"]), id: z.string(), name: z.string() }).strict()) }).strict(),
 ]);
 export type OnlineDirectoryResult = z.infer<typeof OnlineDirectoryResultSchema>;
-export const OnlineAssetSaveRejectionSchema = z.enum(["authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent"]);
+export const OnlineAssetSaveRejectionSchema = z.enum(["session-expired", "authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent"]);
 export const OnlineAssetEditResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, disposition: z.enum(["written", "converged", "recovered"]) }).strict(),
   z.object({ status: z.literal("conflict"), conflict: ProjectSaveConflictSchema, view: OnlineProjectViewSchema }).strict(),
@@ -82,8 +91,8 @@ export const OnlineAssetEditResultSchema = z.discriminatedUnion("status", [
 ]);
 export type OnlineAssetSaveRejection = z.infer<typeof OnlineAssetSaveRejectionSchema>;
 export type OnlineAssetEditResult = z.infer<typeof OnlineAssetEditResultSchema>;
-import { ProjectRelativePathSchema } from "@apicc/execution/contract";
 export const PreparationRefusalSchema=z.object({kind:z.literal("not-submitted"),reason:z.enum(["agent-incompatible","agent-unavailable","runtime-mismatch","local-material-required","debug-session-expired","version_conflict","script-admission-denied","preparation-failed","credential-unavailable","attachment-unavailable"]),paths:z.array(ProjectRelativePathSchema).max(12).optional()}).strict();
-export const OnlineExecutionResultSchema = z.union([PreparationRefusalSchema,DebugHistoryPageSchema, DebugHistoryReadResultSchema, OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, z.string()]);
+export const JobAttachmentPathsSchema = z.object({ jobId: EntityIdSchema, attachmentPaths: AttachmentPathsSchema }).strict();
+export const OnlineExecutionResultSchema = z.union([PreparationRefusalSchema,DebugHistoryPageSchema, DebugHistoryReadResultSchema, OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentBindingsSchema, JobAttachmentPathsSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, z.string()]);
 export type OnlineExecutionResult = z.infer<typeof OnlineExecutionResultSchema>;
 export interface OnlineExecutionPort { onlineExecution(input: OnlineExecutionInput): Promise<unknown> }

@@ -77,6 +77,20 @@ function flowLayoutFixture() {
 }
 
 describe('online execution readable projection', () => {
+  it('shows only the fixed input of this local result and clears paths after metadata revocation', async () => {
+    const execution=createOnlineExecutionStore({onlineExecution:async()=>[]});
+    execution.activate(EXECUTION_CONTEXT);
+    execution.materialMetadata={capabilities:["material.read"],attachments:[],credentials:[]};
+    execution.localResult={...failureResult('00000000-0000-4000-8000-000000000075'),attachmentPaths:{"fixed.csv":{refId:"original",version:"4",hash:"d".repeat(64)}}};
+    execution.updateAttachmentPaths({"fixed.csv":{refId:"later",version:"5",hash:"e".repeat(64)}});
+    const wrapper=mount(OnlineExecutionPanel,{props:{execution},global:{plugins:[createI18nInstance().i18n]}});
+    try {
+      const fixed=wrapper.get('[data-testid="record-fixed-attachments"]').text();
+      expect(fixed).toContain("fixed.csv"); expect(fixed).toContain("original"); expect(fixed).toContain("d".repeat(64)); expect(fixed).not.toContain("later");
+      execution.materialMetadata=null; await flushPromises();
+      expect(wrapper.text()).not.toContain("fixed.csv");
+    } finally {wrapper.unmount();execution.setVisible(false);}
+  });
   it('T9 offers an online local result by its main-owned run ID rather than renderer report content', async () => {
     const execution = createOnlineExecutionStore({ onlineExecution: async () => [] }), { i18n } = createI18nInstance(); execution.activate(EXECUTION_CONTEXT); const result = failureResult('00000000-0000-4000-8000-000000000075'); execution.localResult = result;
     const wrapper = mount(OnlineExecutionPanel, { props: { execution }, global: { plugins: [i18n] } }); expect(wrapper.text()).toContain('Safe failure: missing declared material');
@@ -455,6 +469,8 @@ describe('online execution readable projection', () => {
       expect(runButton().attributes('disabled')).toBeDefined();
       await wrapper.get('[data-testid="case-save"]').trigger('click');
       await vi.waitFor(() => expect(runButton().attributes('disabled')).toBeUndefined());
+      expect(adapter.editor.dirty).toBe(false);
+      expect(JSON.parse(adapter.editor.snapshot)).toEqual(adapter.editor.api);
       expect(savedCase(0)?.requestOverride).toEqual(asset.contract.request);
 
       await wrapper.get('[data-testid="case-request-inherit"]').trigger('click');
@@ -586,7 +602,7 @@ describe('online execution readable projection', () => {
     let version="1";
     api.onlineExecution=async input=>{
       if(input.operation==="assets")return remote;
-      if(input.operation==="materials")return {credentials:[{refId:ref.id,version,status:"available"}],attachments:[]};
+      if(input.operation==="materials")return {capabilities:["material.read","credential.manage"],credentials:[{refId:ref.id,version,status:"available"}],attachments:[]};
       if(input.operation==="credential"){
         if(input.action==="status")return {ok:true,version,status:"available"};
         writes.push(input);
@@ -624,7 +640,8 @@ describe('online execution readable projection', () => {
     const filePath = `collections/${collection.id}/apis/${asset.contract.id}/api.yaml`;
     let remote = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: 'contract-files-v1' as const, contractProjectId: project.id,
       version: '1', manifestHash: 'a'.repeat(64), files: [{ path: filePath, content: '', hash: 'a'.repeat(64), size: 0, version: '1' }] } };
-    const attachment = { refId: 'public-data', version: '7', hash: 'b'.repeat(64), size: 3, kind: 'file' as const };
+    const attachment = { refId: 'public-data', version: '7', hash: 'b'.repeat(64), size: 3, kind: 'file' as const, fileName: 'qa.txt' };
+    let uploaded = false;
     const api = createMemoryApi();
     const writes: OnlineExecutionInput[] = [];
     api.onlineExecution = async input => {
@@ -637,8 +654,9 @@ describe('online execution readable projection', () => {
         remote = { ...remote, project: result.project, assets: { ...remote.assets, version: '2' } };
         return { status: 'saved', disposition: 'written', view: remote };
       }
-      if (input.operation === 'materials') return { credentials: [], attachments: [attachment] };
-      if (input.operation === 'attachmentUpload') { writes.push(input); return attachment; }
+      if (input.operation === 'materials') return { capabilities: ["material.read","attachment.manage","task.execute"], credentials: [], attachments: uploaded ? [attachment] : [] };
+      if (input.operation === 'attachmentUpload') { writes.push(input); uploaded = true; return attachment; }
+      if (input.operation === 'attachmentRemove') { writes.push(input); uploaded = false; return {ok:true}; }
       throw new Error('Unexpected operation');
     };
     const online = createOnlineStore({ api }), execution = online.execution;
@@ -665,22 +683,44 @@ describe('online execution readable projection', () => {
       expect(online.editorApi?.contract.request.auth).toMatchObject({ kind: 'bearer', token: { id: 'qa-token' } });
       await wrapper.setProps({ materialsOpen: true }); await flushPromises();
       const materials = new DOMWrapper(document.body.querySelector<HTMLElement>('.materials')!);
-      await materials.get('label input').setValue(attachment.refId);
+      expect(materials.element.closest('[role="dialog"]')).not.toBeNull();
+      await materials.get('[data-testid=material-ref]').setValue(attachment.refId);
       const input = materials.get('input[type=file]');
       Object.defineProperty(input.element, 'files', { value: [new File(['abc'], 'qa.txt')] });
       await input.trigger('change');
+      await flushPromises();
+      expect(materials.get('[data-testid=material-staged]').text()).toContain('qa.txt');
+      expect(writes).toHaveLength(1);
+      await materials.get('[data-testid=material-cancel-upload]').trigger('click');
+      expect(writes).toHaveLength(1);
+      await input.trigger('change');
+      await materials.get('[data-testid=material-upload]').trigger('click');
+      await materials.get('[data-testid=material-upload]').trigger('click');
       await vi.waitFor(() => expect(writes[1]?.operation).toBe("attachmentUpload"));
       expect(materials.text()).toContain(attachment.refId);
-      expect(writes[1]).toMatchObject({ operation: 'attachmentUpload', attachment: { refId: attachment.refId, contentBase64: 'YWJj' } });
-      expect(materials.get('tbody tr').findAll('td').map(cell => cell.text())).toEqual(['public-data','7','3']);
-      await materials.findAll('label input').at(-1)!.setValue('fixtures/qa.txt');
-      await materials.findAll('select').at(-1)!.setValue(attachment.refId);
-      await materials.findAll('button').at(-1)!.trigger('click');
-      expect(materials.get('li').text()).toContain('fixtures/qa.txt');
+      expect(writes).toHaveLength(2);
+      expect(writes[1]).toMatchObject({ operation: 'attachmentUpload', attachment: { refId: attachment.refId, contentBase64: 'YWJj', fileName:'qa.txt',expectedVersion:'0' } });
+      expect(materials.get('[data-testid=material-file]').text()).toContain('qa.txt');
+      await materials.get('[data-testid=material-path]').setValue('fixtures/qa.txt');
+      await materials.get('[data-testid=material-choice]').setValue(attachment.refId);
+      await materials.get('[data-testid=material-bind]').trigger('click');
+      expect(materials.get('[data-testid=material-bound]').text()).toContain('fixtures/qa.txt');
       expect(execution.materials.attachmentPaths['fixtures/qa.txt']).toEqual({ refId: attachment.refId, version: '7', hash: attachment.hash });
+      await materials.get('[data-testid=material-delete]').trigger('click');
+      expect(materials.get('[data-testid=material-impact]').text()).toContain("fixtures/qa.txt");
+      await materials.get('[data-testid=material-impact-cancel]').trigger('click');
+      expect(writes).toHaveLength(2);
+      await materials.get('[data-testid=material-unbind]').trigger('click');
+      await materials.get('[data-testid=material-confirm]').trigger('click');
+      expect(execution.materials.attachments).toEqual([]);
+      expect(writes).toHaveLength(2);
+      await materials.get('[data-testid=material-delete]').trigger('click');
+      await materials.get('[data-testid=material-confirm]').trigger('click'); await flushPromises();
+      expect(writes[2]).toMatchObject({operation:'attachmentRemove',refId:attachment.refId,expectedVersion:'7'});
+      expect(materials.find('[data-testid=material-file]').exists()).toBe(false);
       online.sessions[workspaceId]!.projects[0]!.myRole = 'VIEWER'; await flushPromises();
       expect(input.attributes('disabled')).toBeDefined();
-      expect(materials.findAll('button').at(-1)!.attributes('disabled')).toBeDefined();
+      expect(materials.get('[data-testid=material-bind]').attributes('disabled')).toBeDefined();
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
   it('retains a captured case after verification, duplicate retry and a subsequent case save', async () => {

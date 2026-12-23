@@ -23,7 +23,7 @@ export async function mountSyncPanel(language: 'zh-CN' | 'en' = 'zh-CN', options
     if (input.operation === 'schedule') return scheduleView();
     if (input.operation === 'saveSchedule') { scheduleWrites.push(input); return { ...scheduleView(), generation: '1', sourceRevision: '2', enabled: input.enabled, subjectUserId: '7', rule: input.rule }; }
     if (input.operation === 'policy') return policyView();
-    if (input.operation === 'access') return { accountEnabled: true, member: true, workspaceRole: 'EDITOR', projectOverride: null, overrideState: 'inherited', effectiveRole: 'EDITOR', capabilities: ['sync.manage','sync.check','sync.apply','credential.manage'], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null };
+    if (input.operation === 'access') return { accountEnabled: true, member: true, workspaceRole: 'EDITOR', projectOverride: null, overrideState: 'inherited', effectiveRole: 'EDITOR', capabilities: ['sync.manage','sync.check','sync.apply','credential.manage','material.read'], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null };
     if (input.operation === 'sources') return [source]; if (input.operation === 'check') return gate ? gate.promise : candidateView();
     if (input.operation === 'apply') { applications.push(input); return receipt(input.intentId); }
     if (input.operation === 'activate') return null; if (input.operation === 'history') return []; if (input.operation === 'materials') return [{ refId: 'owned-auth', kind: 'credential', status: 'unavailable', version: '2' }];

@@ -100,6 +100,16 @@ async function fixture(linked = false) {
 }
 
 describe("saved online API debug history", () => {
+  it("C01 opens the selected saved API without running, saving or recording debug history", async () => {
+    const f = await fixture();
+    try {
+      const before = f.calls.length;
+      await f.wrapper().get('[data-testid="share-api-document"]').trigger("click");
+      expect(f.wrapper().emitted("share-document")).toEqual([[f.locator().apiId]]);
+      expect(f.calls.slice(before)).toEqual([]);
+      expect(f.records.size).toBe(0);
+    } finally { f.clean(); }
+  });
   it.each(["same", "other"] as const)("A05 restores online suggestion focus only for the original API after settings (%s)", async target => {
     const f = await fixture(true);
     try {

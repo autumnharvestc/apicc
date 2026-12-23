@@ -59,7 +59,8 @@ it('records a finite online-preview refusal after a real saved-source preview so
 it.each(['zh-CN', 'en'] as const)('shows the actual saved document request/response scope in %s before confirmation', async language => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); i18n.global.locale.value = language; const candidate = server() as any, document = safeDocument(); document.title = 'Saved contract'; document.source.trust = 'saved-contract'; candidate.preview.artifact = document; store.context = context; store.preview = CollaborationResultSchema.parse(candidate) as any;
   const view = mount(PublicationPreview, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('Saved contract');
-  for (const fact of ['GET', '/items', '安全接口', 'q', '200', '模型']) expect.soft(view.text()).toContain(fact);
+  for (const fact of ['GET', '/items', '安全接口', 'q', '200', '模型', '公开示例', '公开值', '用例', language === 'en' ? 'Assertions' : '断言数']) expect.soft(view.text()).toContain(fact);
+  expect(view.get('[data-testid=confirm-publication]').element.compareDocumentPosition(view.get('.artifact').element) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   expect.soft(view.findAll('details summary').some(row => row.text().includes('bbbbbbbbbbbb'))).toBe(true);
 });
 it('keeps a valid plan-only Mock preview visible instead of treating its strict union as an artifact report', async () => {
@@ -168,6 +169,10 @@ it.each([
   ['collaboration-source-changed', '来源或当前会话已变化，旧候选不可提交', 'The source or current session changed; the old candidate cannot be submitted'],
   ['PUBLICATION_ARTIFACT_TOO_LARGE', '安全副本超过大小限制，请缩小范围', 'The safe copy exceeds the size limit; reduce the selection'],
   ['forbidden', '当前账号没有此操作权限', 'Your current account is not permitted to perform this action'],
+  ['publication_policy_changed', '分享策略已变化，原预览已失效', 'Sharing policy changed. Preview again.'],
+  ['publication_access_changed', '分享权限已变化，请核对权限后重新预览', 'Sharing permissions changed. Check your access and preview again.'],
+  ['source_revision_conflict', '项目已更新，请刷新项目后重新预览', 'The project changed. Refresh the project and preview again.'],
+  ['source_digest_mismatch', '项目内容已变化，请刷新项目后重新预览', 'The project contents changed. Refresh the project and preview again.'],
   ['publication_source_changed', '源版本已变化，未发布旧候选', 'The source revision changed; the old candidate was not published'],
   ['collaboration_projection_unavailable', '协作投影服务暂不可用', 'The collaboration projection service is unavailable'],
 ] as const)('shows the finite %s rejection and safe next step in both languages', async (code, zh, en) => {
@@ -178,4 +183,17 @@ it.each([
   expect.soft(view.text()).toContain(zh); expect.soft(view.text()).toContain('重新选择来源并预览，不自动重发'); expect.soft(store.preview).toBeNull();
   i18n.global.locale.value = 'en'; await flushPromises(); expect.soft(view.text()).toContain(en); expect.soft(view.text()).toContain('Select a source and preview again; no automatic retry');
   expect(api.calls.filter(call => call.operation === 'confirm-publication')).toHaveLength(1);
+});
+
+it.each([['zh-CN','执行结论','内层报告结论','毫秒','次/秒','完整性与限制'],['en','Execution verdict','Inner report verdict','ms','requests/s','Completeness and limits']] as const)('C12 displays %s execution and inner report outcomes with actual stress units before upload', async (locale,outcome,inner,ms,rps,integrity) => {
+  const store = createCollaborationStore(port()), { i18n } = createI18nInstance();
+  i18n.global.locale.value = locale;
+  const preview = local();
+  if (preview.stage !== 'local') throw Error('fixture');
+  preview.artifact.summary = [{labelCode:'execution.verdict',value:'aborted'},{labelCode:'report.verdict',value:'passed'}];
+  store.context=context; store.preview=preview;
+  const view = mount(PublicationPreview,{props:{collaboration:store},global:{plugins:[i18n]}});
+  const cells=view.findAll('td').map(cell=>cell.text());
+  for (const label of [outcome,inner,ms,rps]) expect.soft(cells.some(text=>text.includes(label)),label).toBe(true);
+  expect(view.text()).toContain(integrity);
 });

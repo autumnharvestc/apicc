@@ -32,13 +32,15 @@ defineExpose({ back, dirty: computed(() => !!editor.value?.dirty), saving: compu
         :usage="credentialUsage(execution.project, edited.refId)" :read-only="readOnly" @changed="reference = ''; emit('changed')" />
     </template>
     <template v-else>
-      <table v-if="rows.length">
+      <div v-if="rows.length" class="credential-scroll" tabindex="0">
+      <table>
         <thead><tr><th>{{ t('onlineExecution.refId') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.materialState') }}</th><th></th></tr></thead>
         <tbody><tr v-for="row in rows" :key="row.refId">
           <td>{{ row.refId }}</td><td>{{ row.version }}</td><td>{{ t('contract.credentialStatus.' + row.status) }}</td>
           <td><button class="ghost" type="button" data-testid="material-credential-edit" :disabled="readOnly" @click="edited = { ...row }">{{ t("onlineMaterials.edit") }}</button></td>
         </tr></tbody>
       </table>
+      </div>
       <form v-if="!readOnly" @submit.prevent="creating && (edited = { refId: reference, version: '0', status: 'missing' })">
         <label>{{ t("onlineExecution.refId") }} <input v-model.trim="reference" data-testid="material-credential-ref" /></label>
         <button type="submit" class="ghost" :disabled="!creating">{{ t("onlineMaterials.newCredential") }}</button>
@@ -47,7 +49,10 @@ defineExpose({ back, dirty: computed(() => !!editor.value?.dirty), saving: compu
   </section>
 </template>
 
+<style scoped src="../../styles/online-controls.css"></style>
 <style scoped>
+.credential-scroll { max-height:165px; overflow:auto; }
+.credential-scroll thead { position:sticky; top:0; background:var(--subtle); }
 header, form { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-block:8px; }
 td, th { padding:6px; text-align:left; }
 table { width:100%; }

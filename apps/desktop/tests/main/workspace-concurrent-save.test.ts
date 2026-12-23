@@ -46,7 +46,46 @@ describe("local collaborative definition save", () => {
       expect((await first.handle(IpcChannel.ApiGet, {}, right)).api.contract.metadata.name).toBe(external.api.contract.metadata.name);
     } finally { await temporary.dispose(); }
   });
-  it.each(["same asset", "workspace variable", "parent operations"] as const)("blocks a save after a competing %s change", async change => {
+  it.each(["api", "request", "case"] as const)("merges independent fields of the same %s and acknowledges only the selected write", async kind => {
+    const temporary = await makeTempRoot("apicc-local-fields-");
+    const first = transport(), second = transport();
+    try {
+      await persistWorkspace(temporary.path, makeWorkspace());
+      const opened = await first.handle(IpcChannel.WsOpen, {}, temporary.path);
+      await second.handle(IpcChannel.WsOpen, {}, temporary.path);
+      const local = await first.handle(IpcChannel.ApiGet, {}, left);
+      const peer = await second.handle(IpcChannel.ApiGet, {}, left);
+      peer.api.contract.metadata.name = "Remote name";
+      if (kind === "request") peer.api.contract.request.baseUrl = "https://remote.test";
+      if (kind === "case") peer.api.cases[0]!.tags = ["remote"];
+      await second.handle(IpcChannel.ApiSave, {}, left, peer.api, peer.sourceApiRevision);
+      const target = local.api.cases[0]!;
+      const expected = kind === "case" ? { name: "Local case", tags: ["remote"] }
+        : kind === "request" ? { path: "/local", baseUrl: "https://remote.test" } : { name: "Remote name", description: "Local description" };
+      if (kind === "case") {
+        const result = await first.handle(IpcChannel.CaseDraftSave, {}, { ...left, caseId: target.id, scope: target.scope },
+          { ...target, name: "Local case" }, local.sourceApiRevision, [], []);
+        expect(result.testCase).toMatchObject(expected);
+      } else if (kind === "request") {
+        const result = await first.handle(IpcChannel.ApiRequestDraftSave, {}, left, { ...local.api.contract.request, path: "/local" }, local.sourceApiRevision, []);
+        expect(result.request).toMatchObject(expected);
+      } else {
+        local.api.contract.metadata.description = "Local description";
+        const result = await first.handle(IpcChannel.ApiSave, {}, left, local.api, local.sourceApiRevision);
+        expect(result.api.contract.metadata).toMatchObject(expected);
+      }
+      const disk = (await readStableContractWorkspace(opened.root)).workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!;
+      const applied = (await first.handle(IpcChannel.ApiGet, {}, left)).api;
+      expect(disk.contract.metadata.name).toBe("Remote name");
+      for (const asset of [applied, disk]) {
+        const selected = kind === "case" ? asset.cases.find(item => item.id === target.id && item.scope === target.scope)
+          : kind === "request" ? asset.contract.request : asset.contract.metadata;
+        expect(selected).toMatchObject(expected);
+      }
+      if (kind !== "api") expect(applied.contract.metadata.name).toBe(local.api.contract.metadata.name);
+    } finally { await temporary.dispose(); }
+  });
+  it.each(["same field", "workspace variable", "parent operations"] as const)("blocks a save after a competing %s change", async change => {
     const temporary = await makeTempRoot("apicc-collaborative-conflict-");
     const instance = transport();
     try {
@@ -54,12 +93,12 @@ describe("local collaborative definition save", () => {
       await persistWorkspace(temporary.path, definition);
       const opened = await instance.handle(IpcChannel.WsOpen, {}, temporary.path);
       const local = await instance.handle(IpcChannel.ApiGet, {}, left);
-      if (change === "same asset") definition.groups[0]!.projects[0]!.collections[0]!.apis[0]!.contract.metadata.name = "An actual competing edit";
+      if (change === "same field") definition.groups[0]!.projects[0]!.collections[0]!.apis[0]!.contract.request.path = "/remote";
       if (change === "workspace variable") definition.variables.tenant = "new tenant";
       if (change === "parent operations") definition.groups[0]!.projects[0]!.collections[0]!.preOperations = [];
       const competing = await fileStorage.save(opened.root, definition, { expectedRevision: opened.revision, deletions: [] });
       await expect(instance.handleTransport(IpcChannel.ApiRequestDraftSave, {}, left, { ...local.api.contract.request, path: "/unsaved" }, local.sourceApiRevision, []))
-        .resolves.toMatchObject({ reason: change === "same asset" ? "asset-changed" : "dependency-changed",
+        .resolves.toMatchObject({ reason: change === "same field" ? "asset-changed" : "dependency-changed",
           project: { workspaceId: workspace, groupId: groupOne, projectId: projectOne } });
       expect((await readStableContractWorkspace(opened.root)).revision).toBe(competing.revision);
       expect((await instance.handle(IpcChannel.ApiGet, {}, left)).api.contract.request.path).toBe(local.api.contract.request.path);

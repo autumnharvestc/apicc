@@ -210,3 +210,18 @@ html[data-theme="dark"] .sync-panel { color-scheme: dark; }
   .sync-panel dd { margin-bottom: 4px; }
   .sync-panel .sync-three-way { table-layout: auto; }
 }
+
+.sync-panel .sync-bindings { flex: 1 1 100%; min-width: 0; }
+.sync-panel .sync-bindings section.sync-confirm { padding: 10px; margin: 8px 0; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-weak); }
+.sync-panel .sync-change-group { margin: 8px 0; border-top: 1px solid var(--border); }
+.sync-panel .sync-change-group > summary { padding: 8px; background: var(--subtle); font-weight: 600; cursor: pointer; }
+.sync-panel .sync-range { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 0; }
+.sync-panel .sync-history-cell, .sync-panel .sync-confirm, .sync-panel .sync-range, .sync-panel .sync-change-group { overflow-wrap: anywhere; }
+.sync-panel .sync-source-list .sync-source-address { white-space: normal; overflow-wrap: anywhere; }
+.sync-panel .sync-decision-row .sync-field { min-width: 0; }
+.sync-panel .sync-decision-row select { max-width: 100%; }
+.sync-panel fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+@media (max-height: 690px) {
+  .sync-panel .sync-fixed { max-height: 42vh; overflow-y: auto; }
+}
+.sync-panel .sync-history > li[aria-current=true] { border-color: var(--accent); background: var(--accent-weak); }

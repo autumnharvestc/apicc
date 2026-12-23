@@ -6,6 +6,7 @@ export type DiskDraftReason = "changed" | "deleted" | "unverified";
 export interface DiskDraftConflict {
   reason: DiskDraftReason;
   name: string;
+  review?: () => import("./apiConflictReview.js").DraftReview | undefined;
   restore?: () => void;
 }
 

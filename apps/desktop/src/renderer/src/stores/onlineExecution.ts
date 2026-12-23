@@ -1,5 +1,5 @@
 import { privateRevision } from "../execution/privateRevision.js";
-import { PreparationRefusalSchema } from "../../../shared/online/execution.js";
+import { JobAttachmentPathsSchema, PreparationRefusalSchema } from "../../../shared/online/execution.js";
 import { requestVersion } from "../lib/requestVersion.js";
 import { fleetApproval, fleetPassed, partitionStress, prepareFleet, type FleetMeasurement } from "../../../shared/online/stressFleet.js";
 import { reactive, shallowReactive, ref, watch } from "vue";
@@ -19,6 +19,7 @@ import { z } from "zod";
 import { isFullOnlineJob, onlineJobScope } from '../../../shared/online/execution.js';
 import { OnlineAssetEditResultSchema, type OnlineAssetEditResult, type OnlineAssetEditWrite, type OnlineAssetSaveRejection } from "../../../shared/online/execution.js";
 import { projectChanges, projectSaveDetails, type OnlineProjectChange } from "./onlineProjectUpdates.js";
+import type { DraftReview } from "./apiConflictReview.js";
 import { projectDirectoryReceipt } from "./onlineDirectoryReceipt.js";
 import type { OnlineDirectoryResult, OnlineDirectoryWrite } from "../../../shared/online/execution.js";
 import { defaultExecutionCacheStorage, readExecutionCachePreferences, OnlineExecutionCachePreferencesSchema, ONLINE_EXECUTION_CACHE_SETTINGS_KEY,
@@ -55,15 +56,19 @@ type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloa
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
 export type OnlineAssetSaveFeedback = { status: "saving" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
+  review?: () => DraftReview | undefined;
   retryKind?: "api" | "case";
   reason?: OnlineAssetSaveRejection; disposition?: "written" | "converged" | "recovered";
   details?: { baseline?: unknown; submitted?: unknown; current?: unknown } };
 type SaveRecord = { input: OnlineAssetEditWrite; feedback: OnlineAssetSaveFeedback;
+  draftOwner?: object;
+  review?: (view: OnlineProjectView, conflict: ProjectSaveConflict) => DraftReview | undefined;
   onSaved?: (view: OnlineProjectView) => void; result?: OnlineAssetEditResult };
 type DirectoryFiles = OnlineProjectView["assets"]["files"];
 type ProjectViewCache = { view: OnlineProjectView; latest: OnlineProjectView; project: ContractProject | null; saved: string; directoryFiles: DirectoryFiles; directoryDeletes: string[] };
 export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pick<ApiccApi, "stressPreflight">> & { pluginsList?(): Promise<PluginsListResult> }, options: OnlineExecutionCacheOptions = {}) {
   let generation = 0; let timer: ReturnType<typeof setTimeout> | undefined;
+  let materialRead = 0;
   const stressConfirmation = ref<{ intent: string; token: number; inherited: boolean }>();
   let confirmationSequence = 0;
   const selections = new Map<string, { location: ExecutionLocation; environmentId?: string; localOnlyRefIds: string[] }>();
@@ -224,6 +229,20 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (result.status === "conflict") {
       feedback.conflict = result.conflict;
       feedback.details = projectSaveDetails(record.input.change, result.conflict, result.view.project);
+      const { view, conflict } = result;
+      if (record.review && sameScope(view, context) && view.project?.id === record.input.contractProjectId) {
+        feedback.review = () => {
+          const current = () => record.feedback === feedback && store.saveFeedback === feedback
+            && key(store.context) === key(context) && store.visible && !store.projectAccessLost;
+          const review = current() && record.review?.(view, conflict);
+          if (!review) return;
+          return { ...review, apply: choices => {
+            if (!current() || !review.apply(choices)) return false;
+            store.dismissSaveFeedback();
+            return true;
+          } };
+        };
+      }
     }
     record.feedback = feedback;
     retain(context).payloadBytes = undefined;
@@ -249,7 +268,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     projectedDirectoryFiles: [] as DirectoryFiles,
     projectedDirectoryDeletes: [] as string[],
     projectAccessLost: false,
-    projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-identity-changed",
+    projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-gone" | "online-project-identity-changed",
     updatePreview: null as { version: string; changes: OnlineProjectChange[] } | null,
     saveFeedback: null as OnlineAssetSaveFeedback | null,
     agents: null as ProjectExecutionAgents | null, project: null as ContractProject | null, saved: "", directoryDraftConflict: false, busy: false, running: false,
@@ -261,6 +280,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     cacheUsage: { currentContexts: 0, protectedContexts: 0, inactiveContexts: 0, inactivePayloadBytes: 0, overLimit: false },
     stressConfirmedOrigins: [] as string[], stressWorkerCount: 1, stressPeerIds: [] as string[],
     materialMetadata: null as z.infer<typeof OnlineMaterialsMetadataSchema> | null,
+    temporaryBindings: false,
     localOnlyRefIds: [] as string[], materials: { credentials: [] as Array<{ refId: string; version: string }>, attachments: [] as Array<{ refId: string; version: string; hash: string }>, attachmentPaths: {} as Record<string, { refId: string; version: string; hash: string }> },
     get dirty(): boolean { return !!store.project && JSON.stringify(store.project) !== store.saved; },
     get directoryFiles(): DirectoryFiles {
@@ -291,7 +311,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
       generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
-      store.materialMetadata = null;
+      store.temporaryBindings = false;
       store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
       const cachedProject = projectViews.get(key(context));
@@ -425,9 +445,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         } catch (error) {
           if (current(token, context)) {
             const message = error instanceof Error ? error.message : String(error);
-            if (/(?:^|: )(?:online-project-access-lost|forbidden|online-project-scope-mismatch)$/.test(message)) {
+            if (/(?:^|: )(?:online-project-access-lost|online-project-gone|forbidden|online-project-scope-mismatch)$/.test(message)) {
               loseProjectAccess();
-              store.projectReadIssue = "online-project-access-lost";
+              store.projectReadIssue = message.endsWith("online-project-gone") ? "online-project-gone" : "online-project-access-lost";
             } else if (!store.projectAccessLost) {
               store.projectReadIssue = "online-project-content-unavailable";
             }
@@ -467,7 +487,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       }
       return false;
     },
-    async saveAssetEdit(change: ProjectSaveIntent, baseline: ContractProject, subject: string, target: string, onSaved?: (view: OnlineProjectView) => void, baseVersion?: string): Promise<OnlineProjectView | null> {
+    async saveAssetEdit(change: ProjectSaveIntent, baseline: ContractProject, subject: string, target: string, onSaved?: (view: OnlineProjectView) => void, baseVersion?: string,
+      review?: SaveRecord["review"], draftOwner?: object): Promise<OnlineProjectView | null> {
       const context = store.context && plain(store.context);
       if (!context || !store.visible || !store.view?.project || baseline.id !== store.project?.id) throw new Error("online-project-unavailable");
       const records = saveRecords(context);
@@ -494,7 +515,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const input: OnlineAssetEditWrite = { context, operation: "saveAssetEdit", intentId: crypto.randomUUID(),
         baseVersion: baseVersion ?? store.view.assets.version, contractProjectId: baseline.id,
         change: fixed.kind === "workflow-create" ? fixed : { ...fixed, dependencies: projectSaveDependencies(baseline, fixed) } };
-      const record = shallowReactive<SaveRecord>({ input, feedback: { status: "saving", target }, onSaved });
+      const record = shallowReactive<SaveRecord>({ input, feedback: { status: "saving", target }, onSaved, review, draftOwner });
       records.set(subject, record);
       return performAssetEdit(record, false);
     },
@@ -504,6 +525,19 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const record = [...(assetSaves.get(key(context))?.values() ?? [])].find(row => row.feedback === store.saveFeedback && row.feedback.status === "unknown");
       if (!record) return false;
       return performAssetEdit(record, true);
+    },
+    discardDraftFeedback(owner: object) {
+      const context = store.context;
+      if (!context) return;
+      const records = assetSaves.get(key(context));
+      if (!records) return;
+      // Other editors can display the same API. Only the discarded buffer owns this review.
+      for (const [subject, record] of records) {
+        if (record.draftOwner !== owner || record.feedback.status === "saving" || record.feedback.status === "unknown") continue;
+        if (record.feedback === store.saveFeedback) store.dismissSaveFeedback();
+        else records.delete(subject);
+      }
+      if (!records.size) assetSaves.delete(key(context));
     },
     dismissSaveFeedback() {
       const context = store.context;
@@ -602,14 +636,73 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       finally { if (current(token, context)) schedule(); }
     },
     setVisible(visible: boolean) { if (visible === store.visible) return; store.visible = visible; generation++; stop(); if (visible) { const run = runs.get(key(store.context)); if (run) publishRun(run); schedule(); } },
-    async reloadMaterials() { const context = store.context && plain(store.context); if (!context || !store.visible) return; const token = generation; const raw = await api.onlineExecution({ context, operation: 'materials' }); if (current(token, context)) store.materialMetadata = OnlineMaterialsMetadataSchema.parse(raw); },
-    async uploadAttachment(attachment: z.infer<typeof AttachmentWriteSchema>) { const context = store.context && plain(store.context); if (!context) return; const token = generation; await api.onlineExecution({ context, operation: 'attachmentUpload', attachment }); if (current(token, context)) await store.reloadMaterials(); },
+    async jobAttachmentPaths(jobId:string) {
+      const context = store.context && plain(store.context), token = generation;
+      if (!context || !store.materialMetadata?.capabilities?.includes('material.read')) return {};
+      const raw = await api.onlineExecution({ context, operation:'jobAttachmentPaths', jobId });
+      const receipt=JobAttachmentPathsSchema.parse(raw);
+      return current(token,context) && receipt.jobId===jobId ? receipt.attachmentPaths : {};
+    },
+    invalidateMaterialAccess() {
+      materialRead++;
+      store.materialMetadata = null;
+    },
+    async reloadMaterials(withUsage = false) {
+      const context = store.context && plain(store.context); if (!context || !store.visible) return;
+      const token = generation, load = ++materialRead;
+      try {
+        const raw = await api.onlineExecution({ context, operation: 'materials', ...(withUsage ? { withUsage } : {}) });
+        if (!current(token, context) || load !== materialRead) return;
+        const metadata = OnlineMaterialsMetadataSchema.parse(raw);
+        if (!metadata.capabilities?.includes('material.read')) {
+          store.materialMetadata = { capabilities: metadata.capabilities, credentials: [], attachments: [] };
+          store.resetAttachmentPaths();
+        } else {
+          store.materialMetadata = metadata;
+          if (!store.temporaryBindings) store.resetAttachmentPaths();
+        }
+      } catch (error) {
+        if (!current(token, context) || load !== materialRead) return;
+        store.materialMetadata = null;
+        store.resetAttachmentPaths();
+        throw error;
+      }
+    },
+    async uploadAttachment(attachment: z.infer<typeof AttachmentWriteSchema>) {
+      const context = store.context && plain(store.context); if (!context) return;
+      const token = generation;
+      await api.onlineExecution({ context, operation: 'attachmentUpload', attachment });
+      if (current(token, context)) await store.reloadMaterials(true);
+    },
+    async removeAttachment(refId: string, expectedVersion: string) {
+      const context = store.context && plain(store.context); if (!context) return;
+      const token = generation;
+      await api.onlineExecution({ context, operation: 'attachmentRemove', refId, expectedVersion });
+      if (current(token, context)) await store.reloadMaterials(true);
+    },
+    async saveAttachmentBindings(attachmentPaths: Record<string,{refId:string;version:string;hash:string}>, expectedVersion: string) {
+      const context = store.context && plain(store.context);
+      if (!context || !store.materialMetadata?.capabilities?.includes('attachment.manage')) throw new Error('forbidden');
+      const token = generation;
+      await api.onlineExecution({ context, operation: 'saveAttachmentBindings', expectedVersion, attachmentPaths: plain(attachmentPaths) });
+      if (current(token, context)) await store.reloadMaterials(true);
+    },
+    resetAttachmentPaths() {
+      store.updateAttachmentPaths(plain(store.materialMetadata?.defaults?.attachmentPaths ?? {}));
+      store.temporaryBindings = false;
+    },
+    unbindAttachment(path:string) {
+      const paths = { ...store.materials.attachmentPaths };
+      delete paths[path];
+      store.updateAttachmentPaths(paths);
+    },
     bindAttachment(path: string, refId: string) {
       const attachment = store.materialMetadata?.attachments.find(item => item.refId === refId); if (!attachment) throw new Error('attachment-unavailable');
       const selected = { refId: attachment.refId, version: attachment.version, hash: attachment.hash };
       store.updateAttachmentPaths({ ...store.materials.attachmentPaths, [path]: selected });
     },
     updateAttachmentPaths(attachmentPaths: Record<string,{refId:string;version:string;hash:string}>) {
+      store.temporaryBindings = true;
       const unique = new Map(Object.values(attachmentPaths).map(item => [JSON.stringify([item.refId, item.version, item.hash]), item]));
       store.materials = { ...store.materials, attachments: [...unique.values()], attachmentPaths };
     },
@@ -741,6 +834,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       histories.set(key(context), history); store.submissions = history;
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
       let refused=false;
+      const submittedMaterials = store.materials;
       try {
         const raw = await api.onlineExecution({ operation: "run", context, runId, location, ...(peers.length && target.kind==="stress" ? {peerAgentIds:peers,fleetApproval:store.fleetApproval(target.plan)} : {}), target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
         const rejection=PreparationRefusalSchema.safeParse(raw);
@@ -761,6 +855,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           if (key(context) === key(store.context)) store.jobs = [...jobs,...store.jobs.filter(j=>!jobs.some(item=>item.jobId===j.jobId))];
         }
         else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
+        if (store.temporaryBindings && submittedMaterials === store.materials && key(context) === key(store.context)) store.resetAttachmentPaths();
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
         // A rejected local invocation can already have a terminal receipt. Reconcile
         // against the original context, without changing the user's current selection.

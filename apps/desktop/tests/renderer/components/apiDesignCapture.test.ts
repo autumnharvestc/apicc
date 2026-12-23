@@ -152,6 +152,26 @@ describe('captured response examples', () => {
     expect(target.components[0]!.definition.content).toEqual({});
   });
 
+  it.each(['md','html','openapi-3.0','openapi-3.1'])('keeps saved folders separate from the draft and same-named APIs for %s', async format=>{
+    const {project,asset,i18n}=fixture(), module=project.collections[0]!;
+    const nested=ApiAssetSchema.parse(asset); nested.contract.id=crypto.randomUUID(); nested.contract.request.path='/nested';
+    const folder={id:crypto.randomUUID(),name:'Same folder',apis:[nested],folders:[],preOperations:[],postOperations:[]};
+    module.folders.push(folder);
+    project.collections.push({...module,id:crypto.randomUUID(),name:'Other module',folders:[{...folder,id:crypto.randomUUID(),apis:[{...asset,contract:{...asset.contract,id:crypto.randomUUID()}}]}],apis:[]});
+    const draft=ApiAssetSchema.parse(asset);draft.contract.request.path='/unsaved';
+    const saveFile=vi.fn().mockResolvedValue('');
+    const wrapper=mount(OnlineApiDesign,{props:{project,asset:draft,invalid:false,readOnly:true,revision:'saved-1',saveFile},global:{plugins:[i18n]}});
+    const scope=wrapper.get('[data-testid="online-design-scope"]');
+    expect(scope.text()).toContain('Other module / Same folder');
+    await scope.setValue('folder:'+module.id+'/'+folder.id);
+    await wrapper.get('[data-testid="online-design-format"] input[value="'+format+'"]').setValue();
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="design-scope-preview"]').text()).toContain('/nested');
+    await wrapper.get('[data-testid="online-design-export"]').trigger("click"); await flushPromises();
+    const content=saveFile.mock.calls[0]?.[1];
+    expect(content).toContain('/nested');expect(content).not.toContain('/unsaved');expect(content).not.toContain('/customer');
+    if(format.startsWith('openapi')) expect(Object.keys(JSON.parse(content).paths)).toEqual(['/nested']);
+  });
   it('keeps read-only online previews, snippets and export available without leaking credentials or projecting an invalid draft', async () => {
     const {project, asset, i18n} = fixture();
     asset.contract.request.auth = {kind:'bearer',token:{id:'fake-secret-ref',policy:'local'}};

@@ -7,7 +7,7 @@ import {
   type ContractProject,
 } from "@apicc/core";
 import { ApiAssetSchema } from "@apicc/core/schema";
-import { DesignPreviewResultSchema, type DesignPreviewInput, type DesignPreviewResult } from "../shared/design.js";
+import { DesignPreviewResultSchema, type DesignExportInput, type DesignPreviewInput, type DesignPreviewResult } from "../shared/design.js";
 import type { ApiLocator } from "../shared/locations.js";
 import type { createSession } from "./session.js";
 
@@ -92,6 +92,20 @@ function replaceLocatedApi(project: ContractProject, locator: ApiLocator, draft:
   if (index < 0) return false;
   assets[index] = draft;
   return true;
+}
+
+/** A draft export deliberately accepts a single editor-owned API. Saved export always uses the untouched project. */
+export function designExportSnapshot(project: ContractProject, input: DesignExportInput) {
+  const saved = createProjectSnapshot(project);
+  if (!input.draft) return saved;
+  const api = ApiAssetSchema.safeParse(input.draft.assetDraft);
+  const candidate = structuredClone(saved.project) as ContractProject;
+  if (saved.definitionRevision !== input.draft.sourceProjectRevision || !api.success ||
+    input.scope.kind !== "apis" || input.scope.contractIds.length !== 1 || input.scope.contractIds[0] !== input.locator.apiId ||
+    api.data.contract.id !== input.locator.apiId || !replaceLocatedApi(candidate,input.locator,api.data)) {
+    throw new Error(input.locale === "en" ? "Draft or project changed. Review the current API before exporting." : "接口草稿或项目已变化，请重新核对后导出。");
+  }
+  return createProjectSnapshot(candidate);
 }
 
 /** Build a read-only preview from a validated draft inside a clone of the current project. */

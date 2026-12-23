@@ -64,6 +64,14 @@ describe("project asset disk recovery", () => {
     const fromIpc = message();
     expect(fromIpc).toContain(hint);
     expect(fromIpc).not.toMatch(/invoking|private-|credential_|OnlineApiError/);
+    expect(wrapper.get('[data-testid="credential-remove"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="credential-remove"]').trigger("click");
+    expect(api.credentialRemove).not.toHaveBeenCalled();
+    api.credentialStatus.mockResolvedValueOnce({ ok: true, status: "available" });
+    await wrapper.get('[data-testid="credential-reload"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialStatus).toHaveBeenCalledTimes(2);
+    expect(api.credentialRemove).not.toHaveBeenCalled();
     await wrapper.get('[data-testid="credential-remove"]').trigger("click");
     await flushPromises();
     expect(api.credentialRemove).toHaveBeenCalledOnce();
@@ -82,6 +90,11 @@ describe("project asset disk recovery", () => {
     const message = () => wrapper!.get('[data-testid="credential-error"]').text();
     expect(message()).toContain("无法读取凭据状态");
     expect(message()).not.toMatch(/invoking|private-/);
+    expect(wrapper.get('[data-testid="credential-remove"]').attributes("disabled")).toBeDefined();
+    api.credentialStatus.mockResolvedValueOnce({ ok: true, status: "available" });
+    await wrapper.get('[data-testid="credential-reload"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialRemove).not.toHaveBeenCalled();
     await wrapper.get('[data-testid="credential-remove"]').trigger("click");
     await flushPromises();
     expect(api.credentialRemove).toHaveBeenCalledOnce();

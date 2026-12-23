@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { computed, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
@@ -161,6 +162,7 @@ function authComponents() {
       <div class="group-body field-grid">
         <label class="field-wide"><span>{{ t('design.apiName') }}</span><a-input :value="asset.contract.metadata.name" :disabled="readOnly" data-testid="design-api-name" @update:value="setName" /></label>
         <label class="field-wide"><span>{{ t('design.description') }}</span><textarea v-model="asset.contract.metadata.description" :disabled="readOnly" data-testid="design-api-description" /></label>
+        <RevisionLink kind="api" :asset-id="asset.contract.id" />
         <label><span>{{ t('design.version') }}</span><input v-model="asset.contract.metadata.version" :disabled="readOnly" data-testid="design-api-version" /></label>
         <label><span>{{ t('design.status') }}</span><select v-model="asset.contract.metadata.status" :disabled="readOnly" data-testid="design-api-status"><option value="draft">{{ t('desktopPresentation.status.draft') }}</option><option value="published">{{ t('desktopPresentation.status.published') }}</option><option value="deprecated">{{ t('desktopPresentation.status.deprecated') }}</option></select></label>
         <label><span>{{ t('design.tags') }}</span><input :value="asset.contract.metadata.tags.join(', ')" :disabled="readOnly" data-testid="design-api-tags" @change="asset.contract.metadata.tags = ($event.target as HTMLInputElement).value.split(',').map((tag) => tag.trim()).filter(Boolean)" /></label>

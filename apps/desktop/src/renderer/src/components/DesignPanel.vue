@@ -8,7 +8,8 @@ import type { DocumentScope } from "@apicc/core";
 import type { useEditorStore } from "../stores/editor.js";
 import type { useDesignStore } from "../stores/design.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
-import type { LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
+import { localDocumentDirectory, documentMatches } from "../lib/documentScope.js";
+import DesignScopePreview from "./DesignScopePreview.vue";
 import EmptyState from "./EmptyState.vue";
 import ContractDesigner from "./ContractDesigner.vue";
 import DocumentPreview from "./DocumentPreview.vue";
@@ -43,7 +44,8 @@ const exportFormat = ref<"markdown" | "html" | "openapi-3.0" | "openapi-3.1">("m
 const exportEncoding = ref<"json" | "yaml">("json");
 const exportInfoVersion = ref("");
 const openapiExport = computed(() => exportFormat.value === "openapi-3.0" || exportFormat.value === "openapi-3.1");
-const exportScopeKind = ref<DocumentScope["kind"]>("project");
+const exportScopeKind = ref<DocumentScope["kind"]|"folders">("project");
+const selectedFolders = ref<string[]>([]);
 const selectedCollectionIds = ref<string[]>([]);
 const selectedApiIds = ref<string[]>([]);
 const selectedTags = ref<string[]>([]);
@@ -58,14 +60,19 @@ const projectTree = computed(() => {
   const locator = props.editor.locator;
   return locator ? props.workspace.findProject({ workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId }) : null;
 });
-const collectionOptions = computed(() => treeOptions(projectTree.value, "collection"));
-const apiOptions = computed(() => treeOptions(projectTree.value, "api"));
+const directory = computed(() => localDocumentDirectory(projectTree.value));
+const collectionOptions = computed(() => directory.value.folders.filter(item=>item.module).map(item=>({value:item.id,label:item.name})));
+const folderOptions = computed(() => directory.value.folders.filter(item=>!item.module).map(item=>({value:item.key,label:item.name})));
+const apiOptions = computed(() => directory.value.apis.map(item=>({value:item.id,label:item.name})));
+const matches = computed(() => {
+  const keys = exportScopeKind.value === "collections" ? selectedCollectionIds.value.map(id=>"folder:"+id)
+    : exportScopeKind.value === "folders" ? selectedFolders.value
+    : exportScopeKind.value === "apis" ? selectedApiIds.value.map(id=>"api:"+id) : [exportScopeKind.value];
+  return documentMatches(directory.value,keys,selectedTags.value);
+});
 const exportDirty = computed(() => props.editor.dirty || props.design.dirty);
 const invalidControlDrafts = computed(() => props.design.hasInvalidControls);
-const validExportScope = computed(() => exportScopeKind.value === "project"
-  || (exportScopeKind.value === "collections" && selectedCollectionIds.value.length > 0)
-  || (exportScopeKind.value === "apis" && selectedApiIds.value.length > 0)
-  || (exportScopeKind.value === "tags" && selectedTags.value.length > 0));
+const validExportScope = computed(() => matches.value.length > 0);
 
 /** 概览条：当前接口的身份、生命周期与规模，契约视图与文档视图共用。 */
 const overview = computed(() => {
@@ -156,6 +163,7 @@ function onExport() {
   exportInfoVersion.value = "";
   exportScopeKind.value = "project";
   selectedCollectionIds.value = [session.locator.collectionId];
+  selectedFolders.value = session.locator.folderIds.length ? ["folder:"+[session.locator.collectionId,...session.locator.folderIds].join("/")] : [];
   selectedApiIds.value = [session.locator.apiId];
   selectedTags.value = [...(props.editor.api?.contract.metadata.tags ?? [])];
   exportOpen.value = true;
@@ -166,11 +174,12 @@ function buildExportScope(): DocumentScope {
     case "project": return { kind: "project" };
     case "collections": return { kind: "collections", collectionIds: [...selectedCollectionIds.value] };
     case "apis": return { kind: "apis", contractIds: [...selectedApiIds.value] };
+    case "folders": return { kind: "apis", contractIds: matches.value.map(item=>item.id) };
     case "tags": return { kind: "tags", tags: [...selectedTags.value] };
   }
 }
 
-async function exportDocument(saveFirst: boolean) {
+async function exportDocument(saveFirst: boolean,draft=false) {
   try {
     const key = props.editor.activeKey;
     let session = key ? props.editor.sessions[key] : undefined;
@@ -184,8 +193,9 @@ async function exportDocument(saveFirst: boolean) {
     }
     const path = await props.design.exportDocument(
       exportFormat.value,
-      buildExportScope(),
+      draft ? {kind:"apis",contractIds:[session.locator.apiId]} : buildExportScope(),
       {
+        ...(draft ? {draft:true} : {}),
         locale: locale.value === 'en' ? 'en' : 'zh-CN',
         ...(openapiExport.value ? {
           encoding: exportEncoding.value,
@@ -205,18 +215,6 @@ function exportSessionIdentity(session: NonNullable<ReturnType<typeof useEditorS
   return JSON.stringify([session.root, session.generation, locator.workspaceId, locator.groupId, locator.projectId, locator.collectionId, ...locator.folderIds, locator.apiId]);
 }
 
-function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"): Array<{ label: string; value: string }> {
-  const options: Array<{ label: string; value: string }> = [];
-  const visit = (node: LocalTreeNodeDTO): void => {
-    if (node.kind === kind) {
-      const method = node.kind === "api" ? `${node.method ?? node.protocol.toUpperCase()} ` : "";
-      options.push({ label: `${method}${node.label}`, value: node.id });
-    }
-    for (const child of node.children ?? []) visit(child);
-  };
-  if (root) visit(root);
-  return options;
-}
 </script>
 
 <template>
@@ -249,7 +247,7 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
         <span class="overview-stat"><span class="stat-label">{{ t('contract.responses') }}</span><b>{{ overview.responseCount }}</b></span>
       </div>
 
-      <a-modal v-model:open="exportOpen" :title="t('design.exportDialogTitle')" :mask-closable="false" data-testid="design-export-dialog">
+      <a-modal v-model:open="exportOpen" :width="760" :title="t('design.exportDialogTitle')" :mask-closable="false" data-testid="design-export-dialog">
         <div class="export-options">
           <div class="export-field">
             <span class="field-label">{{ t('design.exportFormat') }}</span>
@@ -280,20 +278,27 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
             <ARadioGroup v-model:value="exportScopeKind" data-testid="design-export-scope">
               <a-radio value="project">{{ t('design.exportProject') }}</a-radio>
               <a-radio value="collections">{{ t('design.exportCollections') }}</a-radio>
+              <a-radio value="folders">{{ t('designScope.folder') }}</a-radio>
               <a-radio value="apis">{{ t('design.exportApis') }}</a-radio>
               <a-radio value="tags">{{ t('design.exportTags') }}</a-radio>
             </ARadioGroup>
           </div>
 
           <a-select v-if="exportScopeKind === 'collections'" v-model:value="selectedCollectionIds" mode="multiple" :options="collectionOptions" :placeholder="t('design.exportSelectCollections')" />
+          <a-select v-else-if="exportScopeKind === 'folders'" v-model:value="selectedFolders" mode="multiple" :options="folderOptions" data-testid="design-export-folders" :placeholder="t('designScope.folder')" />
           <a-select v-else-if="exportScopeKind === 'apis'" v-model:value="selectedApiIds" mode="multiple" :options="apiOptions" :placeholder="t('design.exportSelectApis')" />
-          <a-select v-else-if="exportScopeKind === 'tags'" v-model:value="selectedTags" mode="tags" :placeholder="t('design.exportEnterTags')" />
+          <a-select v-else-if="exportScopeKind === 'tags'" v-model:value="selectedTags" mode="multiple" :options="directory.tags.map(tag=>({label:tag,value:tag}))" :placeholder="t('design.exportEnterTags')" />
+          <DesignScopePreview :entries="matches" :openapi="openapiExport" />
+          <div v-if="!invalidControlDrafts" class="draft-export">
+            <span>{{ t('designScope.draft') }} · {{ overview?.name }} · {{ overview?.method }} {{ overview?.target }}</span>
+            <a-button data-testid="design-export-draft" @click="exportDocument(false,true)">{{ t('designScope.exportDraft') }}</a-button>
+          </div>
 
           <a-alert v-if="exportDirty" type="warning" show-icon :message="t('design.exportSavedWarning')" :description="invalidControlDrafts ? t('design.exportInvalidDraft') : undefined" />
         </div>
         <template #footer>
           <a-button data-testid="design-export-cancel" @click="exportOpen = false">{{ t('design.exportCancel') }}</a-button>
-          <a-button v-if="exportDirty && !invalidControlDrafts" data-testid="design-export-save-first" @click="exportDocument(true)">{{ t('design.exportSaveFirst') }}</a-button>
+          <a-button v-if="exportDirty && !invalidControlDrafts && !readOnly" :disabled="!validExportScope" data-testid="design-export-save-first" @click="exportDocument(true)">{{ t('design.exportSaveFirst') }}</a-button>
           <a-button type="primary" data-testid="design-export-saved" :disabled="!validExportScope" @click="exportDocument(false)">{{ exportDirty ? t('design.exportSaved') : t('design.export') }}</a-button>
         </template>
       </a-modal>
@@ -458,7 +463,8 @@ function treeOptions(root: LocalTreeNodeDTO | null, kind: "collection" | "api"):
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.export-options { display: grid; gap: 14px; }
+.export-options { display: grid; gap: 14px; max-height:59vh; overflow:auto; padding-inline-end:4px; }
+.draft-export { display:flex; align-items:center; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
 .export-field { display: grid; gap: 6px; min-width: 0; }
 .field-label { font-size: var(--font-size-xs); font-weight: 600; color: var(--text-muted); }
 </style>

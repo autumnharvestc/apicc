@@ -294,17 +294,20 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
       async exportDocument(
         format: "markdown" | "html" | "openapi-3.0" | "openapi-3.1",
         scope: DocumentScope,
-        options?: { encoding?: "json" | "yaml"; infoVersion?: string; locale?: "zh-CN" | "en" },
+        options?: { encoding?: "json" | "yaml"; infoVersion?: string; locale?: "zh-CN" | "en"; draft?:boolean },
       ): Promise<string> {
         const key = editor.activeKey;
         const session = key ? editor.sessions[key] : undefined;
         const locator = editor.locator;
         if (!locator || !session) return "";
+        const { draft, ...settings } = options ?? {};
         return api.designExport({
           sourceRoot: session.root,
           locator: { ...locator, folderIds: [...locator.folderIds] },
           format,
-          ...options,
+          ...settings,
+          ...(draft ? { draft: { sourceProjectRevision:session.sourceProjectRevision,
+            assetDraft: { ...JSON.parse(JSON.stringify(session.api)), documentation:this.content } } } : {}),
           scope,
         }).catch((error: unknown) => {
           if (error instanceof Error && error.message.startsWith(exportErrorPrefix)) {

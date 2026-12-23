@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { computed, inject, watch } from "vue";
 import { Button as AButton } from "ant-design-vue";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons-vue";
@@ -106,6 +107,7 @@ watch(() => [props.tab.value, props.tab.rows], () => {
       <h2 :title="controls.title(tab)"><span>{{ tab.label }}</span> · {{ controls.kindLabel(tab) }}</h2>
       <span v-if="!writable" class="status">{{ t('online.readonlyBadge') }}</span>
       <span v-else-if="tab.saved && !dirty(tab)" role="status" data-testid="container-saved">{{ t('container.saved') }}</span>
+      <RevisionLink :kind="module?'module':'folder'" :asset-id="tab.path.split('/').at(-1)"  />
       <a-button type="primary" size="small" data-testid="container-save" :loading="tab.saving" :disabled="disabled || tab.conflict || !dirty(tab)" @click="controls.save(tab)">
         {{ tab.saving ? say('保存中…','Saving…') : t('common.save') }}
       </a-button>

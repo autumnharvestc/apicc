@@ -3,7 +3,7 @@ import type { CollaborationStore } from '../../stores/collaboration.js';
 import { useI18n } from 'vue-i18n';
 import { collaborationTime as time } from './collaborationPresentation.js';
 import CollaborationArtifact from './CollaborationArtifact.vue';
-import { ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { HistoryOutlined } from '@ant-design/icons-vue';
 import type { CollaborationHistoryMetadata } from '@apicc/execution/client';
 
@@ -11,7 +11,48 @@ const props = defineProps<{ collaboration: CollaborationStore }>();
 type Query = NonNullable<Parameters<CollaborationStore['loadHistory']>[0]>;
 const source = ref<Query['source'] | ''>(''), conclusion = ref<Query['conclusion'] | ''>(''), limit = ref('');
 async function action(run: () => Promise<unknown>) { try { await run(); } catch { /* Finite store reason is shown by the surrounding collaboration panel. */ } }
-async function filter() { await props.collaboration.loadHistory({ ...(source.value ? { source: source.value } : {}), ...(conclusion.value ? { conclusion: conclusion.value } : {}), ...(limit.value ? { limit: Number(limit.value) } : {}) }); }
+const job = ref(''), actor = ref(''), version = ref(''), since = ref(''), until = ref('');
+const rangeError = ref(false);
+const selected = computed(() => props.collaboration.history.find(row =>
+  row.id === props.collaboration.historyBody?.id && row.source === props.collaboration.historyBody.source));
+const detail = ref<HTMLElement>();
+let trigger: HTMLElement | null = null;
+let scrollTop = 0;
+function back() {
+  props.collaboration.historyBody = null;
+}
+watch(() => props.collaboration.historyBody, value => {
+  if (value || !trigger?.isConnected) return;
+  const container = trigger.closest<HTMLElement>('.sharing-scroll');
+  if (container) container.scrollTop = scrollTop;
+  trigger.focus({ preventScroll: true });
+}, { flush:'post' });
+async function read(event: Event, row: CollaborationHistoryMetadata) {
+  trigger = event.currentTarget as HTMLElement;
+  scrollTop = trigger.closest<HTMLElement>('.sharing-scroll')?.scrollTop ?? 0;
+  await action(() => props.collaboration.readHistory({ id:row.id, source:row.source }));
+  await nextTick();
+  if (props.collaboration.historyBody?.id === row.id) detail.value?.focus();
+}
+function locate() {
+  const row = selected.value;
+  if (!row || !row.definitionVersion || !row.definitionDigest || row.source !== 'server-report') return;
+  window.dispatchEvent(new CustomEvent('apicc:revision', { detail:{
+    version:row.definitionVersion, digest:row.definitionDigest, apiIds:[],
+  }}));
+}
+async function filter() {
+  const start = since.value ? Date.parse(since.value) : null;
+  const end = until.value ? Date.parse(until.value) + 59999 : null;
+  rangeError.value = start !== null && end !== null && start > end;
+  if (rangeError.value) return;
+  await props.collaboration.loadHistory({
+    ...(source.value ? { source:source.value } : {}), ...(conclusion.value ? { conclusion:conclusion.value } : {}),
+    ...(limit.value ? { limit:Number(limit.value) } : {}), ...(job.value ? { job:job.value } : {}),
+    ...(actor.value ? { actor:actor.value } : {}), ...(version.value ? { version:version.value } : {}),
+    ...(start === null ? {} : { since:String(start) }), ...(end === null ? {} : { until:String(end) }),
+  });
+}
 async function publish(row: CollaborationHistoryMetadata) { await props.collaboration.selectOnline({ title: t('collaboration.historyReport'), includeEvidence: false, source: row.source === 'server-report' ? { kind: 'server-report', jobId: row.jobId! } : { kind: 'member-history', uploadId: row.id } }); }
 const { t, te, locale } = useI18n();
 const label = (code: string) => te('collaboration.knownCodes.' + code) ? t('collaboration.knownCodes.' + code) : te('collaboration.codes.' + code) ? t('collaboration.codes.' + code) : code;
@@ -21,20 +62,29 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
   <section class="shared-history">
     <div class="card-head">
       <h3>{{ t('collaboration.sharedHistory') }}</h3>
+      <button v-if="collaboration.historyParents.length" data-testid="history-previous" @click="action(() => collaboration.previousHistory())">{{ t('collaboration.directory.back') }}</button>
       <button v-if="collaboration.historyCursor" data-testid="history-next" class="btn-secondary" @click="action(() => collaboration.nextHistory())">{{ t('collaboration.nextPage') }}</button>
     </div>
 
-    <div class="filters">
+    <form class="filters" @submit.prevent="action(filter)">
+      <label class="field">{{ t('collaboration.timeline.job') }}<input v-model.trim="job" inputmode="numeric" pattern="[1-9][0-9]{0,18}" data-testid="history-job" /></label>
+      <label class="field">{{ t('collaboration.timeline.actor') }}<input v-model.trim="actor" inputmode="numeric" pattern="[1-9][0-9]{0,18}" data-testid="history-actor" /></label>
+      <label class="field">{{ t('collaboration.timeline.version') }}<input v-model.trim="version" inputmode="numeric" pattern="[1-9][0-9]{0,18}" data-testid="history-version" /></label>
+      <label class="field">{{ t('collaboration.timeline.since') }}<input v-model="since" type="datetime-local" data-testid="history-since" /></label>
+      <label class="field">{{ t('collaboration.timeline.until') }}<input v-model="until" type="datetime-local" data-testid="history-until" /></label>
       <label class="field"><span class="field-label">{{ t('collaboration.source') }}</span><select v-model="source" data-testid="history-source"><option value="">{{ t('collaboration.allSources') }}</option><option value="server-report">{{ label('server-report') }}</option><option value="member-history">{{ label('member-history') }}</option></select></label>
       <label class="field"><span class="field-label">{{ t('collaboration.conclusion') }}</span><select v-model="conclusion" data-testid="history-conclusion"><option value="">{{ t('collaboration.allConclusions') }}</option><option v-for="code in (['passed','failed','interrupted','cancelled','timed-out','rejected','unknown'] as const)" :key="code" :value="code">{{ label(code) }}</option></select></label>
       <label class="field"><span class="field-label">{{ t('collaboration.pageSize') }}</span><input v-model="limit" type="number" min="1" max="200" :placeholder="t('collaboration.serverDefault')" data-testid="history-limit" /></label>
-      <button data-testid="history-filter" class="btn-primary" @click="action(filter)">{{ t('collaboration.applyFilters') }}</button>
-    </div>
+      <button data-testid="history-filter" class="btn-primary" type="submit">{{ t('collaboration.applyFilters') }}</button>
+    </form>
+    <p v-if="rangeError" role="alert">{{ t('collaboration.timeline.range') }}</p>
 
     <div v-if="collaboration.history.length" class="table-scroll">
       <table class="data-table">
         <thead><tr>
           <th class="compact-column">ID</th>
+          <th>{{ t('collaboration.timeline.actor') }}</th>
+          <th>{{ t('collaboration.timeline.version') }}</th>
           <th>{{ t('collaboration.source') }}</th>
           <th class="compact-column">{{ t('collaboration.conclusion') }}</th>
           <th>{{ t('collaboration.conclusionBasis') }}</th>
@@ -48,6 +98,8 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
         <tbody>
           <tr v-for="row in collaboration.history" :key="`${row.source}:${row.id}`">
             <td class="mono">{{ row.id }}</td>
+            <td>{{ row.createdBy }}</td>
+            <td>{{ row.definitionVersion ?? t('collaboration.notCollected') }}</td>
             <td>{{ label(row.source) }}<span class="row-note muted">{{ label(row.trust) }}</span></td>
             <td><span class="pill" :class="conclusionTone(row.conclusion)">{{ label(row.conclusion ?? 'unknown') }}</span><span class="row-note muted">{{ label(row.state) }}</span></td>
             <td>{{ label(row.conclusionInfo.reasonCode ?? row.conclusionInfo.origin) }}</td>
@@ -58,8 +110,8 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
             <td class="mono">{{ row.runtime.runtimeCompatibilityId ?? t('collaboration.notCollected') }} · Node {{ row.runtime.nodeVersion ?? t('collaboration.notCollected') }}</td>
             <td class="action-cell">
               <div class="row-actions">
-                <button data-testid="history-read" @click="action(() => collaboration.readHistory({id: row.id, source: row.source}))">{{ t('collaboration.readHistory') }}</button>
-                <button data-testid="history-publish" @click="action(() => publish(row))">{{ t('collaboration.previewPublication') }}</button>
+                <button data-testid="history-read" @click="read($event, row)">{{ t('collaboration.readHistory') }}</button>
+                <button v-if="collaboration.access?.capabilities.includes('publication.manage')" data-testid="history-publish" @click="action(() => publish(row))">{{ t('collaboration.previewPublication') }}</button>
               </div>
             </td>
           </tr>
@@ -68,13 +120,16 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
     </div>
     <div v-else class="empty-state">
       <HistoryOutlined aria-hidden="true" />
-      <p>{{ t('collaboration.emptyHistory') }}</p>
+      <p>{{ t(collaboration.historyState === 'loaded' ? 'collaboration.emptyHistory' : 'collaboration.directory.' + collaboration.historyState) }}</p>
     </div>
 
-    <template v-if="collaboration.historyBody">
+    <section v-if="collaboration.historyBody" ref="detail" tabindex="-1" class="history-detail" @keydown.esc.stop.prevent="back">
+      <button data-testid="history-back" @click="back">{{ t('collaboration.timeline.back') }}</button>
+      <button v-if="selected?.source === 'server-report' && selected.definitionVersion && selected.definitionDigest" data-testid="history-definition" @click="locate">{{ t('collaboration.timeline.locate') }}</button>
+      <p v-else>{{ t('collaboration.timeline.unavailable') }}</p>
       <h4>{{ collaboration.historyBody.artifact.title }}</h4>
       <CollaborationArtifact :artifact="collaboration.historyBody.artifact" />
-    </template>
+    </section>
   </section>
 </template>
 <style scoped src="../../styles/online-controls.css"></style>
@@ -89,6 +144,7 @@ const conclusionTone = (code: string | null) => code === 'passed' ? 'pill-pass' 
 .filters input{width:100%}
 .filters .btn-primary{justify-self:start}
 .table-scroll{max-height:26rem}
+.history-detail{max-height:50vh;overflow:auto;overscroll-behavior:contain}
 .data-table th,.data-table td{padding:5px 10px;vertical-align:middle}
 .data-table td{overflow-wrap:anywhere}
 .compact-column{min-width:5rem}

@@ -1,3 +1,7 @@
+import type { RevisionInput } from "../shared/revisions.js";
+import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import { OnlineProjectViewSchema } from "../shared/online/execution.js";
+import { onlineRevision } from "./online/revisions.js";
 import {localAddress,remoteAddress,privateStore,validatePrivateTarget} from "./privateVariables.js";
 import { handleOnlineSynchronization } from './online/synchronization.js';
 import { createDesktopSyncProviders, type SyncProviderOptions } from './sync/providers.js';
@@ -54,7 +58,7 @@ import type { AiKeyStatus, AiSaveConfigInput, AiSuggestInput, AiTestConfigInput 
 import { AiProgressDtoSchema } from '../shared/ai/contract.js';
 import { aiReportDigest } from '../shared/ai/reportDigest.js';
 import { createPluginsRuntime, type PluginsRuntime, type PluginsRuntimeOptions } from "./plugins/runtime.js";
-import { previewDesignDraft } from "./designPreview.js";
+import { designExportSnapshot, previewDesignDraft } from "./designPreview.js";
 import { createMockManager } from "./mockManager.js";
 import type { PluginsListResult } from "../shared/plugins/contract.js";
 import { createDesktopCredentialHost, type DesktopCredentialHostOptions } from "./credentials.js";
@@ -94,6 +98,7 @@ export interface AiIpcDeps extends AiRuntimeDeps {
 }
 
 export interface IpcDepsOptions {
+  saveRecovery?: import("./saveRecovery.js").SaveRecovery;
   session: Session;
   pickDirectory: () => Promise<string>;
   /**
@@ -223,6 +228,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     ? createOnlineSession(options.online)
     : null;
   const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: online.controlFetch,
+    saveRecovery: options.saveRecovery,
     debugHistory: options.onlineDebugHistory,
     debugHistoryPreferences: options.debugHistory ? () => options.debugHistory!().getPreferences() : undefined,
     localStore: () => options.credentials?.secretStore ?? createSystemSecretStore({ privateRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot() }),
@@ -236,6 +242,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     catch { /* Sharing availability never changes an already-completed local execution. */ }
   }
   const onlineCollaboration = online ? createCollaborationHost({ session: online, localSession: session, fetch: online.controlFetch,
+    openExternal: options.online?.openExternal,
     pendingRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot(),
     readDebugHistory: (id, key) => requireDebugHistory().getOwned(id, key),
     readCurrentReport: owner => collaborationReports.get(owner),
@@ -279,7 +286,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     if (!synchronization) {
       if (!options.synchronization) throw Error('SYNC_HOST_UNAVAILABLE');
       const providers = createDesktopSyncProviders({ ...options.synchronization, session, credentials });
-      synchronization = createSynchronizationHost({ session, providers, local: (_root, locator, locale) => providers.open(locator, locale), online: input => handleOnlineSynchronization({ session: requireOnline(), fetch: requireOnline().controlFetch }, input) });
+      synchronization = createSynchronizationHost({ session, providers, local: (_root, locator, locale) => providers.open(locator, locale), online: input => handleOnlineSynchronization({ session: requireOnline(), fetch: requireOnline().controlFetch, openExternal: options.online?.openExternal }, input) });
     }
     return synchronization;
   };
@@ -545,6 +552,10 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.DirectoryInspect:
         return session.directoryInspect(a[0] as Parameters<Session["directoryInspect"]>[0]);
+      case IpcChannel.ProjectRevision: {
+        const input = a[0] as RevisionInput;
+        return input.scope.kind === "online" ? onlineRevision(requireOnline(), input) : session.localRevision(input);
+      }
       case IpcChannel.ContainerSettingsSave: {
         if (session.readOnly) throw new Error("工作区处于只读模式，不能写入");
         const input = a[0] as Parameters<Session["containerSettingsSave"]>[0];
@@ -649,6 +660,29 @@ export function createIpcDeps(options: IpcDepsOptions) {
         }
         const operations = await session.saveContainer(input.locator, input.operations);
         return { kind: input.kind, locator: input.locator, operations } satisfies IpcResultMap[typeof IpcChannel.ContainerSave];
+      }
+      case IpcChannel.ApiSaveRecovery: {
+        const [{ scope, forget }] = a as IpcArgsMap[typeof IpcChannel.ApiSaveRecovery];
+        const recovery = options.saveRecovery;
+        if (!recovery) return [];
+        const binding = scope.kind === "online" ? requireOnline().captureExecution(scope.context) : null;
+        const local = scope.kind === "local" ? session.captureDraftWriteContext() : null;
+        if (scope.kind === "local" && scope.root !== local?.root) throw Error("save-target-changed");
+        const pending = await recovery.read(scope, async () => {
+          if (scope.kind === "local") return session.verifyInterruptedApi(scope.root, scope.locator);
+          if (!onlineExecution) throw Error("online-session-changed");
+          const view = OnlineProjectViewSchema.parse(await onlineExecution.handle({ operation: "assets", context: scope.context }));
+          const asset = view.project && view.project.id === scope.projectId && findProjectSaveApi(view.project, scope.target);
+          if (!asset) throw Error("save-target-changed");
+          return asset;
+        });
+        binding?.assertCurrent();
+        if (local && session.captureDraftWriteContext().generation !== local.generation) throw Error("save-target-changed");
+        if (forget && pending.some(record => record.id === forget)) {
+          await recovery.forget(scope, forget);
+          return pending.filter(record => record.id !== forget);
+        }
+        return pending;
       }
       case IpcChannel.ApiGet: {
         const locator = a[0] as ApiLocator;
@@ -983,14 +1017,14 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return session.writeWorkspaceSidecar((root) => {
           if (!session.locateProject(scope)) throw new Error("未找到当前压测项目");
           return createStressPlanRepository(root).save(scope, input);
-        });
+        }, {scope,source:"edit"});
       }
       case IpcChannel.StressPlansRemove: {
         const [scope, id, baseline] = a as IpcArgsMap[typeof IpcChannel.StressPlansRemove];
         return session.writeWorkspaceSidecar((root) => {
           if (!session.locateProject(scope)) throw new Error("未找到当前压测项目");
           return createStressPlanRepository(root).remove(scope, id, baseline);
-        });
+        }, {scope,source:"delete"});
       }
       case IpcChannel.StressCompare: {
         const [scope, input] = a as IpcArgsMap[typeof IpcChannel.StressCompare], root = stressProject(scope);
@@ -1178,7 +1212,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         if (input.sourceRoot !== session.root) throw new Error("设计文档导出已拒绝：当前工作区根目录已变化");
         const loc = session.locateApi(input.locator);
         if (!loc) throw new Error(`未找到接口: ${JSON.stringify(input.locator)}`);
-        const snapshot = createProjectSnapshot(loc.project);
+        const snapshot = designExportSnapshot(loc.project,input);
         if (input.format === "openapi-3.0" || input.format === "openapi-3.1") {
           const encoding = input.encoding ?? "json";
           const result = exportOpenapi(snapshot, input.scope, {

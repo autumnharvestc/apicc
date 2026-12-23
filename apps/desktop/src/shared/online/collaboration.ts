@@ -3,7 +3,7 @@ import { DebugHistoryOwnerIdentitySchema } from '@apicc/core/schema';
 import { OnlineExecutionContextSchema } from './execution.js';
 import { ProjectLocatorSchema } from '../locations.js';
 import { PublicArtifactDtoSchema } from '@apicc/core/collaboration';
-import { ProjectCollaborationAccessSchema, CollaborationPreviewSchema, CollaborationPublicationSchema, CollaborationHistorySchema, CollaborationHistoryBodySchema, CollaborationPublicationsSchema, CollaborationGrantsSchema, CollaborationAuditSchema, CollaborationMockLogsSchema, CollaborationGrantMetadataSchema, PublicationOperationSchema, GrantOperationSchema } from '@apicc/execution/client/collaboration';
+import { PublicationOriginSchema, PublicationRefSchema, ProjectCollaborationAccessSchema, CollaborationPreviewSchema, CollaborationPublicationSchema, CollaborationHistorySchema, CollaborationHistoryBodySchema, CollaborationPublicationsSchema, CollaborationGrantsSchema, CollaborationAuditSchema, CollaborationMockLogsSchema, CollaborationGrantMetadataSchema, PublicationOperationSchema, GrantOperationSchema } from '@apicc/execution/client/collaboration';
 import { CollaborationHistoryQuerySchema, CollaborationHistoryRefSchema, CollaborationPublicationsQuerySchema, CollaborationGrantsQuerySchema, CollaborationMetadataQuerySchema, CollaborationMockLogsQuerySchema, CollaborationCreateGrantCommandSchema, CollaborationRotateGrantSchema, CollaborationRevokeGrantSchema, CollaborationPreviewInputSchema, CollaborationMockEnabledSchema } from '@apicc/execution/client/collaboration';
 
 export const CollaborationLocalSourceSchema = z.discriminatedUnion('kind', [
@@ -21,6 +21,7 @@ export type PendingSharingOperation = z.infer<typeof PendingSharingOperationSche
 const reconciliation = z.object({ intentId: z.string().uuid().optional() }).strict().optional();
 const context = { context: OnlineExecutionContextSchema };
 export type CollaborationLocalSource = z.infer<typeof CollaborationLocalSourceSchema>;
+export type CollaborationResultSource = Extract<CollaborationLocalSource,{kind:'online-local'}> | {kind:'server-report';jobId:string};
 const candidate = { ...context, candidateId: z.string().uuid() };
 export const CollaborationInputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('pending-operations'), ...context }).strict(),
@@ -29,9 +30,13 @@ export const CollaborationInputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('preview-local'), ...context, title: z.string(), source: CollaborationLocalSourceSchema }).strict(),
   z.object({ operation: z.literal('confirm-upload'), ...candidate }).strict(),
   z.object({ operation: z.literal('confirm-publication'), ...candidate }).strict(),
+  z.object({ operation: z.literal('open-policy'), ...context }).strict(),
   z.object({ operation: z.literal('access'), ...context, input: z.object({}).strict() }).strict(),
   z.object({ operation: z.literal('history'), ...context, input: CollaborationHistoryQuerySchema }).strict(),
   z.object({ operation: z.literal('read-history'), ...context, input: CollaborationHistoryRefSchema }).strict(),
+  z.object({ operation: z.literal('read-origin'), ...context, input: PublicationRefSchema }).strict(),
+  z.object({ operation: z.literal('read-publication'), ...context, input: PublicationRefSchema }).strict(),
+  z.object({ operation: z.literal('copy-member'), ...context, input: PublicationRefSchema }).strict(),
   z.object({ operation: z.literal('publications'), ...context, input: CollaborationPublicationsQuerySchema }).strict(),
   z.object({ operation: z.literal('grants'), ...context, input: CollaborationGrantsQuerySchema }).strict(),
   z.object({ operation: z.literal('audit'), ...context, input: CollaborationMetadataQuerySchema }).strict(),
@@ -40,6 +45,9 @@ export const CollaborationInputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('rotate-grant'), ...context, input: CollaborationRotateGrantSchema.omit({ operationIntent: true }).strict() }).strict(),
   z.object({ operation: z.literal('revoke-grant'), ...context, input: CollaborationRevokeGrantSchema }).strict(),
   z.object({ operation: z.literal('preview-online'), ...context, input: CollaborationPreviewInputSchema.extend({ source: z.discriminatedUnion('kind', [CollaborationPreviewInputSchema.shape.source.options[0], CollaborationPreviewInputSchema.shape.source.options[1], CollaborationPreviewInputSchema.shape.source.options[2], CollaborationPreviewInputSchema.shape.source.options[3]]) }).strict() }).strict(),
+  z.object({ operation: z.literal('try-mock'), ...context, input:z.object({
+    grantId:z.string(), method:z.enum(['GET','POST','PUT','PATCH','DELETE','HEAD']), path:z.string().min(1).max(2048),
+  }).strict() }).strict(),
   z.object({ operation: z.literal('copy-grant'), ...context, input: z.object({ grantId: z.string() }).strict() }).strict(),
   z.object({ operation: z.literal('reconcile-publication'), ...context, input: reconciliation }).strict(),
   z.object({ operation: z.literal('reconcile-grant'), ...context, input: reconciliation }).strict(),
@@ -52,6 +60,10 @@ export const CollaborationResultSchema = z.discriminatedUnion('stage', [
   z.object({ stage: z.literal('idle'), pending: z.array(PendingSharingOperationSchema).optional() }).strict(),
   z.object({ stage: z.literal('local'), candidateId: z.string().uuid(), artifact: PublicArtifactDtoSchema, expiresAt: z.string(), artifactBytes: z.number().int().nonnegative(), uploadBytes: z.number().int().nonnegative(), localLimits: CollaborationLocalLimitsSchema, source: z.object({ kind: z.enum(['local-debug','local-current','local-run','local-stress','online-local']), location: z.literal('local'), selectionCount: z.literal(1), project: z.union([ProjectLocatorSchema, OnlineExecutionContextSchema.shape.scope]) }).strict() }).strict(),
   z.object({ stage: z.literal('server'), candidateId: z.string().uuid(), preview: CollaborationPreviewSchema }).strict(),
+  z.object({ stage: z.literal('origin'), origin: PublicationOriginSchema.extend({
+    definitionVersion: z.string().optional(), manifestHash: z.string().optional(),
+  }).strict() }).strict(),
+  z.object({ stage: z.literal('publication'), publication: CollaborationPublicationSchema }).strict(),
   z.object({ stage: z.literal('published'), publication: CollaborationPublicationSchema }).strict(),
   z.object({ stage: z.literal('publication-reconciled'), receipt: PublicationOperationSchema }).strict(),
   z.object({ stage: z.literal('grant-reconciled'), receipt: GrantOperationSchema }).strict(),
@@ -63,6 +75,7 @@ export const CollaborationResultSchema = z.discriminatedUnion('stage', [
   z.object({ stage: z.literal('history-body'), history: CollaborationHistoryBodySchema }).strict(),
   z.object({ stage: z.literal('publications'), page: CollaborationPublicationsSchema }).strict(),
   z.object({ stage: z.literal('grants'), page: CollaborationGrantsSchema }).strict(),
+  z.object({ stage: z.literal('trial'), status:z.number().int(), body:z.string().max(65536), omitted:z.boolean() }).strict(),
   z.object({ stage: z.literal('audit'), page: CollaborationAuditSchema }).strict(),
   z.object({ stage: z.literal('mock-logs'), page: CollaborationMockLogsSchema }).strict(),
 ]);

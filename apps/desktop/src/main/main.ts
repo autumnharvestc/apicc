@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseMemberTarget } from "../shared/memberTarget.js";
 import { IpcChannel, IpcEvent } from "../shared/channels.js";
 import { createIpcDeps } from "./ipc.js";
 import { createSession } from "./session.js";
+import { createSaveRecovery } from "./saveRecovery.js";
 import { createOnlineClient } from "./online/client.js";
 import { createTokenStore } from "./online/tokenStore.js";
 import { createAiKeyStore } from "./ai/config.js";
@@ -58,6 +60,12 @@ let mainWindow: BrowserWindow | null = null;
 let pendingWake = false;
 let windowStartupComplete = false;
 
+let pendingMember=process.argv.find(arg=>parseMemberTarget(arg));
+function deliverMemberTarget() {
+  if (!pendingMember||!mainWindow||mainWindow.isDestroyed()||mainWindow.webContents.isLoadingMainFrame())return;
+  mainWindow.webContents.send(IpcEvent.MemberTarget,pendingMember);
+  pendingMember=undefined;
+}
 function wakeMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
     pendingWake = true;
@@ -113,6 +121,7 @@ function createWindow(): BrowserWindow {
   });
   mainWindows.add(win);
   mainWindow = win;
+  win.webContents.on("did-finish-load",deliverMemberTarget);
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
   if (windowsOverlay) {
     // Electron retains accelerators on hidden title bars but skips the native
@@ -173,11 +182,12 @@ function createWindow(): BrowserWindow {
 
 async function startDesktop() {
   await app.whenReady();
-  const session = createSession();
   // Explicitly injected only by the isolated packaged-host smoke. Normal startup
   // keeps Electron's user home/appData and the default credential root unchanged.
   const smokeRoot = process.env.APICC_SMOKE_ISOLATED_ROOT;
   const isolatedRoot = smokeRoot ? resolve(smokeRoot) : undefined;
+  const saveRecovery = createSaveRecovery({ directory: join(isolatedRoot ?? app.getPath("userData"), "pending-api-saves"), storage: safeStorage });
+  const session = createSession({ saveRecovery });
   const pickDirectory = async (): Promise<string> => {
     // 冒烟/e2e 逃生口：无显示器环境无法操作原生目录选择对话框，
     // 设置 APICC_SMOKE_DIR 时直接返回该目录（不设置时走原生对话框，行为不变）。
@@ -249,7 +259,7 @@ async function startDesktop() {
   // 用户级清单，D8）。createIpcDeps 未配置 plugins 时零加载（测试零扰动），生产必须显式启用。
   const plugins = { homeDir: isolatedRoot ? join(isolatedRoot, "user-home") : app.getPath("home") };
   const deps = createIpcDeps({
-    session, pickDirectory, saveFile, confirmLossyExport, online, ai, plugins,
+    session, saveRecovery, pickDirectory, saveFile, confirmLossyExport, online, ai, plugins,
     async openPluginsHome(){
       const directory=join(plugins.homeDir,".apicc");
       await mkdir(directory,{recursive:true});
@@ -308,7 +318,18 @@ async function startDesktop() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", wakeMainWindow);
+  app.on("second-instance", (_event,args) => {
+    const link=args.find(arg=>parseMemberTarget(arg));
+    if(link)pendingMember=link;
+    wakeMainWindow();
+    deliverMemberTarget();
+  });
+  app.on("open-url",(event,url)=>{
+    if(!parseMemberTarget(url))return;
+    event.preventDefault();
+    pendingMember=url;
+    if(app.isReady()){wakeMainWindow();deliverMemberTarget();}
+  });
   app.on("before-quit", beforeQuit);
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();

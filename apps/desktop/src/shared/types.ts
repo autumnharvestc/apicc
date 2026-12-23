@@ -442,6 +442,7 @@ export interface ApiccApi extends TestingApi {
   treeGet(): Promise<LocalTreeNodeDTO>;
   nodeCreate(input: NodeCreateInput): Promise<NodeCreatedDTO>;
   directoryInspect(input:{root:string;locator:ProjectLocator}):Promise<{project:ContractProject;revision:string}>;
+  projectRevision(input: import("./revisions.js").RevisionInput): Promise<import("./revisions.js").RevisionResult>;
   containerSettingsSave(input: import("./containerSettings.js").ContainerSettingsSave): Promise<void>;
   directoryApply(input: { locator: ProjectLocator; source?: ProjectLocator; root: string; revision: string; change: import("./directoryChange.js").DirectoryChange }): Promise<import("./directoryChange.js").DirectoryReceipt>;
   nodeRename(node: NodeLocator, name: string): Promise<void>;
@@ -455,6 +456,7 @@ export interface ApiccApi extends TestingApi {
   containerGet(target: ContainerTarget): Promise<ContainerDetail>;
   globalsGet(locator: ProjectLocator): Promise<ProjectGlobalSettings>;
   apiGet(locator: ApiLocator): Promise<ApiDetail>;
+  apiSaveRecovery(input: import("./saveRecovery.js").RecoveryAction): Promise<import("./saveRecovery.js").InterruptedSave[]>;
   apiCreateFromRequestDraft(input: CreateApiFromRequestDraftInput): Promise<CreateApiFromRequestDraftResult>;
   debugProjectContext(locator: ProjectLocator): Promise<DebugProjectContext>;
   apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview?: import("./contractPreview.js").ContractPreview): Promise<ApiSaveResult>;
@@ -568,6 +570,7 @@ export interface ApiccApi extends TestingApi {
   /** 登出：吊销服务端 token + 清本地登录态。 */
   onlineLogout(): Promise<void>;
   /** 登录态恢复（任务 2 裁定 A）：存档 token 验活通过 → restored 携用户；失败/无存档 → signed-out（已清档），不抛。 */
+  onMemberTarget?(listener:(url:string)=>void):()=>void;
   onOnlineExpired?(listener:(event:{baseUrl:string;userId:string})=>void):()=>void;
   onlineResume(input: OnlineResumeInput): Promise<OnlineResumeOutput>;
   onlineMe(): Promise<OnlineUser>;

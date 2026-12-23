@@ -64,6 +64,24 @@ function setup(handler: (req: CapturedRequest) => Response) {
 }
 
 describe("online:* 频道接线", () => {
+  it('delivers default binding receipts and only the requested fixed job inputs through the execution channel', async () => {
+    const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
+    const attachmentPaths={'fixtures/body.bin':{refId:'fixed',version:'4',hash:'a'.repeat(64)}};
+    const f=setup(req=>{
+      if (req.url.endsWith('/auth/login')) return json(200, { token:'tok',expiresAt:'2099-01-01T00:00:00Z',user:{...USER,id:'7'} });
+      if (req.url.endsWith('/tree')) return json(200, { workspaceId:'11',rootVersion:1,files:[],projects:[] });
+      if (req.url.endsWith('/groups')) return json(200,[]);
+      if (req.url.endsWith('/attachment-bindings')) return json(200,{version:'2',attachmentPaths});
+      if (req.url.endsWith('/attachment-uses?jobId=5')) return json(200,[{kind:'job',id:'5',attachmentPaths}]);
+      return json(400,{code:'unexpected_test_request'});
+    });
+    try {
+      await f.deps.handle('online:login', {}, {baseUrl:'https://control.test',username:'alice',password:'password8'});
+      await f.deps.handle('online:workspace:open', {}, {workspaceId:'11',name:'Workspace',myRole:'EDITOR'});
+      expect(await f.deps.handle('online:execution',{}, {context,operation:'saveAttachmentBindings',attachmentPaths,expectedVersion:'1'})).toEqual({version:'2',attachmentPaths});
+      expect(await f.deps.handle('online:execution',{}, {context,operation:'jobAttachmentPaths',jobId:'5'})).toEqual({jobId:'5',attachmentPaths});
+    } finally {await f.deps.stopOnlineExecutions();}
+  });
   it.each(['create', 'replace', 'delete'] as const)('refuses stale project credential %s without rebasing the visible version', async action => {
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
     const contractProjectId = randomUUID();

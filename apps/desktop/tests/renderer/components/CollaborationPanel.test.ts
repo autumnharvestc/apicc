@@ -35,9 +35,9 @@ it('final I04 replacement activation clears only old renderer pending ownership 
   expect.soft(api.calls.filter(row=>row.operation==='create-grant')).toHaveLength(2);expect(store.result?.stage).toBe('grant');
 });
 it.each([['zh-CN','授权结果未决','先对账原操作'],['en','Grant result is pending','Reconcile the original operation first']] as const)('final I04 shows %s busy and pending recovery without another command',async(language,pendingText,hint)=>{
-  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();i18n.global.locale.value=language;store.context=context;await store.loadPublications();await store.loadGrants('41');
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();i18n.global.locale.value=language;await store.activate(context);await store.loadPublications();await store.loadGrants('41');
   let reject!:(error:Error)=>void;const gate=new Promise<any>((_,no)=>{reject=no;});api.override(input=>input.operation==='create-grant'?gate:undefined);
-  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});expect(view.text()).toContain('42');
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});expect(view.text()).toContain('42'); await reviewExternal(store, view);
   const first=store.createGrant('members',60000,false).catch(()=>{});await flushPromises();
   expect.soft(view.get('[data-testid="create-grant"]').attributes('disabled')).toBeDefined();expect.soft(view.get('[data-testid="rotate-grant"]').attributes('disabled')).toBeDefined();
   const duplicate=store.createGrant('members',60000,false).catch(()=>{});reject(new Error('collaboration-grant-pending'));await Promise.all([first,duplicate]);await flushPromises();
@@ -45,39 +45,87 @@ it.each([['zh-CN','授权结果未决','先对账原操作'],['en','Grant result
   expect.soft(view.get('[data-testid="create-grant"]').attributes('disabled')).toBeDefined();await view.get('[data-testid="reconcile-grant"]').trigger('click');await flushPromises();
   expect.soft(view.text()).toContain(language==='en'?'key was not obtained':'密钥未取得');expect(api.calls.filter(row=>row.operation==='rotate-grant')).toHaveLength(0);
 });
-it.each([['zh-CN','接口文档'],['en','API documentation']] as const)('final M01 localizes only a newly generated %s document title',async(language,title)=>{
-  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();i18n.global.locale.value=language;store.context=context;const view=mount(CollaborationPanel,{props:{collaboration:store,saved:{revision:'12',manifestHash:'c'.repeat(64)}},global:{plugins:[i18n]}});
-  await view.get('[data-testid="preview-document"]').trigger('click');await flushPromises();expect(api.calls.at(-1)).toMatchObject({operation:'preview-online',input:{title}});
+const saved = { revision: '12', manifestHash: 'c'.repeat(64) };
+function savedDocumentProject() {
+  const api = (id: string, status: string) => ({ contract: { id, request: { protocol: 'http', method: 'GET', path: '/' + id }, metadata: { name: id, version: '1', status, tags: ['orders', 'all'] } } });
+  return { name: 'Orders', collections: [
+    { id: 'orders', name: 'Orders', apis: [api('draft-api','draft'),api('old-api','deprecated')], folders: [{ id: 'list', name: 'List', folders: [], apis: [api('orders-list','published')] }] },
+    { id: 'billing', name: 'Billing', apis: [], folders: [{ id: 'list-2', name: 'List', folders: [], apis: [api('billing-list','published')] }] },
+  ] } as unknown as import('@apicc/core').ContractProject;
+}
+async function documentHarness(initialScope = '', dirty = false) {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.activate(context);
+  const view = mount(CollaborationPanel, { props: { collaboration: store, saved, project: savedDocumentProject(), initialScope, dirty }, global: { plugins: [i18n] } });
+  return { api, store, i18n, view };
+}
+it.each([['zh-CN','接口文档'],['en','API documentation']] as const)('C01 requires an explicit saved scope and localized title in %s',async(language,title)=>{
+  const { api, i18n, view } = await documentHarness();
+  i18n.global.locale.value=language;
+  await view.get('[data-testid=preview-document]').trigger('click');
+  await flushPromises();
+  expect(api.calls.some(c => c.operation === 'preview-online')).toBe(false);
+  const scope = view.get('[data-testid=document-scope]');
+  expect(scope.text()).toContain('Orders / List');
+  expect(scope.text()).toContain('Billing / List');
+  await scope.setValue('folder:orders/list');
+  await view.get('[data-testid=document-preview]').trigger('click');
+  expect(api.calls.at(-1)).toMatchObject({operation:'preview-online', input:{ title, source: { ...saved, scope: { kind: 'apis', contractIds: ['orders-list'] } } }});
+});
+it('C01 shows unsaved changes but previews only the selected saved API and invalidates on scope or revision changes', async () => {
+  const { api, store, view } = await documentHarness('api:orders-list', true);
+  expect(view.text()).toContain('Unsaved');
+  await view.get('[data-testid=document-preview]').trigger('click');
+  await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({ operation: 'preview-online', input: { source: { ...saved, scope: { kind: 'apis', contractIds: ['orders-list'] } } } });
+  await view.get('[data-testid=document-scope]').setValue('api:draft-api');
+  expect(store.preview).toBeNull();
+  expect(view.get('[data-testid=document-preview]').attributes('disabled')).toBeDefined();
+  await view.get('[data-testid=include-draft]').setValue(true);
+  await view.get('[data-testid=document-preview]').trigger('click');
+  await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({ input: { source: { scope: { contractIds: ['draft-api'] } } } });
+  await view.setProps({ saved: { ...saved, revision: '13' } });
+  expect(store.preview).toBeNull();
+  expect(api.calls.filter(c => c.operation === 'confirm-publication')).toHaveLength(0);
+});
+it('C01 unions tag matches and explicitly includes deprecated APIs without draft APIs', async () => {
+  const { api, view } = await documentHarness('tags');
+  expect(view.get('[data-testid=document-preview]').attributes('disabled')).toBeDefined();
+  await view.get('[data-testid=document-tags]').setValue(['all', 'orders']);
+  await view.get('[data-testid=include-deprecated]').setValue(true);
+  await view.get('[data-testid=document-preview]').trigger('click');
+  expect(api.calls.at(-1)).toMatchObject({ input: { source: { scope: { kind: 'apis', contractIds: ['old-api','orders-list','billing-list'] } } } });
 });
 // I4: a changed server default during explicit conflict refresh must not replace an edited draft.
 it.each([[180000, 240000], [60000, 90000]])('round2 preserves edited duration across conflict refresh to default %s and maximum %s', async (nextDefault, nextMaximum) => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadPublications(); await store.loadGrants('41');
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); await store.loadPublications(); await store.loadGrants('41');
   const refreshed = await api.onlineCollaboration({ operation: 'grants', context, input: { publicationId: '41' } }); if (refreshed.stage !== 'grants') throw new Error('fixture');
-  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42'); expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('604800000');
-  await view.get('[data-testid="grant-duration"]').setValue('120000'); const count = api.calls.length;
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('42'); expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('7');
+  await view.get('[data-testid="grant-unit"]').setValue('60000'); await view.get('[data-testid="grant-duration"]').setValue('2'); const count = api.calls.length;
   api.override(input => { if (input.operation === 'create-grant') throw new Error('publication_revision_conflict'); });
   await view.get('[data-testid="create-grant"]').trigger('click'); await flushPromises(); expect(api.calls.slice(count).map(row => row.operation)).toEqual(['create-grant']); expect(view.text()).toContain('Publication revision changed');
   refreshed.page.constraints.defaultShareDurationMs.value = nextDefault; refreshed.page.constraints.maxShareDurationMs.value = nextMaximum;
   api.override(input => input.operation === 'grants' ? refreshed : undefined);
   await view.get('[data-testid="refresh-collaboration"]').trigger('click'); await flushPromises(); expect(store.grantConstraints!.defaultShareDurationMs.value).toBe(nextDefault); expect(store.grantConstraints!.maxShareDurationMs.value).toBe(nextMaximum);
-  expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000'); expect.soft(api.calls.slice(count).map(row => row.operation)).toEqual(['create-grant', 'publications', 'grants']);
-  if (nextMaximum < 120000) { await view.get('[data-testid="create-grant"]').trigger('click'); await flushPromises(); expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000'); expect.soft(view.text()).toContain('Use a whole-millisecond duration from 60,000 ms through the current maximum'); expect.soft(api.calls.slice(count).map(row => row.operation)).toEqual(['create-grant', 'publications', 'grants']); }
+  expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('2'); expect.soft(api.calls.slice(count).map(row => row.operation)).toEqual(['create-grant', 'publications', 'grants']);
+  if (nextMaximum < 120000) { await view.get('[data-testid="confirm-content"]').setValue(true); await view.get('[data-testid="create-grant"]').trigger('click'); await flushPromises(); expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('2'); expect.soft(view.text()).toContain('Use a whole-millisecond duration from 60,000 ms through the current maximum'); expect.soft(api.calls.slice(count).map(row => row.operation)).toEqual(['create-grant', 'publications', 'grants']); }
 });
 it.each([1, 59999])('round1 refuses sub-minute grant duration %s after a lawful minimum choice', async duration => {
   const api = port(), store = createCollaborationStore(api); store.context = context; await store.loadPublications(); await store.loadGrants('41'); await store.createGrant('members', 60000, false); expect(api.calls.at(-1)!.operation).toBe('create-grant'); const count = api.calls.length;
   await expect(store.createGrant('members', duration, false)).rejects.toThrow('collaboration-grant-input-invalid'); expect(api.calls).toHaveLength(count);
 });
 it.each([['zh-CN', '最短 60,000 ms', '期限从服务器创建时开始'], ['en', 'Minimum 60,000 ms', 'Duration starts at server creation']] as const)('round1 explains the real minimum and server-started duration in %s before creation', async (language, minimum, start) => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); i18n.global.locale.value = language; store.context = context; await store.loadPublications(); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42'); expect.soft(view.text()).toContain(minimum); expect.soft(view.text()).toContain(start);
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); i18n.global.locale.value = language; await store.activate(context); await store.loadPublications(); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('42'); expect.soft(view.text()).toContain(minimum); expect.soft(view.text()).toContain(start);
 });
 it.each([['create', 'publication_revision_conflict', '发布副本修订已变化', 'Publication revision changed'], ['rotate', 'grant_revision_conflict', '授权修订已变化', 'Grant revision changed']] as const)('round1 preserves form input after %s CAS conflict and refreshes only on explicit action', async (command, code, zh, en) => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadPublications(); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42');
-  await view.get('[data-testid="grant-audience"]').setValue('external'); await view.get('[data-testid="grant-duration"]').setValue('120000'); const count = api.calls.length;
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); await store.loadPublications(); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('42');
+  await view.get('[data-testid="grant-audience"]').setValue('external'); await view.get('[data-testid="grant-unit"]').setValue('60000'); await view.get('[data-testid="grant-duration"]').setValue('2'); const count = api.calls.length;
   api.override(input => { if (input.operation === `${command}-grant`) throw new Error(code); }); await view.get(`[data-testid="${command}-grant"]`).trigger('click'); await flushPromises();
   if (command === 'rotate') { document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); }
   i18n.global.locale.value = 'zh-CN'; await flushPromises(); expect.soft(view.text()).toContain(zh); expect.soft(view.text()).toContain('明确刷新当前修订'); i18n.global.locale.value = 'en'; await flushPromises(); expect.soft(view.text()).toContain(en); expect.soft(view.text()).toContain('explicitly refresh current revisions');
-  expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000'); expect((view.get('[data-testid="grant-audience"]').element as HTMLSelectElement).value).toBe('external'); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`]);
-  await view.get('[data-testid="refresh-collaboration"]').trigger('click'); await flushPromises(); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`, 'publications', 'grants']); expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000');
+  expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('2'); expect((view.get('[data-testid="grant-audience"]').element as HTMLSelectElement).value).toBe('external'); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`]);
+  await view.get('[data-testid="refresh-collaboration"]').trigger('click'); await flushPromises(); expect(api.calls.slice(count).map(row => row.operation)).toEqual([`${command}-grant`, 'publications', 'grants']); expect((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('2');
 });
 // I2: context alone is not a management-selection identity within one project.
 it.each(['create', 'rotate', 'revoke'] as const)('round1 keeps publication B when publication A has a late %s receipt', async command => {
@@ -110,6 +158,7 @@ it.each([['zh-CN', '已失活', '责任资格已变化', '策略已变化', '未
   api.override(input => input.operation === 'grants' ? { ...page, page: { ...page.page, items: ['revoked','expired','responsibility_changed','policy_changed','future-reason'].map((reason, index) => ({ ...grant(), id: String(42 + index), state: 'inactive', reason, revision: 2 })) } } : undefined);
   await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42');
   for (const label of [inactive, language === 'zh-CN' ? '已撤销' : 'Revoked', language === 'zh-CN' ? '已到期' : 'Expired', responsibility, policy, unknown, 'future-reason']) expect.soft(view.text()).toContain(label);
+  expect(view.text()).toContain(language === 'zh-CN' ? '无法收回已下载的文件' : 'Downloaded files cannot be recalled');
   expect.soft(view.text()).not.toContain('collaboration.codes.inactive'); expect(store.grants[0]!.revision).toBe(2);
 });
 it('round1 requires an explicit authoritative refresh after revoke rather than inventing state or revision', async () => {
@@ -168,10 +217,12 @@ it('keeps the newly selected fixed publication when an older grant directory res
   const pending = store.loadGrants('41'); await store.loadGrants('43'); expect(store.grants[0]!.id).toBe('99'); release(old); await pending; expect.soft(store.selectedPublicationId).toBe('43'); expect.soft(store.grants[0]!.id).toBe('99');
 });
 it('enables only an explicitly selected saved Mock using its current revision and displays independent activity', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; const { artifact: _, ...metadata } = publication(), mock = { ...metadata, kind: 'mock' as const, trust: 'saved-contract' as const, enabled: false, source: { kind: 'mock' as const, revision: '12', digest: 'c'.repeat(64), uploadId: null, uploadedBy: null, jobId: null } };
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); const { artifact: _, ...metadata } = publication(), mock = { ...metadata, kind: 'mock' as const, trust: 'saved-contract' as const, enabled: false, source: { kind: 'mock' as const, revision: '12', digest: 'c'.repeat(64), uploadId: null, uploadedBy: null, jobId: null } };
   api.override(input => input.operation === 'publications' ? { stage: 'publications', page: { items: [{ ...mock, policyRevision: 2 }], nextCursor: null } } : input.operation === 'set-mock' ? { stage: 'published', publication: { ...mock, enabled: true, revision: 4, plan: { sourceProjectRevision: 'c'.repeat(64), routes: [] }, planFingerprint: 'd'.repeat(64), activity: { state: 'active', activeRequests: 1, stateLabel: '正在处理请求' } } } : undefined);
   await store.loadPublications(); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('41'); expect(api.calls.some(call => call.operation === 'set-mock')).toBe(false);
-  await view.get('[data-testid="mock-enable"]').trigger('click'); await flushPromises(); expect(api.calls.at(-1)).toEqual({ operation: 'set-mock', context, input: { publicationId: '41', enabled: true, expectedRevision: 3 } }); expect(view.text()).toContain('Already admitted requests'); expect(store.publications[0]).toMatchObject({ revision: 4, enabled: true });
+  await view.get('[data-testid="mock-enable"]').trigger('click'); await flushPromises();
+  expect(api.calls.some(call => call.operation === 'set-mock')).toBe(false);
+  document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); expect(api.calls.at(-1)).toEqual({ operation: 'set-mock', context, input: { publicationId: '41', enabled: true, expectedRevision: 3 } }); expect(view.text()).toContain('Already admitted requests'); expect(store.publications[0]).toMatchObject({ revision: 4, enabled: true });
   const count = api.calls.length; await store.close(); expect(api.calls.slice(count).map(call => call.operation)).toEqual(['cancel-preview']);
 });
 
@@ -186,7 +237,7 @@ it('shows an explicit key-unavailable remedy after a real successful copy withou
   const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42'); expect(view.text()).toContain('The key is not available; explicitly rotate to obtain a new key'); expect(api.calls.filter(call => call.operation === 'rotate-grant')).toEqual([]);
 });
 it('keeps revoked grant metadata readable but explains that rotation cannot revive it', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.get('[data-testid="rotate-grant"]').attributes('disabled')).toBeUndefined(); store.grants[0]!.state = 'inactive'; store.grants[0]!.reason = 'revoked'; await flushPromises();
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); await store.loadGrants('41'); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.get('[data-testid="rotate-grant"]').attributes('disabled')).toBeUndefined(); store.grants[0]!.state = 'inactive'; store.grants[0]!.reason = 'revoked'; await flushPromises();
   expect.soft(view.get('[data-testid="rotate-grant"]').attributes('disabled')).toBeDefined(); expect.soft(view.text()).toContain('Inactive grants cannot be revived; create a new grant explicitly');
 });
 it.each(['create', 'rotate'] as const)('does not restore a late grant %s result into another selected project', async command => {
@@ -222,13 +273,13 @@ it('initializes readable publication metadata without history capability rather 
   expect(api.calls.map(call => call.operation)).toEqual(['activate', 'access', 'publications']);
 });
 it('uses the actual current default grant duration and disables policy-forbidden download input', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; const result = await api.onlineCollaboration({ operation: 'grants', context, input: { publicationId: '41' } }); if (result.stage !== 'grants') throw new Error('fixture'); result.page.constraints.defaultShareDurationMs.value = 120000; api.override(input => input.operation === 'grants' ? result : undefined); await store.loadPublications(); await store.loadGrants('41');
-  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('120000 ms');
-  expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('120000'); expect.soft(view.get('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); const result = await api.onlineCollaboration({ operation: 'grants', context, input: { publicationId: '41' } }); if (result.stage !== 'grants') throw new Error('fixture'); result.page.constraints.defaultShareDurationMs.value = 120000; api.override(input => input.operation === 'grants' ? result : undefined); await store.loadPublications(); await store.loadGrants('41');
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('120000 ms');
+  expect.soft((view.get('[data-testid="grant-duration"]').element as HTMLInputElement).value).toBe('2'); expect.soft(view.get('input[type="checkbox"]').attributes('disabled')).toBeDefined();
 });
 
-it.each(['document', 'mock'] as const)('requires saving dirty %s edits before another preview can be sent', async kind => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.result = { stage: 'published', publication: publication() };
+it.each(['mock'] as const)('requires saving dirty %s edits before another preview can be sent', async kind => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); api.calls.length = 0; store.result = { stage: 'published', publication: publication() };
   const view = mount(CollaborationPanel, { props: { collaboration: store, saved: { revision: '12', manifestHash: 'c'.repeat(64) }, dirty: false }, global: { plugins: [i18n] } });
   await view.get(`[data-testid="preview-${kind}"]`).trigger('click'); await flushPromises(); expect(store.preview?.stage).toBe('server'); const count = api.calls.length;
   await view.setProps({ dirty: true }); await view.get(`[data-testid="preview-${kind}"]`).trigger('click'); await flushPromises();
@@ -242,7 +293,7 @@ it('does not restore a late saved-source preview after the user cancels it', asy
 });
 it.each(['history', 'publications', 'grants', 'read-history'] as const)('does not put a late %s response into a different selected target project', async operation => {
   const api = port(), store = createCollaborationStore(api); store.context = context;
-  const run = () => operation === 'history' ? store.loadHistory() : operation === 'publications' ? store.loadPublications() : operation === 'grants' ? store.loadGrants('41') : store.readHistory({ id: '40', source: 'member-history' });
+  const run = () => operation === 'history' ? store.loadHistory() : operation === 'publications' ? store.loadPublications() : operation === 'grants' ? store.loadGrants('41') : store.readHistory({ id: store.context?.scope.projectId === '44' ? '99' : '40', source: 'member-history' });
   await run(); const key = operation === 'read-history' ? 'historyBody' : operation;
   expect((store as any)[key]).toBeTruthy();
   let release!: (result: any) => void; const wait = new Promise<any>(yes => { release = yes; }); const response = await api.onlineCollaboration({ operation, context, input: operation === 'grants' ? { publicationId: '41' } : operation === 'read-history' ? { id: '40', source: 'member-history' } : {} } as any);
@@ -257,7 +308,7 @@ it.each(['history', 'publications', 'grants', 'read-history'] as const)('does no
 it('disables grant writes without the corresponding current purpose capability while keeping metadata visible', async () => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadPublications(); await store.loadGrants('41');
   const access = await api.onlineCollaboration({ operation: 'access', context, input: {} }); Object.assign(store, { access: access.stage === 'access' ? access.access : null });
-  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42'); expect(view.get('[data-testid="create-grant"]').attributes('disabled')).toBeUndefined();
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('42'); expect(view.get('[data-testid="create-grant"]').attributes('disabled')).toBeUndefined();
   Object.assign(store, { access: { ...(store as any).access, capabilities: ['history.read'] } }); await flushPromises();
   for (const command of ['create', 'rotate', 'revoke']) expect.soft(view.get(`[data-testid="${command}-grant"]`).attributes('disabled')).toBeDefined();
 });
@@ -266,20 +317,20 @@ it.each([0, 7776000001, 1.5])('refuses invalid grant duration %s after a legal e
   await store.createGrant('members', 60000, false); expect(api.calls.at(-1)!.operation).toBe('create-grant'); const count = api.calls.length;
   await expect(store.createGrant('members', duration, false)).rejects.toThrow('collaboration-grant-input-invalid'); expect(api.calls).toHaveLength(count); expect(store.error).toBe('collaboration-grant-input-invalid');
 });
-it.each(['document', 'mock'] as const)('previews only the selected saved %s descriptor instead of uploading a renderer artifact', async kind => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.result = { stage: 'published', publication: publication() };
+it.each(['mock'] as const)('previews only the selected saved %s descriptor instead of uploading a renderer artifact', async kind => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); store.result = { stage: 'published', publication: publication() };
   const saved = { revision: '12', manifestHash: 'c'.repeat(64) }, view = mount(CollaborationPanel, { props: { collaboration: store, saved, dirty: false }, global: { plugins: [i18n] } }); expect(view.text()).toContain('41');
   await view.get(`[data-testid="preview-${kind}"]`).trigger('click'); await flushPromises();
-  expect(api.calls.at(-1)).toEqual({ operation: 'preview-online', context, input: { title: kind === 'document' ? 'API documentation' : 'Mock', includeEvidence: false, source: { kind, ...saved, scope: { kind: 'project' } } } }); expect(store.preview?.stage).toBe('server');
+  expect(api.calls.at(-1)).toEqual({ operation: 'preview-online', context, input: { title: 'Mock', includeEvidence: false, source: { kind, ...saved, scope: { kind: 'project' } } } }); expect(store.preview?.stage).toBe('server');
 });
 
 it('creates only after explicit audience, duration and download review, using the fixed publication revision', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.result = { stage: 'published', publication: publication() }; await store.loadPublications(); await store.loadGrants('41');
-  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42');
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); store.result = { stage: 'published', publication: publication() }; await store.loadPublications(); await store.loadGrants('41');
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); await reviewExternal(store, view); expect(view.text()).toContain('42');
   expect(api.calls.filter(call => call.operation === 'create-grant')).toHaveLength(0);
-  await view.get('[data-testid="grant-audience"]').setValue('members'); await view.get('[data-testid="grant-duration"]').setValue('60000');
+  await view.get('[data-testid="grant-unit"]').setValue('60000'); await view.get('[data-testid="grant-duration"]').setValue('1');
   await view.get('[data-testid="create-grant"]').trigger('click'); await flushPromises();
-  const call = api.calls.find(call => call.operation === 'create-grant')!; expect(call).toMatchObject({ context, input: { publicationId: '41', purpose: 'view', audience: 'members', downloadAllowed: false, expectedRevision: 3 } });
+  const call = api.calls.find(call => call.operation === 'create-grant')!; expect(call).toMatchObject({ context, input: { publicationId: '41', purpose: 'view', audience: 'external', downloadAllowed: false, expectedRevision: 3 } });
   expect(call.input).toMatchObject({ durationMs: 60000 }); expect(call.input).not.toHaveProperty('expiresAt');
 });
 it.each([['zh-CN', '授权已创建，但密钥未取得', '仅明确轮换才生成新密钥'], ['en', 'The grant was created, but its key was not obtained', 'Only an explicit rotation creates a new key']] as const)('explains %s lost-create reconciliation without a hidden write retry', async (locale, reason, next) => {
@@ -294,21 +345,21 @@ it.each([['zh-CN', '外部受众', '授权到期时间', '下载权限', '修订
 });
 
 it('reopens a fixed publication and recovers nonsecret grant management after the create response is gone', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.result = { stage: 'published', publication: publication() };
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); api.calls.length = 0; store.result = { stage: 'published', publication: publication() };
   const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
   expect(view.text()).toContain('41');
   await view.get('[data-testid="load-publications"]').trigger('click'); await flushPromises();
   await view.get('[data-testid="manage-grants"]').trigger('click'); await flushPromises();
-  expect(api.calls.map(call => call.operation)).toEqual(['publications', 'grants']); expect(view.text()).toContain('42');
+  expect(api.calls.map(call => call.operation)).toEqual(['access', 'publications', 'grants', 'read-publication']); expect(view.text()).toContain('42');
   expect.soft(view.text()).toContain('604800000 ms'); expect.soft(view.text()).toContain('7776000000 ms'); expect.soft(view.text()).not.toContain('https://public.test');
   expect.soft(view.text()).not.toContain('intent'); expect(view.find('pre').exists()).toBe(false);
 });
 
 it.each(['copy', 'rotate', 'revoke'] as const)('performs only the explicit %s action using the displayed grant revision', async command => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.result = { stage: 'published', publication: publication() };
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); await store.activate(context); api.calls.length = 0; store.result = { stage: 'published', publication: publication() };
   const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('41');
   await view.get('[data-testid="load-publications"]').trigger('click'); await flushPromises(); await view.get('[data-testid="manage-grants"]').trigger('click'); await flushPromises();
-  expect(view.text()).toContain('42'); const count = api.calls.length;
+  expect(view.text()).toContain('42'); if (command === 'copy') { store.availableGrantId = '42'; await flushPromises(); } const count = api.calls.length;
   await view.get(`[data-testid="${command}-grant"]`).trigger('click'); await flushPromises();
   if (command !== 'copy') { document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); }
   expect(api.calls[count]).toEqual({ operation: `${command}-grant`, context, input: command === 'copy' ? { grantId: '42' } : { grantId: '42', expectedRevision: 1 } });
@@ -318,7 +369,7 @@ it.each(['copy', 'rotate', 'revoke'] as const)('performs only the explicit %s ac
 
 it.each(['rotate', 'revoke'] as const)('confirms %s only for the original publication and revision', async command => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
-  store.context = context; await store.loadGrants('41');
+  await store.activate(context); await store.loadGrants('41');
   const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
   i18n.global.locale.value = 'zh-CN';
   const open = async () => { await view.get('[data-testid="'+command+'-grant"]').trigger('click'); await flushPromises(); };
@@ -333,4 +384,337 @@ it.each(['rotate', 'revoke'] as const)('confirms %s only for the original public
   await open(); const submit = button('confirm')!; submit.click(); submit.click(); await flushPromises();
   expect(writes()).toHaveLength(1); expect(writes()[0]).toMatchObject({ input: { grantId: '42', expectedRevision: 2 } });
   expect(button('confirm')).toBeNull();
+});
+
+it('C02 copies a member locator repeatedly, reads the fixed copy before issuing an external grant', async () => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.activate(context);
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  await view.get('[data-testid="read-publication"]').trigger('click'); await flushPromises();
+  expect(view.text()).toContain('Selected safe report');
+  for (let i = 0; i < 2; i++) {
+    await view.get('[data-testid="copy-member"]').trigger('click');
+    await flushPromises();
+  }
+  expect(api.calls.filter(row => row.operation === 'copy-member')).toHaveLength(2);
+  expect(api.calls.filter(row => row.operation === 'create-grant')).toHaveLength(0);
+  await view.get('[data-testid="manage-grants"]').trigger('click'); await flushPromises();
+  expect(view.find('[data-testid="grant-duration"]').exists()).toBe(false);
+  await view.get('[data-testid="grant-audience"]').setValue('external');
+  expect(view.get('[data-testid="create-grant"]').attributes('disabled')).toBeDefined();
+  await view.get('[data-testid="confirm-content"]').setValue(true);
+  await view.get('[data-testid="create-grant"]').trigger('click'); await flushPromises();
+  expect(api.calls.filter(row => row.operation === 'create-grant')).toHaveLength(1);
+  expect((view.get('[data-testid="confirm-content"]').element as HTMLInputElement).checked).toBe(false);
+});
+it('C03 does not expose writes while rights are unknown, still offers member read', async () => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  store.context = context; await store.loadPublications();
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  expect(view.find('[data-testid="manage-grants"]').exists()).toBe(false);
+  expect(view.find('[data-testid="read-publication"]').exists()).toBe(true);
+});
+
+async function reviewExternal(store: ReturnType<typeof createCollaborationStore>, view: ReturnType<typeof mount>) {
+  await store.readPublication('41');
+  await view.get('[data-testid="grant-audience"]').setValue('external');
+  await view.get('[data-testid="confirm-content"]').setValue(true);
+}
+
+it('C01-10 verifies the latest saved revision on read, never showing a stale editor or a late reply', async () => {
+  const api = port(), {i18n} = createI18nInstance();
+  i18n.global.locale.value = 'zh-CN';
+  let calls = 0, release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const store = createCollaborationStore({ ...api, projectRevision: async (input: import('../../../src/shared/revisions.js').RevisionInput) => {
+    expect(input).toEqual({operation:'list', scope:{kind:'online',context}});
+    const call = ++calls;
+    if (call === 1) await delayed;
+    if (call === 3) throw Error('forbidden');
+    return {entries:[{version:call === 1 ? '16' : '17', createdAt:'2026-12-23T15:02:00Z', source:'save', manifestHash:'d'.repeat(64), retentionDays:30}]};
+  }});
+  await store.activate(context);
+  const { safeDocument } = await import('../../../../../packages/core/tests/collaboration/fixtures.js');
+  const { CollaborationPublicationSchema } = await import('@apicc/execution/client/collaboration');
+  const source = { ...publication().source, kind:'document',revision:'15',digest:'c'.repeat(64) };
+  const copy = CollaborationPublicationSchema.parse({ ...publication(),kind:'document',source,artifact:safeDocument() });
+  const view = mount(CollaborationPanel,{ props:{collaboration:store,saved:{revision:'15',manifestHash:source.digest}},global:{plugins:[i18n]} });
+  store.publication = copy; await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).not.toContain('当前已保存版本 15');
+  store.closePublication();
+  store.publication = { ...copy }; await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('发布时版本 15 · 当前已保存版本 17');
+  release(); await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('当前已保存版本 17');
+  store.closePublication();
+  store.publication = { ...copy }; await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('未核对');
+  i18n.global.locale.value = 'en'; await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('not verified');
+});
+
+it('V02 forwards the saved manifest identity and selected API IDs to definition history', async () => {
+  const api = port(), store = createCollaborationStore(api), {i18n} = createI18nInstance();
+  await store.activate(context);
+  const { safeDocument } = await import('../../../../../packages/core/tests/collaboration/fixtures.js');
+  const source = { ...publication().source,kind:'document' as const,revision:'15',digest:'c'.repeat(64) };
+  const { CollaborationPublicationSchema } = await import('@apicc/execution/client/collaboration');
+  store.publication = CollaborationPublicationSchema.parse({ ...publication(),kind:'document',source,artifact:safeDocument() });
+  const view = mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  api.override(input => input.operation === 'read-origin' ? {stage:'origin',origin:{
+    publicationId:'41',digest:publication().digest,scope:{kind:'apis',contractIds:['original-id']},snapshotId:null,
+  }}:undefined);
+  let captured: unknown;
+  window.addEventListener('apicc:revision', event => { captured = (event as CustomEvent).detail; }, {once:true});
+  await view.get('[data-testid=origin-saved]').trigger('click');
+  await flushPromises();
+  expect(captured).toEqual({version:'15',digest:source.digest,apiIds:['original-id']});
+});
+
+it('C04 C07 returns from an empty page, clears invisible selection and ignores older responses', async () => {
+  const api = port(), store = createCollaborationStore(api), {i18n} = createI18nInstance();
+  await store.activate(context); await store.loadGrants('41'); await store.readPublication('41');
+  store.publicationsCursor = 'next';
+  const page = store.publications;
+  let release!: (value:unknown) => void;
+  const delayed = new Promise<any>(resolve => {release=resolve;});
+  api.override(input => input.operation === 'publications' ?
+    input.input.cursor === 'old' ? delayed : {stage:'publications',page:{items:input.input.cursor ? [] : page, nextCursor:null}} : undefined);
+  const view = mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  const old = store.loadPublications({cursor:'old'});
+  await store.nextPublications();
+  release({stage:'publications',page:{items:page,nextCursor:'stale'}});await old;
+  expect(store.publications).toEqual([]);
+  expect(store.publication).toBeNull(); expect(store.selectedPublicationId).toBe(''); expect(store.grantConstraints).toBeNull();
+  await view.get('[data-testid=publications-prev]').trigger('click');await flushPromises();
+  expect(store.publications).toEqual(page);
+  expect(api.calls.at(-1)).toMatchObject({operation:'publications',input:{}});
+});
+it('C04 C07 returns to selected grant page and distinguishes loaded empty from unread',async()=>{
+  const api = port(), store = createCollaborationStore(api), {i18n} = createI18nInstance();
+  i18n.global.locale.value = 'zh-CN';
+  await store.activate(context);await store.loadGrants('41');
+  const constraints = store.grantConstraints!;
+  store.grantsCursor = 'next';
+  api.override(input=>input.operation==='grants' ? {stage:'grants',page:{items:input.input.cursor?[]:[grant()],constraints,nextCursor:null}}:undefined);
+  const view = mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  await view.get('[data-testid=grants-next]').trigger('click');await flushPromises();
+  expect(view.text()).toContain('本页暂无记录。');
+  expect(view.text()).not.toContain('collaboration.directory.');
+  expect(view.text()).not.toContain('尚未读取授权');
+  await view.get('[data-testid=grants-prev]').trigger('click');await flushPromises();
+  expect(store.grants[0]?.publicationId).toBe('41');
+});
+it('C10 closes the innermost preview before the fixed copy and restores focus',async()=>{
+  const api = port(), store = createCollaborationStore(api), {i18n} = createI18nInstance();
+  await store.activate(context);
+  const view = mount(CollaborationPanel,{attachTo:document.body,props:{collaboration:store},global:{plugins:[i18n]}});
+  const row = view.get('[data-testid=read-publication]');
+  await row.trigger('click');await flushPromises();
+  store.preview = server() as any;
+  await view.trigger('keydown',{key:'Escape'});await flushPromises();
+  expect(store.preview).toBeNull();expect(store.publication).not.toBeNull();
+  await view.trigger('keydown',{key:'Escape'});await flushPromises();
+  expect(store.publication).toBeNull();expect(document.activeElement).toBe(row.element);
+});
+
+it('C05 C06 uses explicit hours and keeps the key only for the current grant, copying twice then refreshing', async()=>{
+  const api = port(), store = createCollaborationStore(api), {i18n} = createI18nInstance();
+  await store.activate(context);await store.loadGrants('41');
+  const view = mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  expect(view.get('[data-testid=copy-grant]').attributes('disabled')).toBeDefined();
+  await reviewExternal(store,view);
+  expect((view.get('[data-testid=grant-duration]').element as HTMLInputElement).value).toBe('7');
+  await view.get('[data-testid=grant-unit]').setValue('3600000');
+  await view.get('[data-testid=grant-duration]').setValue('2');
+  await view.get('[data-testid=create-grant]').trigger('click');await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({operation:'create-grant',input:{durationMs:7200000,downloadAllowed:false}});
+  for(let i=0;i<2;i++){await view.get('[data-testid=copy-grant]').trigger('click');await flushPromises();}
+  expect(api.calls.filter(input=>input.operation==='copy-grant')).toHaveLength(2);
+  await store.loadGrants('41');
+  expect(view.get('[data-testid=copy-grant]').attributes('disabled')).toBeDefined();
+});
+
+it('C08 C09 only reads recent visits or a fixed mock log on demand and never exposes a grant secret or denied detail',async()=>{
+  const api = port(), store = createCollaborationStore(api), {i18n}=createI18nInstance();i18n.global.locale.value='zh-CN';
+  await store.activate(context);
+  store.publications[0]!.kind='mock';
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  expect(view.find('[data-testid=read-visits]').exists()).toBe(false);
+  store.access!.capabilities.push('audit.read','mock.logs.read');await flushPromises();
+  const facts={nextCursor:null,scannedCount:1,pageLimit:20};
+  api.override(input=>input.operation==='audit'?{stage:'audit',page:{...facts,execution:[],access:[],
+    collaboration:[{id:'11',action:'PUBLIC_DOWNLOAD',reason:'SUCCESS',actorId:null,time:'2026-11-02T00:00:00Z',objectId:'41',objectKind:'ARTIFACT',revision:null}],
+    accessDetails:{state:'bounded',retentionMs:60000}}}:input.operation==='mock-logs'?{stage:'mock-logs',page:{...facts,state:'observations-missing',integrityLabel:'partial',discarded:1,retentionMs:60000,maxEntries:10,items:[
+      {id:'2',publicationId:'41',version:2,time:'2026-11-02T00:00:01Z',method:'POST',routeTemplate:null,ruleId:null,status:404,durationMs:2,reason:'NO_ROUTE',requestId:'34',grantPublicId:null},
+      {id:'3',publicationId:'41',version:2,time:'2026-11-02T00:00:02Z',method:'GET',routeTemplate:null,ruleId:null,status:0,durationMs:5,reason:'CANCELLED',requestId:null,grantPublicId:null},
+      {id:'1',publicationId:'41',version:2,time:'2026-11-02T00:00:00Z',method:'GET',routeTemplate:'/orders',ruleId:'7',status:200,durationMs:34,reason:null,requestId:'33',grantPublicId:'secret-not-shown'},
+    ]}}:undefined);
+  await view.get('[data-testid=read-visits]').trigger('click');await flushPromises();
+  expect(view.text()).toContain('外部下载');expect(view.text()).toContain('匿名');
+  await view.get('[data-testid=mock-logs]').trigger('click');await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({operation:'mock-logs',input:{publicationId:'41'}});
+  expect(view.text()).toContain('/orders');expect(view.text()).toContain('34 ms');expect(view.text()).toContain('观测不完整');
+  expect(view.text()).not.toContain('secret-not-shown');
+  expect(view.text()).toContain('没有匹配的路由');expect(view.text()).toContain('未收到 HTTP 响应');
+  expect(view.text()).not.toContain('HTTP 0');
+  i18n.global.locale.value='en';await flushPromises();
+  expect(view.text()).toContain('No route matched');expect(view.text()).toContain('No HTTP response');
+  store.access!.capabilities=[];await flushPromises();
+  expect(view.text()).not.toContain('/orders');
+});
+it('C09 previews matching conditions and decoded mock response; confirmed disable is scoped and cancellable', async()=>{
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();i18n.global.locale.value='zh-CN';
+  await store.activate(context);store.publications[0]!.kind='mock';
+  const candidate=server();if(candidate.stage!=='server')throw Error('fixture');
+  const {artifact:_,...preview}=candidate.preview as Extract<typeof candidate.preview,{artifact:unknown}>;
+  const plan={sourceProjectRevision:'12',routes:[{contractId:'contract-1',method:'GET' as const,pathTemplate:'/orders',segments:[],rules:[
+    {id:'rule-1',contractId:'contract-1',responseBindingId:'res',conditions:[{source:'query' as const,op:'equals' as const,name:'mode',value:'approved'}],status:200,mediaType:'application/json',headers:{},body:[...new TextEncoder().encode('{"confirmed":true}')],delayMs:7}]}]};
+  store.preview={...candidate,preview:{...preview,source:{...publication().source,kind:'mock'},plan,planFingerprint:'a'.repeat(64)}};
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  expect(view.text()).toContain('approved');expect(view.text()).toContain('confirmed');expect(view.text()).toContain('7 ms');
+  await view.get('[data-testid=mock-disable]').trigger('click');await flushPromises();
+  expect(api.calls.some(input=>input.operation==='set-mock')).toBe(false);
+  document.querySelector<HTMLButtonElement>('[data-testid=dialog-cancel]')!.click();await flushPromises();
+  expect(api.calls.some(input=>input.operation==='set-mock')).toBe(false);
+  await view.get('[data-testid=mock-disable]').trigger('click');await flushPromises();
+  document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click();await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({operation:'set-mock',input:{publicationId:'41',enabled:false,expectedRevision:3}});
+});
+
+it('C09 tries only a live issued Mock key and removes the response after refreshing the grant',async()=>{
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();
+  await store.activate(context);store.publications[0]!.kind='mock';
+  await store.loadGrants('41');
+  store.grants[0]!.purpose='call'; store.availableGrantId=store.grants[0]!.id;
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  api.override(input=>input.operation==='try-mock'?{stage:'trial',status:200,body:'confirmed response',omitted:false}:undefined);
+  await view.get('[data-testid=try-mock-path]').setValue('/release-mock');
+  await view.get('[data-testid=try-mock]').trigger('click');await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({operation:'try-mock',input:{method:'GET',path:'/release-mock',grantId:'42'}});
+  expect(view.text()).toContain('confirmed response');
+  await store.loadGrants('41');await flushPromises();
+  expect(view.text()).not.toContain('confirmed response');expect(view.find('[data-testid=try-mock]').exists()).toBe(false);
+});
+
+it('C05 names each fixed copy with visible source facts and filters server pages without old selection leakage',async()=>{
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();
+  await store.activate(context);
+  const row={...store.publications[0]!,title:'June release',activeExternalGrants:2,apiCount:3};
+  api.override(input=>input.operation==='publications'?{stage:'publications',page:{items:input.input.kind?[]:[row],nextCursor:null}}:undefined);
+  await store.loadPublications();
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  expect(view.text()).toContain('June release');expect(view.text()).toContain('Active external grants: 2');
+  await store.loadGrants('41');
+  await view.get('[data-testid=filter-kind]').setValue('mock');await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({operation:'publications',input:{kind:'mock'}});
+  expect(view.text()).not.toContain('June release');expect(view.text()).toContain('No matching copies');
+  expect(store.selectedPublicationId).toBe('');
+});
+
+it('C03 refuses saved previews without the specific project permission and keeps readable copies',async()=>{
+  const {store,view,api}=await documentHarness('project');
+  store.access={...store.access!,capabilities:['history.read']};await flushPromises();
+  expect(view.find('[data-testid=document-scope]').exists()).toBe(false);
+  for(const kind of ['document','mock'])expect(view.get('[data-testid=preview-'+kind+']').attributes('disabled')).toBeDefined();
+  expect(store.publications[0]?.id).toBe('41');
+  store.access={...store.access!,capabilities:['mock.manage']};await flushPromises();
+  expect(view.get('[data-testid=preview-mock]').attributes('disabled')).toBeUndefined();
+  expect(view.get('[data-testid=preview-document]').attributes('disabled')).toBeDefined();
+  store.access=null;await flushPromises();
+  expect(view.get('[data-testid=preview-mock]').attributes('disabled')).toBeDefined();
+  expect(api.calls.some(c=>c.operation==='preview-online')).toBe(false);
+});
+it('C04 rechecks server counts and keeps the last revoked grant visible for an indexed copy',async()=>{
+  const api=port(),store=createCollaborationStore(api);await store.activate(context);await store.loadGrants('41');
+  const copy=store.publications[0]!,constraints=store.grantConstraints!;
+  let active=1;
+  api.override(input=>input.operation==='publications'?{stage:'publications',page:{items:[{...copy,activeExternalGrants:active}],nextCursor:null}}:
+    input.operation==='grants'?{stage:'grants',page:{items:[{...grant(),revision:2,state:'inactive',reason:'revoked'}],constraints,nextCursor:null}}:undefined);
+  await store.loadPublications();active=0;await store.grantCommand('revoke',store.grants[0]!);
+  expect(store.publications[0]?.activeExternalGrants).toBe(0);
+  expect(store.grants[0]).toMatchObject({state:'inactive',revision:2,reason:'revoked'});
+  expect(api.calls.filter(i=>i.operation==='revoke-grant')).toHaveLength(1);
+});
+
+it('C12 locates a published local result in the selected project after a fresh access read',async()=>{
+  const api=port(),store=createCollaborationStore(api);store.visible=true;
+  await store.selectLocal(context,source,'Test');
+  expect(api.calls.map(call=>call.operation)).toEqual(['preview-local']);
+  await store.confirmUpload();await store.confirmPublication();
+  expect(api.calls.map(call=>call.operation)).toEqual(['preview-local','confirm-upload','confirm-publication','access','publications']);
+  expect(store.publication?.id).toBe('41');
+  expect(store.access?.capabilities).toContain('publication.manage');
+});
+
+it('C03 keeps the original review open when navigating to project policy and gives other members contact guidance',async()=>{
+  const {view,api,store}=await documentHarness('project');
+  expect(view.find('[data-testid=open-sharing-policy]').exists()).toBe(false);
+  expect(view.text()).toContain('Contact a workspace owner');
+  store.access={...store.access!,effectiveRole:'ADMIN'};
+  api.override(input=>input.operation==='open-policy'?{stage:'idle'}:undefined);
+  await flushPromises();await view.get('[data-testid=open-sharing-policy]').trigger('click');await flushPromises();
+  expect(api.calls.at(-1)).toEqual({operation:'open-policy',context});
+  expect(view.find('[data-testid=document-scope]').exists()).toBe(true);
+});
+
+it('C12 previews the immutable agent archive only after checking current rights, with no upload or automatic grant',async()=>{
+  const api=port(),store=createCollaborationStore(api);
+  await store.selectArchive(context,'40','Selected run');
+  expect(api.calls.map(call=>call.operation)).toEqual(['access','preview-online']);
+  expect(api.calls.at(-1)).toEqual({operation:'preview-online',context,input:{title:'Selected run',source:{kind:'server-report',jobId:'40'},includeEvidence:false}});
+  expect(store.preview?.stage).toBe('server');
+  const readOnly={...store.access!,capabilities:['history.read' as const]};
+  api.override(input=>input.operation==='access'?{stage:'access',access:readOnly}:undefined);
+  await store.selectArchive(context,'41','Another run');
+  expect(store.preview).toBeNull();
+  expect(api.calls.map(c=>c.operation)).toEqual(['access','preview-online','access']);
+  expect(store.error).toBe('forbidden');
+});
+
+it('C03 refreshes grant constraints on a stale submission without retrying the write', async () => {
+  const api=port(), store=createCollaborationStore(api);
+  store.context=context;
+  await store.loadPublications();
+  await store.loadGrants('41');
+  api.override(input => input.operation==='create-grant' ? Promise.reject(new Error('grant_policy_disabled')) : undefined);
+  await expect(store.createGrant('external',60000,false)).rejects.toThrow('grant_policy_disabled');
+  expect(api.calls.filter(row=>row.operation==='create-grant')).toHaveLength(1);
+  expect(api.calls.filter(row=>row.operation==='grants')).toHaveLength(2);
+  expect(store.error).toBe('grant_policy_disabled');
+  expect(store.grantBusy).toBe(false);
+});
+
+it('C14 rechecks the role when explicitly refreshing copies after a downgrade', async()=>{
+  const api=port(), store=createCollaborationStore(api);
+  await store.activate(context);
+  await store.loadGrants('41');
+  expect(store.access?.capabilities).toContain('publication.manage');
+  await store.selectOnline({title:'Report',includeEvidence:false,source:{kind:'server-report',jobId:'12'}});
+  expect(store.preview).not.toBeNull();
+  api.override(input=>input.operation==='access' ? Promise.resolve({
+    stage:'access',access:{...store.access,workspaceRole:'VIEWER',effectiveRole:'VIEWER',capabilities:[],accessRevision:3}
+  } as any) : undefined);
+  await store.loadPublications({},false,true);
+  expect(store.access?.effectiveRole).toBe('VIEWER');
+  expect(store.preview).toBeNull();
+  expect(store.grants).toEqual([]);
+  expect(store.selectedPublicationId).toBeFalsy();
+  expect(store.publicationState).toBe('loaded');
+});
+
+it('C14 prevents late previews from returning after an access recheck fails',async()=>{
+  const api=port(),store=createCollaborationStore(api);
+  await store.activate(context);
+  let release!:(result:ReturnType<typeof server>)=>void;
+  const candidate=new Promise<ReturnType<typeof server>>(resolve=>{release=resolve});
+  api.override(input=>input.operation==='preview-online' ? candidate :
+    input.operation==='access' ? Promise.reject(new Error('forbidden')) : undefined);
+  const reading=store.selectOnline({title:'Fixed',includeEvidence:false,source:{kind:'server-report',jobId:'12'}});
+  await expect(store.loadPublications({},false,true)).rejects.toThrow('forbidden');
+  release(server());await reading;
+  expect(store.preview).toBeNull();
+  expect(store.access).toBeNull();
+  expect(store.publicationState).toBe('denied');
+  expect(api.calls.filter(row=>row.operation==='cancel-preview')).toHaveLength(1);
 });

@@ -74,6 +74,7 @@ function rememberForm() { if (!initializing && formOwner) props.schedules.writeE
 watch(Object.values(formFields), rememberForm, { deep: true, flush: 'sync' });
 function restoreForm(value: Record<string, unknown>) { for (const [key, field] of Object.entries(formFields)) if (Object.hasOwn(value, key)) (field as Ref<unknown>).value = copy(value[key]); }
 function resetRisk() { riskConfirmed.value = false; subjectConfirmed.value = false; deleteConfirmed.value = false; props.schedules.invalidateRefresh(); props.schedules.invalidatePreview(); }
+watch(() => props.schedules.options, options => { if (!options?.canManageSchedules) resetRisk(); }, { flush: 'sync' });
 function discardForm() {
   if (!formOwner || props.schedules.busy) return;
   props.schedules.discardEditorDraft(formOwner.context, formOwner.id);
@@ -259,13 +260,13 @@ async function refreshSnapshot() {
   await action(() => props.schedules.prepareRefresh(preparation()));
 }
 async function save() {
-  if (reasons.value.length || !name.value || !target.value || !canManage.value || workflow.value && !workflowInputsValid.value) return;
+  if (props.schedules.requiresPreview || reasons.value.length || !name.value || !target.value || !canManage.value || workflow.value && !workflowInputsValid.value) return;
   const owner = formOwner && JSON.stringify([formOwner.context, formOwner.id]); submittingOwner = owner;
   try { await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation())); }
   finally { if (submittingOwner === owner) submittingOwner = null; }
 }
 async function update() {
-  const row = props.schedules.selected; if (!row || snapshotChanged.value || draftConflict.value) return;
+  const row = props.schedules.selected; if (!row || props.schedules.requiresPreview || snapshotChanged.value || draftConflict.value) return;
   const patch: Omit<ScheduleUpdate, 'expectedVersion'> = {};
   if (name.value !== row.name) patch.name = name.value;
   if (ruleTouched.value) patch.rule = rule();
@@ -333,6 +334,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
           <details v-if="ruleMode !== 'once'" class="dst"><summary>{{ t('scheduleEditor.dst') }}</summary><label>{{ t('scheduleEditor.dst') }}<select v-model="dstOverlap"><option value="first">{{ t('scheduleEditor.first') }}</option><option value="both">{{ t('scheduleEditor.both') }}</option></select></label></details>
         </fieldset>
         <button data-testid="schedule-preview" @click="previewRule">{{ t('scheduleEditor.preview') }}</button>
+        <p v-if="schedules.requiresPreview && canManage" role="status">{{ locText('已保留规则草稿。请重新预览触发时间后再保存。', 'Your rule draft was kept. Preview the run times again before saving.') }}</p>
         <section v-if="schedules.previewResult" ref="previewPanel" class="plan-preview" data-testid="schedule-preview-results">
           <p v-if="!schedules.previewResult.candidates.length" role="status">{{ t('scheduleEditor.previewEmpty') }}</p>
           <ol><li v-for="candidate in schedules.previewResult.candidates.slice(0,2)" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ candidate.localTime }} {{ candidate.offset }}</time></li></ol>
@@ -397,8 +399,8 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <span v-if="editorDirty">{{ t('testing.unsaved') }}</span>
         <span v-if="draftConflict" role="alert">{{ t('scheduleCodes.version_conflict') }}</span>
         <button v-if="editorDirty || draftConflict || schedules.refreshCandidate" data-testid="schedule-discard" :disabled="schedules.busy" @click="discardForm">{{ t('common.cancel') }}</button>
-        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
-        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || snapshotChanged || draftConflict" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
+        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || schedules.requiresPreview || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
+        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || schedules.requiresPreview || snapshotChanged || draftConflict" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
           <button class="primary" :disabled="!canManage || schedules.busy || (!schedules.selected.enabled && snapshotChanged)" data-testid="schedule-action-options" @click="showPlanActions">{{ t(schedules.selected.enabled ? 'scheduleEditor.pauseOptions' : 'scheduleEditor.enableOptions') }}</button></template>
       </footer>
       </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "../RevisionLink.vue";
 import { orderPlans } from "../../execution/scenarioLoad.js";
 import { FileOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
@@ -382,6 +383,7 @@ async function run() {
         </div>
         </div>
         <footer class="run-controls">
+          <RevisionLink v-if="saved" kind="stress" :asset-id="saved.id" />
           <StressPlanSummary :plan="plan" :name="name" :location="execution.location.kind==='local'?t('onlineExecution.local'):agent?.name??execution.location.agentId" />
           <button v-if="receipt&&!open" data-testid="online-stress-record" @click="emit('record',receipt.runId)">{{receipt.target.stressTrial?local('trialRecord'):t('projectWorkbench.viewRun')}}</button>
           <button v-if="canStop&&!open" data-testid="online-stress-stop" class="btn-danger" @click="action(stop)">{{receipt?.fleetJobs?.length?(en?'Stop group':'停止整组'):t('stress.stop')}}</button>

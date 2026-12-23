@@ -73,6 +73,7 @@ const emit = defineEmits<{
   "container-settings": [node: TreeNodeDTO];
   "project-renamed": [root: string, locator: ProjectLocator, name: string];
   "project-deleted": [root: string, locator: ProjectLocator];
+  "share-document": [node: OnlineTreeNodeDTO];
   "online-directory-action": [action: string, node: OnlineTreeNodeDTO];
   "online-expanded": [keys: string[]];
 }>();
@@ -364,6 +365,7 @@ function rowMenuItems(node: TreeNodeDTO) {
         { key: "api", label: t("tree.newApi"), testId: "new-api" },
         { key: "folder", label: t("tree.newFolder"), testId: "new-folder" },
       ] : []),
+      { key: "share", label: t("collaboration.shareDocument"), testId: "node-share" },
       ...settings,
       { key: "rename", label: t("tree.renameTooltip"), testId: "node-rename", divider: container },
       ...ops.actions(node),
@@ -401,6 +403,7 @@ function runNodeAction(node: TreeNodeDTO | null, action: string) {
   if (action==="copyTo") return ops.open(node,"copy",undefined,undefined,true);
   if (action==="order"||action==="copy"||action==="move") return ops.open(node,action);
   if (node.source === "online") {
+    if (action === "share" && props.onlineWritable) return emit("share-document", node);
     if (props.onlineWritable && rowMenuItems(node).some(item => item.key === action)) emit("online-directory-action", action, node);
     return;
   }

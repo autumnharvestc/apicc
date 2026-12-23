@@ -1,4 +1,6 @@
-import { finishBodyEdit, hasAlternateBody, hasAssetBodyEdits, assetBodyRevision, requestRevision } from "../lib/requestBody.js";
+import { carryBodyDrafts, finishBodyEdit, hasAlternateBody, hasAssetBodyEdits, assetBodyRevision, requestRevision } from "../lib/requestBody.js";
+import { rebaseDraftFields } from "./onlineAssetBaseline.js";
+import { apiConflictReview, type DraftReview } from "./apiConflictReview.js";
 import { sameDiskValue } from "./diskDrafts.js";
 import { contractPreview, type ContractPreview } from "../../../shared/contractPreview.js";
 import { formatRequestAddress as requestUrl, validateRequestAddress } from "@apicc/core/request/address";
@@ -417,6 +419,9 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (original?.generation === generation && original.diskEpoch === diskEpoch) {
           original.snapshot = JSON.stringify(saved.api);
           if (JSON.stringify(original.api) === submittedSnapshot && bodyVersion === assetBodyRevision(original.api)) original.api = copy(saved.api);
+          else if (!sameDiskValue(submitted, saved.api)) {
+            original.api = carryBodyDrafts(original.api, rebaseDraftFields(submitted, original.api, saved.api));
+          }
           original.sourceApiRevision = saved.sourceApiRevision;
           original.sourceProjectRevision = saved.sourceProjectRevision;
         }
@@ -438,14 +443,18 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const bodyVersion = requestRevision(current.api.contract.request);
         const submitted = copy(current.api.contract.request);
         const baseline = copy(JSON.parse(current.snapshot) as ApiAsset);
-        baseline.contract.request = copy(submitted);
         const saved = await api.apiRequestDraftSave(fixedLocator, submitted, current.sourceApiRevision, fields);
         const original = this.sessions[key];
         if (accepts(original, saved)) {
+          baseline.contract.request = copy(saved.request);
           original.sourceApiRevision = saved.sourceApiRevision;
           original.sourceProjectRevision = saved.sourceProjectRevision;
           original.snapshot = JSON.stringify(baseline);
           if (JSON.stringify(original.api.contract.request) === JSON.stringify(submitted) && bodyVersion === requestRevision(original.api.contract.request)) finishBodyEdit(original.api.contract.request);
+          if (!sameDiskValue(submitted, saved.request)) {
+            const request = rebaseDraftFields(submitted, original.api.contract.request, saved.request);
+            original.api = carryBodyDrafts(original.api, { ...original.api, contract: { ...original.api.contract, request } });
+          }
         }
         return copy(current.api);
       },
@@ -477,9 +486,17 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           const previousIndex = baseline.cases.findIndex((item) => item.id === identity.caseId && item.scope === identity.scope);
           const active = original.api.cases.find(item=>item.id===submitted.id && item.scope===submitted.scope)?.requestOverride;
           if(active && requestRevision(active)===bodyVersion && JSON.stringify(active)===JSON.stringify(submitted.requestOverride)) finishBodyEdit(active);
-          if (newCase && !original.api.cases.some(item => item.id === submitted.id && item.scope === submitted.scope)) original.api.cases.push(copy(submitted));
-          if (previousIndex < 0) baseline.cases.push(copy(submitted));
-          else baseline.cases[previousIndex] = copy(submitted);
+          const index = original.api.cases.findIndex(item => item.id === submitted.id && item.scope === submitted.scope);
+          if (newCase && index < 0) original.api.cases.push(copy(saved.testCase));
+          else if (index >= 0 && !sameDiskValue(submitted, saved.testCase)) {
+            const cases = [...original.api.cases];
+            cases[index] = rebaseDraftFields(submitted, cases[index]!, saved.testCase);
+            original.api = carryBodyDrafts(original.api, { ...original.api, cases });
+          }
+          // A parsed receipt can reorder object keys. Preserve the submitted representation only for equivalent values.
+          const acknowledged = sameDiskValue(submitted, saved.testCase) ? submitted : saved.testCase;
+          if (previousIndex < 0) baseline.cases.push(copy(acknowledged));
+          else baseline.cases[previousIndex] = copy(acknowledged);
           original.sourceApiRevision = saved.sourceApiRevision;
           original.sourceProjectRevision = saved.sourceProjectRevision;
           original.snapshot = JSON.stringify(baseline);
@@ -509,6 +526,37 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
             item.envs = copy(detail.envs);
           }),
         ]);
+      },
+
+      reviewDiskUnit(key: string, unit: EditorUnit): DraftReview | undefined {
+        const slot = this.sessions[key], conflict = slot?.diskConflicts?.[unit];
+        if (!slot || !conflict || conflict.reason === "unverified" || slot.root !== getContext().root) return;
+        const captured = copy(slot.api), snapshot = slot.snapshot;
+        const baseline = JSON.parse(snapshot) as ApiAsset;
+        const [caseId, scope] = unit.startsWith("case:") ? JSON.parse(unit.slice(5)) as [string, string] : [];
+        const review = apiConflictReview({
+          baseline, draft: captured, latest: conflict.disk?.api,
+          scope: caseId && scope ? { caseId, scope } : unit === "request" ? "request" : "api",
+          dependency: !!conflict.dependency,
+          commit: (draft, latest) => {
+            if (slot.root !== getContext().root || this.activeKey !== key || this.sessions[key] !== slot
+              || slot.diskConflicts?.[unit] !== conflict || slot.snapshot !== snapshot || !sameDiskValue(slot.api, captured)) return false;
+            slot.api = carryBodyDrafts(slot.api, draft);
+            slot.snapshot = JSON.stringify(latest);
+            delete slot.diskConflicts[unit];
+            if (unit === "asset") delete slot.diskConflicts.request;
+            // A request or case conflict also raises a parent asset warning.
+            // Clear that duplicate only when no unreviewed unit remains.
+            const onlySelectedDraft = unit === "request"
+              ? sameDiskValue({ ...draft, contract: { ...draft.contract, request: latest.contract.request } }, latest)
+              : caseId && scope && sameDiskValue({ ...draft, cases: draft.cases.map(item =>
+                item.id === caseId && item.scope === scope ? latest.cases.find(entry => entry.id === caseId && entry.scope === scope) : item) }, latest);
+            if (sameDiskValue(slot.api, latest) || onlySelectedDraft && sameDiskValue(latest, conflict.disk?.api)
+              && !Object.keys(slot.diskConflicts).some(name => name !== "asset")) delete slot.diskConflicts.asset;
+            return true;
+          },
+        });
+        return review;
       },
 
       restoreDiskUnit(key: string, unit: EditorUnit): boolean {

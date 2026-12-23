@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
 import { computed, ref, watch, inject, nextTick } from "vue";
@@ -271,7 +272,8 @@ function download() {
       <h2>{{ dataset.name }}</h2>
       <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
       <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
-      <div class="asset-actions"><button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
+      <div class="asset-actions"><RevisionLink kind="dataset" :asset-id="dataset.id" />
+<button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
         @click="attempt(() => testing.save())">{{ t('testAssets.saveDataset') }}</button>
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
           {key:'columns',label:t('testAssets.columns'),disabled:testing.readOnly}, {key:'clear',label:t('testAssets.clear')},

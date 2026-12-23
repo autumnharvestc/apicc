@@ -42,6 +42,10 @@ describe("online directory action menus", () => {
     for (const target of [collection, folder, request]) {
       const row = wrapper.findAll(".node").find(item => item.get(".row-title").attributes("data-node-id") === target.id)!;
       await row.get('[data-testid="tree-more"]').trigger("click");
+      const shareMenu = new DOMWrapper(document.body).get('[role="menu"]');
+      await shareMenu.get('[data-testid="node-share"]').trigger("click");
+      expect(wrapper.emitted("share-document")?.at(-1)).toEqual([target]);
+      await row.get('[data-testid="tree-more"]').trigger("click");
       const menu = new DOMWrapper(document.body).get('[role="menu"]');
       expect(menu.find('[data-testid="new-folder"]').exists()).toBe(target.kind !== "api");
       expect(menu.get('[data-testid="node-rename"]').text()).toBe("重命名");

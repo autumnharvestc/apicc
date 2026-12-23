@@ -358,6 +358,26 @@ async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+it("A02-9 expires cached material access, including pending reads, before reopening a same-role project", async () => {
+  const { api, store } = setup();
+  store.addProfile(SERVER_A, "A");
+  await store.login("alice", "password8");
+  const id = store.user!.id;
+  const active = store.execution;
+  active.activate({ serverId: SERVER_A + "/api/v1", ownerId: id, scope: { workspaceId: "1", groupId: "1", projectId: "1" } });
+  active.setVisible(true);
+  const allowed = { credentials: [], attachments: [], capabilities: ["material.read"] };
+  active.materialMetadata = allowed;
+  let resolve!: (value: typeof allowed) => void;
+  api.onlineExecution = () => new Promise<typeof allowed>(done => { resolve = done; });
+  const pending = active.reloadMaterials();
+  store.expireSession({ baseUrl: SERVER_A, userId: id });
+  resolve(allowed);
+  await pending;
+  expect(active.materialMetadata).toBeNull();
+  active.setVisible(false);
+});
+
 it("原地重新登录只接受同一服务器、同一主体，不重复弹窗或发送写请求", async () => {
   const {api,store} = setup();
   store.addProfile(SERVER_A,"A");

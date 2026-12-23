@@ -46,6 +46,88 @@ function editorFixture(before = makeWorkspace()) {
 }
 
 describe("draft recovery after explicit disk refresh", () => {
+  it("unblocks the regular Save button after resolving the only request conflict", async () => {
+    const { editor, before, apiSave, refresh } = editorFixture();
+    await editor.load(locator);
+    const key = editor.activeKey!;
+    editor.api!.contract.request.path = "/mine";
+    const after = copy(before);
+    asset(after).contract.request.path = "/peer";
+    await refresh(after);
+    expect(editor.reviewDiskUnit(key, "request")!.apply({ "request.path": "mine" })).toBe(true);
+    expect(apiSave).not.toHaveBeenCalled();
+    await editor.save();
+    expect(apiSave).toHaveBeenCalledWith(locator, expect.objectContaining({
+      contract: expect.objectContaining({ request: expect.objectContaining({ path: "/mine" }) }),
+    }), "r2");
+  });
+  it("reviews each shared field, leaves unselected edits intact and invalidates an older review", async () => {
+    const { editor, before, apiSave, refresh } = editorFixture();
+    await editor.load(locator);
+    const key = editor.activeKey!;
+    editor.api!.contract.request.path = "/mine";
+    editor.api!.contract.metadata.name = "Mine";
+    editor.api!.documentation = "Unsaved";
+    editor.api!.cases[0]!.name = "Other local draft";
+    const after = copy(before);
+    asset(after).contract.request.path = "/peer";
+    asset(after).contract.metadata.name = "Peer";
+    await refresh(after);
+    const review = editor.reviewDiskUnit(key, "asset")!;
+    expect(review.rows.filter(row => row.conflict).map(row => row.id).sort()).toEqual(["metadata.name", "request.path"]);
+    expect(review.apply({})).toBe(false);
+    const again = copy(after);
+    asset(again).contract.request.path = "/later";
+    await refresh(again, after);
+    const choices = { "request.path": "mine", "metadata.name": "latest" } as const;
+    expect(review.apply(choices)).toBe(false);
+    const current = editor.reviewDiskUnit(key, "asset")!;
+    expect(current.apply(choices)).toBe(true);
+    expect(editor.api?.contract).toMatchObject({ metadata: { name: "Peer" }, request: { path: "/mine" } });
+    expect(editor.api?.cases[0]?.name).toBe("Other local draft");
+    expect(editor.api?.documentation).toBe("Unsaved");
+    expect(JSON.parse(editor.sessions[key]!.snapshot)).toEqual(asset(again));
+    const unit = caseUnit({ caseId: IDS.sharedCase, scope: "blue" });
+    expect(Object.keys(editor.sessions[key]!.diskConflicts!)).toEqual([unit]);
+    const caseReview = editor.reviewDiskUnit(key, unit)!;
+    expect(caseReview.dependency).toBe(true);
+    expect(caseReview.apply({})).toBe(true);
+    expect(editor.api?.cases[0]?.name).toBe("Other local draft");
+    expect(editor.sessions[key]!.diskConflicts).toEqual({});
+    expect(apiSave).not.toHaveBeenCalled();
+  });
+  it("merges independent fields on refresh without saving any of the retained drafts", async () => {
+    const { editor, before, apiSave, refresh } = editorFixture();
+    await editor.load(locator);
+    editor.api!.contract.request.path = "/local";
+    editor.api!.contract.metadata.description = "My description";
+    const after = copy(before);
+    asset(after).contract.request.baseUrl = "https://remote.test";
+    asset(after).contract.metadata.name = "Other name";
+    await refresh(after);
+    const slot = editor.sessions[editor.activeKey!]!;
+    expect(slot.diskConflicts).toEqual({});
+    expect(slot.api.contract).toMatchObject({ request: { path: "/local", baseUrl: "https://remote.test" },
+      metadata: { name: "Other name", description: "My description" } });
+    expect(JSON.parse(slot.snapshot)).toEqual(asset(after));
+    expect(editor.dirty).toBe(true);
+    expect(apiSave).not.toHaveBeenCalled();
+  });
+  it("merges independent case fields while retaining unrelated draft documentation", async () => {
+    const { editor, before, apiSave, refresh } = editorFixture();
+    await editor.load(locator);
+    editor.api!.documentation = "Local";
+    editor.api!.cases[0]!.name = "My case";
+    const after = copy(before);
+    asset(after).cases[0]!.tags = ["other"];
+    await refresh(after);
+    const slot = editor.sessions[editor.activeKey!]!;
+    expect(slot.diskConflicts).toEqual({});
+    expect(slot.api.cases[0]).toMatchObject({ name: "My case", tags: ["other"] });
+    expect(JSON.parse(slot.snapshot)).toEqual(asset(after));
+    expect(slot.api.documentation).toBe("Local");
+    expect(apiSave).not.toHaveBeenCalled();
+  });
   it("preserves a retained formal request draft and rebases its save after a different project's write", async () => {
     const { editor, apiSave, before, refresh } = editorFixture();
     await editor.load(locator);

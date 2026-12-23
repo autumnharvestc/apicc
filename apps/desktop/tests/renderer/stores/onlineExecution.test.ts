@@ -32,6 +32,30 @@ it("keeps just the fixed versions still bound by paths and reports preflight rej
     expect(store.materials.attachments).toEqual([]);
   } finally { store.setVisible(false); }
 });
+it("keeps a one-run override out of the saved defaults and clears it when a run starts", async () => {
+  const original={refId:"rows",version:"1",hash:"b".repeat(64)};
+  const current={refId:"new",version:"2",hash:"c".repeat(64)};
+  const defaults={version:"5",attachmentPaths:{"case.csv":original}};
+  const submitted: unknown[]=[];
+  const store=createOnlineExecutionStore({onlineExecution:async input=>{
+    if (input.operation==="materials") return {credentials:[],attachments:[original,current].map(row=>({...row,kind:"file",size:1})),capabilities:["task.execute","material.read","attachment.manage"],defaults};
+    if (input.operation==="run") {submitted.push(input.materials); return localResult(input.runId);}
+    throw Error("unexpected write");
+  }},{storage:null});
+  activateRun(store);
+  try {
+    await store.reloadMaterials();
+    expect(store.materials.attachments).toEqual([original]);
+    store.bindAttachment("case.csv","new");
+    await store.reloadMaterials();
+    await store.run({kind:"workflow",workflowId});
+    expect(submitted).toEqual([expect.objectContaining({attachments:[current]})]);
+    expect(store.materials.attachments).toEqual([original]);
+    store.bindAttachment("case.csv","new");
+    store.activate({...context,ownerId:"8"});
+    expect(store.materials.attachments).toEqual([]);
+  } finally {store.setVisible(false);}
+});
 it("keeps a running peer stoppable and protects the plan when the primary is done and off page", async () => {
   const first = job("91","101");
   const second = { ...job("92","102"), agentId: "6", state: "running" as const, canCancel: true, executionReleased: false };
@@ -135,6 +159,14 @@ describe("online project update ownership", () => {
     expect(store.projectReadIssue).toBe("online-project-access-lost");
     expect(store.project).toBeNull();
     expect(store.view).toBeNull();
+  });
+  it("distinguishes inaccessible removed projects from a connection problem", async () => {
+    const store = createOnlineExecutionStore({onlineExecution:async()=>{throw Error("online-project-gone")}}, {storage:null});
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context,projectView("1",project.name));
+    expect(await store.checkForUpdates()).toBe(false);
+    expect(store.projectReadIssue).toBe("online-project-gone");
+    expect(store.view).toBeNull();
+    expect(store.projectAccessLost).toBe(true);
   });
   it("keeps execution errors intact while an unreadable project response is retried", async () => {
     const initial = projectView("1", project.name);

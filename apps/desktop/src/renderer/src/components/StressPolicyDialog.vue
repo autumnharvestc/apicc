@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { ref } from "vue";
+import { useProjectDialog } from "./projectDialog.js";
 import { useI18n } from "vue-i18n";
 import type { StressTargetPolicy } from "@apicc/core";
 const props = defineProps<{ policy?: StressTargetPolicy; readOnly?: boolean; save: (policy: StressTargetPolicy) => Promise<void> }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 const { t } = useI18n();
-const dialog = ref<HTMLDialogElement>();
+const dialog = useProjectDialog();
 const trusted = ref(props.policy?.trustedOrigins?.join("\n") ?? "");
 const denied = ref(props.policy?.deniedOrigins?.join("\n") ?? "");
 const concurrency = String(props.policy?.maxConcurrency ?? "");
 const rps = String(props.policy?.maxRps ?? "");
 const baseline = JSON.stringify(props.policy);
 const busy = ref(false), error = ref("");
-onMounted(() => dialog.value?.showModal?.());
 function origins(text: string) {
   return Array.from(new Set(text.split(/\r?\n/).map(x => x.trim()).filter(Boolean).map(value => {
     const url = new URL(value);

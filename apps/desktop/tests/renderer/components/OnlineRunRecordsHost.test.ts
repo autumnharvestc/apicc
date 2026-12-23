@@ -7,6 +7,7 @@ import {createMemoryApi} from '../../../src/renderer/src/api/memory.js';
 import {createOnlineStore} from '../../../src/renderer/src/stores/online.js';
 import {createOnlineProjectAdapter} from '../../../src/renderer/src/stores/onlineProjectAdapter.js';
 import {createI18nInstance} from '../../../src/renderer/src/i18n/index.js';
+import OnlineExecutionPanel from '../../../src/renderer/src/components/online/OnlineExecutionPanel.vue';
 import OnlineRunRecordsHost from '../../../src/renderer/src/components/online/OnlineRunRecordsHost.vue';
 import type {FullOnlineJob,OnlineExecutionContext,OnlineExecutionInput} from '../../../src/shared/online/execution.js';
 enableAutoUnmount(afterEach);
@@ -172,5 +173,23 @@ it("loads older jobs with the server cursor and filters across pages without dup
     expect(f.view.findAll("[data-record]")).toHaveLength(0);
     await f.view.get('[data-testid="record-search"]').setValue("");
     expect(f.view.findAll("[data-record]")).toHaveLength(21);
+  }finally{f.stop();}
+});
+
+it('C12 sends only the selected archived job to sharing and drops the action for another execution or inaccessible project',async()=>{
+  const f=fixture(async()=>[]);
+  try{
+    const remote=job('40');
+    f.execution.resultSelection={kind:'agent',job:remote};
+    f.execution.report={executionId:'41',verdict:'passed',executionFact:'started'};
+    const panel=mount(OnlineExecutionPanel,{props:{execution:f.execution,reportOnly:true},global:{plugins:[f.i18n]}});
+    await panel.get('[data-testid=record-open-report]').trigger('click');
+    await panel.get('[data-testid=collaboration-publish-result]').trigger('click');
+    expect(panel.emitted('collaboration')).toEqual([[{context,source:{kind:'server-report',jobId:'40'}}]]);
+    f.execution.resultSelection={kind:'agent',job:job('42')};await flushPromises();
+    expect(panel.find('[data-testid=collaboration-publish-result]').exists()).toBe(false);
+    f.execution.resultSelection={kind:'agent',job:remote};f.execution.projectAccessLost=true;await flushPromises();
+    expect(panel.find('[data-testid=collaboration-publish-result]').exists()).toBe(false);
+    expect(f.calls.filter(call=>call.operation!=='list')).toHaveLength(0);
   }finally{f.stop();}
 });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { useProjectDialog } from "./projectDialog.js";
 import { useI18n } from "vue-i18n";
 import { CloseOutlined } from "@ant-design/icons-vue";
 const props = withDefaults(
@@ -8,19 +8,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ close: [] }>();
 const { locale } = useI18n();
-const panel = ref<HTMLDialogElement>();
-function sync() {
-  const el = panel.value!;
-  if (!props.visible) {
-    if (el.close && el.open) el.close();
-    else el.open = false;
-    return;
-  }
-  if (!el.open && el.showModal) el.showModal();
-  else el.open = true;
-}
-onMounted(sync);
-watch(() => props.visible, sync, { flush: "post" });
+const panel = useProjectDialog(() => props.visible);
 </script>
 <template>
   <dialog ref="panel" :aria-label="title" :class="{ drawer, wide }" @cancel.prevent="!busy && emit('close')">

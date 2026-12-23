@@ -73,7 +73,7 @@ function lazyMemoryApi(): ApiccApi {
   };
   return new Proxy({} as ApiccApi, {
     get(_target, prop: string) {
-      if (prop === "onOnlineExpired") return () => () => {};
+      if (prop === "onMemberTarget" || prop === "onOnlineExpired") return () => () => {};
       if (prop === "onAiProgress") return (_listener: Parameters<ApiccApi['onAiProgress']>[0]) => () => {};
       if (prop === "onStressProgress") return (listener: Parameters<ApiccApi["onStressProgress"]>[0]) => {
         let disposed = false, unsubscribe: (() => void) | undefined;

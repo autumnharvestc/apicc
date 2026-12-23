@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { syncActor } from './presentation.js';
 import { computed, ref, watch, shallowRef, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { InboxOutlined, RollbackOutlined } from '@ant-design/icons-vue';
@@ -6,7 +7,7 @@ import type { SyncHistoryEntry } from '@apicc/core/sync/shared';
 import type { SyncRollbackPreview } from '../../../../shared/synchronization.js';
 import { utcTime, shortIdentity, readableReason } from './presentation.js';
 const props = defineProps<{
-  entries: SyncHistoryEntry[]; search?: string; disabled?: boolean; selected?: string;
+  entries: SyncHistoryEntry[]; intentId?: string; liveSources?: string[]; search?: string; disabled?: boolean; selected?: string;
   label?: (sourceId: string) => string; epoch?: number; preview: (entry: SyncHistoryEntry) => Promise<SyncRollbackPreview>;
 }>();
 const emit = defineEmits<{ rollback: [entry: SyncHistoryEntry, preview: SyncRollbackPreview]; select: [id: string] }>();
@@ -32,17 +33,32 @@ async function inspect(entry: SyncHistoryEntry, event: MouseEvent) {
     const code = cause instanceof Error ? cause.message.split('Error: ').at(-1)! : '';
     error.value = ['sync_history_not_found', 'SYNC_HISTORY_NOT_FOUND', 'sync_history_expired', 'SYNC_HISTORY_EXPIRED'].includes(code)
       ? text('历史已过期或已清理，请重新检查来源。', 'History expired or was removed. Check the source again.')
-      : readableReason(code, t, te);
+      : readableReason(code, t, te, locale.value);
   }
+}
+function openRevision(entry: SyncHistoryEntry) {
+  window.dispatchEvent(new CustomEvent('apicc:revision', { detail: { sourceRef: entry.intentId } }));
 }
 function undo(entry: SyncHistoryEntry) {
   if (preview.value && entry.id === confirming.value && !props.disabled) emit('rollback', entry, preview.value);
   dismiss();
 }
-defineExpose({ cancel: () => { if (!confirming.value) return false; dismiss(); return true; } });
+const list = ref<HTMLElement>();
+async function focusIntent() {
+  if (!props.intentId) return;
+  kindFilter.value = 'all';
+  await nextTick();
+  const row = list.value?.querySelector<HTMLElement>('li[aria-current="true"]');
+  row?.focus({ preventScroll: true });
+  row?.scrollIntoView?.({ block: 'center' });
+}
+watch([() => props.intentId, () => props.entries], focusIntent);
+defineExpose({ focusIntent, cancel: () => { if (!confirming.value) return false; dismiss(); return true; } });
 const kindFilter = ref<'all' | 'apply' | 'rollback'>('all');
 watch([kindFilter, () => props.entries, () => props.search, () => props.epoch, () => props.disabled], () => dismiss(false), { flush: 'sync' });
-const rows = computed(() => props.entries.filter(h => (kindFilter.value === 'all' || h.operationKind === kindFilter.value) && (!props.search || [props.label?.(h.sourceId), h.sourceId, h.actor.name, h.operationKind, h.id].join(' ').toLowerCase().includes(props.search.toLowerCase()))).sort((a, b) => b.createdAtMs - a.createdAtMs));
+const rows = computed(() => props.entries.filter(h => (kindFilter.value === 'all' || h.operationKind === kindFilter.value) && (!props.search || [props.label?.(h.sourceId), h.sourceId, syncActor(h.actor,locale.value), h.operationKind, h.id,
+      t(h.operationKind === 'apply' ? 'sync.applyKind' : 'sync.rollbackKind'), h.upstream.rawSha256,
+      h.upstream.kind === 'git' ? h.upstream.commitOid : ''].join(' ').toLowerCase().includes(props.search.toLowerCase()))).sort((a, b) => b.createdAtMs - a.createdAtMs));
 const count = (value: number) => value.toLocaleString(locale.value);
 </script>
 <template>
@@ -63,20 +79,28 @@ const count = (value: number) => value.toLocaleString(locale.value);
       <InboxOutlined class="sync-empty-icon" />
       <p>{{ t(entries.length ? 'sync.noMatchingHistory' : 'sync.noHistory') }}</p>
     </div>
-    <ol v-else class="sync-history">
-      <li v-for="entry in rows" :key="entry.id">
+    <ol v-else ref="list" class="sync-history">
+      <li v-for="entry in rows" :key="entry.id" :data-intent="entry.intentId" tabindex="-1" :aria-current="entry.intentId === intentId ? 'true' : undefined">
         <div class="sync-history-main">
           <span class="sync-pill" :class="entry.operationKind === 'apply' ? 'is-pass' : 'is-warn'">{{ t(entry.operationKind === 'apply' ? 'sync.applyKind' : 'sync.rollbackKind') }}</span>
           <time class="sync-history-time" :title="String(entry.createdAtMs)">{{ utcTime(entry.createdAtMs) }}</time>
-          <span class="sync-history-actor">{{ entry.actor.name }}</span>
+          <span class="sync-history-actor">{{ syncActor(entry.actor,locale) }}</span>
           <span class="sync-history-cell" :title="entry.sourceId">{{ label?.(entry.sourceId) ?? shortIdentity(entry.sourceId) }}</span>
           <span v-if="entry.beforeStamp.kind === 'online' && entry.afterStamp.kind === 'online'">{{ t('sync.revision') }} {{ entry.beforeStamp.assetVersion }} → {{ entry.afterStamp.assetVersion }}</span>
+          <span>{{ t('sync.sourceRevision') }} {{ entry.beforeStamp.sourceRevision }} → {{ entry.afterStamp.sourceRevision }}</span>
+          <span>{{ text('同步基线','Sync baseline') }} {{ entry.beforeStamp.baselineRevision }} → {{ entry.afterStamp.baselineRevision }}</span>
+          <span class="sync-history-cell" :title="entry.upstream.kind === 'git' ? entry.upstream.commitOid : entry.upstream.rawSha256">
+            {{ entry.upstream.kind === 'git' ? text('Git 提交','Git commit') : text('来源摘要','Source digest') }}
+            {{ shortIdentity(entry.upstream.kind === 'git' ? entry.upstream.commitOid : entry.upstream.rawSha256) }}
+          </span>
           <span class="sync-history-cell" :title="entry.before.definitionRevision + ' → ' + entry.after.definitionRevision">{{ t('sync.definition') }} <span class="sync-mono">{{ shortIdentity(entry.before.definitionRevision) }} → {{ shortIdentity(entry.after.definitionRevision) }}</span></span>
           <span class="sync-history-cell sync-num">{{ t('sync.contentSize') }} {{ count(entry.rollback.beforeContent.bytes) }} → {{ count(entry.rollback.afterContent.bytes) }} {{ t('sync.bytes') }}</span>
         </div>
         <div class="sync-row-actions">
-          <button v-if="selected && entry.sourceId !== selected" type="button" @click="emit('select', entry.sourceId)">{{ text('切到此来源', 'Select this source') }}</button>
+          <span v-if="liveSources && !liveSources.includes(entry.sourceId)" class="sync-pill">{{ text('已解绑，仅供查看', 'Detached, read-only') }}</span>
+          <button v-else-if="selected && entry.sourceId !== selected"  type="button" @click="emit('select', entry.sourceId)">{{ text('切到此来源', 'Select this source') }}</button>
           <button v-else type="button" :disabled="disabled" @click="inspect(entry, $event)"><RollbackOutlined /> {{ t('sync.rollback') }}</button>
+          <button type="button" data-testid="sync-revision-link" @click="openRevision(entry)">{{ text('查看修订', 'View revision') }}</button>
         </div>
         <details class="sync-advanced"><summary>{{ t('sync.advanced') }}</summary>
           <dl class="sync-key-values">

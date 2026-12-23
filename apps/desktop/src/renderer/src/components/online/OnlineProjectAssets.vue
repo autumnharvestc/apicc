@@ -13,7 +13,6 @@ import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapt
 import type { ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apicc/core";
 import { DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
-import { ProjectRelativePathSchema } from "@apicc/execution/contract";
 import { buildBindIndex, type WfBindIndex } from "../../wf/wfBindings.js";
 import EnvPanel from "../EnvPanel.vue";
 import TestWorkbench from "../TestWorkbench.vue";
@@ -26,7 +25,7 @@ import { apiSessionKey } from "../../stores/localIdentity.js";
 import { caseUnit } from "../../stores/editorDiskRefresh.js";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
-import ProjectCredentials from "./ProjectCredentials.vue";
+import OnlineMaterials from "./OnlineMaterials.vue";
 import { credentialUsage } from "./materialUsage.js";
 import OnlineApiEditor from "../OnlineApiEditor.vue";
 import LinkedCaseDialog from "../LinkedCaseDialog.vue";
@@ -98,23 +97,6 @@ function closeAssets() {
   emit('close-assets');
 }
 watch(pane, tab => { if (tab === "stress") stressVisited.value = true; });
-const attachmentRef = ref(''); const attachmentPath = ref(''); const attachmentId = ref(''); const attachmentKind = ref<'file' | 'network-public'>('file');
-async function upload(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  const refId = attachmentRef.value, kind = attachmentKind.value;
-  const owner = contextKey.value;
-  if (!file || readOnly.value || !refId) return;
-  if (file.size > (execution.value.agents?.policy.singleAttachmentBytes ?? 0)) throw new Error("input-capacity-exceeded");
-  const expectedVersion = execution.value.materialMetadata?.attachments.find(item => item.refId === refId)?.version ?? "0";
-  const contentBase64 = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("attachment-read-failed"));
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-    reader.readAsDataURL(file);
-  });
-  if (owner !== contextKey.value || !props.materialsOpen || readOnly.value) return;
-  await execution.value.uploadAttachment({ refId, expectedVersion, kind, contentBase64 });
-}
 const execution = computed(() => props.online.execution);
 function apiAvailable(where: ApiLocator) {
   const latest = execution.value.latestView?.project;
@@ -137,9 +119,6 @@ watch(() => [execution.value.context, execution.value.project], async (_, __, on
   if (active) bindIndex.value = index;
 }, { immediate: true });
 const contextKey = computed(() => JSON.stringify(execution.value.context));
-watch([contextKey, () => props.materialsOpen], () => {
-  if (props.materialsOpen) void action(() => execution.value.reloadMaterials());
-}, { immediate: true });
 const projectConsole = computed(() => {
   const { context, project, submissions, projectAccessLost } = execution.value;
   return context && project && !projectAccessLost ? onlineConsoleRuns(context, project.id, submissions) : null;
@@ -191,6 +170,9 @@ async function locateRun(identity: import("@apicc/core").EvidenceIdentity) {
   if (identity.locator) return visitWorkflowCase(identity);
   const { workflowId, nodeId } = identity;
   const owner = position.value, design = props.adapter.workflowDesign;
+  const current = execution.value.latestView?.project ?? execution.value.project;
+  if (workflowId && !current?.workflows.some(item => item.id === workflowId)) throw new Error(locale.value.startsWith("zh")
+    ? "当前项目中找不到该工作流。" : "This workflow no longer exists in the current project.");
   if (!workflowId || !await design.visit(props.adapter.editorRoot(), { ...props.adapter.locator(), workflowId },
     () => owner === position.value && moduleView.value === "run", nodeId)) throw new Error(t("wf.report.missing"));
   if (owner !== position.value || moduleView.value !== "run") return;
@@ -297,7 +279,6 @@ watch(contextKey, () => {
   stressVisited.value = pane.value === "stress" || !!position.value.onlineStressPlanId; stressShortcut.value = undefined;
   publishSource.value = "";
   // Each key includes the workspace, account, project and asset. Keep live receipts when switching tabs.
-  attachmentId.value = ""; attachmentRef.value = ""; attachmentPath.value = "";
 });
 const checkingPosition = ref(false);
 watch([moduleView, contextKey], async (_, __, cleanup) => {
@@ -996,7 +977,7 @@ const projectPosition=currentProjectPosition();
 const contractOwner=computed(()=>projectPosition.value.contractFocus?.owner);
 const responseViewer = ref<InstanceType<typeof ResponseViewer>>();
 const viewingContract = computed(()=>!!props.online.editorPath && !draft.value && contractOwner.value===props.online.editorPath);
-const emit = defineEmits<{ "locate-owner": [key: string]; "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'open-assets': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationLocalSource }] }>();
+const emit = defineEmits<{ "locate-owner": [key: string]; "history-origin":[id:string]; "new-workflow":[]; usage:[kind:"suite"|"stress",id:string,source:string,index?:number|string,phase?:string]; 'save-draft': []; 'verify-draft': []; 'cancel-draft': []; 'restore-request': [source: RequestSource]; published: [projectId: string]; 'update:view': [view: SwitchView]; 'close-materials': []; 'open-assets': []; 'close-assets': []; 'create-api': []; 'select-api': [path: string]; 'share-document': [id: string]; 'collaboration-result': [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationResultSource }] }>();
 async function publish() { const item = props.localProjects.find(item => item.project.id === publishSource.value); const context = execution.value.context; if (!item || !context) return; const captured = JSON.stringify(context); const result = await props.adapter.bridge.onlineExecution({ operation: "publishNew", context, name: item.project.name, project: item.project }); if (captured !== JSON.stringify(execution.value.context)) return; if (typeof result === 'object' && result !== null && 'scope' in result && 'view' in result) { await props.online.refreshTreeView(); if (captured === contextKey.value) emit('published', result.scope.projectId); } }
 
 </script>
@@ -1046,11 +1027,15 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <OnlineApiEditor :view-model="viewModel" :actual-response="viewingContract ? responseViewer?.actualResponse : undefined" :key="requestKey ?? undefined" :online="online" :api="adapter.bridge" :title-path="draft ? undefined : titlePath" class="api-editor"
             :draft="draft" :draft-writable="directoryWritable" :targets="draftTargets"
             @save-draft="emit('save-draft')" @verify-draft="emit('verify-draft')" @cancel-draft="emit('cancel-draft')">
-            <template #suggest v-if="ai">
+            <template #suggest>
+              <a-button v-if="!draft && selectedEntry" size="small" data-testid="share-api-document"
+                @click="emit('share-document', selectedEntry.apiId)">{{ t('collaboration.shareDocument') }}</a-button>
+              <template v-if="ai">
               <a-button size="small" data-testid="ai-suggest-btn" :loading="ai.suggestLoading"
                 :disabled="readOnly || !!draft || !selectedEntry || !!pendingApi"
                 @click="openOnlineSuggestions">{{ t('ai.suggestBtn') }}</a-button>
               <span v-if="readOnly || draft || !selectedEntry" class="feedback">{{ t(readOnly ? "aiReview.readOnly" : "aiReview.saveFirst") }}</span>
+              </template>
             </template>
             <template #send>
               <button v-if="canCancelDebug" type="button" class="debug-send" data-testid="online-debug-cancel" @click="action(cancelDebug)">{{ t('onlineExecution.cancel') }}</button>
@@ -1070,7 +1055,8 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <template #auth>
               <section v-if="credentialRef && auth" class="auth">
                 <label class="check"><input type="checkbox" :checked="execution.localOnlyRefIds.includes(credentialRef.id)" :disabled="readOnly" @change="localOnly(($event.target as HTMLInputElement).checked)" /><span>{{ t('onlineExecution.localOnly') }}</span></label>
-                <CredentialEditor :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :usage="credentialUsage(execution.project, credentialRef.id)" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly" @changed="action(() => execution.reloadMaterials())" />
+                <CredentialEditor v-if="execution.localOnlyRefIds.includes(credentialRef.id) || execution.materialMetadata?.capabilities?.includes('material.read')" :api="adapter.bridge" :locator="adapter.locator()" :auth="auth" :usage="credentialUsage(execution.project, credentialRef.id)" :context-key="JSON.stringify([execution.context, execution.localOnlyRefIds])" managed-state="unmanaged" :read-only="readOnly || !execution.localOnlyRefIds.includes(credentialRef.id) && !execution.materialMetadata?.capabilities?.includes('credential.manage')" @changed="action(() => execution.reloadMaterials())" />
+                <span v-else class="muted">{{ t('onlineMaterials.noAccess') }}</span>
               </section>
             </template>
           </OnlineApiEditor>
@@ -1177,40 +1163,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
         </TestWorkbench>
         <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
 
-        <a-modal v-if="materialsOpen" :open="materialsOpen" :footer="null" :title="t('onlineExecution.panes.materials')" @cancel="emit('close-materials')">
-          <section class="materials">
-            <div class="materials-head">
-              <p class="muted">{{ t('onlineExecution.attachmentHint') }}</p>
-              <button type="button" class="ghost" @click="action(() => execution.reloadMaterials())">{{ t('projectWorkbench.materialsRefresh') }}</button>
-            </div>
-            <div class="materials-grid">
-              <label class="field"><span>{{ t('onlineExecution.attachmentRef') }}</span><input v-model="attachmentRef" :disabled="readOnly" /></label>
-              <label class="field"><span>{{ t('projectWorkbench.attachmentKind') }}</span>
-                <select v-model="attachmentKind" :disabled="readOnly" :aria-label="t('projectWorkbench.attachmentKind')">
-                  <option value="file">{{ t('onlineExecution.file') }}</option><option value="network-public">{{ t('onlineExecution.networkPublic') }}</option>
-                </select></label>
-              <label class="field"><span>{{ t('onlineExecution.upload') }}</span><input type="file" :disabled="readOnly || !attachmentRef" @change="action(() => upload($event))" /></label>
-            </div>
-            <ProjectCredentials :key="contextKey" :execution="execution" :adapter="adapter" :read-only="readOnly" @changed="action(() => execution.reloadMaterials())" />
-            <div v-if="execution.materialMetadata?.attachments.length" class="table-scroll">
-              <table>
-                <thead><tr><th>{{ t('onlineExecution.attachmentRef') }}</th><th>{{ t('onlineExecution.version') }}</th><th>{{ t('onlineExecution.bytes') }}</th></tr></thead>
-                <tbody><tr v-for="attachment in execution.materialMetadata.attachments" :key="attachment.refId"><td>{{ attachment.refId }}</td><td>{{ attachment.version }}</td><td>{{ attachment.size }}</td></tr></tbody>
-              </table>
-            </div>
-            <div class="materials-grid">
-              <label class="field"><span>{{ t('onlineExecution.attachmentPath') }}</span><input v-model="attachmentPath" :disabled="readOnly" /></label>
-              <label class="field"><span>{{ t('onlineExecution.attachmentRef') }}</span>
-                <select v-model="attachmentId" :disabled="readOnly" :aria-label="t('onlineExecution.attachmentRef')">
-                  <option value="">{{ t('onlineExecution.attachmentRef') }}</option>
-                  <option v-for="attachment in execution.materialMetadata?.attachments" :key="attachment.refId" :value="attachment.refId">{{ attachment.refId }}</option>
-                </select></label>
-              <button class="primary" :disabled="readOnly || !attachmentPath || !attachmentId" @click="action(() => execution.bindAttachment(ProjectRelativePathSchema.parse(attachmentPath), attachmentId))">{{ t('onlineExecution.bindAttachment') }}</button>
-            </div>
-            <ul class="bind-list"><li v-for="(attachment, path) in execution.materials.attachmentPaths" :key="path">{{ path }} → {{ attachment.refId }} · {{ t('onlineExecution.version') }} {{ attachment.version }}</li></ul>
-          </section>
-          <p v-if="execution.error" role="alert">{{ issueText(execution.error) }}</p>
-        </a-modal>
+        <OnlineMaterials v-if="materialsOpen" :key="contextKey" :execution="execution" :adapter="adapter" :read-only="readOnly" @close="emit('close-materials')" />
       </template>
     </template>
         <OnlineRunRecordsHost ref="recordsHost" @locate="identity => action(() => locateRun(identity))" v-if="runVisited" v-show="moduleView === 'run' && !!execution.project" :active="moduleView === 'run'" v-model:pane="runPane" :dirty-stress-plan-id="stressPanel?.dirtyStressPlanId" :online="online" :adapter="adapter" :ai="ai" :read-only="readOnly" :report-error="reportError" :open-project="openProject" @collaboration="emit('collaboration-result', $event)" @stress-plan="returnToStress" />
@@ -1310,12 +1263,4 @@ button.ghost:disabled { background:transparent; }
 .feedback[role="alert"] { color:var(--fail); }
 
 /* —— 素材（附件 / 凭据） —— */
-.materials { display:flex; flex-direction:column; gap:14px; min-width:0; max-height:65vh; overflow:auto; }
-.materials-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
-.materials-head p { margin:0; }
-.materials-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px 12px; align-items:end; }
-.field { display:flex; flex-direction:column; gap:4px; min-width:0; }
-.field > span { font-size:var(--font-size-xs); font-weight:600; color:var(--text-muted); }
-.bind-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
-.bind-list li { padding:6px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--subtle); font-family:var(--font-mono); font-size:var(--font-size-sm); overflow-wrap:anywhere; }
 </style>

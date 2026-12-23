@@ -341,6 +341,32 @@ it('opens a saved schedule with its fixed identity and readable snapshot summary
   } finally { f.execution.setVisible(false); }
 });
 
+it('A02-7 requires updated permissions and a fresh preview for a retained rule after sign-in', async () => {
+  const f = projectFixture();
+  try {
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue('Keep this schedule');
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:' + workflowId);
+    await f.view.get('[data-testid="schedule-agent"]').setValue('5');
+    await f.view.get('[data-testid="schedule-preview"]').trigger('click'); await flushPromises();
+    expect(f.online.schedules.previewResult).not.toBeNull();
+    const context = f.online.schedules.context!;
+    f.online.schedules.invalidateSession(context.serverId, context.ownerId);
+    expect(f.online.schedules.options).toBeNull();
+    expect(f.online.schedules.previewResult).toBeNull();
+    f.managePermission(false);
+    await f.online.schedules.load(context); await flushPromises();
+    expect(f.view.find('.plan-form').exists()).toBe(false);
+    f.managePermission(true);
+    await f.online.schedules.load(context); await flushPromises();
+    expect((f.view.get('[data-testid="schedule-name"]').element as HTMLInputElement).value).toBe('Keep this schedule');
+    expect(f.view.get('[data-testid="schedule-save"]').attributes('disabled')).toBeDefined();
+    await f.view.get('[data-testid="schedule-preview"]').trigger('click'); await flushPromises();
+    expect(f.view.get('[data-testid="schedule-save"]').attributes('disabled')).toBeUndefined();
+    expect(f.calls.filter(call => call.operation === 'preview')).toHaveLength(2);
+    expect(f.calls.filter(call => call.operation === 'save' || call.operation === 'prepare')).toHaveLength(0);
+  } finally { f.execution.setVisible(false); }
+});
 it('offers a permission empty state and rechecks server options before exposing an editable schedule form', async () => {
   const f=projectFixture(); f.managePermission(false);
   try {

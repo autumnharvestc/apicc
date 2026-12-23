@@ -12,9 +12,9 @@ import OnlineExecutionPanel from "../../../src/renderer/src/components/online/On
 import type { OnlineExecutionInput } from "../../../src/shared/online/execution.js";
 
 enableAutoUnmount(afterEach);
-it.each(['selection','remount'] as const)('launches the saved stress environment and revokes hidden origin consent after %s', async change => {
+it.each(['selection','remount','cancel'] as const)('launches the saved stress environment and revokes hidden origin consent after %s', async change => {
   const requests: OnlineExecutionInput[]=[];
-  const execution=createOnlineExecutionStore({onlineExecution:async input=>{requests.push(input); if(input.operation!=='run')throw Error('unexpected-operation'); return {location:{kind:'local'},runId:input.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',error:'worker-failed',started:false,requests:{started:0,completed:0}}};}});
+  const execution=createOnlineExecutionStore({onlineExecution:async input=>{requests.push(input); if(input.operation!=='run')throw Error('unexpected-operation'); if(change==='cancel')throw Error("Error invoking remote method 'online:execution': Error: local-run-cancelled"); return {location:{kind:'local'},runId:input.runId,snapshotId:'66',manifestHash:'a'.repeat(64),runtimeCompatibilityId:'compatible',scriptTimeoutMs:3000,output:{kind:'stress-failure',error:'worker-failed',started:false,requests:{started:0,completed:0}}};}});
   const scope={workspaceId:'11',groupId:'22',projectId:'33'};
   execution.activate({scope,ownerId:'7',serverId:'https://control.test/api/v1'}); execution.setVisible(true);
   const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
@@ -34,6 +34,13 @@ it.each(['selection','remount'] as const)('launches the saved stress environment
     await view.get('.stress-launch input:not([type=number])').setValue('http://127.0.0.1:8123');
     await view.get('[data-testid="launch-stress-confirm"]').trigger('click'); await flushPromises();
     expect(view.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
+    if(change==='cancel'){
+      await view.get('[data-testid="run-btn"]').trigger('click'); await flushPromises();
+      expect(requests).toHaveLength(1);
+      expect(view.text()).not.toContain('local-run-cancelled');
+      expect(view.text()).toContain(i18n.global.t('runRecords.cancelledLocal'));
+      return;
+    }
     if(change==='selection'){
       await view.get('[data-testid="launch-kind"]').setValue('workflow');
       await view.get('[data-testid="launch-kind"]').setValue('stress');

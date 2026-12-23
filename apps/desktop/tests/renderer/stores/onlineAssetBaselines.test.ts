@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { nextTick } from 'vue';
+import { mount } from '@vue/test-utils';
+import OnlineRequestTabs from '../../../src/renderer/src/components/OnlineRequestTabs.vue';
+import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { adoptContractRows, planContractTests } from '@apicc/core/schema';
 import { createHash } from 'node:crypto';
 import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apicc/core';
@@ -18,6 +22,79 @@ import { applyDirectoryChange, duplicateAsset, type DirectoryChange } from '../.
 
 const context={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
 const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
+it("keeps the deleted target review until its own tab is explicitly discarded", async () => {
+  const f = await fixture("directory");
+  const { i18n } = createI18nInstance();
+  const tabs = mount(OnlineRequestTabs, { attachTo: document.body,
+    props: { online: f.online, showingDraft: false, writable: true }, global: { plugins: [i18n] } });
+  try {
+    f.draft().contract.request.path = "/keep-my-input";
+    await f.remote(project => { project.collections[0]!.apis.splice(0, 1); });
+    await f.save();
+    const feedback = f.online.execution.saveFeedback;
+    expect(feedback?.review?.()?.deleted).toBe(true);
+    const close = () => tabs.get(".request-tab-close").trigger("click");
+    await close();
+    document.querySelector<HTMLButtonElement>('[data-testid="dialog-cancel"]')!.click();
+    await nextTick();
+    expect(feedback?.review?.()?.rows.find(row => row.field === "path")?.mine).toBe("/keep-my-input");
+    await close();
+    document.querySelector<HTMLButtonElement>('[data-testid="dialog-confirm"]')!.click();
+    await nextTick();
+    expect(f.online.execution.saveFeedback).toBeNull();
+    expect(feedback?.review?.()).toBeUndefined();
+    expect(f.calls.filter(c => c.method === "PUT")).toHaveLength(0);
+  } finally { tabs.unmount(); await f.close(); }
+});
+it.each(["directory", "adapter"] as const)("reviews conflicting fields in %s and rechecks another member's next change before retry",async route=>{
+  const f=await fixture(route);
+  try {
+    f.draft().contract.request.path="/mine";
+    f.draft().contract.metadata.name="Mine";
+    f.draft().documentation="Keep";
+    await f.remote(p=>{
+      const a=p.collections[0]!.apis[0]!;
+      a.contract.request.path="/peer";
+      a.contract.metadata.name="Peer";
+      a.contract.metadata.description="Other";
+    });
+    const save=async()=>{ if(route==="adapter") await expect(f.save()).rejects.toThrow("online-save-feedback"); else await f.save(); };
+    await save();
+    const first=f.online.execution.saveFeedback?.review?.();
+    expect(first?.rows.filter(row=>row.conflict).length).toBe(2);
+    expect(first?.apply({"metadata.name":"latest","request.path":"mine"})).toBe(true);
+    expect(f.draft().contract.metadata).toMatchObject({name:"Peer",description:"Other"});
+    expect(f.draft().documentation).toBe("Keep");
+    expect(f.draft().contract.request.path).toBe("/mine");
+    expect(f.calls.filter(c=>c.method==="PUT")).toHaveLength(0);
+    await f.remote(p=>{p.collections[0]!.apis[0]!.contract.request.path="/again"});
+    await save();
+    const second=f.online.execution.saveFeedback?.review?.();
+    expect(second?.rows.find(row=>row.id==="request.path")?.latest).toBe("/again");
+    expect(second?.apply({"request.path":"mine"})).toBe(true);
+    expect(f.calls.filter(c=>c.method==="PUT")).toHaveLength(0);
+    await f.save();
+    expect(f.current().contract).toMatchObject({metadata:{name:"Peer",description:"Other"},request:{path:"/mine"}});
+    expect(f.current().documentation).toBe("Keep");
+    expect(f.calls.filter(c=>c.method==="PUT")).toHaveLength(1);
+  }finally{await f.close()}
+});
+it("accepts both members' independent case fields without submitting the API draft",async()=>{
+  const f=await fixture("adapter");
+  try {
+    const current=f.draft().cases[0]!;
+    current.name="Local case";
+    f.draft().documentation="Local only";
+    await f.remote(p=>{p.collections[0]!.apis[0]!.cases[0]!.tags=["remote"]});
+    await f.adapter.editor.saveCaseDraft({caseId:current.id,scope:current.scope});
+    expect(f.current().cases[0]).toMatchObject({name:"Local case",tags:["remote"]});
+    expect(f.current().documentation).not.toBe("Local only");
+    expect(f.draft().documentation).toBe("Local only");
+    const slot=f.adapter.editor.sessions[f.adapter.editor.activeKey!]!;
+    expect(f.draft().cases[0]).toEqual(f.current().cases[0]);
+    expect(JSON.parse(slot.snapshot).cases[0]).toEqual(f.current().cases[0]);
+  }finally{await f.close()}
+});
 it('only advances an unchanged API source after accepting an unrelated online update',async()=>{
   const f=await fixture('adapter');
   try {

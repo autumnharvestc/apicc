@@ -11,10 +11,16 @@ it("shows the recorded environment name, readable duration and task refresh acti
   const project = { workspaceId:"w", groupId:"g", projectId:"p" };
   const summary = {kind:"collection",file:"suite.json", collectionName:"Daily checks", startedAt:"2030-01-01T08:11:22.345Z", total:1,passed:1,failed:0,archiveProject:project, archiveDigest:"a".repeat(64), projectId:"p"};
   const selectAssertionObservation=vi.fn();
-  const readArchive = vi.fn(async () => ({...summary, envName:"QA environment", executionIdentity:{environmentId:"saved-environment-id"}, cases:[{locator:{collectionId:"c",folderIds:["f"],apiId:"a",caseId:"k",scope:"base"},apiName:"Accounts",caseName:"Check",passed:true,durationMs:687.1129000001,assertions:[]}]}));
+  const readArchive = vi.fn(async () => ({...summary, envName:"QA environment",definitionRevision:"b".repeat(64), executionIdentity:{environmentId:"saved-environment-id"}, cases:[{locator:{collectionId:"c",folderIds:["f"],apiId:"a",caseId:"k",scope:"base"},apiName:"Accounts",caseName:"Check",passed:true,durationMs:687.1129000001,assertions:[]}]}));
   const { i18n } = createI18nInstance(); i18n.global.locale.value="zh-CN";
   const view = mount(LocalRunRecords, { props:{project,ai:{selectAssertionObservation} as never,workspace:{root:"/fixture"} as never, run:{readArchiveList:async()=>[summary],readArchive} as never, reportError:vi.fn()},global:{plugins:[i18n]} });
   await flushPromises(); await view.get('[data-file="suite.json"]').trigger("click"); await flushPromises();
+  const revision = vi.fn();
+  window.addEventListener("apicc:revision", revision, { once:true });
+  await view.get('[data-testid="run-revision"]').trigger("click");
+  expect(revision.mock.calls[0]![0].detail).toEqual({hash:"b".repeat(64)});
+  await view.get('[data-testid="run-current"]').trigger("click");
+  expect(view.emitted("locate-evidence")?.[0]).toEqual([expect.objectContaining({projectId:"p", locator:expect.objectContaining({apiId:"a",caseId:"k"})})]);
   await view.get('[data-testid="ai-select-observation"]').trigger("click");
   expect(selectAssertionObservation).toHaveBeenCalledWith(expect.objectContaining({
     target:{...project,collectionId:"c",folderIds:["f"],apiId:"a",caseId:"k",scope:"base"},

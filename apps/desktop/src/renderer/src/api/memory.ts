@@ -59,7 +59,7 @@ import { createTestingController } from "../../../main/testing.js";
 import { createWorkflowController } from "../../../main/workflow.js";
 import { createStressControllerWithHost } from "../../../main/stressController.js";
 import { preflightStressPlan } from "../../../main/stressPreflight.js";
-import { previewDesignDraft } from "../../../main/designPreview.js";
+import { designExportSnapshot, previewDesignDraft } from "../../../main/designPreview.js";
 import type { ApiLocator, ApiParentLocator, CollectionLocator, ComponentLocator, EnvironmentLocator, FolderLocator, GroupLocator, ModelLocator, NodeLocator, ProjectLocator, WorkflowLocator, WorkspaceLocator } from "../../../shared/locations.js";
 import type { MockStatus } from "../../../shared/mock.js";
 import { localTreeNodeKey, type LocalRootTreeNodeDTO, type LocalTreeIdentity, type LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
@@ -637,6 +637,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     },
 
     async directoryInspect(input){await ensureReady();return session.directoryInspect(input);},
+    async projectRevision(input){ return session.localRevision(input); },
     async containerSettingsSave(input){
       await ensureReady();
       if (session.readOnly) throw new Error("工作区处于只读模式，不能写入");
@@ -718,6 +719,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       return { kind: input.kind, locator: input.locator, operations };
     },
 
+    async apiSaveRecovery() { return []; },
     async apiGet(locator: ApiLocator): Promise<ApiDetail> {
       await ensureReady();
       const loc = session.locateApi(locator);
@@ -1461,7 +1463,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       if (input.sourceRoot !== root) throw new Error("设计文档导出已拒绝：当前工作区根目录已变化");
       const loc = session.locateApi(input.locator);
       if (!loc) throw new Error(`未找到接口: ${JSON.stringify(input.locator)}`);
-      const snapshot = createProjectSnapshot(loc.project);
+      const snapshot = designExportSnapshot(loc.project,input);
       let content: string;
       let extension: string;
       if (input.format === "openapi-3.0" || input.format === "openapi-3.1") {

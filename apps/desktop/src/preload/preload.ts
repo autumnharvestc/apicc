@@ -50,6 +50,7 @@ const api: ApiccBridge = {
   treeGet: () => invoke(IpcChannel.TreeGet),
   nodeCreate: (input) => invoke(IpcChannel.NodeCreate, input),
   directoryInspect: input => invoke(IpcChannel.DirectoryInspect, input),
+  projectRevision: input => invoke(IpcChannel.ProjectRevision, input),
   containerSettingsSave: input => invoke(IpcChannel.ContainerSettingsSave, input),
   directoryApply: input => invoke(IpcChannel.DirectoryApply, input),
   nodeRename: (node, name) => invoke(IpcChannel.NodeRename, node, name),
@@ -63,6 +64,7 @@ const api: ApiccBridge = {
   containerGet: (target) => invoke(IpcChannel.ContainerGet, target),
   globalsGet: (locator) => invoke(IpcChannel.GlobalsGet, locator),
   apiGet: (locator) => invoke(IpcChannel.ApiGet, locator),
+  apiSaveRecovery: input => invoke(IpcChannel.ApiSaveRecovery, input),
   apiCreateFromRequestDraft: (input) => invoke(IpcChannel.ApiCreateFromRequestDraft, input),
   debugProjectContext: (locator) => invoke(IpcChannel.DebugProjectContext, locator),
   apiSave: (locator, asset, expectedSourceApiRevision, preview) => preview
@@ -151,6 +153,11 @@ const api: ApiccBridge = {
   onlineLogin: (input) => invoke(IpcChannel.OnlineLogin, input),
   onlineIdentity: input => invoke(IpcChannel.OnlineIdentity,input),
   onlineLogout: () => invoke(IpcChannel.OnlineLogout),
+  onMemberTarget(listener) {
+    const receive=(_event:unknown,url:string)=>{if(typeof url==="string"&&url.length<=1024)listener(url);};
+    ipcRenderer.on(IpcEvent.MemberTarget,receive);
+    return ()=>{ipcRenderer.removeListener(IpcEvent.MemberTarget,receive);};
+  },
   onOnlineExpired(listener) {
     const receive = (_event: unknown, value: {baseUrl:string;userId:string}) => {
       if (typeof value?.baseUrl === "string" && typeof value.userId === "string") listener({baseUrl:value.baseUrl,userId:value.userId});

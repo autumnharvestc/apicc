@@ -880,3 +880,11 @@ test('CI163: verify device client exports and the sync write and rollback endpoi
     assert.ok(p.tests[expected],source);
   }
 });
+
+test('the sync subprocess fixture selects rollback, retention, check and schedule suites', () => {
+  const p = analyze(['server/src/test/resources/sync-check-process.mjs']);
+  for (const suite of ['SyncRetention', 'SyncRollback', 'SyncChecks', 'SyncScheduleLifecycle']) {
+    assert.ok(p.tests['server/src/test/java/com/autumnharvestc/server/sync/' + suite + 'Test.java'], suite);
+  }
+  assert.deepEqual(p.gaps, []);
+});

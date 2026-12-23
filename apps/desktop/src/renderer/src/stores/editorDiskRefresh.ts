@@ -1,4 +1,7 @@
 import { createProjectAssetContext } from "@apicc/core/assets/context";
+import { applyProjectSave, findProjectSaveApi, projectSaveDependencies } from "@apicc/core/collaboration/project-save";
+import { ApiAssetSchema } from "@apicc/core/schema";
+import { carryBodyDrafts } from "../lib/requestBody.js";
 import type { ApiAsset, ApiTestCase, ContractProject } from "@apicc/core";
 import type { ApiDetail, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { EditorSession } from "./editor.js";
@@ -8,6 +11,7 @@ import { workspaceCaseDependencies, workspaceRequestDependencies } from "../../.
 export interface EditorDiskConflict {
   reason: DiskDraftReason;
   disk: ApiDetail | null;
+  dependency?: boolean;
 }
 export interface ExtraEditorDrafts { request: boolean; asset: boolean; cases?: readonly EditorUnit[] }
 
@@ -33,6 +37,39 @@ function documentPart(asset: ApiAsset) {
 
 function narrowAsset(asset: ApiAsset, cases: ApiTestCase[]): ApiAsset {
   return { ...asset, contract: { ...asset.contract, responses: [] }, cases };
+}
+
+/** Check each draft against the same disk snapshot. Never let a pending
+ * request masquerade as the saved request on which a case depends. */
+function mergeIndependentDrafts(session: EditorSession, receipt: WorkspaceRefreshResult,
+  before: ContractProject, after: ContractProject, base: ApiAsset): ApiAsset | undefined {
+  const target = session.locator;
+  const parsed = ApiAssetSchema.safeParse(session.api);
+  if (!parsed.success) return;
+  const local = parsed.data;
+  const changedRequest = !sameDiskValue(local.contract.request, base.contract.request);
+  if (changedRequest && !sameDiskValue(workspaceRequestDependencies(receipt.previousWorkspace, target),
+    workspaceRequestDependencies(receipt.workspace, target))) return;
+  const edit = { kind: "api" as const, target, baseline: base, submitted: { ...local, cases: base.cases } };
+  const result = applyProjectSave(after, { ...edit, dependencies: projectSaveDependencies(before, edit) });
+  if (result.status !== "ready") return;
+  const merged = findProjectSaveApi(result.project, target);
+  if (!merged) return;
+  const old = byCase(base.cases), drafts = byCase(local.cases);
+  if (old.size !== drafts.size || [...old.keys()].some(id => !drafts.has(id))) return;
+  for (const [id, submitted] of drafts) {
+    const baseline = old.get(id)!;
+    if (sameDiskValue(baseline, submitted)) continue;
+    if (!sameDiskValue(receipt.previousWorkspace.variables, receipt.workspace.variables)) return;
+    const change = { kind: "case" as const, target, baseline, submitted, deletes: [], baselineRequest: base.contract.request };
+    const saved = applyProjectSave(after, { ...change, dependencies: projectSaveDependencies(before, change) });
+    if (saved.status !== "ready") return;
+    const actual = findProjectSaveApi(saved.project, target)?.cases.find(row => caseKey(row) === id);
+    const index = merged.cases.findIndex(row => caseKey(row) === id);
+    if (!actual || index < 0) return;
+    merged.cases[index] = actual;
+  }
+  return carryBodyDrafts(session.api, merged);
 }
 
 export function reconcileEditorSession(
@@ -63,6 +100,15 @@ export function reconcileEditorSession(
   const next = jsonCopy(incoming);
   const baseline = jsonCopy(incoming);
   const dirtyAsset = extraDraft.asset || extraDraft.request || !!extraDraft.cases?.length || !sameDiskValue(local, base);
+  if (before && after && dirtyAsset && !extraDraft.asset && !extraDraft.request && !extraDraft.cases?.length
+      && !Object.values(previousConflicts ?? {}).some(Boolean) && !sameDiskValue(base, incoming)) {
+    const merged = mergeIndependentDrafts(session, receipt, before, after, base);
+    if (merged) {
+      session.api = merged;
+      session.snapshot = JSON.stringify(incoming);
+      return;
+    }
+  }
   const changed = (): EditorDiskConflict => ({ reason: "changed", disk });
   if (dirtyAsset && (!sameDiskValue(base, incoming) || !sameDiskValue(dependencies(before, local), dependencies(after, local))
       || !sameDiskValue(dependencies(before, base), dependencies(after, base)))) {
@@ -82,14 +128,14 @@ export function reconcileEditorSession(
       ? [[item.id, item.scope, item.requestOverride.protocol]] : []);
     const inheriting = (asset: ApiAsset) => asset.cases.filter(item => !item.requestOverride);
     const protocolChanged = base.contract.request.protocol !== local.contract.request.protocol;
-    if (!sameDiskValue(base.contract.request, incoming.contract.request)
-      || protocolChanged && !sameDiskValue(overrideProtocols(base), overrideProtocols(incoming))
+    const dependency = protocolChanged && !sameDiskValue(overrideProtocols(base), overrideProtocols(incoming))
       || !sameDiskValue(inheriting(base), inheriting(incoming))
       || !sameDiskValue(workspaceRequestDependencies(receipt.previousWorkspace, session.locator), workspaceRequestDependencies(receipt.workspace, session.locator))
       || !sameDiskValue(dependencies(before, originalSource), dependencies(after, originalSource))
-      || !sameDiskValue(dependencies(before, source), dependencies(after, source))) {
-      conflicts.asset = changed();
-      conflicts.request = changed();
+      || !sameDiskValue(dependencies(before, source), dependencies(after, source));
+    if (!sameDiskValue(base.contract.request, incoming.contract.request) || dependency) {
+      conflicts.asset = { ...changed(), dependency };
+      conflicts.request = { ...changed(), dependency };
       baseline.contract.request = jsonCopy(base.contract.request);
     }
   }
@@ -107,7 +153,7 @@ export function reconcileEditorSession(
       || inherits && !sameDiskValue(base.contract.request, incoming.contract.request)
       || !sameDiskValue(workspaceCaseDependencies(receipt.previousWorkspace, ...inputs), workspaceCaseDependencies(receipt.workspace, ...inputs))
       || !sameDiskValue(dependencies(before, definition), dependencies(after, definition))) {
-      conflicts[key] = { reason: original && !persisted ? "deleted" : "changed", disk };
+      conflicts[key] = { reason: original && !persisted ? "deleted" : "changed", disk, dependency: sameDiskValue(original, persisted) };
       conflicts.asset = changed();
       if (original) confirmedCases.set(key, original); else confirmedCases.delete(key);
     }

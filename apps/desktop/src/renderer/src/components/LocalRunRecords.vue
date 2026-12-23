@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useReportGuard } from "../ai/reportGuard.js";
+import RunRevisionLink from "./RunRevisionLink.vue";
 import ModuleStopSummary from "./ModuleStopSummary.vue";
 import { observationLocator } from "../ai/observationLocator.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
@@ -75,6 +76,23 @@ const items = computed<Item[]>(()=>{
 const facet = (row:Item) => ({kind:kind(row),location:t("onlineExecution.local"), state:"",verdict:verdict(row),time:row.startedAt});
 const visible = computed(() => items.value.filter(row=>matchesRecord(position.value,facet(row),[title(row),row.file,row.kind === "stress" ? row.targetLabel : undefined])));
 const trusted = computed(() => !!selected.value?.archiveProject && ownership(selected.value) === "current");
+const runHash = computed(() => {
+  if (!trusted.value) return;
+  const run = runReport.value;
+  return run?.definitionRevision ?? run?.executionIdentity?.definitionRevision ?? run?.suite?.definitionRevision
+    ?? run?.workflowDetail?.definitionRevision ?? (stress.value && "definitionRevision" in stress.value ? stress.value.definitionRevision : undefined);
+});
+const runIdentity = computed<EvidenceIdentity | undefined>(() => {
+  const run = runReport.value;
+  if (!trusted.value || !run || !runHash.value || (run.projectId && run.projectId !== props.project.projectId)) return;
+  const identity = run.executionIdentity;
+  const scope = {projectId:props.project.projectId, definitionRevision:runHash.value};
+  if (identity?.projectId === scope.projectId && (identity.locator || identity.workflowId)) return identity;
+  if (run.workflowDetail?.workflowId) return {...scope, workflowId:run.workflowDetail.workflowId};
+  const single = run.cases.length === 1 ? run.cases[0] : undefined;
+  const locator = single?.locator ?? single?.evidence?.identity.locator;
+  if (locator) return {...scope, locator};
+});
 const workflowResult = computed(() => {
   const run = runReport.value;
   return run?.workflowDetail ? { ...run.workflowDetail, trace:run.trace, report:run } : null;
@@ -267,6 +285,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <header class="record-heading"><h2>{{ title(selected) }}</h2><span class="verdict" :data-verdict="verdictCode(selected)">{{ verdict(selected) }}</span>
           <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
         <p v-if="ownership(selected) === 'legacy'" class="record-hint">{{ msg("legacyHint") }}</p><p v-if="facts.reason" class="record-failure" role="alert">{{ facts.reason }}</p>
+        <RunRevisionLink :hash="runHash" :identity="runIdentity" @locate="emit('locate-evidence',$event)" />
         <ModuleStopSummary v-if="runReport?.moduleScope" :scope="runReport.moduleScope" />
         <dl class="record-facts"><div><dt>{{ t("runRecords.actualEnvironment") }}</dt><dd :title="facts.id ?? undefined">{{ facts.environment }}</dd></div>
           <div><dt>{{ msg("position") }}</dt><dd>{{ selected.archiveProject ? t("onlineExecution.local") : msg("notRecorded") }}</dd></div>
@@ -280,7 +299,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t(showReport ? 'runImprovements.hideReport' : 'runRecords.openReport') }}</button></header>
         <div v-show="showReport">
         <div v-if="report && trusted" class="record-actions">
-          <button @click="emit('collaboration', {kind: stress ? 'stress' : 'run', file:selected.file, project:{...project}})">{{ t("collaboration.publishToProject") }}</button>
+          <button data-testid="record-share" @click="emit('collaboration', {kind: stress ? 'stress' : 'run', file:selected.file, project:{...project}})">{{ t("collaboration.publishToProject") }}</button>
           <button v-if="ai && runReport" :disabled="ai.suggestLoading" @click="analyze">{{ t("ai.analyzeReport") }}</button>
           <template v-if="stress"><button @click="baseline=selected.file">{{ t("stressPresentation.pin") }}</button><button v-if="baseline" @click="baseline=''">{{ t("stressPresentation.clear") }}</button><button @click="exportStress">{{ t("stressPresentation.export") }}</button></template>
         </div>

@@ -10,7 +10,7 @@ import { useRunStore } from "../../../src/renderer/src/stores/run.js";
 import { localLaunchProps } from "../../helpers/localLaunchProps.js";
 import RunView from "../../../src/renderer/src/components/RunView.vue";
 import CaseEvidencePanel from "../../../src/renderer/src/components/CaseEvidencePanel.vue";
-import { runReport } from '../../../../../packages/core/tests/collaboration/fixtures.js';
+import { runReport, stressReport } from '../../../../../packages/core/tests/collaboration/fixtures.js';
 import { holdRealReportDigest } from '../../helpers/realReportDigest.js';
 
 const jsdomComputedStyle = window.getComputedStyle;
@@ -167,6 +167,8 @@ describe("RunView", () => {
     await wrapper.get(".report-heading button").trigger("click");
     expect(wrapper.get('[data-testid="run-logical-summary"]').text()).toContain("共 1 条");
     expect(wrapper.findAll(".case-entry")).toHaveLength(1);
+    await wrapper.get('[data-testid="record-share"]').trigger("click");
+    expect(wrapper.emitted("collaboration")?.at(-1)).toMatchObject([{kind:'run',file:Reflect.get(run.result!,'archiveFile')}]);
   });
 
   it("失败行结果 Tag 为 failed（data-passed=false + 失败文案）", async () => {
@@ -393,6 +395,8 @@ describe("RunView", () => {
     const { wrapper, api, workspace, project, collectionNode } = await mountRunView();
     const editor = wrapper.props("editor"), before = editor.activeKey;
     const debugStart = vi.spyOn(api, "debugStart");
+    const normalWait = api.debugWait.bind(api);
+    vi.spyOn(api,'debugWait').mockImplementation(async input=>({...await normalWait(input),historyId:'40000000-0000-4000-8000-000000000020'}));
     await wrapper.get('[data-testid="launch-kind"]').setValue("case"); await flushPromises();
     await wrapper.get('[data-testid="launch-target"]').setValue(true); await flushPromises();
     expect(debugStart).toHaveBeenCalledTimes(0);
@@ -406,6 +410,9 @@ describe("RunView", () => {
     const [invocation, context] = debugStart.mock.calls[0]!;
     expect(invocation).toMatchObject({mode:"case",locator:{collectionId:collectionNode.id},case:{scope:"base"}});
     expect(context).toMatchObject({project:project.locator,root:workspace.root});
+    await wrapper.get('[data-testid=launch-share-result]').trigger('click');
+    expect(wrapper.emitted('collaboration')).toEqual([[{kind:'debug',historyId:'40000000-0000-4000-8000-000000000020',project:project.locator,owner:{sourceKind:'asset',mode:'case',case:expect.objectContaining({scope:'base'})}}]]);
+    expect(debugStart).toHaveBeenCalledTimes(1);
     expect(editor.activeKey).toBe(before);
   });
 
@@ -426,6 +433,9 @@ describe("RunView", () => {
     expect(run.mock.calls[0]![0]).toMatchObject({locator:{suiteId:id},overrides:{allowDraft:false},expectedDataDigest:expect.stringMatching(/^sha256:/)});
     expect(testing.suite?.name).toBe("Unrelated draft"); expect(testing.dirty).toBe(true);
     expect(wrapper.get('[data-testid="launch-open-record"]').text()).toBe("查看本次运行");
+    await wrapper.get('[data-testid=launch-share-result]').trigger('click');
+    expect(wrapper.emitted('collaboration')).toEqual([[{kind:'run',file:'suite-run-captured.json',project:project.locator}]]);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("runs an input workflow from its saved revision, and requires fresh origin consent after switching the load-test environment", async () => {
@@ -443,7 +453,8 @@ describe("RunView", () => {
     const saved = await api.stressPlansSave(project.locator,{name:"Saved checkout plan",plan});
     const env = await api.envCreate({locator:project.locator,name:"dev"});
     await workspace.refresh(); await flushPromises();
-    const submit = vi.spyOn(api,"wfRun"), kind = wrapper.get('[data-testid="launch-kind"]'), button = wrapper.get('[data-testid="run-btn"]');
+    const execute=api.wfRun.bind(api);
+    const submit = vi.spyOn(api,"wfRun").mockImplementation(async input=>({...await execute(input),archiveFile:'selected-workflow.json'})), kind = wrapper.get('[data-testid="launch-kind"]'), button = wrapper.get('[data-testid="run-btn"]');
     await kind.setValue("workflow"); await chooseModule(wrapper,first.id); await flushPromises();
     expect(wrapper.text()).toContain("请输入 customer"); expect(button.attributes("disabled")).toBeDefined();
     await wrapper.get('.run-inputs input').setValue('"Alice"'); await flushPromises();
@@ -451,7 +462,11 @@ describe("RunView", () => {
     expect(submit).toHaveBeenCalledTimes(1);
     expect(submit.mock.calls[0]![0]).toMatchObject({locator:where,inputs:{customer:"Alice"},root:workspace.root,previewRevision:expect.any(String)});
     expect(design.workflow?.name).toBe("Unsaved designer name"); expect(design.dirty).toBe(true);
+    await wrapper.get('[data-testid=launch-share-result]').trigger('click');
+    expect(wrapper.emitted('collaboration')).toEqual([[{kind:'run',file:'selected-workflow.json',project:project.locator}]]);
+    expect(submit).toHaveBeenCalledTimes(1);
     await kind.setValue("stress"); await flushPromises(); await chooseModule(wrapper,saved.id); await flushPromises();
+    expect(wrapper.find('[data-testid=launch-share-result]').exists()).toBe(false);
     const stress = vi.spyOn(api,"stressRun").mockResolvedValue({ok:false,error:{code:"target_confirmation_required",message:"requires consent",targetOrigin:"http://127.0.0.1:8123"}});
     await button.trigger("click"); await flushPromises();
     expect(stress).toHaveBeenCalledTimes(1); expect(wrapper.text()).toContain("http://127.0.0.1:8123");
@@ -462,6 +477,26 @@ describe("RunView", () => {
     expect(stress.mock.calls[1]![0]).toMatchObject({kind:"plan",plan:{environmentId:env.id,target:plan.target},previewRevision:expect.any(String)});
     expect(stress.mock.calls[1]![0]).not.toHaveProperty("confirmedTargetOrigins");
     expect((await api.stressPlansGet(project.locator,saved.id))?.plan).toEqual(saved.plan);
+    wrapper.props("stress").denyPlanTarget();await flushPromises();
+    const report=stressReport();
+    vi.spyOn(wrapper.props('stress'),'startPlan').mockResolvedValueOnce({ok:true,kind:'plan',runId:report.runId,report,file:'captured-stress.json'});
+    await button.trigger('click');await flushPromises();
+    await wrapper.get('[data-testid=launch-share-result]').trigger('click');
+    expect(wrapper.emitted('collaboration')?.at(-1)).toEqual([{kind:'stress',file:'captured-stress.json',project:project.locator}]);
+    expect(stress).toHaveBeenCalledTimes(2);
+
+    // Cancelling during transport setup produces no new report or shareable receipt.
+    let rejectPreparation!: (error: Error) => void;
+    stress.mockImplementationOnce(() => new Promise((_, reject) => { rejectPreparation = reject; }));
+    await button.trigger('click'); await flushPromises();
+    await wrapper.get('[data-testid=launch-cancel]').trigger('click');
+    rejectPreparation(new Error("Error invoking remote method 'stress:run': Error: NETWORK_PREPARATION_ABORTED"));
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('NETWORK_PREPARATION_ABORTED');
+    expect(wrapper.text()).toContain('已停止');
+    expect(wrapper.find('[data-testid=launch-share-result]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid=launch-open-record]').exists()).toBe(false);
+    expect(stress).toHaveBeenCalledTimes(3);
   });
 
   it("uses an explicit saved stress environment over a different project default", async () => {

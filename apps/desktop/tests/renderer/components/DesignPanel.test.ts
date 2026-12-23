@@ -73,6 +73,16 @@ async function clickTeleported(testId: string): Promise<void> {
 }
 
 describe("DesignPanel", () => {
+  it("exports the current local draft without saving its content or publishing a copy", async () => {
+    const { wrapper, api, design, editor }=await mountDesignPanel();
+    design.setContent('only-in-local-draft');
+    await wrapper.get('[data-testid="design-export"]').trigger("click"); await flushPromises();
+    await clickTeleported('design-export-draft');
+    await vi.waitFor(()=>expect(api.designExportCalls).toHaveLength(1));
+    expect(api.designExportCalls[0]?.content).toContain('only-in-local-draft');
+    expect((await api.apiGet(editor.locator!)).api.documentation).not.toContain('only-in-local-draft');
+    expect(design.dirty).toBe(true);
+  });
   it("在设计页选择二进制和分段文件，取消时保留原文件", async () => {
     const debugPickFile = vi.fn().mockResolvedValueOnce({ path: "docs/a.txt", name: "a.txt", size: 3 }).mockResolvedValueOnce(null);
     const { wrapper } = await mountDesignPanel({ api: { debugPickFile } });

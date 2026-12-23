@@ -23,6 +23,7 @@ export const DesignExportInputSchema = z.object({
   infoVersion: z.string().optional(),
   locale: z.enum(["zh-CN", "en"]).optional(),
   scope: DocumentScopeSchema,
+  draft: DesignPreviewInputSchema.pick({sourceProjectRevision:true,assetDraft:true}).strict().optional(),
 }).strict();
 export type DesignExportInput = z.infer<typeof DesignExportInputSchema>;
 export type DesignExportFormat = DesignExportInput["format"];

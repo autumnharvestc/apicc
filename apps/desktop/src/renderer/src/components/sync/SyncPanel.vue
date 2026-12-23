@@ -2,13 +2,14 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, CloudServerOutlined, DesktopOutlined, InboxOutlined, LoadingOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons-vue';
-import { presentSyncCandidate, defaultSyncPolicyValues, type SyncSource, type SyncPolicyValues } from '@apicc/core/sync/shared';
+import { presentSyncCandidate, defaultSyncPolicyValues, type SyncSource, type SyncDecisions, type SyncPolicyValues } from '@apicc/core/sync/shared';
 import type { ApiccApi } from '../../../../shared/types.js';
 import type { createSynchronizationStore } from '../../stores/synchronization.js';
+import SyncBindingActions from './SyncBindingActions.vue';
 import SyncSourceForm from './SyncSourceForm.vue';
 import SyncDiffView from './SyncDiffView.vue';
 import SyncHistory from './SyncHistory.vue';
-import { matchesChange, utcTime, shortIdentity, readableReason, policyFields } from './presentation.js';
+import { syncActor, apiRoute, changeLabel, safeToAccept, matchesChange, utcTime, shortIdentity, readableReason, policyFields } from './presentation.js';
 import '../../styles/sync-presentation.css';
 import OperationsLocator from '../OperationsLocator.vue';
 import {parseLocation,type SyncLocation} from '../../stores/operationsLocation.js';
@@ -20,26 +21,70 @@ function navigateTo(id: 'sync-sources' | 'sync-diff' | 'sync-history' | 'sync-se
   const area = scrollArea.value, target = area?.querySelector<HTMLElement>(`#${id}`);
   if (!area || !target) return;
   target.focus({ preventScroll: true });
-  area.scrollTo({ top: Math.max(0, target.getBoundingClientRect().top - area.getBoundingClientRect().top + area.scrollTop - 10), behavior: 'smooth' });
+  area.scrollTo?.({ top: Math.max(0, target.getBoundingClientRect().top - area.getBoundingClientRect().top + area.scrollTop - 10), behavior: 'smooth' });
 }
 const { t, te, locale } = useI18n(); const search = ref(''), searchInput = ref<HTMLInputElement>(), editing = ref('');
 const savingSource = ref(false), savingMaterial = ref(false), changedMaterial = ref(false);
 const draftId = computed(() => editing.value === 'new' ? 'new' : props.store.sourceId);
 const diffSearch = ref(''), historySearch = ref(''), allHistory = ref(false);
+const bindings = ref<InstanceType<typeof SyncBindingActions>>();
+const conflictsOnly = ref(false);
+type Choices = SyncDecisions['entries'];
+const undoStack = ref<Choices[]>([]);
+const revisionIntent = ref('');
+const revisionMissing = computed(() => revisionIntent.value && !props.store.busy && !props.store.history.some(row => row.intentId === revisionIntent.value));
+function locateRevision(event: Event) {
+  const id: unknown = (event as CustomEvent).detail?.intentId;
+  if (typeof id !== 'string' || !id) return;
+  resetConfirmations();
+  historySearch.value = '';
+  allHistory.value = true;
+  revisionIntent.value = id;
+  void nextTick(() => {
+    if (revisionMissing.value) navigateTo('sync-history');
+    else history.value?.focusIntent();
+  });
+}
 const history = ref<InstanceType<typeof SyncHistory>>();
 const confirmApply = ref(false), confirmResolve = ref(false), epoch = ref(0);
 const applyButton = ref<HTMLButtonElement>();
 const hiddenSource = computed(() => !!props.store.sourceId && !sources.value.some(s => s.id === props.store.sourceId));
-const historyRows = computed(() => props.store.history.filter(row => allHistory.value || row.sourceId === props.store.sourceId));
+const historyRows = computed(() => props.store.history.filter(row => allHistory.value || !props.store.sourceId || row.sourceId === props.store.sourceId));
 const changeRows = computed(() => {
   const view = props.store.candidate;
   if (!view) return [];
   const display = presentSyncCandidate(view, locale.value === 'en' ? 'en' : 'zh-CN');
   const decisions = new Map(props.store.decisions.map(entry => [entry.changeId, entry]));
   return view.candidate.changes.map((change, index) => ({
-    change, display: display.changes[index]!, choice: decisions.get(change.changeId),
-    visible: matchesChange(change, display.changes[index]!, diffSearch.value),
+    change, display: changeLabel(change, display.changes[index]!, locale.value), choice: decisions.get(change.changeId),
+    visible: (!conflictsOnly.value || view.candidate.conflicts.some(c => c.changeId === change.changeId)) && matchesChange(change, display.changes[index]!, diffSearch.value),
   }));
+});
+const safe = computed(() => changeRows.value.filter(row => !row.choice && row.visible && safeToAccept(props.store.candidate!.candidate, row.change)));
+const undecided = computed(() => changeRows.value.filter(row => row.visible && !row.choice));
+function setChoices(next: Choices, remember = true) {
+  if (remember) undoStack.value = [...undoStack.value.slice(-19), props.store.decisions];
+  props.store.decisions = next;
+  props.store.keepConfirmed = false;
+}
+function acceptSafe() {
+  setChoices([...props.store.decisions, ...safe.value.map(({ change }) => ({ changeId: change.changeId, decision: 'take-source' as const }))]);
+}
+function decide(entry: Choices[number]) { setChoices([...props.store.decisions.filter(item => item.changeId !== entry.changeId), entry]); }
+let lastUndecided = '';
+function focusNext() {
+  const rows = undecided.value;
+  const index = rows.findIndex(row => row.change.changeId === lastUndecided);
+  const row = rows[(index + 1) % rows.length];
+  if (!row) return;
+  lastUndecided = row.change.changeId;
+  const select = scrollArea.value?.querySelector<HTMLSelectElement>('[data-change="' + lastUndecided + '"]');
+  const details = select?.closest('details');
+  if (details) details.open = true;
+  select?.focus();
+}
+watch([() => props.store.candidate, () => props.store.sourceId, () => props.store.scope], () => {
+  undoStack.value = []; lastUndecided = '';
 });
 const hidden = computed(() => changeRows.value.filter(row => !row.visible && row.choice).length);
 const risk = computed(() => changeRows.value.filter(row => row.change.operation === 'remove' || row.choice?.decision === 'map-existing'
@@ -52,7 +97,7 @@ function applyReviewed() {
 function resetConfirmations() { confirmApply.value = false; confirmResolve.value = false; review.value = false; epoch.value++; }
 function leave() {
   if (savingMaterial.value || savingSource.value || props.store.applying) return;
-  if (history.value?.cancel()) return;
+  if (bindings.value?.cancel() || history.value?.cancel()) return;
   if (confirmApply.value) { cancelReview(); return; }
   if (review.value || confirmResolve.value) { resetConfirmations(); return; }
   if (editing.value) { void closeSourceEditor(); return; }
@@ -72,28 +117,53 @@ async function closeSourceEditor() { editing.value = ''; await nextTick(); if (s
 const policyDraft = reactive<SyncPolicyValues>({ ...defaultSyncPolicyValues }), redirects = ref(5);
 const rule = reactive<SyncSource['schedule']['rule']>({ kind: 'cron', expression: '0 0 * * * *', timeZone: 'UTC', dstOverlap: 'first' });
 watch(() => props.store.settings, value => { if (value) { Object.assign(policyDraft, value.policy); redirects.value = value.maxRedirects; } }, { immediate: true });
+const until = ref('');
+const presets = computed(() => [
+  { expression: '0 0 * * * *', label: trOps('每小时整点', 'Every hour') },
+  { expression: '0 0 9 * * *', label: trOps('每天 09:00', 'Daily at 09:00') },
+  { expression: '0 0 9 * * MON', label: trOps('每周一 09:00', 'Monday at 09:00') },
+]);
+const preset = computed({
+  get: () => presets.value.find(row => row.expression === rule.expression)?.expression ?? '',
+  set: (value: string) => { rule.expression = value; },
+});
 let loadingRule = false;
 watch(() => props.store.schedule, value => {
   if (!value) return;
   const draft = props.store.ruleDrafts.get(value.sourceId);
   loadingRule = true;
   Object.assign(rule, draft?.generation === value.generation ? draft.rule : value.rule);
+  until.value = (draft?.generation === value.generation ? draft.until : value.validUntilUtc) ?? '';
   loadingRule = false;
 }, { immediate: true });
-watch(rule, () => {
-  if (!loadingRule && props.store.schedule) props.store.ruleDrafts.set(props.store.sourceId, { generation: props.store.schedule.generation, rule: { ...rule } });
+watch([rule, until], () => {
+  if (loadingRule || !props.store.schedule) return;
+  props.store.invalidateSchedulePreview();
+  props.store.ruleDrafts.set(props.store.sourceId, { generation: props.store.schedule.generation, rule: { ...rule }, until: until.value });
 }, { flush: 'sync' });
 watch(locale, value => { props.store.locale = value === 'en' ? 'en' : 'zh-CN'; }, { immediate: true });
-watch(() => props.store.scope, () => { sourceSaveOwner = null; savingSource.value = false; actionEpoch++; editing.value = ''; savingMaterial.value = false; changedMaterial.value = false; allHistory.value = false; diffSearch.value = ''; historySearch.value = ''; search.value = ''; if (props.store.visible) void props.store.load(); }, { flush: 'sync' });
+watch(() => props.store.scope, () => { sourceSaveOwner = null; savingSource.value = false; actionEpoch++; editing.value = ''; savingMaterial.value = false; changedMaterial.value = false; revisionIntent.value = ''; allHistory.value = false; conflictsOnly.value = false; diffSearch.value = ''; historySearch.value = ''; search.value = ''; if (props.store.visible) void props.store.load(); }, { flush: 'sync' });
 watch(() => props.store.sourceId, () => { actionEpoch++; editing.value = ''; changedMaterial.value = false; });
 watch(editing, () => { actionEpoch++; });
-onMounted(() => { props.store.setVisible(true); if (props.store.scope) void props.store.load(); });
-onBeforeUnmount(() => { actionEpoch++; props.store.setVisible(false); });
-const sources = computed(() => props.store.sources.filter(s => !search.value || [s.id, s.kind, s.kind === 'url' ? s.url : s.repositoryUrl].join(' ').toLowerCase().includes(search.value.toLowerCase())));
+onMounted(() => { window.addEventListener('apicc:sync-history', locateRevision); props.store.setVisible(true); if (props.store.scope) void props.store.load(); });
+onBeforeUnmount(() => { window.removeEventListener('apicc:sync-history', locateRevision); actionEpoch++; props.store.setVisible(false); });
+const sources = computed(() => props.store.sources.filter(s => !search.value || [s.id, kindLabel(s), s.kind, sourceLabel(s.id)].join(' ').toLowerCase().includes(search.value.toLowerCase())));
 const can = (capability: string) => props.store.scope?.kind === 'local' ? !props.readOnly : !!props.store.capabilities?.includes(capability);
-const reason = (code: string) => readableReason(code, t, te);
+const reason = (code: string) => readableReason(code, t, te, locale.value);
 const trOps=(zh:string,en:string)=>locale.value==='en'?en:zh;
-watch([search, diffSearch, historySearch, allHistory, editing, () => props.store.scope, () => props.store.sourceId,
+const maySchedule = computed(() => can('sync.manage') && can('sync.check'));
+const accessMessage = computed(() => {
+  if (props.store.scope?.kind !== 'online' || !props.store.capabilities) return '';
+  const restricted = [];
+  if (!can('sync.manage')) restricted.push(trOps('维护来源', 'manage sources'));
+  if (!can('sync.check')) restricted.push(trOps('发起检查', 'run checks'));
+  if (!can('sync.apply')) restricted.push(trOps('应用变更和回滚', 'apply changes and roll back'));
+  if (!restricted.length) return '';
+  const schedule = maySchedule.value ? '' : trOps('调整计划需要同时具备维护来源和检查权限。', 'Editing a schedule requires both management and check permissions. ');
+  return trOps(`当前账号无权${restricted.join('、')}。${schedule}请联系项目管理员。`,
+    `Your account cannot ${restricted.join(', ')}. ${schedule}Contact the project administrator.`);
+});
+watch([search, diffSearch, conflictsOnly, historySearch, allHistory, editing, () => props.store.scope, () => props.store.sourceId,
   () => props.store.selectedSource?.revision, () => props.store.candidate, () => props.store.replacementCandidateId,
   () => props.store.assetVersion, () => props.store.confirmationEpoch, () => props.store.capabilities], () => {
   resetConfirmations(); props.store.keepConfirmed = false;
@@ -131,15 +201,24 @@ const fieldValue = (value: number | undefined, unit: string) => value === undefi
 const sourceAddress = (source: SyncSource) => source.kind === 'url' ? source.url : source.repositoryUrl;
 const kindLabel = (source: SyncSource) => source.kind === 'url' ? 'URL' : source.kind === 'git-https' ? 'Git HTTPS' : 'Git SSH';
 function sourceLabel(id: string) {
-  const source = props.store.sources.find(item => item.id === id);
+  const source = props.store.sources.find(item => item.id === id) ?? props.store.archivedSources.find(item => item.id === id);
   if (!source) return shortIdentity(id);
-  return [moduleName(source.moduleId), sourceAddress(source), ...(source.kind === 'url' ? [] : [source.ref, source.filePath])].join(' · ');
+  return [source.alias, moduleName(source.moduleId), sourceAddress(source), ...(source.kind === 'url' ? [] : [source.ref, source.filePath])].filter(Boolean).join(' · ');
 }
 const moduleName = (id: string) => props.modules?.find(module => module.id === id)?.name ?? id;
 const checkState = computed(() => props.store.scope?.kind === 'local'
   ? (props.store.localCheckId ? 'running' : props.store.localCheckOutcome)
   : props.store.checkStatus?.state ?? '');
 const stateTone = (state: string) => state === 'succeeded' ? 'is-pass' : state === 'failed' || state === 'lost' ? 'is-fail' : state === 'cancelled' || !state ? 'is-muted' : 'is-info';
+const failedLimit = computed(() => {
+  const detail = props.store.checkStatus?.detailCode || props.store.checkStatus?.reasonCode || props.store.error;
+  const field = ({
+    SYNC_SOURCE_TOO_LARGE: 'maxSourceBytes', SYNC_PROCESS_INPUT_LIMIT: 'maxCompareInputBytes', SYNC_PROCESS_OUTPUT_LIMIT: 'maxCompareOutputBytes',
+    SYNC_GIT_DISK_LIMIT: 'gitDiskThresholdBytes', SYNC_CONNECT_TIMEOUT: 'connectTimeoutMs',
+    SYNC_DEADLINE: props.store.selectedSource?.kind === 'url' ? 'urlDeadlineMs' : 'gitDeadlineMs',
+  } as Record<string, string>)[detail];
+  return policyFields.find(row => row.key === field);
+});
 const checkTone = computed(() => stateTone(checkState.value));
 const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.value) : t('sync.notCollected'));
 </script>
@@ -192,19 +271,22 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
       <section id="sync-sources" tabindex="-1">
         <div class="sync-card-head"><h3>{{ t('sync.sources') }}</h3><span class="sync-count">{{ sources.length }}</span>
           <div class="sync-card-actions"><button type="button" :disabled="!can('sync.manage') || savingSource" @click="openSourceEditor('new', $event)">{{ t('sync.newSource') }}</button></div></div>
+        <p v-if="accessMessage" role="status" data-testid="sync-permissions" class="sync-note">{{ accessMessage }}</p>
         <div v-if="!store.sources.length" class="sync-empty"><InboxOutlined class="sync-empty-icon" /><p>{{ t('sync.noSources') }}</p></div>
         <div v-else-if="!sources.length" class="sync-empty"><InboxOutlined class="sync-empty-icon" /><p data-testid="sync-source-empty" role="status">{{ t('sync.noMatchingSources') }}</p></div>
-        <p v-if="changedMaterial" class="sync-note" role="status">{{ trOps('材料变更已保存。放弃来源修改不会撤销材料变更。','Material changes saved independently. Discarding source edits does not undo them.') }}</p>
+        <p v-if="changedMaterial && !editing" class="sync-note" role="status">{{ trOps('材料变更已保存。放弃来源修改不会撤销材料变更。','Material changes saved independently. Discarding source edits does not undo them.') }}</p>
         <p v-if="hiddenSource" role="status" class="sync-alert">{{ trOps('当前来源被筛选隐藏。清除搜索或选择其他来源。','Selected source is hidden. Clear search or choose another source.') }}</p>
-        <ul class="sync-source-list"><li v-for="source in sources" :key="source.id"><button type="button" :aria-pressed="store.sourceId === source.id" :disabled="savingSource || savingMaterial" @click="store.selectSource(source.id)"><span class="sync-kind">{{ kindLabel(source) }}</span><span class="sync-source-address sync-mono" :title="sourceAddress(source)">{{ sourceAddress(source) }}</span><span class="sync-source-revision sync-num">{{ t('sync.sourceRevision') }} {{ source.revision }}</span></button></li></ul>
+        <ul class="sync-source-list"><li v-for="source in sources" :key="source.id"><button type="button" :aria-pressed="store.sourceId === source.id" :disabled="savingSource || savingMaterial" @click="store.selectSource(source.id)"><span class="sync-kind">{{ kindLabel(source) }}</span><span class="sync-source-address" :title="sourceLabel(source.id)">{{ sourceLabel(source.id) }} {{ source.paused ? ' · ' + t('sync.paused') : '' }}</span><span class="sync-source-revision sync-num">{{ t('sync.sourceRevision') }} {{ source.revision }}</span></button></li></ul>
         <template v-if="store.selectedSource">
           <div class="sync-selected">
             <dl class="sync-key-values"><dt>{{ t('sync.sourceId') }}</dt><dd class="sync-mono">{{ store.selectedSource.id }}</dd><dt>{{ t('sync.module') }}</dt><dd>{{ moduleName(store.selectedSource.moduleId) }}</dd></dl>
             <div class="sync-card-actions">
               <button type="button" data-testid="sync-edit-source" :disabled="hiddenSource || savingMaterial || !can('sync.manage') || savingSource" @click="openSourceEditor('edit', $event)">{{ t('sync.editSource') }}</button>
-              <button type="button" class="is-primary" data-testid="sync-check" :disabled="hiddenSource || store.applying || store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="requestCheck">{{ t('sync.check') }}</button>
-              <button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" type="button" class="is-danger" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button>
+              <button type="button" class="is-primary" data-testid="sync-check" :disabled="store.selectedSource.paused || store.bindingBusy || hiddenSource || store.applying || store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="requestCheck">{{ t('sync.check') }}</button>
+              <button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" type="button" class="is-danger" :disabled="!can('sync.check')" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button>
             </div>
+            <SyncBindingActions v-if="can('sync.manage')" ref="bindings" :store="store" :modules="modules ?? []" :epoch="epoch" :source-label="sourceLabel(store.sourceId)"
+              :disabled="hiddenSource || !!editing || store.applying || store.bindingBusy || store.scheduleBusy || !!store.intentId && !store.receipt" />
             <div v-if="linked" class="sync-card-actions" data-testid="sync-recovery">
               <span>{{trOps('原失败记录','Failed check')}} {{linked.check}} · {{trOps('修订','Revision')}} {{linked.revision}}</span>
               <button type="button" :disabled="store.busy||store.applying||!!store.decisions.length" @click="closeLocation">{{trOps('关闭定位','Close location')}}</button>
@@ -217,7 +299,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <p v-if="!can('sync.check')" class="sync-note">{{ t('sync.noAccess') }}</p>
           </div>
         </template>
-        <SyncSourceForm v-if="editing && store.scope" :draft="store.sourceDrafts.get(draftId)" :session-epoch="store.sessionEpoch" @draft="value => store.sourceDrafts.set(draftId, value)" @busy="value => savingMaterial = value" :key="editing + store.sourceId" :saving-source="savingSource" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage') || editing === 'edit' && hiddenSource" :can-manage-materials="can('credential.manage') && !hiddenSource" @cancel="discardEditor" @save="saveSource" @material-saved="refreshMaterials" />
+        <SyncSourceForm v-if="editing && store.scope" :draft="store.sourceDrafts.get(draftId)" :session-epoch="store.sessionEpoch" @draft="value => store.sourceDrafts.set(draftId, value)" @busy="value => savingMaterial = value" :key="editing + store.sourceId" :saving-source="savingSource" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage') || editing === 'edit' && hiddenSource" :can-read-materials="can('material.read')" :can-manage-materials="can('material.read') && can('credential.manage') && !hiddenSource" @cancel="discardEditor" @save="saveSource" @material-saved="refreshMaterials" />
         <section v-if="store.checkStatus" class="sync-check-status">
           <div class="sync-card-head"><h4>{{ t('sync.checkState') }}</h4><span class="sync-pill" :class="checkTone">{{ t('sync.' + store.checkStatus.state) }}</span>
             <div class="sync-card-actions"><button type="button" @click="store.readCheck()">{{ t('sync.refresh') }}</button></div></div>
@@ -225,30 +307,43 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
           <p v-if="store.checkStatus.detailCode" class="sync-reason">{{ reason(store.checkStatus.detailCode) }}</p>
           <dl class="sync-key-values"><dt>{{ t('sync.created') }}</dt><dd><time :title="String(store.checkStatus.createdAtMs)">{{ utcTime(store.checkStatus.createdAtMs) }}</time></dd><dt>{{ t('sync.completed') }}</dt><dd><time :title="String(store.checkStatus.completedAtMs)">{{ utcTime(store.checkStatus.completedAtMs) ?? t('sync.pending') }}</time></dd></dl>
         </section>
+        <div v-if="store.policy && (failedLimit || checkState === 'failed')" class="sync-note" data-testid="sync-failure-policy">
+          <strong v-if="failedLimit && store.policy.effective">{{ t('sync.policyFields.' + failedLimit.key) }} · {{ fieldValue(store.policy.effective.policy[failedLimit.key], failedLimit.unit) }}</strong>
+          <button type="button" @click="navigateTo('sync-settings')">{{ t('sync.effective') }}</button>
+          <button type="button" v-if="can('sync.manage')" @click="action(() => store.openPolicy())">{{ trOps('管理项目同步策略','Manage project sync policy') }}</button>
+          <span v-else>{{ trOps('请联系项目管理员核对同步策略。','Contact the project administrator to review the sync policy.') }}</span>
+        </div>
         <dl v-if="store.lookup" class="sync-key-values"><dt>{{ t('sync.latestAttempt') }}</dt><dd>{{ utcTime(store.lookup.latestAttempt?.createdAtMs) ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.latestSuccess') }}</dt><dd>{{ utcTime(store.lookup.latestSuccess?.completedAtMs) ?? t('sync.notCollected') }}</dd></dl>
       </section>
       <section id="sync-diff" tabindex="-1">
         <div class="sync-card-head"><h3>{{ t('sync.diff') }}</h3>
           <input v-model="diffSearch" data-testid="sync-diff-search" :aria-label="trOps('搜索差异','Search changes')" :placeholder="trOps('搜索差异','Search changes')" />
         </div>
-        <p v-if="store.candidate" class="sync-note" data-testid="sync-range" role="status">
+        <div v-if="store.candidate" class="sync-card-actions">
+          <label><input v-model="conflictsOnly" data-testid="sync-conflicts" type="checkbox" />{{ trOps('仅冲突','Conflicts only') }}</label>
+          <button data-testid="sync-next" type="button" :disabled="!undecided.length" @click="focusNext">{{ trOps('下一未决','Next undecided') }} ({{ undecided.length }})</button>
+          <button data-testid="sync-bulk" type="button" :disabled="!can('sync.apply') || !safe.length || !store.candidate.applicable || hiddenSource || store.applying" @click="acceptSafe">{{ trOps('采用可见安全项','Accept visible safe changes') }} ({{ safe.length }})</button>
+          <button data-testid="sync-undo" type="button" :disabled="!can('sync.apply') || !undoStack.length || store.applying" @click="setChoices(undoStack.pop()!, false)">{{ trOps('撤销选择','Undo choice') }}</button>
+        </div>
+        <p v-if="store.candidate" class="sync-note sync-range" data-testid="sync-range" role="status">
           {{ sourceLabel(store.sourceId) }} · {{ trOps('命中 ', 'Showing ') }}{{ changeRows.filter(row => row.visible).length }} / {{ changeRows.length }} ·
           {{ trOps('隐藏已选 ', 'Hidden decisions ') }}{{ hidden }} · {{ trOps('删除、映射或引用风险 ', 'Deletion, mapping or reference risks ') }}{{ risk }}
         </p>
         <p v-if="store.candidateSuperseded" class="sync-alert" data-testid="sync-apply-reason" role="status">{{ reason('SYNC_CANDIDATE_SUPERSEDED') }}</p>
-        <SyncDiffView v-if="store.candidate" :view="store.candidate" :decisions="store.decisions" :search="diffSearch" :details="store.fixedDetails" :detail-change-id="store.detailChangeId" :detail-busy="store.detailBusy" :detail-errors="store.detailErrors" @decide="store.decide" @detail="store.loadDetail" @reader="store.selectDetailChange" />
+        <SyncDiffView v-if="store.candidate" :key="store.candidate.candidate.id" :module-name="store.selectedSource && moduleName(store.selectedSource.moduleId) || undefined" :conflicts-only="conflictsOnly" :view="store.candidate" :read-only="!can('sync.apply') || hiddenSource || store.applying || !store.candidate.applicable" :decisions="store.decisions" :search="diffSearch" :details="store.fixedDetails" :detail-change-id="store.detailChangeId" :detail-busy="store.detailBusy" :detail-errors="store.detailErrors" @decide="decide" @detail="store.loadDetail" @reader="store.selectDetailChange" />
         <div v-else class="sync-empty"><InboxOutlined class="sync-empty-icon" /><p>{{ t('sync.noCandidate') }}</p></div>
         <div class="sync-apply-bar">
-          <label v-if="store.decisions.some(d => d.decision === 'keep-current')" class="sync-confirm"><input v-model="store.keepConfirmed" type="checkbox" data-testid="sync-keep-confirm" />{{ t('sync.keepConfirm') }}</label>
-          <p v-if="store.blockReason && !store.candidateSuperseded" class="sync-alert" data-testid="sync-apply-reason">{{ reason(store.blockReason) }}</p>
+          <label v-if="store.decisions.some(d => d.decision === 'keep-current')" class="sync-confirm"><input v-model="store.keepConfirmed" :disabled="!can('sync.apply') || hiddenSource || store.applying" type="checkbox" data-testid="sync-keep-confirm" />{{ t('sync.keepConfirm') }}</label>
+          <p v-if="store.candidate && store.blockReason && !store.candidateSuperseded" class="sync-alert" data-testid="sync-apply-reason">{{ reason(store.blockReason) }}</p>
           <button ref="applyButton" type="button" class="is-primary" data-testid="sync-apply" :disabled="hiddenSource || !!store.blockReason || !can('sync.apply') || !!store.intentId && !store.receipt" @click="confirmApply = true">{{ trOps('复核全部变更…','Review all changes…') }}</button>
         </div>
         <div v-if="confirmApply" data-testid="sync-review" class="sync-confirm">
           <h4>{{ sourceLabel(store.sourceId) }} · {{ trOps('完整变更复核', 'Review all changes') }}</h4>
           <ol><li v-for="row in changeRows" :key="row.change.changeId">
-            <strong v-if="!row.visible">{{ trOps('筛选隐藏','Hidden by filter') }} · </strong>{{ row.display.operation }} · {{ row.display.name }} · {{ row.display.field }} ·
+            <strong v-if="!row.visible">{{ trOps('筛选隐藏','Hidden by filter') }} · </strong><span v-if="apiRoute(row.change)">{{ apiRoute(row.change) }} · </span>{{ row.display.operation }} · {{ row.display.name }} · {{ row.display.field }} ·
             {{ row.display.current }} → {{ row.choice?.decision === 'keep-current' ? row.display.current : row.display.source }} ·
             <strong>{{ row.choice?.decision === 'take-source' ? t('sync.takeSource') : row.choice?.decision === 'keep-current' ? t('sync.keepCurrent') : t('sync.mapExisting') }}</strong>
+            <span v-if="row.choice?.decision === 'map-existing'"> · {{ store.candidate?.candidate.mappingTargets?.find(item => item.id === (row.choice?.decision === 'map-existing' ? row.choice.existingEntityId : ''))?.label }}</span>
           </li></ol>
           <p v-for="item in store.candidate?.candidate.testImpacts?.filter(i => i.changeId && store.decisions.some(d => d.changeId === i.changeId && d.decision === 'take-source'))" :key="item.changeId">{{ trOps('新增用例','Add case') }} · {{ item.apiName }} / {{ item.name }} · {{ item.suggestion }}</p>
           <button data-testid="sync-review-confirm" class="is-primary" type="button" :disabled="hiddenSource || !!store.blockReason || !can('sync.apply')" @click="applyReviewed">{{ t('sync.apply') }}</button>
@@ -257,7 +352,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
       </section>
       <section v-if="store.intentId">
         <div class="sync-card-head"><h3>{{ t('sync.receipt') }}</h3><span class="sync-pill" :class="store.receipt ? 'is-pass' : 'is-warn'">{{ store.receipt ? t('sync.committed') : t('sync.pending') }}</span></div>
-        <dl class="sync-key-values"><dt>{{ t('sync.receiptSource') }}</dt><dd class="sync-mono">{{ store.intentSourceId }}</dd><dt>{{ t('sync.intent') }}</dt><dd class="sync-mono">{{ store.intentId }}</dd><template v-if="store.receipt"><dt>{{ t('sync.actor') }}</dt><dd>{{ store.receipt.actor.name }}</dd><dt>{{ t('sync.completed') }}</dt><dd>{{ utcTime(store.receipt.completedAtMs) }}</dd><dt>{{ t('sync.definition') }}</dt><dd class="sync-mono">{{ shortIdentity(store.receipt.afterStamp.definitionRevision) }}</dd></template></dl>
+        <dl class="sync-key-values"><dt>{{ t('sync.receiptSource') }}</dt><dd class="sync-mono">{{ store.intentSourceId }}</dd><dt>{{ t('sync.intent') }}</dt><dd class="sync-mono">{{ store.intentId }}</dd><template v-if="store.receipt"><dt>{{ t('sync.actor') }}</dt><dd>{{ syncActor(store.receipt.actor,locale) }}</dd><dt>{{ t('sync.completed') }}</dt><dd>{{ utcTime(store.receipt.completedAtMs) }}</dd><dt>{{ t('sync.definition') }}</dt><dd class="sync-mono">{{ shortIdentity(store.receipt.afterStamp.definitionRevision) }}</dd></template></dl>
         <div v-if="!store.receipt" class="sync-card-actions">
           <button type="button" :disabled="store.applying" @click="store.reconcile()">{{ t('sync.reconcile') }}</button>
           <button v-if="store.scope?.kind === 'online' && can('sync.apply')" type="button" :disabled="store.applying" @click="confirmResolve=true">{{ trOps('查证并终止未写入的操作…','Resolve and stop uncommitted request…') }}</button>
@@ -274,28 +369,33 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
           <input v-model="historySearch" data-testid="sync-history-search" :placeholder="trOps('搜索历史','Search history')" :aria-label="trOps('搜索历史','Search history')" />
           <label><input v-model="allHistory" type="checkbox" data-testid="sync-history-all" /> {{ trOps('全部来源','All sources') }}</label>
         </div>
-        <SyncHistory ref="history" :entries="historyRows" :search="historySearch" :label="sourceLabel" :selected="store.sourceId" :epoch="epoch"
+        <p v-if="revisionMissing" data-testid="sync-revision-missing" class="sync-note" role="status">{{ trOps('此修订对应的同步记录已过期或无法读取。','The synchronization record for this revision is unavailable or expired.') }}</p>
+        <SyncHistory ref="history" :intent-id="revisionIntent" :entries="historyRows" :live-sources="store.sources.map(source => source.id)" :search="historySearch" :label="sourceLabel" :selected="store.sourceId" :epoch="epoch"
           :disabled="hiddenSource || store.applying || !can('sync.apply') || !!store.intentId && !store.receipt" :preview="store.previewRollback"
           @select="id => { search = ''; store.selectSource(id); }" @rollback="(entry, preview) => action(() => store.rollback(entry, preview))" />
       </div>
-      <section>
+      <section v-if="store.scope?.kind === 'online' && store.schedule">
         <div class="sync-card-head"><h3>{{ t('sync.schedule') }}</h3></div>
         <p class="sync-note">{{ t('sync.scheduleOnlyChecks') }}</p>
-        <p v-if="store.scope?.kind === 'local'" class="sync-note">{{ t('sync.scheduleLocal') }}</p>
-        <template v-else-if="store.schedule">
+        <fieldset :disabled="!maySchedule || hiddenSource || store.bindingBusy || store.scheduleBusy || !!store.selectedSource?.paused">
           <div class="sync-schedule-status"><span class="sync-pill" :class="store.schedule.pausedReasonCode ? 'is-warn' : store.schedule.enabled ? 'is-pass' : 'is-muted'">{{ store.schedule.pausedReasonCode ? t('sync.paused') : t(store.schedule.enabled ? 'sync.enabled' : 'sync.disabled') }}</span><span v-if="store.schedule.pausedReasonCode" class="sync-reason">{{ reason(store.schedule.pausedReasonCode) }}</span></div>
           <dl class="sync-key-values"><dt>{{ t('sync.subject') }}</dt><dd>{{ store.schedule.subjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.generation') }}</dt><dd class="sync-num">{{ store.schedule.generation }}</dd></dl>
           <p v-if="store.scope?.kind === 'online' && store.schedule.subjectUserId !== store.scope.context.ownerId" class="sync-note">{{ t('sync.authorizeAs', { id: store.scope.context.ownerId }) }}</p>
-          <p class="sync-note">{{ t('sync.nextNotCalculated') }}</p>
+          <p v-if="store.schedule.nextPlannedAtUtc" class="sync-note">{{ trOps('已授权计划下次执行','Next authorized check') }} · {{ utcTime(store.schedule.nextPlannedAtUtc) }} · {{ store.schedule.rule.timeZone }}</p>
+          <p v-else class="sync-note">{{ t('sync.nextNotCalculated') }}</p>
           <div class="sync-field-grid">
+            <label class="sync-field">{{ trOps('周期','Frequency') }}
+              <select v-model="preset" data-testid="sync-period"><option v-for="item in presets" :key="item.expression" :value="item.expression">{{ item.label }}</option><option value="">{{ trOps('自定义','Custom') }}</option></select>
+            </label>
             <label class="sync-field">{{ t('sync.cron') }}<input v-model="rule.expression" /></label>
-            <label class="sync-field">{{ t('sync.timeZone') }}<input v-model="rule.timeZone" /></label>
+            <label class="sync-field">{{ t('sync.timeZone') }}<input v-model="rule.timeZone" data-testid="sync-timezone" /></label>
+            <label class="sync-field">{{ trOps('授权到期时间（可选，UTC）','Authorization expiry (optional, UTC)') }}<input v-model.trim="until" placeholder="2027-01-01T00:00:00Z" data-testid="sync-until" /></label>
             <label class="sync-field">{{ t('sync.overlap') }}<select v-model="rule.dstOverlap"><option value="first">{{ t('sync.first') }}</option><option value="both">{{ t('sync.both') }}</option></select></label>
           </div>
           <div class="sync-card-actions">
-            <button type="button" class="is-primary" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(true, { ...rule })">{{ t(store.schedule.enabled ? 'sync.reauthorize' : 'sync.authorize') }}</button>
+            <button type="button" class="is-primary" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(true, { ...rule }, until || undefined)">{{ t(store.schedule.enabled ? 'sync.reauthorize' : 'sync.authorize') }}</button>
             <button type="button" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(false, { ...rule })">{{ t('sync.disableSchedule') }}</button>
-            <button type="button" @click="action(() => store.previewSchedule({ ...rule }))">{{ t('sync.previewSchedule') }}</button>
+            <button type="button" data-testid="sync-preview-schedule" @click="action(() => store.previewSchedule({ ...rule }))">{{ t('sync.previewSchedule') }}</button>
           </div>
           <p v-if="store.scheduleError" class="sync-alert" role="alert">{{ reason(store.scheduleError) }}</p>
           <ol v-if="store.preview" class="sync-preview"><li v-for="candidate in store.preview.candidates" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ utcTime(candidate.plannedAtUtc) }}</time> · {{ candidate.localTime }} {{ candidate.offset }}</li></ol>
@@ -307,11 +407,16 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <p v-if="store.schedule.lastOccurrence.missedBeforeWindow" class="sync-note">{{ t('sync.missedWindow') }}</p>
             <div class="sync-card-actions"><button v-if="store.schedule.lastOccurrence.checkId" type="button" @click="store.readCheck(store.schedule!.lastOccurrence!.checkId!)">{{ t('sync.checkState') }}</button></div>
           </section>
-        </template>
+        </fieldset>
       </section>
       <section id="sync-settings" tabindex="-1">
         <div class="sync-card-head"><h3>{{ t('sync.settings') }}</h3></div>
         <p class="sync-note">{{ t('sync.nextCheck') }}</p>
+        <div v-if="store.policy" class="sync-card-actions">
+          <button type="button" data-testid="sync-open-policy" v-if="can('sync.manage')" @click="action(() => store.openPolicy())">{{ trOps('管理项目同步策略','Manage project sync policy') }}</button>
+          <p v-else>{{ trOps('请联系项目管理员核对同步策略。','Contact the project administrator to review the sync policy.') }}</p>
+          <button type="button" :disabled="store.busy || store.applying" @click="store.refresh()">{{ t('sync.refresh') }}</button>
+        </div>
         <p v-if="store.policy?.status === 'invalid'" class="sync-alert" role="alert"><WarningOutlined /> {{ t('sync.invalidPolicy') }}</p>
         <template v-if="store.settings">
           <div class="sync-tool-list">

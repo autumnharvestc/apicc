@@ -1,4 +1,39 @@
 import type { ApiRequest, ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
+import { ProjectRelativePathSchema } from "@apicc/execution/contract";
+
+/** Direct dependencies in the loaded definition only. Do not expand templates with private variables. */
+export function attachmentUsage(project: ContractProject | null) {
+  const paths = new Map<string, Set<string>>();
+  const unresolved = new Set<string>();
+  function include(path: string, name: string) {
+    if (path.includes("{{") || !ProjectRelativePathSchema.safeParse(path).success) { unresolved.add(name); return; }
+    const entries = paths.get(path) ?? new Set<string>();
+    entries.add(name);
+    paths.set(path, entries);
+  }
+  function inspect(request: ApiRequest, name: string) {
+    if (request.protocol !== "http") return;
+    const body = request.body;
+    const files = body.kind === "binary" ? [body.file] : body.kind === "multipart"
+      ? body.entries.flatMap(entry => entry.enabled && entry.kind === "file" ? [entry.file] : []) : [];
+    for (const file of files) if (file.sampleBytes == null) include(file.path, name);
+  }
+  function visit(container: ContractCollection | ContractFolder, prefix: string) {
+    const path = prefix + container.name + " / ";
+    for (const api of container.apis) {
+      const name = path + api.contract.metadata.name;
+      inspect(api.contract.request, name);
+      for (const item of api.cases) {
+        const label = name + " / " + item.name;
+        inspect(item.requestOverride ?? api.contract.request, label);
+        if (item.dataDriver && !("kind" in item.dataDriver)) include(item.dataDriver.sourcePath, label);
+      }
+    }
+    for (const folder of container.folders) visit(folder, path);
+  }
+  for (const collection of project?.collections ?? []) visit(collection, "");
+  return { paths, unresolved };
+}
 
 export function credentialUsage(project: ContractProject | null, refId: string) {
   if (!project) return [];

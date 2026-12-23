@@ -1,10 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { publicSections } from '@apicc/core/collaboration/presentation';
 import { useI18n } from 'vue-i18n';
 import type { PublicArtifactDto } from '@apicc/core/collaboration';
 import { countLabels } from './collaborationPresentation.js';
 
 const props = defineProps<{ artifact: PublicArtifactDto }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
+const stressSections = new Set(['requests','metrics','trends','phases','lifecycle','completeness','comparison']);
+const sections = computed(() => {
+  const { artifact } = props;
+  const execution = artifact.summary.some(row => row.labelCode === 'execution.verdict');
+  if (!artifact.document && !artifact.report?.stress && !execution) return [];
+  return publicSections(artifact, locale.value === 'en' ? 'en' : 'zh-CN').filter(section =>
+    artifact.document || execution && section.id === 'summary' || stressSections.has(section.id)
+      && section.blocks.some(block => block.kind === 'table' ? block.rows.length > 0 : !!block.text));
+});
 const label = (code: string) => te('collaboration.contentCodes.' + code) ? t('collaboration.contentCodes.' + code) : te('collaboration.codes.' + code) ? t('collaboration.codes.' + code) : code;
 
 const verdictTone = (verdict: string) => verdict === 'passed' ? 'pill-pass' : verdict === 'failed' ? 'pill-fail' : 'pill-info';
@@ -12,31 +23,20 @@ const evidenceTone = (status: string) => status === 'available' ? 'pill-pass' : 
 </script>
 <template>
   <div class="artifact">
-    <section v-if="artifact.document" class="artifact-block">
-      <h4>{{ t('collaboration.documentContent') }}</h4>
-      <article v-for="api in artifact.document.apis" :key="api.id" class="api-card">
-        <header class="api-head">
-          <span class="method-badge">{{ api.request.method }}</span>
-          <span class="mono api-path">{{ api.request.path }}</span>
-          <span class="api-name">{{ api.name }}</span>
-        </header>
-        <p class="api-meta">{{ api.collection }}<span v-if="api.folders.length"> / {{ api.folders.join(' / ') }}</span><span v-if="api.description"> · {{ api.description }}</span></p>
-        <dl v-if="api.request.parameters.length" class="param-grid">
-          <template v-for="parameter in api.request.parameters" :key="parameter.id">
-            <dt class="mono">{{ parameter.location }} · {{ parameter.name }}</dt>
-            <dd>{{ parameter.description }}<span v-if="parameter.value" class="mono param-value">{{ parameter.value }}</span></dd>
-          </template>
-        </dl>
-        <ul v-if="api.responses.length" class="response-list">
-          <li v-for="response in api.responses" :key="response.id"><span class="mono num">{{ response.status }}</span><span class="response-text">{{ response.description }}</span></li>
-        </ul>
-      </article>
-      <ul v-if="artifact.document.models.length" class="model-list">
-        <li v-for="model in artifact.document.models" :key="model.id"><span class="model-name">{{ model.name }}</span><span v-if="model.description" class="muted">{{ model.description }}</span></li>
-      </ul>
+    <section v-for="section in sections" :key="section.id" class="artifact-block">
+      <h4>{{ section.title }}</h4>
+      <template v-for="(block, index) in section.blocks" :key="index">
+        <p v-if="block.kind === 'text' && block.text">{{ block.text }}</p>
+        <div v-else-if="block.kind === 'code'" class="payload"><strong>{{ block.title }}</strong><pre>{{ block.text }}</pre></div>
+        <div v-else-if="block.kind === 'table' && block.rows.length" class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th v-for="(heading, i) in block.headers" :key="i">{{ heading }}</th></tr></thead>
+            <tbody><tr v-for="(row, r) in block.rows" :key="r"><td v-for="(cell, c) in row" :key="c">{{ cell }}</td></tr></tbody>
+          </table>
+        </div>
+      </template>
     </section>
-
-    <ul v-if="artifact.limitations.length" class="limitations">
+    <ul v-if="!artifact.document && artifact.limitations.length" class="limitations">
       <li v-for="(item,index) in artifact.limitations" :key="index"><span class="pill pill-warn">{{ label(item.code) }}</span><span class="mono limitation-path">{{ item.path }}</span></li>
     </ul>
 
@@ -84,22 +84,10 @@ const evidenceTone = (status: string) => status === 'available' ? 'pill-pass' : 
 .artifact{display:flex;flex-direction:column;gap:12px;min-width:0}
 .artifact-block,.report-facts{display:flex;flex-direction:column;gap:8px;min-width:0}
 .artifact-block h4,.report-facts h4{margin:0}
-.api-card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg)}
-.api-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.method-badge{flex:none;padding:1px 6px;border-radius:var(--radius-xs);background:var(--accent-weak);color:var(--accent);font-family:var(--font-mono);font-size:var(--font-size-xs);font-weight:600}
-.api-path{min-width:0;overflow-wrap:anywhere;font-size:var(--font-size-sm)}
-.api-name{font-weight:600;overflow-wrap:anywhere}
-.api-meta{margin:0;color:var(--text-muted);font-size:var(--font-size-sm);overflow-wrap:anywhere}
-.param-grid{display:grid;grid-template-columns:minmax(120px,.4fr) minmax(0,1fr);gap:2px 12px;margin:0}
-.param-grid dt{font-size:var(--font-size-sm)}
-.param-grid dd{margin:0;font-size:var(--font-size-sm);overflow-wrap:anywhere}
-.param-value{margin-left:6px}
-.response-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.response-list li{display:flex;gap:8px;align-items:baseline;font-size:var(--font-size-sm)}
-.response-text{color:var(--text-secondary);overflow-wrap:anywhere}
-.model-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.model-list li{display:flex;gap:8px;align-items:baseline;font-size:var(--font-size-sm)}
-.model-name{font-weight:500;overflow-wrap:anywhere}
+.artifact-block{min-width:0;overflow-wrap:anywhere}
+.artifact-block+.artifact-block{border-top:1px solid var(--divider);padding-top:14px}
+.artifact-block p{margin:0;white-space:pre-wrap}
+.payload pre{overflow:auto;max-height:18rem;padding:10px;background:var(--subtle);border-radius:var(--radius-sm)}
 .limitations{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
 .limitations li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:var(--font-size-sm)}
 .limitation-path{color:var(--text-muted);overflow-wrap:anywhere}

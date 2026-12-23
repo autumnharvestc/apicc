@@ -166,6 +166,7 @@ function close(tab: RequestTab, afterClose?: () => void) {
     const saved = tabs.value.filter(item => item.kind === 'saved');
     const index = saved.findIndex(item => item.key === tab.key);
     const next = saved[index + 1] ?? saved[index - 1];
+    props.online.execution.discardDraftFeedback(tab.source);
     delete owner.buffers[tab.key];
     if (owner.activeEditorPath === tab.key) {
       owner.activeEditorPath = null;

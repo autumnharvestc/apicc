@@ -271,6 +271,35 @@ function onlineCheckFixture() {
   f.store.activate(onlineScope); f.store.sources = [source]; f.store.selectSource(source.id);
   return { ...f, status, lookup, background(sameCandidate = false, checkId = id(81), createdAtMs = 1793956009510) { started = true; resultCandidateId = sameCandidate ? id(6) : id(82); currentCheckId = checkId; checkCreatedAtMs = createdAtMs; }, setPhase(value: typeof phase) { phase = value; }, rejectStart(message='SYNC_BUSY') { rejectStart = message; }, holdLookup() { heldLookup = { ...deferred<unknown>(), entered: deferred<void>() }; return heldLookup; }, holdDetail() { heldDetail = { ...deferred<void>(), entered: deferred<void>() }; return heldDetail; }, failLookup() { lookupFailure = true; }, statusReads: () => statusReads };
 }
+it.each([true, false])('A02-8 rechecks the saved candidate after login before restoring decisions (same %s)', async same => {
+  const f = onlineCheckFixture();
+  await f.store.load();
+  f.store.decide({ changeId: '1'.repeat(64), decision: 'keep-current' });
+  f.store.keepConfirmed = true;
+  f.store.materials = [{ refId: 'old-ref', kind: 'credential', status: 'available', version: '1' }];
+  f.store.invalidateSessionConfirmations();
+  expect(f.store.keepConfirmed).toBe(false);
+  expect(f.store.candidate).toBeNull();
+  expect(f.store.materials).toEqual([]);
+  expect(f.store.capabilities).toBeNull();
+  f.background(same);
+  f.setPhase('succeeded');
+  await f.store.load();
+  expect(f.store.candidate?.candidate.id).toBe(same ? id(6) : id(82));
+  expect(f.store.decisions).toEqual(same ? [{ changeId: '1'.repeat(64), decision: 'keep-current' }] : []);
+  expect(f.store.blockReason).toBe(same ? 'SYNC_KEEP_CONFIRM_REQUIRED' : 'SYNC_DECISION_REQUIRED');
+  expect(f.applications).toHaveLength(0);
+});
+it('S09-2 refreshes stale effective limits after a check fails on a newer policy', async () => {
+  const f = onlineCheckFixture();
+  await f.store.load();
+  const original = f.store.policy!.effective!.policy.maxSourceBytes;
+  f.store.policy!.effective!.policy.maxSourceBytes = original / 2;
+  f.setPhase('failed');
+  await f.store.check();
+  expect(f.store.checkStatus?.state).toBe('failed');
+  expect(f.store.policy?.effective?.policy.maxSourceBytes).toBe(original);
+});
 it.each(['poll', 'load', 'loadSource'] as const)('A-P2-01 preserves the fixed preview decisions and details when a background result arrives through %s', async entry => {
   vi.useFakeTimers(); const f = onlineCheckFixture(); f.background();
   try {

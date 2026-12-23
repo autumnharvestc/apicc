@@ -1,5 +1,5 @@
 import { encodeContractWorkspace, type ApiTestCase, type ContractProject, type ContractWorkspace } from "@apicc/core";
-import { findProjectSaveApi, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
+import { applyProjectSave, findProjectSaveApi, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
 import type { ApiLocator, ProjectLocator } from "../shared/locations.js";
 import { localWorkspaceError, type WorkspaceObservationResult } from "../shared/workspace-refresh.js";
 import { projectChanges } from "../shared/project-updates.js";
@@ -10,7 +10,7 @@ function findProject(workspace: ContractWorkspace, locator: ProjectLocator): Con
   return workspace.groups.find(group => group.id === locator.groupId)?.projects.find(project => project.id === locator.projectId);
 }
 
-type ApiWrite = { locator: ApiLocator } & ({ kind: "api" }
+type ApiWrite = { locator: ApiLocator } & ({ kind: "api"; requestOnly?: boolean }
   | { kind: "case"; case: { id: string; scope: string }; deletes?: readonly { caseId: string; scope: string }[] });
 type ProjectWrite = { kind: "project-asset"; locator: ProjectLocator; selected: (project: ContractProject) => unknown;
   dependencies?: (workspace: ContractWorkspace, project: ContractProject) => unknown };
@@ -28,8 +28,8 @@ export function assertIndependentWorkspaceSave(root: string, before: ContractWor
   }
 }
 
-/** The first local release admits only an unchanged complete target. Reuse
- * the online business dependency comparison without enabling field merging. */
+/** Use the same three-way field rules for a single physical API or case as
+ * online saves. Workspace and execution dependencies remain additional guards. */
 export function assertIndependentApiSave(root: string, before: ContractWorkspace, proposed: ContractWorkspace, disk: ContractWorkspace, write: ApiWrite) {
   const { locator } = write;
   const baselineProject = findProject(before, locator);
@@ -41,9 +41,6 @@ export function assertIndependentApiSave(root: string, before: ContractWorkspace
   if (!baselineProject || !submittedProject || !baseline || !submitted || !latestProject || !latest) {
     throw localWorkspaceError("asset-missing", "The API target is unavailable in the disk snapshot.", root);
   }
-  if (write.kind === "api" && !sameProjectSaveValue(baseline, latest)) {
-    throw localWorkspaceError("asset-changed", "The API target was changed on disk.", root);
-  }
   const matches = (value: { id: string; scope: string }, target: { caseId: string; scope: string }) => target.caseId === value.id && target.scope === value.scope;
   let operation: ProjectSaveIntent = { kind: "api", target: locator, baseline, submitted };
   if (write.kind === "case") {
@@ -54,7 +51,7 @@ export function assertIndependentApiSave(root: string, before: ContractWorkspace
       const old = baseline.cases.find(row => matches(row, target));
       const current = latest.cases.find(row => matches(row, target));
       if (old && !current) throw localWorkspaceError("asset-missing", "The case target was removed from disk.", root);
-      if (!sameProjectSaveValue(old, current)) throw localWorkspaceError("asset-changed", "The case target was changed on disk.", root);
+      if (target !== identity && !sameProjectSaveValue(old, current)) throw localWorkspaceError("asset-changed", "A case selected for deletion was changed on disk.", root);
     }
     const deletes = (write.deletes ?? []).flatMap(target => {
       const saved = baseline.cases.find(row => matches(row, target));
@@ -75,6 +72,17 @@ export function assertIndependentApiSave(root: string, before: ContractWorkspace
   }
   if (requestChanged && !sameProjectSaveValue(workspaceRequestDependencies(before, locator), workspaceRequestDependencies(disk, locator))) {
     throw localWorkspaceError("dependency-changed", "An API execution dependency was changed on disk.", root);
+  }
+  if (!sameProjectSaveValue(baseline, latest)) {
+    const result = applyProjectSave(latestProject, { ...operation, dependencies: projectSaveDependencies(baselineProject, operation) });
+    if (result.status === "conflict") {
+      const reason = result.conflict.reason === "dependency-changed" ? "dependency-changed"
+        : result.conflict.reason === "target-deleted" ? "asset-missing" : "asset-changed";
+      throw localWorkspaceError(reason, "The selected fields or their dependencies were changed on disk.", root);
+    }
+    const merged = findProjectSaveApi(result.project, locator);
+    if (!merged) throw localWorkspaceError("asset-missing", "The merged API is unavailable.", root);
+    return merged;
   }
   if (operation.kind === "api") {
     const changes = (list: ApiTestCase[]) => new Map(list.map(item => [JSON.stringify([item.id, item.scope]), item]));

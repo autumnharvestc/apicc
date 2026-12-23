@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RunRevisionLink from "../RunRevisionLink.vue";
 import { useReportGuard } from "../../ai/reportGuard.js";
 import { revisionCheck } from "../../execution/resultVersion.js";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
@@ -32,13 +33,24 @@ import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/
 import type {StressReportV2,StressExecutionSummary} from '@apicc/core';
 import StressExecutionSummaryView from '../StressExecutionSummaryView.vue';
 const props = withDefaults(defineProps<{ reportVisible?: boolean; projectLocator?: import("../../../../shared/locations.js").ProjectLocator; execution: OnlineExecutionStore; reportOnly?: boolean; ai?: import('../../stores/ai.js').AiStore }>(),{ reportVisible:true });
-const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; collaboration: [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: { kind: 'online-local'; runId: string } }] }>();
+const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; collaboration: [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationResultSource }] }>();
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
 const duration = (value: number) => value.toLocaleString(locale.value, { maximumFractionDigits: 2 });
 const selected = computed(() => { const selection = props.execution.resultSelection; return selection?.kind === 'agent' && 'job' in selection ? selection.job : props.execution.jobs.find(job => job.jobId === props.execution.selectedJobId); });
 const fullSelected = computed(() => selected.value && isFullOnlineJob(selected.value) ? selected.value : undefined);
 const local = computed(() => { const selection = props.execution.resultSelection; return selection?.kind === 'agent' ? null : selection?.kind === 'local' && selection.runId !== props.execution.localResult?.runId ? null : props.execution.localResult; });
+const agentPaths = shallowRef<NonNullable<import("../../../../shared/online/execution.js").OnlineLocalResult["attachmentPaths"]>>({});
+const mayReadMaterials = computed(() => props.execution.materialMetadata?.capabilities?.includes("material.read"));
+watch([() => fullSelected.value?.jobId, () => props.execution.context, mayReadMaterials], async ([jobId, , readable], _, onCleanup) => {
+  let live = true; onCleanup(() => { live=false; }); agentPaths.value={};
+  if (!jobId || !readable) return;
+  try {
+    const paths = await props.execution.jobAttachmentPaths(jobId);
+    if (live) agentPaths.value=paths;
+  } catch { /* No metadata is displayed after a permission change. */ }
+}, {immediate:true});
+const fixedPaths = computed(() => mayReadMaterials.value ? local.value?.attachmentPaths ?? agentPaths.value : {});
 const inspectEvidence = computed(() => {
   const view = props.execution.latestView ?? props.execution.view;
   const project = view?.project, id = props.projectLocator?.projectId;
@@ -59,6 +71,33 @@ const report = computed(() => {
   return selection?.kind === 'agent' && !('job' in selection) || selected.value && selected.value.executionId !== retained?.executionId ? null : retained;
 });
 const output = computed(() => report.value?.output ?? local.value?.output);
+const shareSource = computed<import('../../../../shared/online/collaboration.js').CollaborationResultSource | null>(() => {
+  if (!props.execution.context || props.execution.projectAccessLost) return null;
+  const selection = props.execution.resultSelection;
+  if (selection?.kind === 'agent') {
+    const job = fullSelected.value;
+    return job && 'job' in selection && job.reportState === 'archived' && report.value?.executionId === job.executionId
+      ? {kind:'server-report',jobId:job.jobId} : null;
+  }
+  return local.value && local.value.output.kind !== 'stress-failure' ? {kind:'online-local',runId:local.value.runId} : null;
+});
+const recordedSnapshot = computed(() => {
+  const context = props.execution.context, projectId = props.projectLocator?.projectId;
+  const task = local.value || props.execution.resultSelection?.kind === "local" ? undefined : fullSelected.value?.task;
+  const source = local.value ?? task;
+  if (!context || !projectId || !source || (task && task.contractProjectId !== projectId)) return;
+  if (task && (task.scope.workspaceId !== context.scope.workspaceId || task.scope.groupId !== context.scope.groupId || task.scope.projectId !== context.scope.projectId)) return;
+  return {context, contractProjectId:projectId, snapshotId:source.snapshotId, manifestHash:source.manifestHash};
+});
+const runIdentity = computed<import("@apicc/core").EvidenceIdentity | undefined>(() => {
+  const snapshot = recordedSnapshot.value, value = output.value;
+  if (!snapshot || !value || value.kind === "debug" || value.kind === "stress" || value.kind === "stress-failure") return;
+  const projectId = snapshot.contractProjectId;
+  if (value.kind === "workflow") return {projectId, definitionRevision:value.result.definitionRevision ?? snapshot.manifestHash, workflowId:value.result.workflowId};
+  const single = value.result.cases.length === 1 ? value.result.cases[0] : undefined;
+  const locator = single?.locator ?? single?.evidence?.identity.locator;
+  if (locator) return {projectId, definitionRevision:single?.evidence?.identity.definitionRevision ?? snapshot.manifestHash, locator};
+});
 const stressReport=computed(()=>output.value?.kind==='stress'?output.value.result:undefined);
 const stressSummary=computed(()=>summarizeStressExecution({report:stressReport.value,agent:!local.value && props.execution.resultSelection?.kind!=='local'?fullSelected.value?.stressMetadata:undefined,local:local.value?.localStress}));
 type JobIdentity = Pick<OnlineJob, 'agentId' | 'jobId' | 'executionId'>;
@@ -292,7 +331,7 @@ const recordedEnvironment = computed(() => {
 </script>
 <template>
   <section class="execution online-surface" :class="{'record-mode': reportOnly}" data-testid="online-execution-panel">
-    <button v-if="!reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
+    <button v-if="!reportOnly && shareSource" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:shareSource})">{{ t('collaboration.previewPublication') }}</button>
 
     <div v-if="!reportOnly" class="toolbar">
       <div class="toolbar-fields">
@@ -344,7 +383,14 @@ const recordedEnvironment = computed(() => {
 
     <section v-if="execution.resultSelection || selected || local || report" class="exec-section" data-testid="online-selected-run">
       <h4 v-if="!reportOnly" class="section-title">{{ t('onlineExecution.recordedRun') }}</h4>
+      <RunRevisionLink v-if="reportVisible" :snapshot="recordedSnapshot" :denied="!!execution.projectAccessLost || !!selected && !fullSelected && !local" :identity="runIdentity" @locate="emit('locate',$event)" />
       <p v-if="selected && !fullSelected" class="hint">{{ t('onlineExecution.statusOnly') }}</p>
+      <section v-if="Object.keys(fixedPaths).length" data-testid="record-fixed-attachments" class="exec-details">
+        <strong>{{ t("onlineMaterials.fixed") }}</strong>
+        <div v-for="(file,path) in fixedPaths" :key="path" class="mono" style="overflow-wrap:anywhere">
+          {{ path }} → {{ file.refId }} · {{ t("onlineExecution.version") }} {{ file.version }} · SHA-256 {{ file.hash }}
+        </div>
+      </section>
       <p v-if="failureText" class="record-failure" role="alert">{{ failureText }}</p>
       <dl class="summary" data-testid="selected-execution-facts">
         <div v-if="selected && !fullSelected"><dt>{{ msg("recordId") }}</dt><dd class="mono">{{ selected.executionId }}</dd></div>
@@ -397,7 +443,7 @@ const recordedEnvironment = computed(() => {
               :aria-describedby="analysisReason ? analysisReasonId : undefined" @click="analyzeReport">{{ t('ai.analyzeReport') }}</button>
             <span v-if="analysisReason" :id="analysisReasonId" class="hint" data-testid="ai-report-unavailable">{{ analysisReason }}</span>
           </template>
-          <button v-if="reportOnly && local && local.output.kind !== 'stress-failure'" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:{kind:'online-local',runId:local.runId}})">{{ t('collaboration.previewPublication') }}</button>
+          <button v-if="reportOnly && shareSource" class="exec-button exec-button-quiet" data-testid="collaboration-publish-result" @click="emit('collaboration', {context: execution.context!, source:shareSource})">{{ t('collaboration.previewPublication') }}</button>
         </div>
         <section v-if="!stressReport || report?.reasonCode || (report?.processObservation && !stressSummary)" class="report-block">
           <h5 v-if="!stressReport && output?.kind!=='workflow'" class="section-title">{{ t('stressPresentation.conclusion') }}</h5>

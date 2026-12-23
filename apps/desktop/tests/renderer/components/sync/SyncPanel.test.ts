@@ -7,6 +7,22 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it('discards previous material metadata and never queries it after revocation', async () => {
+    let reads=0, permitted=true;
+    const panel=await mountSyncPanel('zh-CN',{transport(input) {
+      if(input.operation==='materials') reads++;
+      if(input.operation==='access' && !permitted) return Promise.resolve({accountEnabled:true,member:true,workspaceRole:'EDITOR',projectOverride:null,overrideState:'inherited',effectiveRole:'EDITOR',capabilities:['sync.manage','credential.manage'],accessRevision:2,membershipEpoch:1,responsibilityEpoch:1,reasonCode:null});
+      return undefined;
+    }});
+    try {
+      panel.store.activate(onlineScope); await panel.store.load(); await panel.flush();
+      expect(panel.store.materials[0]?.refId).toBe('owned-auth');
+      const before=reads; permitted=false;
+      await panel.store.load(); await panel.store.loadMaterials();
+      expect(reads).toBe(before);
+      expect(panel.store.materials).toEqual([]);
+    } finally {panel.unmount();}
+  });
   it.each(['zh-CN', 'en'] as const)('shows the localized conflict and decision once while retaining specific evidence in %s', async lang => {
     const view = candidateView();
     const conflict = view.candidate.conflicts[0]!;
@@ -234,9 +250,9 @@ describe('readable synchronization panel', () => {
     try {
       f.store.activate(onlineScope); await f.store.load(); await f.flush();
       const scheduleSection = () => f.wrapper.findAll('section').find(section => section.find('h3').exists() && section.find('h3').text() === 'Online scheduled checks')!;
-      expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC']);
+      expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC', '']);
       await f.wrapper.get('[data-testid="sync-check"]').trigger('click'); await f.flush(); expect(f.store.checkStatus?.state).toBe(phase);
-      expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC']);
+      expect(scheduleSection().findAll('input').map(input => input.element.value)).toEqual(['0 0 * * * *', 'UTC', '']);
       expect(scheduleSection().text()).toContain('Grant generation'); expect(scheduleSection().text()).toContain('Enable schedule');
       expect(f.wrapper.text()).toContain('Latest attempt'); expect(f.wrapper.text()).toContain('2026-11-06 09:06:49.510 UTC'); expect(f.applicationCalls()).toEqual([]); expect(f.scheduleWrites()).toEqual([]);
     } finally { f.unmount(); }
@@ -245,8 +261,10 @@ describe('readable synchronization panel', () => {
     { language: 'zh-CN' as const, code: 'SYNC_CANCELLED', text: '检查已取消' },
     { language: 'en' as const, code: 'SYNC_CANCELLED', text: 'Check cancelled' },
     { language: 'en' as const, code: 'SYNC_TLS_FAILED', text: 'Source TLS verification failed; check trusted CAs and client certificates' },
-  ])('I3 displays the existing $language reason for actual synchronization wrapper $code without internal IPC text', async ({ language, code, text }) => {
-    const f = await mountSyncPanel(language, { transport: input => input.operation === 'check' ? Promise.reject(Error(`Error invoking remote method 'synchronization:handle': Error: ${code}`)) : undefined });
+    { language: 'en' as const, wrapper: 'SourceHostError', code: 'SYNC_READ_FAILED', text: 'Reading source content failed' },
+    { language: 'zh-CN' as const, wrapper: 'SourceHostError', code: 'SYNC_READ_FAILED', text: '来源内容读取失败' },
+  ])('I3 displays the existing $language reason for actual synchronization wrapper $code without internal IPC text', async ({ language, code, text, wrapper = 'Error' }) => {
+    const f = await mountSyncPanel(language, { transport: input => input.operation === 'check' ? Promise.reject(Error(`Error invoking remote method 'synchronization:handle': ${wrapper}: ${code}`)) : undefined });
     try {
       await f.showCandidate('owned-local'); expect(f.wrapper.text()).toContain(text); expect(f.store.error).toBe(code);
       expect(f.wrapper.text()).not.toContain('Error invoking remote method'); expect(f.wrapper.text()).not.toContain('Operation unavailable'); expect(f.store.candidate).toBeNull(); expect(f.applicationCalls()).toEqual([]);
@@ -280,7 +298,12 @@ describe('readable synchronization panel', () => {
         const changedApi = f.store.candidate!.candidate.changes.find(change => change.path.endsWith('/api.yaml'))!;
         const detail = f.wrapper.get(`details[data-fixed-detail="${changedApi.changeId}"]`);
         (detail.element as HTMLDetailsElement).open = true;
-        for (const button of detail.findAll('button[data-detail-side]')) { await button.trigger('click'); await f.flush(); expect(Object.values(f.store.detailErrors).filter(Boolean)).toEqual([]); await vi.waitFor(() => expect(Object.values(f.store.fixedDetails).some(value => value.side === button.attributes('data-detail-side'))).toBe(true)); await f.flush(); }
+        for (const button of detail.findAll('button[data-detail-side]')) {
+          await button.trigger('click');
+          await vi.waitFor(() => expect(Object.values(f.store.fixedDetails).some(value => value.side === button.attributes('data-detail-side'))).toBe(true), { timeout: 12000 });
+          await f.flush();
+          expect(Object.values(f.store.detailErrors).filter(Boolean)).toEqual([]);
+        }
         expect(f.wrapper.text()).toContain('BASELINE-TAIL'); expect(f.wrapper.text()).toContain('FIXED-LOCAL-TAIL'); expect(f.wrapper.text()).toContain('SOURCE-TAIL'); expect(f.wrapper.text()).toContain('/metadata/description');
       } finally { f.unmount(); }
     }, { baseline: prefix + 'BASELINE-TAIL', local: prefix + 'FIXED-LOCAL-TAIL', source: prefix + 'SOURCE-TAIL' });

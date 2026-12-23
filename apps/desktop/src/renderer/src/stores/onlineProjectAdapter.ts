@@ -10,7 +10,7 @@ import type { ContractWorkspace, ContractProject, ContractCollection, ContractFo
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
 import type { ApiccApi, ApiDetail, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
 import type { TestingAssets, TestingContext } from "../../../shared/testing.js";
-import type { OnlineExecutionContext } from "../../../shared/online/execution.js";
+import type { OnlineExecutionContext, OnlineProjectView } from "../../../shared/online/execution.js";
 import { environmentDraftsFor, evictEnvironmentDrafts, hasEnvironmentDrafts } from "./environmentDrafts.js";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { toTreeNode } from "../../../main/tree.js"; // Pure DTO projection shared with the main process.
@@ -28,7 +28,9 @@ import type { OnlineExecutionStore } from "./onlineExecution.js";
 import { OnlineDatasetContentSchema } from "../../../shared/online/execution.js";
 import { z } from "zod";
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";
-import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
+import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseDraftFields, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
+import { carryBodyDrafts } from "../lib/requestBody.js";
+import { apiConflictReview, type ReviewScope } from "./apiConflictReview.js";
 
 /** Reuses the existing business editors. Every mutation is captured against the explicit
  * online scope/version and saved with the atomic assets API. The renderer-only root key
@@ -99,6 +101,24 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const current = confirmed();
     return { key, session, target, baseline, version: apiBaselines.get(key)?.version ?? execution.view!.assets.version,
       project: extendOnlineAssetBaseline(apiBaselines.get(key)?.project ?? current, current, referenced) };
+  }
+  function reviewEdit(fixed: ReturnType<typeof captureApi>, scope: ReviewScope, view: OnlineProjectView, dependency: boolean) {
+    const slot = fixed.session, project = view.project;
+    const current = () => slot && !readOnly() && slot.root === editorRoot() && editor.activeKey === fixed.key
+      && editor.sessions[fixed.key] === slot && sameProjectSaveValue(JSON.parse(slot.snapshot), fixed.baseline);
+    if (!project || !slot || !current()) return;
+    const draft = clone(slot.api);
+    const latest = findProjectSaveApi(project, fixed.target);
+    return apiConflictReview({ baseline: fixed.baseline, latest, draft, scope, dependency, commit: (next, accepted) => {
+      if (!current() || !sameProjectSaveValue(draft, slot.api)) return false;
+      slot.api = carryBodyDrafts(slot.api, next);
+      slot.snapshot = JSON.stringify(accepted);
+      slot.sourceApiRevision = view.assets.manifestHash;
+      slot.sourceProjectRevision = view.assets.manifestHash;
+      apiBaselines.set(fixed.key, { project: acceptOnlineApiBaseline(dependency ? project : fixed.project, fixed.target, accepted),
+        version: view.assets.version });
+      return true;
+    } });
   }
   const workflowReceipts = new Map<string, { signature: string; workflow: Workflow }>();
   const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string, expectedVersion?: string, projectOnly = false) => {
@@ -334,7 +354,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
             original.sourceApiRevision = receipt.assets.manifestHash;
             original.sourceProjectRevision = receipt.assets.manifestHash;
           }
-        }, fixed.version);
+        }, fixed.version, append ? undefined : (view, conflict) => reviewEdit(fixed, "api", view, conflict.reason === "dependency-changed"));
       if (!saved) throw new Error("online-save-feedback");
       const actual=saved.project&&findProjectSaveApi(saved.project,fixed.target);
       if(!actual)throw new Error('online-project-unavailable');
@@ -352,6 +372,13 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       if (explicit.length !== (deletes?.length ?? 0)) throw new Error("version_conflict");
       const submitted = clone(value);
       const previousScopes = fixed.session?.api.cases.filter(item => item.id === value.id).map(item => item.scope) ?? [];
+      const acknowledged = (view: OnlineProjectView) => {
+        const actual = view.project && findProjectSaveApi(view.project, fixed.target)?.cases.find(item => matches(item, where));
+        if (!actual) throw new Error("online-project-unavailable");
+        // The IPC schema canonicalizes field order. Keep the submitted order when only
+        // that order changed, so the editor's serialized baseline still matches the draft.
+        return clone(sameProjectSaveValue(actual, submitted) ? submitted : actual);
+      };
       const saved = await execution.saveAssetEdit({ kind: "case", target: fixed.target, baseline, baselineRequest: fixed.baseline.contract.request,
         submitted, deletes: explicit }, fixed.project, JSON.stringify(["case", fixed.target, value.id]), value.name, receipt => {
         const original = editor.sessions[fixed.key];
@@ -359,7 +386,12 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
         const asset = JSON.parse(original.snapshot) as ApiAsset;
         asset.cases = asset.cases.filter(item => !explicit.some(deleted => matches(item, deleted)));
         const index = asset.cases.findIndex(item => matches(item, where));
-        if (index < 0) asset.cases.push(submitted); else asset.cases[index] = submitted;
+        const actual = acknowledged(receipt);
+        if (index < 0) asset.cases.push(actual); else asset.cases[index] = actual;
+        if (!sameProjectSaveValue(actual, submitted)) {
+          const cases = original.api.cases.map(row => matches(row, where) ? rebaseDraftFields(submitted, row, actual) : row);
+          original.api = carryBodyDrafts(original.api, { ...original.api, cases });
+        }
         original.snapshot = JSON.stringify(asset);
         // Independent case saves can complete out of order. Acknowledge this case,
         // but keep the newest project version for history and the next write.
@@ -372,11 +404,11 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
         // Capturing from a request writes directly, without first inserting an editable case.
         // Install it on acknowledgement (including a recovered write) before reconciling deletes.
         if (!baseline && !previousScopes.length && !original.api.cases.some(item => item.id === submitted.id))
-          original.api.cases.push(clone(submitted));
+          original.api.cases.push(clone(actual));
         cases.preserveEditsAfterCaseConfirmation(fixed.key, original.generation, { caseId: where.caseId, scope: where.scope }, previousScopes);
-      }, fixed.version);
+      }, fixed.version, (view, conflict) => reviewEdit(fixed, conflict.physicalCase ?? where, view, conflict.reason === "dependency-changed"));
       if (!saved) throw new Error("online-save-feedback");
-      return { testCase: submitted, sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
+      return { testCase: acknowledged(saved), sourceApiRevision: saved.assets.manifestHash, sourceProjectRevision: saved.assets.manifestHash };
     },
     credentialStatus: async input => CredentialStatusResultSchema.parse(await credentialAction("status", input.ref)),
     privateVariables: async input=>{

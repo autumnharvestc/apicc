@@ -1065,7 +1065,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     failingApi.onlineLogin = async () => ({ expiresAt: '2099-01-01T00:00:00Z', user: { id: '7', username: 'alice', displayName: 'Member' } }); failingApi.onlineWorkspaceList = async () => [{ id: '11', name: view.name, myRole: 'OWNER', createdAt: '2026-11-01T00:00:00Z' }];
     failingApi.onlineWorkspaceOpen = async () => view; failingApi.onlineWorkspaceActivate = async () => {}; failingApi.onlineTreeView = async () => view; failingApi.onlineCollaboration = api.onlineCollaboration;
     failingApi.onlineExecution = async input => input.operation === 'assets' ? { project: projectAsset, problems: [], assets: { ...scope, format: 'contract-files-v1', contractProjectId: projectAsset.id, version: '12', manifestHash: 'c'.repeat(64), files: [] } } : input.operation === 'agents' ? { defaultAgentId: null, canManageScripts: false, policy: structuredClone(defaultPolicyConfig), policyVersion: '1', agents: [] } : input.operation === 'materials' ? { credentials: [], attachments: [] } : [];
-    const wrapper = await mountApp();
+    const wrapper = await mountApp(flow === 'entry' ? document.body : undefined);
     try {
       const online = wrapper.findComponent(OnlineLoginDialog).props('online'); online.addProfile('http://127.0.0.1:8080', 'Member'); await online.login('alice', 'password8'); await online.refreshWorkspaces(); await online.openWorkspace(online.workspaces[0]!);
       await wrapper.findComponent(ProjectTabs).props('tabs').openProjectTab({ kind: 'online', workspaceId: '11', name: view.name }, { id: '33', name: projectAsset.name }); await flushPromises();
@@ -1075,6 +1075,14 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await expectBody('collaboration-entry').trigger('click'); await flushPromises();
       expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(true); expect(api.calls.map(call => call.operation)).toEqual(['activate', 'access', 'history', 'publications']);
       expect(wrapper.findComponent(CollaborationPanel).text()).toContain('40');
+      if (flow === 'entry') {
+        const panel = wrapper.get('.collaboration-panel');
+        await panel.trigger('keydown', { key: 'Escape', isComposing: true });
+        expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(true);
+        await panel.trigger('keydown', { key: 'Escape' }); await flushPromises();
+        expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(false);
+        expect(document.activeElement).toBe(wrapper.get('[data-testid="project-tools"]').element);
+      }
       if (flow === 'session-change') { online.clearLoginState(); await flushPromises(); expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(false); expect(api.calls.at(-1)?.operation).toBe('cancel-preview'); }
       if (flow === 'navigation') { await wrapper.get('[data-testid="topbar-home"]').trigger('click'); await flushPromises(); expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(false); expect(api.calls.at(-1)?.operation).toBe('cancel-preview'); }
       if (flow === 'online-local') {
@@ -1086,7 +1094,19 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       }
       if (flow === 'local-target') {
         await openLocalDir(wrapper); await clickApiAndWait(wrapper); await wrapper.get('[data-testid="rail-run"]').trigger('click'); await flushPromises(); const run = wrapper.findComponent(RunView).props('run'); run.result = collaborationRunFixture(); await flushPromises(); await wrapper.get('[data-testid="collaboration-publish-current"]').trigger('click'); await flushPromises(); const count = api.calls.length;
-        await vi.waitFor(() => expect(wrapper.find('[data-testid="collaboration-target-picker"]').exists()).toBe(true)); await wrapper.get('[data-testid="collaboration-target"]').setValue('33'); await wrapper.get('[data-testid="collaboration-prepare-local"]').trigger('click'); await flushPromises(); expect(api.calls.slice(count)).toHaveLength(1); expect(api.calls.at(-1)).toMatchObject({ operation: 'preview-local', context: { scope }, source: { kind: 'current', expectedReportDigest: expect.stringMatching(/^[a-f0-9]{64}$/) } }); expect((api.calls.at(-1) as any).source.project.projectId).not.toBe('33');
+        await vi.waitFor(() => expect(wrapper.find('[data-testid="collaboration-target-picker"]').exists()).toBe(true));
+        const context = { serverId: 'http://127.0.0.1:8080/api/v1', ownerId: '7', scope };
+        await wrapper.get('[data-testid="collaboration-target"]').setValue('33');
+        await flushPromises();
+        expect(api.calls.slice(count)).toEqual([{ operation: 'access', context, input: {} }]);
+        await wrapper.get('[data-testid="collaboration-prepare-local"]').trigger('click');
+        await flushPromises();
+        expect(api.calls.slice(count).map(call => call.operation)).toEqual(['access', 'preview-local']);
+        const preview = api.calls.at(-1);
+        expect(preview).toMatchObject({ operation: 'preview-local', context,
+          source: { kind: 'current', expectedReportDigest: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+        if (preview?.operation !== 'preview-local' || preview.source.kind !== 'current') throw new Error('Missing local preview');
+        expect(preview.source.project.projectId).not.toBe(scope.projectId);
       }
     } finally { wrapper.unmount(); initI18n().setLocale('zh-CN'); for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) }); }
   });
@@ -2575,6 +2595,11 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="container-description"]').setValue("在线草稿");
       await wrapper.get('[data-testid="container-save"]').trigger("click");
       await vi.waitFor(() => expect(wrapper.find('[data-testid="container-error"]').exists()).toBe(true));
+      expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("在线草稿");
+      await openProjectTool(wrapper, "project-assets-entry");
+      await vi.waitFor(() => expect(expectBody("assets-panel").exists()).toBe(true), {timeout:4000});
+      wrapper.getComponent({name:"OnlineProjectAssets"}).vm.$emit("close-assets");
+      await flushPromises();
       expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("在线草稿");
     } finally { dispose(); }
   });

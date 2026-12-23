@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { KeyValuePair } from "@apicc/core";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
@@ -674,6 +675,7 @@ function rowActions(env: EnvItem) {
             <div class="pane-summary">
               <h1 class="pane-title">{{ activeDraft.title }}</h1>
               <div class="pane-actions">
+                <RevisionLink v-if="currentEnvironment" kind="environment" :asset-id="currentEnvironment.id" />
                 <button v-if="currentEnvironment && activeEnvironment && activeEnvironment.value!==pane" data-testid="env-use" :disabled="!activeEnvironment.options.some(o=>o.key===pane)" @click="activeEnvironment.select(pane)">{{t('quality.useEnv')}}</button>
                 <span
                   role="status" class="save-status"

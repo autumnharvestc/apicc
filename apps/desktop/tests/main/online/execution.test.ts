@@ -306,6 +306,31 @@ describe("online execution main boundary", () => {
       expect(f.requests.filter(row => row.url.endsWith("/assets")).map(row => row.method)).toEqual(["GET", "PUT", "GET", "GET"]);
     } finally { await f.host.close(); }
   });
+  it.each([403,404,410])("distinguishes missing projects from withdrawal at the assets boundary: %s",async status=>{
+    const f=await fixture(url=>url.endsWith("/assets")?Response.json({code:"project_unavailable"},{status}):undefined);
+    try {
+      await expect(f.host.handle({context,operation:"assets"})).rejects.toThrow(status===403?"online-project-access-lost":"online-project-gone");
+      expect(f.session.current).not.toBeNull();
+    } finally {await f.host.close();}
+  });
+  it.each(["rejected", "unknown"] as const)("collaborative save distinguishes expiry from withdrawal when %s", async status => {
+    const baseline = assetsFixture();
+    let attempted = false;
+    const f = await fixture((url, init) => {
+      if (!url.endsWith("/assets")) return;
+      if (init?.method === "PUT") {
+        attempted = true;
+        if (status === "unknown") throw new TypeError("lost receipt");
+      }
+      return attempted ? Response.json({ code: "unauthorized" }, { status: 401 }) : Response.json(baseline.assets);
+    });
+    try {
+      await expect(f.host.handle({ context, operation: "saveAssetEdit", intentId: randomUUID(), contractProjectId: baseline.project.id, baseVersion: "1", change: {
+        kind: "workflow-create", workflow: { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: randomUUID(), name: "Prepared", status: "draft", nodes: [], edges: [] },
+      } })).resolves.toEqual({ status, reason: "session-expired" });
+      expect(f.requests.filter(row => row.method === "PUT")).toHaveLength(1);
+    } finally { await f.host.close(); }
+  });
   it("collaborative save reports withdrawal between competing versions without another write", async () => {
     const baseline = assetsFixture();
     let puts = 0;

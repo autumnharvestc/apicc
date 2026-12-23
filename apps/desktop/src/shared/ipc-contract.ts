@@ -1,3 +1,4 @@
+import { RevisionInputSchema } from "./revisions.js";
 import { DirectoryChangeSchema } from "./directoryChange.js";
 import { ContainerSettingsSaveSchema } from "./containerSettings.js";
 import { PrivateInputSchema } from "./privateVariables.js";
@@ -5,6 +6,7 @@ import { SynchronizationInputSchema } from './synchronization.js';
 import { OnlineIdentitySchema } from "./online/identity.js";
 import { z } from "zod";
 import { OnlineExecutionInputSchema } from "./online/execution.js";
+import { RecoveryActionSchema } from "./saveRecovery.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
 import { OnlineSchedulingInputSchema } from './online/scheduling.js';
 import { StressCheckScopeSchema, StressPlanBaselineSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
@@ -249,6 +251,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.TreeGet]: z.tuple([]),
   [IpcChannel.NodeCreate]: z.tuple([NodeCreateInputSchema]),
   [IpcChannel.DirectoryInspect]: z.tuple([z.object({root:z.string().min(1),locator:ProjectLocatorSchema}).strict()]),
+  [IpcChannel.ProjectRevision]: z.tuple([RevisionInputSchema]),
   [IpcChannel.ContainerSettingsSave]: z.tuple([ContainerSettingsSaveSchema]),
   [IpcChannel.DirectoryApply]: z.tuple([z.object({ locator: ProjectLocatorSchema, source: ProjectLocatorSchema.optional(), root: z.string(), revision:z.string().min(1), change: DirectoryChangeSchema }).strict()]),
   [IpcChannel.NodeRename]: z.tuple([NodeLocatorSchema, z.string()]),
@@ -262,6 +265,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.GlobalsGet]: z.tuple([ProjectLocatorSchema]),
   [IpcChannel.StressPolicySave]: z.tuple([ProjectLocatorSchema, StressPolicySchema]),
   [IpcChannel.ApiGet]: z.tuple([ApiLocatorSchema]),
+  [IpcChannel.ApiSaveRecovery]: z.tuple([RecoveryActionSchema]),
   [IpcChannel.ApiCreateFromRequestDraft]: z.tuple([z.object({
     project: ProjectLocatorSchema,
     targetParent: RequestSaveTargetSchema,
@@ -454,6 +458,7 @@ const resultMethodByChannel = {
   [IpcChannel.TreeGet]: "treeGet",
   [IpcChannel.NodeCreate]: "nodeCreate",
   [IpcChannel.DirectoryInspect]: "directoryInspect",
+  [IpcChannel.ProjectRevision]: "projectRevision",
   [IpcChannel.ContainerSettingsSave]: "containerSettingsSave",
   [IpcChannel.DirectoryApply]: "directoryApply",
   [IpcChannel.NodeRename]: "nodeRename",
@@ -464,6 +469,7 @@ const resultMethodByChannel = {
   [IpcChannel.GlobalsGet]: "globalsGet",
   [IpcChannel.StressPolicySave]: "stressPolicySave",
   [IpcChannel.ApiGet]: "apiGet",
+  [IpcChannel.ApiSaveRecovery]: "apiSaveRecovery",
   [IpcChannel.DebugProjectContext]: "debugProjectContext",
   [IpcChannel.CaseDelete]: "caseDelete",
   [IpcChannel.ModelList]: "modelList",

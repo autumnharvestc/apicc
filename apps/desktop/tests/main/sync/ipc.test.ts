@@ -226,10 +226,12 @@ import { createOnlineClient } from '../../../src/main/online/client.js';
 import { onlineScope, source as onlineSource, receipt as onlineReceipt, scheduleView, id as fixtureId } from '../../renderer/components/sync/fixtures.js';
 async function remoteFixture(gate?: { promise: Promise<void>; started: () => void },checkRefusal?: string) {
   const requests: { path: string; method: string; body: unknown }[] = [];
+  const opened: string[] = [];
   const checkId = fixtureId(81), status = { formatVersion: 1, checkId, sourceId: onlineSource.id, state: 'waiting', candidateId: null, createdAtMs: 1793980800123, completedAtMs: null, reasonCode: 'source-busy' };
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url); if (path.endsWith('/auth/login')) return Response.json({ token: 'owned-member', expiresAt: '2027-01-01T00:00:00Z', user: { id: '7', username: 'member', displayName: 'Member', role: 'USER', disabled: false } });
     requests.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (path.endsWith('/access')) return Response.json({ accountEnabled: true, member: true, workspaceRole: 'EDITOR', projectOverride: null, overrideState: 'inherited', effectiveRole: 'EDITOR', capabilities: checkRefusal ? [] : ['sync.manage'], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null });
     if (path.endsWith('/sources') && init?.method === 'GET') { gate?.started(); await gate?.promise; return Response.json([onlineSource]); }
     if (checkRefusal && path.endsWith(`/sources/${onlineSource.id}/checks`)) return Response.json({code:checkRefusal,message:'internal-data'},{status:409});
     if (path.endsWith(`/sources/${onlineSource.id}/checks`)) return Response.json({ formatVersion: 1, checkId }, { status: 202 });
@@ -242,9 +244,17 @@ async function remoteFixture(gate?: { promise: Promise<void>; started: () => voi
   };
   const session = createOnlineSession({ createClient: (baseUrl, hooks) => createOnlineClient({ baseUrl, fetch: fetcher, onUnauthorized: hooks.onUnauthorized }), tokenStore: { save() {}, load() { return null; }, clear() {} } });
   await session.login({ baseUrl: 'https://control.test', username: 'member', password: 'owned-password' }); session.openWorkspace({ workspaceId: '11', name: 'Owned workspace', myRole: 'EDITOR' });
-  return { requests, session, checkId, status, handle: (input: import('../../../src/shared/synchronization.js').SynchronizationInput) => handleOnlineSynchronization({ session, fetch: fetcher }, input) };
+  return { requests, opened, session, checkId, status, handle: (input: import('../../../src/shared/synchronization.js').SynchronizationInput) => handleOnlineSynchronization({ session, fetch: fetcher, openExternal: async url => { opened.push(url); } }, input) };
 }
 describe('remote synchronization finite main adapter', () => {
+  it('opens the captured project policy only after refreshing management permission', async () => {
+    const f = await remoteFixture();
+    await f.handle({ scope: onlineScope, operation: 'openPolicy' });
+    expect(f.opened).toEqual(['https://control.test/workspaces/11/projects/33/sync-policy']);
+    const denied = await remoteFixture(undefined, 'denied');
+    await expect(denied.handle({ scope: onlineScope, operation: 'openPolicy' })).rejects.toThrow('forbidden');
+    expect(denied.opened).toEqual([]);
+  });
   it.each(['SYNC_SOURCE_REVISION_CHANGED','SYNC_PROJECT_ASSETS_CHANGED','unknown-private-reason'])('classifies only approved stale admission errors from %s',async code=>{
     const f=await remoteFixture(undefined,code);
     await expect(f.handle({scope:onlineScope,operation:'check',sourceId:onlineSource.id,expectedSourceRevision:'1',expectedAssetVersion:'1',intentId:fixtureId(82)}))

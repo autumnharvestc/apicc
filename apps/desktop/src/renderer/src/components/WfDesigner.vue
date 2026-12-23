@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RevisionLink from "./RevisionLink.vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import { retainReport, recallReport } from "../stores/navigationReports.js";
 import { computed, ref, toRaw, watch, nextTick, onMounted, onBeforeUnmount, provide } from "vue";
@@ -1029,6 +1030,7 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
             {{ t("wf.backToList") }}
           </button>
           <span class="wf-title" data-testid="wf-title" :title="wf.name">{{ wf.name }}</span>
+          <RevisionLink kind="workflow" :asset-id="wf.id" />
           <span class="pill" :class="'is-' + wf.status" data-testid="wf-status">{{ t(`wf.status.${wf.status}`) }}</span>
           <span v-if="design.dirty" class="pill is-warn" data-testid="wf-dirty" :title="t('wf.unsaved')">{{ t("wf.unsaved") }}</span>
           <span v-if="workspace.readOnly" class="pill is-warn">{{ t("workspace.readonlyBadge") }}</span>

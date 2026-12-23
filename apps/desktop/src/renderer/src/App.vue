@@ -55,6 +55,7 @@ import { LocalWorkspaceError, LocalWorkspaceFailureSchema, localWorkspaceError, 
 import { guardLocalDiskWrites } from "./diskRefreshPresentation.js";
 import { diskApi, diskProject, isRefreshableFailure, type DiskDraftConflict } from "./stores/diskDrafts.js";
 import { caseUnit, type EditorUnit } from "./stores/editorDiskRefresh.js";
+import DraftConflictReview from "./components/DraftConflictReview.vue";
 import type { ApiLocator, ApiParentLocator, CollectionLocator, ProjectLocator, WorkflowLocator } from "../../shared/locations.js";
 import type { OnlineWorkspaceSummary } from "../../shared/online/contract.js";
 import TopBar from "./components/TopBar.vue";
@@ -70,15 +71,19 @@ import { debugEnvironmentSelection } from "./debugEnvironment.js";
 import { environmentIdForLegacyName, legacyEnvironmentName } from "./projectEnvironment.js";
 import SideTree from "./components/SideTree.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
+import MemberTarget from "./components/online/MemberTarget.vue";
+import ProjectRevisions from "./components/ProjectRevisions.vue";
 import OnlineLoginDialog from "./components/OnlineLoginDialog.vue";
 import OnlineApiEditor from "./components/OnlineApiEditor.vue";
 import OnlineProjectAssets from "./components/online/OnlineProjectAssets.vue";
 import OnlineExecutionDetails from "./components/online/OnlineExecutionDetails.vue";
 import OnlineProjectUpdates from "./components/online/OnlineProjectUpdates.vue";
+import PendingApiSave from "./components/PendingApiSave.vue";
 import WorkspaceDiskUpdates from "./components/WorkspaceDiskUpdates.vue";
+import CollaborationTargetPicker from './components/online/CollaborationTargetPicker.vue';
 import CollaborationPanel from './components/online/CollaborationPanel.vue';
 import { createCollaborationStore } from './stores/collaboration.js';
-import type { CollaborationLocalSource } from '../../shared/online/collaboration.js';
+import type { CollaborationLocalSource, CollaborationResultSource } from '../../shared/online/collaboration.js';
 import type { OnlineExecutionContext } from '../../shared/online/execution.js';
 import { useLaunchMessages } from "./execution/launchMessages.js";
 import { createOnlineProjectAdapter } from "./stores/onlineProjectAdapter.js";
@@ -160,7 +165,7 @@ import { onlineSessionErrorKey } from "./i18n/index.js";
 import { themePreference, resolveTheme, applyTheme, createAntdTheme, savePreference, type Theme } from "./theme.js";
 import { localTreeNodeKey, type LocalTreeIdentity } from "../../shared/tree-dto.js";
 import { displayCollections } from "../../shared/directoryOrder.js";
-import { isOnlineDirectoryBlank, labelOnlineProjectTree, onlineApiTitlePath, onlineProjectTree, onlineSaveTargets } from "./onlineDirectory.js";
+import { isOnlineDirectoryBlank, labelOnlineProjectTree, onlineContainerTarget, onlineApiTitlePath, onlineProjectTree, onlineSaveTargets } from "./onlineDirectory.js";
 import { useOnlineDirectory } from "./stores/onlineDirectory.js";
 
 const ARadioGroup = ARadio.Group;
@@ -327,10 +332,67 @@ async function manageConnections() {
   homeView.value?.selectConnections();
 }
 const collaboration = createCollaborationStore(apicc);
-const pendingCollaborationSource = ref<CollaborationLocalSource | null>(null), collaborationTargetId = ref('');
-function chooseCollaborationTarget(source: CollaborationLocalSource) { pendingCollaborationSource.value = source; collaborationTargetId.value = ''; }
-async function prepareLocalCollaboration() { const source = pendingCollaborationSource.value!; const context = online.executionContext(collaborationTargetId.value)!; pendingCollaborationSource.value = null; collaboration.visible = true; await collaboration.selectLocal(context, source, t('collaboration.localReport')); }
-async function shareOnlineLocal(value: { context: OnlineExecutionContext; source: CollaborationLocalSource }) { collaboration.visible = true; await collaboration.selectLocal(value.context, value.source, t('collaboration.localReport')); }
+const sharingDrawer = ref<HTMLElement>();
+let sharingTrigger: HTMLElement | null = null;
+watch(() => collaboration.visible, opened => {
+  if (!opened) return;
+  const active = document.activeElement;
+  sharingTrigger = active instanceof HTMLElement && active !== document.body ? active : null;
+  void nextTick(() => sharingDrawer.value?.querySelector<HTMLElement>('.collaboration-panel')?.focus({ preventScroll: true }));
+});
+function closeSharing(event?: KeyboardEvent) {
+  if (event?.isComposing || event?.defaultPrevented) return;
+  event?.preventDefault();
+  event?.stopPropagation();
+  void collaboration.close().catch(reportError);
+  void nextTick(() => {
+    if (collaboration.visible) return;
+    (sharingTrigger?.isConnected && sharingTrigger.getClientRects().length ? sharingTrigger : projectToolFocus())?.focus({ preventScroll: true });
+    sharingTrigger = null;
+  });
+}
+const initialSharingScope = ref("");
+const savedSharingProject = computed(() => collaboration.context
+  && JSON.stringify(collaboration.context) === JSON.stringify(online.execution.context)
+  ? online.execution.editorProject(true) : null);
+function openDocumentSharing(scope = "") {
+  if (!online.execution.context) return;
+  initialSharingScope.value = scope;
+  void collaboration.activate(online.execution.context).catch(reportError);
+}
+function shareDirectory(node: OnlineTreeNodeDTO) {
+  const projectId = online.execution.context?.scope.projectId;
+  if (!projectId || node.id.split("/")[0] !== projectId) return;
+  const target = onlineContainerTarget(node, projectId);
+  if (target) openDocumentSharing("folder:" + [target.collectionId, ...target.folderIds].join("/"));
+  else if (node.kind === "api" && node.id.endsWith("/api.yaml")) openDocumentSharing("api:" + node.id.split("/").at(-2));
+}
+const pendingCollaborationSource = ref<CollaborationLocalSource | null>(null);
+function chooseCollaborationTarget(source: CollaborationLocalSource) { pendingCollaborationSource.value = source; }
+async function prepareLocalCollaboration(context: OnlineExecutionContext, access: NonNullable<typeof collaboration.access>) {
+  const source = pendingCollaborationSource.value;
+  if (!source || JSON.stringify(context) !== JSON.stringify(online.executionContext(context.scope.projectId))) return;
+  pendingCollaborationSource.value = null;
+  initialSharingScope.value = "";
+  collaboration.visible = true;
+  const operation = collaboration.selectLocal(context, source, t('collaboration.localReport'));
+  collaboration.access = access;
+  await operation.catch(reportError);
+}
+function connectCollaborationTarget() {
+  pendingCollaborationSource.value = null;
+  void manageConnections().catch(reportError);
+}
+async function shareOnlineResult(value: { context: OnlineExecutionContext; source: CollaborationResultSource }) {
+  if (JSON.stringify(value.context) !== JSON.stringify(online.execution.context)) return;
+  initialSharingScope.value = "";
+  collaboration.visible = true;
+  if (value.source.kind === 'server-report') {
+    await collaboration.selectArchive(value.context, value.source.jobId, t('collaboration.historyReport'));
+  } else {
+    await collaboration.selectLocal(value.context, value.source, t('collaboration.localReport'));
+  }
+}
 const onlineAssetsView = ref<InstanceType<typeof OnlineProjectAssets>>();
 const onlineProjectAdapter = createOnlineProjectAdapter(online.execution, apicc, () => !online.execution.context || !online.canEdit(`${online.execution.context.scope.projectId}/project.yaml`),
   () => window.confirm(t('testing.discardConfirm')), () => onlineAssetsView.value?.stressState);
@@ -993,6 +1055,7 @@ const homeActiveOnlineProjectId = computed(() => {
 });
 const onlineDirectoryContext = computed(() => !isHome.value && onlineMode.value ? online.executionContext(homeActiveOnlineProjectId.value) : null);
 const lockOnlineProject = computed(() => online.sessionLocked && !isHome.value && onlineMode.value);
+provide("projectSessionLocked", lockOnlineProject);
 const stopSessionEvents = apicc.onOnlineExpired?.(event => online.expireSession(event));
 onBeforeUnmount(() => stopSessionEvents?.());
 watch(() => online.dialogOpen, (open) => {
@@ -1564,6 +1627,37 @@ function finishDiskConflictResolution(accepted: boolean) {
   });
 }
 
+const pendingApiOwner = computed(() => {
+  const casesOpen = view.value === "test" && moduleMemory.test.pane === "api-cases" && !position.value.localStressOpen;
+  if (isHome.value || projectTransitionPending.value || (!casesOpen && view.value !== "api")) return;
+  const group = currentEditor.value, key = group.activeKey;
+  const entry = key && group.sessions[key];
+  if (onlineMode.value) {
+    const context = onlineDirectoryContext.value;
+    if (!context || online.sessionLocked || onlineProjectAccessLost.value || !online.canWriteDirectory(context)
+      || JSON.stringify(context) !== JSON.stringify(online.execution.context)) return;
+    const project = online.execution.confirmedProject();
+    if (!project) return;
+    if (casesOpen) {
+      if (!entry || entry.root !== onlineProjectAdapter.editorRoot() || entry.locator.projectId !== project.id) return;
+      const { collectionId, folderIds, apiId } = entry.locator;
+      return { scope: { kind: "online" as const, context, projectId: project.id, target: { collectionId, folderIds, apiId } },
+        editor: entry, cases: true, dirty: () => hasLocalEditorDrafts(entry) || !!currentCases.value.diskDraftUnits(key!, entry.generation).length };
+    }
+    const path = online.editorPath;
+    if (!path?.startsWith(context.scope.projectId + "/") || onlineDirectory.showingDraft.value) return;
+    const buffer = online.sessions[context.scope.workspaceId]?.buffers[path];
+    const source = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
+    if (!buffer?.api || buffer.loading || !source || source.target.apiId !== buffer.api.contract.id) return;
+    return { scope: { kind: "online" as const, context, projectId: project.id, target: source.target },
+      editor: buffer, cases: false, dirty: () => hasOnlineEditorDrafts(buffer) };
+  }
+  if (!entry || group.activeFreeId || workspace.readOnly || entry.root !== workspace.root) return;
+  return { scope: { kind: "local" as const, root: entry.root, locator: entry.locator }, editor: entry, cases: casesOpen,
+    dirty: () => hasLocalEditorDrafts(entry) || design.hasControlDrafts(entry) || design.hasDocumentDraft(key!)
+      || !!cases.diskDraftUnits(key!, entry.generation).length };
+});
+
 const activeDiskConflict = computed<DiskDraftConflict | null>(() => {
   if (isHome.value || onlineMode.value) return null;
   if (view.value === "wf" && workflowDesign.root === workspace.root) return workflowDesign.diskConflict;
@@ -1587,6 +1681,7 @@ const activeDiskConflict = computed<DiskDraftConflict | null>(() => {
     ?? conflict.disk?.api.cases.find((entry) => entry.id === match[0] && entry.scope === match[1]));
   return {
     reason: conflict.reason, name: match ? `${caseName?.name ?? match[0]} (${match[1]})` : item.api.contract.metadata.name,
+    review: conflict.reason === "unverified" ? undefined : () => editor.reviewDiskUnit(key, unit),
     ...(conflict.disk ? { restore: () => {
       if (editor.activeKey !== key || item.root !== workspace.root || item.diskConflicts?.[unit] !== conflict) return;
       if (!editor.restoreDiskUnit(key, unit)) return;
@@ -1761,7 +1856,11 @@ async function visitWorkflow(locator: WorkflowLocator) {
   const valid = () => page === position.value && from === view.value && !isHome.value;
   try {
     if (await workflowDesign.visit(workspace.root, locator, valid) && valid()) view.value = "wf";
-  } catch (e) { if (valid()) reportError(e); }
+  } catch (e) {
+    if (valid()) reportError(String(e).includes("Workflow not found at complete locator:")
+      ? (sessionLocale.value.startsWith("zh") ? "当前项目中找不到该工作流。" : "This workflow no longer exists in the current project.")
+      : e);
+  }
 }
 
 async function requestWorkflowNavigation(locator: WorkflowLocator, root: string) {
@@ -2021,6 +2120,11 @@ watch(() => online.sessionLocked, locked => {
   synchronization.invalidateSessionConfirmations();
   collaboration.invalidateSessionConfirmations();
 }, { flush: "sync" });
+watch(() => online.loggedIn, loggedIn => {
+  if (loggedIn && !online.sessionLocked && synchronization.visible && synchronization.scope?.kind === "online") {
+    void synchronization.load();
+  }
+});
 watch(() => [online.loggedIn,online.activeBaseUrl,online.user?.id,onlineMode.value && !isHome.value] as const, ([loggedIn,baseUrl,userId,activeProject],_,cleanup) => {
   sessionNotice.value=null;
   if (!loggedIn || !baseUrl || !userId || !activeProject || !window.apicc) return;
@@ -2041,9 +2145,38 @@ const projectOnlineTarget = computed(() => {
   return target;
 });
 const projectToolsKey = computed(() => JSON.stringify([tabs.activeTabId, syncScopeKey.value, projectOnlineTarget.value, localProjectToolsKey.value]));
+type RevisionFocus={library?:true;version?:string;digest?:string;sourceRef?:string;apiIds?:string[];key?:string;hash?:string};
+const revisionFocus=shallowRef<RevisionFocus|null>(null);
+let revisionInvoker: HTMLElement|null=null;
+function showRevisions(event?:Event) {
+  if (!syncScope.value || (onlineMode.value && (online.sessionLocked || !online.execution.project))) return;
+  revisionInvoker=document.activeElement instanceof HTMLElement ? document.activeElement : projectToolFocus();
+  revisionFocus.value=event instanceof CustomEvent ? {...event.detail} : {};
+}
+function closeRevisions() {
+  revisionFocus.value=null;
+  void nextTick(()=> (revisionInvoker?.isConnected?revisionInvoker:projectToolFocus())?.focus({preventScroll:true}));
+}
+async function revisionSync(id:string){
+  closeRevisions();
+  openSyncPanel();
+  await nextTick();
+  window.dispatchEvent(new CustomEvent("apicc:sync-history",{detail:{intentId:id}}));
+}
+async function afterHistoryRestore(){
+  if(onlineMode.value) await online.execution.load();
+  else if(revisionFocus.value?.library||revisionFocus.value?.key?.startsWith('["stress",'))await stress.value.loadPlans();
+  else await refreshLocalProject();
+}
+onMounted(()=>window.addEventListener("apicc:revision",showRevisions));
+onBeforeUnmount(()=>window.removeEventListener("apicc:revision",showRevisions));
+watch([projectToolsKey,lockOnlineProject],()=>{revisionFocus.value=null});
 const projectToolItems = computed(() => [
+  ...(syncScope.value && (localProjectTools.value || online.execution.project&&!online.execution.projectAccessLost) ?
+    [{key:"revisions",label:sessionLocale.value.startsWith("zh")?"版本历史":"Version history",testId:"project-revisions-entry"}] : []),
   ...(localProjectTools.value ? [
     { key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" },
+    { key: "plan-revisions", label: sessionLocale.value.startsWith("zh")?"本地计划库历史":"Local plan history", testId: "plan-revisions-entry" },
     { key: "mock", label: t("mockPanel.title"), testId: "project-mock-entry" },
   ] : []),
   ...(syncScope.value ? [{ key: "sync", label: t("sync.title"), testId: "sync-entry" }] : []),
@@ -2067,9 +2200,11 @@ function selectProjectTool(action: string) {
     void openLocalTool(action, null, projectToolFocus() ?? undefined);
     return;
   }
+  if (action === "revisions") { showRevisions(); return; }
+  if (action === "plan-revisions") { revisionFocus.value={library:true}; return; }
   if (action === "sync") openSyncPanel();
   if (action === "materials") onlineMaterialsOpen.value = true;
-  if (action === "collaboration" && online.execution.context) void collaboration.activate(online.execution.context).catch(reportError);
+  if (action === "collaboration") openDocumentSharing();
   const target = projectOnlineTarget.value;
   if (!target) return;
   if (action === "account") online.openConnectionAccount(target.baseUrl);
@@ -3319,6 +3454,16 @@ const settings = useContainerSettings(containerTabs, position, computed(() => {
 }), () => reportError(t("workbenchPosition.unavailable")));
 const assetDirectory = computed(() => directoryEntries(onlineMode.value ? onlineDirectoryRoot.value :
   selectedProjectLocator.value && workspace.findProject(selectedProjectLocator.value), navContext.value?.project.projectId ?? ""));
+async function visitMemberApi(id:string) {
+  const entry=assetDirectory.value.find(item=>item.type==="api"&&item.id===id);
+  if(!entry||!onlineMode.value||projectTransitionPending.value||!navContext.value)
+    return reportError(t("workbenchPosition.unavailable"));
+  const origin=currentPlace.value;
+  if(origin)travel.value.observe(origin);
+  onlineAssetsOpen.value=false;
+  view.value="api";
+  await onSelect(entry.node);
+}
 async function visitAssetOwner(key:string) {
   const entry = assetDirectory.value.find(e=>e.key===key);
   if (!entry || !navContext.value || projectTransitionPending.value) return reportError(t("workbenchPosition.unavailable"));
@@ -4020,6 +4165,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             @project-renamed="onDirectoryProjectRenamed"
             @project-deleted="onDirectoryProjectDeleted"
             @online-directory-action="startOnlineDirectoryAction"
+            @share-document="shareDirectory"
             @online-expanded="keys => onlineDirectory.updateTree({ expanded: keys })"
           >
             <template #search>
@@ -4053,8 +4199,10 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
         <div class="right-col" data-testid="main-split">
           <div v-if="(!onlineMode || isHome) && workspace.hasPendingDiskRefresh()" class="disk-refresh-notice" role="status">{{ t("diskRefresh.reading", { name: workspace.name }) }}</div>
           <div v-else-if="isHome && diskNotice && diskNotice === workspace.root" class="disk-refresh-notice" role="status" data-testid="disk-refresh-success">{{ t("diskRefresh.success", { name: workspace.name }) }}</div>
+          <PendingApiSave v-if="pendingApiOwner" :key="JSON.stringify(pendingApiOwner.scope)" :api="apicc" v-bind="pendingApiOwner" />
           <div v-if="activeDiskConflict" class="disk-refresh-notice" role="alert" data-testid="disk-refresh-conflict">
             <span>{{ t(`diskRefresh.draft.${activeDiskConflict.reason}`, { name: activeDiskConflict.name }) }}</span>
+            <DraftConflictReview v-if="activeDiskConflict.review" :review="activeDiskConflict.review" />
             <a-button v-if="activeDiskConflict.restore" size="small" data-testid="disk-refresh-restore" @click="requestDiskConflictResolution(activeDiskConflict, $event)">
               {{ t(activeDiskConflict.reason === "deleted" ? "diskRefresh.discardRemoved" : "diskRefresh.restore") }}
             </a-button>
@@ -4095,10 +4243,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           />
           <!-- 在线工作区上下文（任务 5：活跃签在线或无签但有活跃在线工作区）：只提供浏览/编辑面板 -->
           <div v-else-if="onlineProjectAccessLost" class="panel-view online-context-unavailable" role="alert" data-testid="online-project-access-lost">
-            <p>{{ t(online.execution.projectReadIssue === 'online-project-identity-changed' ? 'onlineProjectUpdate.identityChanged' : 'onlineProjectUpdate.accessLost') }}</p>
+            <p v-if="online.execution.projectReadIssue === 'online-project-gone'">{{ sessionLocale.startsWith('zh') ? '该项目已移除或不再可用。' : 'The project was removed or is no longer available.' }}</p>
+            <p v-else>{{ t(online.execution.projectReadIssue === 'online-project-identity-changed' ? 'onlineProjectUpdate.identityChanged' : 'onlineProjectUpdate.accessLost') }}</p>
             <a-button data-testid="return-to-project-list" @click="returnToProjectList">{{ t("workbenchPosition.projectList") }}</a-button>
           </div>
-          <ContainerSettingsPanel v-else-if="view === 'api' && settings.active.value" :key="settings.active.value.path"
+          <ContainerSettingsPanel v-else-if="view === 'api' && settings.active.value && !(onlineMode && (onlineAssetsOpen || onlineMaterialsOpen))" :key="settings.active.value.path"
             :tab="settings.active.value" :online="onlineMode" class="panel-view" />
           <OnlineProjectAssets :asset-directory="assetDirectory" @locate-owner="visitAssetOwner" ref="onlineAssetsView" v-else-if="onlineMode && onlineProjectContextAvailable && online.execution.context" class="panel-view" :ai="ai" :online="online" :adapter="onlineProjectAdapter" :local-projects="onlinePublishProjects"
             :view="view" :api-activating="onlineRequestActivating" :materials-open="onlineMaterialsOpen" :assets-open="onlineAssetsOpen" :open-project="openRelatedOnlineProject"
@@ -4110,7 +4259,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :request-draft="onlineDirectory.showingDraft.value ? onlineDirectory.draft.value : undefined" :draft-targets="onlineDirectoryTargets"
             @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft"
             :active-environment="onlineProjectEnvironment" @history-origin="rememberOnlineHistory" @new-workflow="startWorkflow" @usage="openUsage" @restore-request="restoreOnlineDraft"
-            @collaboration-result="value => shareOnlineLocal(value).catch(reportError)" @published="openOnlineProjectFromHome">
+            @share-document="id => openDocumentSharing('api:' + id)"
+            @collaboration-result="value => shareOnlineResult(value).catch(reportError)" @published="openOnlineProjectFromHome">
             <template #draft>
               <OnlineApiEditor :online="online" :api="onlineProjectAdapter.bridge" :draft="onlineDirectory.draft.value" :targets="onlineDirectoryTargets" :draft-writable="onlineDirectory.writable.value"
                 @save-draft="onlineDirectory.save()" @verify-draft="onlineDirectory.save(true)" @cancel-draft="cancelOnlineDirectoryDraft" />
@@ -4391,6 +4541,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
         : ({ idle:"Session idle timeout approaching", absolute:"Sign-in expires soon. Save your changes.", unavailable:"Session status unavailable" })[sessionNotice] }}</span>
       <a-button v-if="sessionNotice!=='absolute'" size="small" @click="deviceActivity?.continueSession()">{{ sessionNotice==="idle" ? (sessionLocale.startsWith("zh")?"继续使用":"Stay signed in") : (sessionLocale.startsWith("zh")?"重试":"Retry") }}</a-button>
     </div>
+    <MemberTarget :api="apicc" :context="onlineMode && !isHome && online.loggedIn ? online.execution.context : null"
+      :version="online.execution.view?.assets.version" :blocked="!!lockOnlineProject || projectTransitionPending" @locate="visitMemberApi" />
+    <ProjectRevisions :collaboration="collaboration" v-if="revisionFocus && syncScope" :key="projectToolsKey" :api="apicc" :scope="syncScope" :initial="revisionFocus"
+      :writable="onlineMode ? onlineDirectory.writable.value : !workspace.readOnly" :dirty="!!unsaved.length || projectTransitionPending"
+      @close="closeRevisions" @restored="afterHistoryRestore" @sync="revisionSync" />
     <OnlineLoginDialog :online="online" :apicc="apicc" :tabs="tabs" @manage-connections="manageConnections" />
     <!-- 在线推送冲突对话框（任务 3 裁定 C）：online.conflict 驱动 -->
     <OnlineConflictDialog :online="online" />
@@ -4461,8 +4616,18 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       <a-button v-if="onlineDirectory.structurePending.value" size="small" @click="onlineDirectory.reconcileStructure()">{{ t('onlineDirectory.verify') }}</a-button>
       <a-button v-if="onlineDirectory.structureReadyToRetry.value" size="small" @click="onlineDirectory.reconcileStructure(true)">{{ t('onlineDirectory.retry') }}</a-button>
     </div>
-    <aside v-if="pendingCollaborationSource" class="collaboration-drawer" role="dialog" data-testid="collaboration-target-picker"><h2>{{ t('collaboration.chooseTarget') }}</h2><p v-if="!online.loggedIn || !online.projects.length">{{ t('collaboration.connectTarget') }}</p><select v-model="collaborationTargetId" data-testid="collaboration-target"><option value="">{{ t('collaboration.chooseTarget') }}</option><option v-for="project in online.projects" :key="project.id" :value="project.id">{{ online.activeName }} · {{ online.activeWorkspace?.name }} / {{ project.name }}</option></select><button :disabled="!online.executionContext(collaborationTargetId)" data-testid="collaboration-prepare-local" @click="prepareLocalCollaboration().catch(reportError)">{{ t('collaboration.prepareLocal') }}</button><button @click="pendingCollaborationSource = null">{{ t('collaboration.close') }}</button></aside>
-    <aside v-if="collaboration.visible" class="collaboration-drawer" role="dialog" :aria-label="t('collaboration.title')"><button @click="collaboration.close().catch(reportError)">{{ t('collaboration.close') }}</button><CollaborationPanel :collaboration="collaboration" :saved="online.execution.view ? { revision: online.execution.view.assets.version, manifestHash: online.execution.view.assets.manifestHash } : undefined" :dirty="online.editorDirty || onlineProjectAdapter.editor.dirty || onlineProjectAdapter.testing.dirty || onlineProjectAdapter.workflowDesign.dirty" /></aside>
+    <CollaborationTargetPicker v-if="pendingCollaborationSource" :api="apicc" :online="online"
+      @cancel="pendingCollaborationSource = null" @connect="connectCollaborationTarget" @prepare="prepareLocalCollaboration" />
+    <aside v-if="collaboration.visible" ref="sharingDrawer" class="collaboration-drawer project-sharing" role="dialog"
+      :aria-label="t('collaboration.title')" @keydown.esc="closeSharing">
+      <button @click="closeSharing()">{{ t('collaboration.close') }}</button>
+      <div class="sharing-scroll">
+        <CollaborationPanel tabindex="-1" :collaboration="collaboration" :initial-scope="initialSharingScope"
+        :workspace-name="online.activeWorkspace?.name" :project-name="online.projects.find(p => p.id === collaboration.context?.scope.projectId)?.name"
+        :project="savedSharingProject?.project"
+        :saved="savedSharingProject ? { revision: savedSharingProject.view.assets.version, manifestHash: savedSharingProject.view.assets.manifestHash } : undefined" :dirty="online.editorDirty || onlineProjectAdapter.editor.dirty || onlineProjectAdapter.testing.dirty || onlineProjectAdapter.workflowDesign.dirty" />
+      </div>
+    </aside>
     <!-- 命令面板（front-rebuild）：Ctrl+K / 顶栏搜索入口；命令清单按当前上下文生成 -->
     <CommandPalette :open="paletteOpen" :commands="paletteOpen ? paletteCommands : []" @close="closePalette" @run="runPaletteCommand" />
   </a-layout>
@@ -4470,6 +4635,10 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
 </template>
 
 <style>
+/* Project dialogs are teleported outside the inert workbench. Only authentication and its discard confirmation stay visible. */
+body:has([data-testid="app-root"][inert]) .ant-modal-root:not(:has([data-testid="online-body"], [data-testid="online-logout-impact"])) {
+  display: none !important;
+}
 .background-stress { color: var(--ant-color-primary, #2857d7); background: var(--ant-color-primary-bg, #edf4ff); cursor: pointer; border: none; padding: 5px 12px; }
 .exit-impact { max-height: min(240px, 48vh); overflow: auto; overflow-wrap: anywhere; }
 .online-context-unavailable { padding: 16px; }
@@ -4478,6 +4647,9 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
 .project-tool-content { max-height: min(70vh, 720px); overflow: auto; min-width: 0; }
 .collaboration-drawer{position:fixed;inset:24px 24px 24px max(24px,20vw);z-index:1050;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-lg,12px);box-shadow:var(--shadow-lg);padding:16px;overflow:auto;min-width:0}
 .collaboration-drawer > button{height:28px;padding:0 12px;margin:0 0 12px;border:1px solid var(--border-strong);border-radius:var(--radius-sm,6px);background:var(--raised);color:var(--text-secondary);font-size:12px;cursor:pointer}
+.collaboration-drawer.project-sharing { display:grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); overflow:hidden; }
+.project-sharing > button { justify-self:start; }
+.sharing-scroll { min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
 .collaboration-drawer > button:hover{background:var(--hover);color:var(--text)}
 .collaboration-drawer > button[data-testid="collaboration-prepare-local"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 html, body, #app { height: 100%; margin: 0; }

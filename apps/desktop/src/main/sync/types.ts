@@ -20,6 +20,9 @@ export interface LocalSyncDependencies {
   admission?: LocalSyncAdmission;
 }
 export interface LocalSync {
+  archivedSources(location: LocalSyncLocation): Promise<SyncSource[]>;
+  bindingImpact(location: LocalSyncLocation, sourceId: string): Promise<import("../../shared/synchronization.js").SyncBindingImpact>;
+  changeBinding(location: LocalSyncLocation, sourceId: string, action: import("../../shared/synchronization.js").BindingAction, digest: string, moduleId?: string): Promise<SyncSource | null>;
   sources(location: LocalSyncLocation): Promise<SyncSource[]>;
   saveSource(location: LocalSyncLocation, source: SyncSource, expectedRevision: string): Promise<SyncSource>;
   check(location: LocalSyncLocation, sourceId: string, signal?: AbortSignal): Promise<SyncCandidateView>;

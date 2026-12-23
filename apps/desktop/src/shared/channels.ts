@@ -22,6 +22,7 @@ export const IpcChannel = {
   TreeGet: "tree:get",
   NodeCreate: "node:create",
   DirectoryInspect: "node:directory-inspect",
+  ProjectRevision: "project:revision",
   ContainerSettingsSave: "node:container-settings-save",
   DirectoryApply: "node:directory-apply",
   NodeRename: "node:rename",
@@ -37,6 +38,7 @@ export const IpcChannel = {
   StressPolicySave: "stress:policy:save",
   ApiGet: "api:get",
   ApiSave: "api:save",
+  ApiSaveRecovery: "api:save-recovery",
   ApiCreateFromRequestDraft: "api:create-from-request-draft",
   ApiRequestDraftSave: "api:request-draft:save",
   CaseSave: "case:save",
@@ -195,6 +197,7 @@ export type IpcChannelName = (typeof IpcChannel)[keyof typeof IpcChannel];
  */
 export const IpcEvent = {
   AiProgress: "ai:progress",
+  MemberTarget: "online:member-target",
   OnlineExpired: "online:expired",
   StressProgress: "stress:progress",
   AppDirtyCheck: "app:dirty-check",

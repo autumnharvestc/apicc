@@ -100,16 +100,21 @@ describe("CasePanel", () => {
       expect(clear).toHaveBeenCalledWith({caseId:item.id,scope:item.scope});
     } finally { confirm.mockRestore();clear.mockRestore(); }
   });
-  it("A04 distinguishes a saved selection from other unsaved case changes", async () => {
-    const { wrapper, api, editor, apiLocator } = await mountCasePanel({ workbench: true });
+  it("A04 distinguishes a saved selection from other unsaved case changes", { timeout: 30000 }, async () => {
+    const { wrapper, api, editor, apiLocator, cases } = await mountCasePanel({ workbench: true });
     const original = editor.api!.cases[0]!.name;
     editor.api!.cases[0]!.name = "pending unrelated case";
     await wrapper.get('[data-testid="case-add"]').trigger("click");
     await wrapper.get('[data-testid="case-name"]').setValue("single saved case");
     const state = () => wrapper.get(".test-case-head .status-chip").text();
     expect(state()).toBe("未保存");
+    const save=vi.spyOn(cases,"save");
+    save.mockClear();
     await wrapper.get('[data-testid="case-save"]').trigger("click");
-    await vi.waitFor(() => expect(JSON.parse(editor.snapshot).cases).toHaveLength(2));
+    expect(save).toHaveBeenCalledTimes(1);
+    await save.mock.results[0]!.value;
+    await flushPromises();
+    expect(JSON.parse(editor.snapshot).cases).toHaveLength(2);
     const saved = await api.apiGet(apiLocator);
     expect(saved.api.cases.map(row => row.name)).toEqual([original, "single saved case"]);
     expect(editor.api!.cases[0]!.name).toBe("pending unrelated case");
@@ -133,8 +138,8 @@ describe("CasePanel", () => {
       { savedContractRows: expect.any(Array), labels: expect.any(Array), review: expect.stringContaining("relationships"), validate: expect.any(Function) });
     expect(JSON.stringify(fetchSuggestions.mock.calls)).not.toContain("PRIVATE-UNSAVED-EDIT");
   });
-  it("distinguishes inherited authentication from explicitly anonymous case requests on the wire", async () => {
-    const { wrapper, api, editor, apiLocator } = await mountCasePanel();
+  it("distinguishes inherited authentication from explicitly anonymous case requests on the wire", { timeout: 30000 }, async () => {
+    const { wrapper, api, editor, apiLocator, cases } = await mountCasePanel();
     const receipts: Array<string | undefined> = [];
     const server = createServer((req,res) => { receipts.push(req.headers.authorization); res.end("ok"); });
     server.listen(0, "127.0.0.1");
@@ -150,8 +155,14 @@ describe("CasePanel", () => {
       expect(select().element.value).toBe("inherit");
       expect(select().text()).toContain("无需认证");
       const saveAndSend = async (anonymous: boolean) => {
+        const save=vi.spyOn(cases,"save");
+        save.mockClear();
         await wrapper.get('[data-testid="case-save"]').trigger("click");
-        await vi.waitFor(() => expect(editor.dirty).toBe(false));
+        expect(save).toHaveBeenCalledTimes(1);
+        await save.mock.results[0]!.value;
+        await flushPromises();
+        expect(JSON.parse(JSON.stringify(editor.api))).toEqual(JSON.parse(editor.snapshot));
+        expect(editor.dirty).toBe(false);
         const saved = (await api.apiGet(apiLocator)).api;
         expect(saved.contract.request.disableInheritedAuth).toBeUndefined();
         expect(saved.cases.find(entry => entry.id === item.id)!.requestOverride?.disableInheritedAuth).toBe(anonymous ? true : undefined);

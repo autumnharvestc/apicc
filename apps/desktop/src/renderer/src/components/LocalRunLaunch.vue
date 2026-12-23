@@ -9,6 +9,7 @@ import { StressPlanSchema } from "@apicc/core/schema";
 import type { CollectionLaunchPreview } from "../../../shared/collection-launch.js";
 import type { SuiteInvocation, TestingAssets } from "../../../shared/testing.js";
 import type { LocalLaunchProps } from "../execution/localLaunch.js";
+import type { CollaborationLocalSource } from "../../../shared/online/collaboration.js";
 import { buildSavedCaseInvocation, type LaunchKind } from "../execution/launch.js";
 import { useLaunchMessages, launchError } from "../execution/launchMessages.js";
 import { apiSessionKey, projectSessionKey } from "../stores/localIdentity.js";
@@ -18,7 +19,7 @@ import RunWorkflowInputs from "./RunWorkflowInputs.vue";
 
 const props = defineProps<LocalLaunchProps>();
 const openTarget=inject<import("../execution/launch.js").OpenLaunchTarget|null>("openLaunchTarget",null);
-const emit = defineEmits<{ records: [file: string]; "open-debug-record": [historyId: string]; selection: [kind: LaunchKind, id: string] }>();
+const emit = defineEmits<{ collaboration: [source: CollaborationLocalSource]; records: [file: string]; "open-debug-record": [historyId: string]; selection: [kind: LaunchKind, id: string] }>();
 const { t } = useI18n();
 const label = useLaunchMessages();
 const kinds = ["module", "case", "suite", "workflow", "stress"] as const;
@@ -66,6 +67,11 @@ const canCancel = computed(() => {
     : pending.kind === "stress" && props.stress.running && props.stress.planCurrent();
 });
 const archive = ref(""), debugHistoryId = ref("");
+const lastResult = shallowRef<CollaborationLocalSource>();
+// Hold only the single receipt that was displayed. The host resolves the body after selection.
+watch([archive,debugHistoryId],()=>{
+  if (!archive.value && !debugHistoryId.value) lastResult.value=undefined;
+},{flush:"sync"});
 let catalogueRead = 0, previewRead = 0, selectionEpoch = 0, alive = true;
 let lastPreview: { target: string; signature: string } | undefined;
 onBeforeUnmount(() => { alive = false; catalogueRead++; previewRead++; });
@@ -211,7 +217,11 @@ async function start(confirmOrigin = false) {
           caseName:identity.label,result:result.failureKind==="aborted" ? "aborted" : result.run.failed || result.failureKind ? "failed" : "passed" });
         ownerPosition.sessionCases.splice(100);
       }
-      if (result?.historyId && stillSelected()) debugHistoryId.value = result.historyId;
+      if (result?.historyId && stillSelected()) {
+        debugHistoryId.value = result.historyId;
+        lastResult.value = { kind:"debug", project:plain(context.project), historyId:result.historyId,
+          owner:{sourceKind:"asset", mode:"case", case:plain(invocation.case)} };
+      }
       if (result) feedback = [result.failureKind==="aborted" ? t("runImprovements.cancelled") : label("caseOutcome", { passed: result.run.passed, failed: result.run.failed }), result.error, ...result.warnings, !result.historyId && !result.historyUncertain && t("runImprovements.session")].filter(Boolean).join(" · ");
     } else if (suite.value && suitePreview.value) {
       const input = suiteInput(), before = suitePreview.value;
@@ -238,10 +248,17 @@ async function start(confirmOrigin = false) {
       file = result.file;
       if ("verdict" in result.report) feedback=verdictText(result.report.verdict.status);
     } else return;
-    if (stillSelected()) { archive.value = file ?? ""; notice.value = feedback ?? label("finished"); }
+    if (stillSelected()) {
+      archive.value = file ?? "";
+      if (file) lastResult.value = { kind:kind.value === "stress" ? "stress" : "run", file, project:plain(context.project) };
+      notice.value = feedback ?? label("finished");
+    }
   } catch (error) {
     if (stillSelected()) {
-      if (/run-launch-preview-changed|revision-conflict|root\/revision changed/.test(String(error))) changed();
+      const pending = ownerPosition.pendingLocalLaunch;
+      if (pending?.token === token && pending.kind === 'stress' && pending.stopping && /\bNETWORK_PREPARATION_ABORTED\b/.test(String(error))) {
+        notice.value = verdictText('cancelled');
+      } else if (/run-launch-preview-changed|revision-conflict|root\/revision changed/.test(String(error))) changed();
       else { notice.value = launchError(error, label); props.reportError(error); }
     }
   } finally {
@@ -309,6 +326,7 @@ async function cancel() {
       </div>
     </section>
     <template #actions>
+      <button v-if="lastResult" type="button" class="launch-secondary" data-testid="launch-share-result" @click="emit('collaboration', lastResult)">{{ t("collaboration.publishToProject") }}</button>
       <button v-if="debugHistoryId" type="button" class="launch-secondary" data-testid="launch-open-debug" @click="emit('open-debug-record', debugHistoryId)">{{ label("inspect") }}</button>
       <button v-if="archive" type="button" class="launch-secondary" data-testid="launch-open-record" @click="emit('records', archive)">{{ label('inspect') }}</button>
     </template>

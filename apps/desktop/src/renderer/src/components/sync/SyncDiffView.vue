@@ -3,9 +3,9 @@ import { computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, EditOutlined, ExclamationCircleOutlined, InboxOutlined, MinusCircleOutlined, PlusCircleOutlined, WarningOutlined } from '@ant-design/icons-vue';
 import { presentSyncCandidate, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions } from '@apicc/core/sync/shared';
-import { matchesChange, readableReason, shortIdentity } from './presentation.js';
+import { apiRoute, changeLabel, typedTargets, matchesChange, readableReason, shortIdentity } from './presentation.js';
 import { schemaDiagnosticText } from '../../schemaDiagnostic.js';
-const props = defineProps<{ view: SyncCandidateView; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
+const props = defineProps<{ view: SyncCandidateView; readOnly?: boolean; conflictsOnly?: boolean; moduleName?: string; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();
 const emit = defineEmits<{ decide: [entry: SyncDecisions['entries'][number]]; reader: [changeId: string]; detail: [changeId: string, side: SyncFixedDetailRequest['side']] }>();
 const { t, te, locale } = useI18n();
 const testFieldNames: Record<string, [string, string]> = {
@@ -35,7 +35,28 @@ const testState = (state: string) => {
 };
 type Change = SyncCandidateView['candidate']['changes'][number];
 const presentation = computed(() => presentSyncCandidate(props.view, locale.value === 'en' ? 'en' : 'zh-CN'));
-const matches = computed(() => props.view.candidate.changes.map((change, index) => ({ change, display: presentation.value.changes[index]! })).filter(row => matchesChange(row.change, row.display, props.search)));
+const matches = computed(() => props.view.candidate.changes.map((change, index) => ({ change, display: changeLabel(change, presentation.value.changes[index]!, locale.value) })).filter(row => matchesChange(row.change, row.display, props.search)
+  && (!props.conflictsOnly || conflictsFor(row.change.changeId).length)));
+const groups = computed(() => {
+  const result = new Map<string, { label: string; rows: typeof matches.value }>();
+  for (const row of matches.value) {
+    const { change, display } = row;
+    const key = change.path.replace(/\/design\.md$/, '/api.yaml');
+    if (!result.has(key)) result.set(key, { label: apiRoute(change) || display.name, rows: [] });
+    result.get(key)!.rows.push(row);
+    if (apiRoute(change)) result.get(key)!.label = apiRoute(change);
+  }
+  return result;
+});
+const filters = reactive<Record<string, string>>({});
+const existing = (id: string) => {
+  const decision = props.decisions.find(d => d.changeId === id);
+  return decision?.decision === 'map-existing' ? decision.existingEntityId : '';
+};
+function targets(change: Change) {
+  const term = filters[change.changeId]?.trim().toLowerCase();
+  return typedTargets(props.view.candidate, change).filter(row => !term || row.label.toLowerCase().includes(term) || row.id === existing(change.changeId));
+}
 const sides = ['baseline', 'current', 'source'] as const;
 const sideLabel = (side: typeof sides[number]) => t(side === 'baseline' ? 'sync.baseline' : side === 'current' ? 'sync.current' : 'sync.upstream');
 const absent = (change: Change, side: typeof sides[number]) => change.summaries[side].kind === 'absent';
@@ -55,10 +76,10 @@ const conflictsFor = (changeId: string) => props.view.candidate.conflicts.filter
 const genericDecisionMessage = 'Current and source values require an explicit decision.';
 const detailKey = (changeId: string, side: string) => `${props.view.candidate.id}:${changeId}:${side}`;
 const detailFor = (changeId: string, side: string) => props.details?.[detailKey(changeId, side)];
-const existing = reactive<Record<string, string>>(Object.fromEntries(props.decisions.flatMap(entry => entry.decision === 'map-existing' ? [[entry.changeId, entry.existingEntityId]] : [])));
+
 const selected = (id: string) => props.decisions.find(d => d.changeId === id)?.decision ?? '';
 const decisionLabel = (id: string) => selected(id) === 'take-source' ? t('sync.takeSource') : selected(id) === 'keep-current' ? t('sync.keepCurrent') : selected(id) === 'map-existing' ? t('sync.mapExisting') : '';
-function decide(id: string, decision: string) { if (decision === 'map-existing') emit('decide', { changeId: id, decision, existingEntityId: existing[id] ?? '' }); else if (decision === 'take-source' || decision === 'keep-current') emit('decide', { changeId: id, decision }); }
+function decide(id: string, decision: string, target = '') { if (props.readOnly) return; if (decision === 'map-existing') emit('decide', { changeId: id, decision, existingEntityId: target }); else if (decision === 'take-source' || decision === 'keep-current') emit('decide', { changeId: id, decision }); }
 const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothModified', 'source-deleted-local-modified': 'sourceDeleted', 'identity-ambiguous': 'ambiguous', 'protected-reference': 'protected', 'unsupported-source': 'unsupported' }[reason] ?? 'conflicts'));
 </script>
 <template>
@@ -79,7 +100,7 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
           <span class="sync-pill">{{ testState(row.current) }} → {{ testState(row.next) }}</span>
           <label v-if="row.changeId">
             <input type="checkbox" data-testid="sync-suggest-case" :checked="selected(row.changeId) === 'take-source'"
-              :disabled="!view.applicable" @change="decide(row.changeId, ($event.target as HTMLInputElement).checked ? 'take-source' : 'keep-current')" />
+              :disabled="readOnly || !view.applicable" @change="decide(row.changeId, ($event.target as HTMLInputElement).checked ? 'take-source' : 'keep-current')" />
             {{ locale === "en" ? "Add a case with" : "新增用例，取值" }} {{ row.suggestion }}
           </label>
         </li>
@@ -96,7 +117,9 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
       <InboxOutlined class="sync-empty-icon" />
       <p data-testid="sync-change-empty" role="status">{{ t('sync.noMatchingChanges') }}</p>
     </div>
-    <article v-for="{ change, display } in matches" :key="change.changeId" class="sync-change">
+    <details open v-for="[key, group] in groups" :key="key" class="sync-change-group" data-testid="sync-change-group">
+      <summary>{{ moduleName }} · {{ group.label }} · {{ group.rows.length }} {{ locale === 'en' ? 'changes' : '项变更' }}</summary>
+    <article v-for="{ change, display } in group.rows" :key="change.changeId" class="sync-change">
       <div class="sync-change-head">
         <h4>{{ display.name }}</h4>
         <span class="sync-pill" :class="operationTone(change.operation)">
@@ -129,15 +152,25 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
       </table>
       <div class="sync-decision-row">
         <label class="sync-field">{{ t('sync.decision') }}
-          <select :value="selected(change.changeId)" :data-change="change.changeId" @change="decide(change.changeId, ($event.target as HTMLSelectElement).value)"><option value="" disabled>{{ t('sync.choose') }}</option><option value="take-source">{{ t('sync.takeSource') }}</option><option value="keep-current">{{ t('sync.keepCurrent') }}</option><option value="map-existing">{{ t('sync.mapExisting') }}</option></select>
+          <select :disabled="readOnly" :value="selected(change.changeId)" :data-change="change.changeId" @change="decide(change.changeId, ($event.target as HTMLSelectElement).value)"><option value="" disabled>{{ t('sync.choose') }}</option><option value="take-source">{{ t('sync.takeSource') }}</option><option value="keep-current">{{ t('sync.keepCurrent') }}</option><option v-if="typedTargets(view.candidate, change).length" value="map-existing">{{ t('sync.mapExisting') }}</option></select>
         </label>
-        <label v-if="selected(change.changeId) === 'map-existing'" class="sync-field">{{ t('sync.existingId') }}<input v-model="existing[change.changeId]" @input="decide(change.changeId, 'map-existing')" /></label>
+        <template v-if="selected(change.changeId) === 'map-existing'">
+          <label class="sync-field">{{ locale === 'en' ? 'Find a target' : '检索映射目标' }}
+            <input :disabled="readOnly" v-model="filters[change.changeId]" data-testid="sync-target-search" />
+          </label>
+          <label class="sync-field">{{ t('sync.mapExisting') }}
+            <select :disabled="readOnly" data-testid="sync-target" :value="existing(change.changeId)" @change="decide(change.changeId, 'map-existing', ($event.target as HTMLSelectElement).value)">
+              <option value="" disabled>{{ t('sync.choose') }}</option>
+              <option v-for="target in targets(change)" :key="target.id" :value="target.id">{{ target.label }}</option>
+            </select>
+          </label>
+        </template>
       </div>
       <details :data-fixed-detail="change.changeId" :open="detailChangeId === change.changeId" class="sync-fixed-documents" @toggle="($event.target as HTMLDetailsElement).open && emit('reader', change.changeId)"><summary>{{ t('sync.fixedDocuments') }}</summary>
         <p class="sync-note">{{ t('sync.fixedDocumentNote') }} <span class="sync-mono">{{ change.path }} · {{ change.fieldPath || '/' }}</span></p>
         <section v-for="side in sides" :key="side"><h5>{{ sideLabel(side) }}</h5>
           <button type="button" :data-detail-side="side" :disabled="!!detailBusy?.length" @click="emit('detail', change.changeId, side)">{{ t('sync.loadFixedDocument') }}</button>
-          <p v-if="detailErrors?.[detailKey(change.changeId, side)]" role="alert">{{ readableReason(detailErrors[detailKey(change.changeId, side)]!, t, te) }}</p>
+          <p v-if="detailErrors?.[detailKey(change.changeId, side)]" role="alert">{{ readableReason(detailErrors[detailKey(change.changeId, side)]!, t, te, locale) }}</p>
           <template v-if="detailFor(change.changeId, side)"><p v-if="detailFor(change.changeId, side)!.kind === 'absent'">{{ t('sync.fixedAssetAbsent') }}</p><template v-else-if="detailFor(change.changeId, side)!.kind === 'document'">
             <p class="sync-mono">{{ (detailFor(change.changeId, side) as Extract<SyncFixedDetail, { kind: 'document' }>).contentType }} · {{ (detailFor(change.changeId, side) as Extract<SyncFixedDetail, { kind: 'document' }>).bytes.toLocaleString() }} {{ t('sync.bytes') }}</p>
             <pre class="sync-fixed-document" :data-fixed-side="side">{{ (detailFor(change.changeId, side) as Extract<SyncFixedDetail, { kind: 'document' }>).text }}</pre>
@@ -145,8 +178,9 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
           </template></template>
         </section>
       </details>
-      <details class="sync-advanced"><summary>{{ t('sync.advanced') }}</summary><dl class="sync-key-values"><dt>{{ t('sync.change') }}</dt><dd class="sync-mono">{{ change.changeId }}</dd><dt>{{ t('sync.filePath') }}</dt><dd class="sync-mono">{{ change.path }} {{ change.fieldPath }}</dd><dt>{{ t('sync.existingId') }}</dt><dd class="sync-mono">{{ change.entityId }}</dd></dl></details>
+      <details class="sync-advanced"><summary>{{ t('sync.advanced') }}</summary><dl class="sync-key-values"><dt>{{ t('sync.change') }}</dt><dd class="sync-mono">{{ change.changeId }}</dd><dt>{{ t('sync.filePath') }}</dt><dd class="sync-mono">{{ change.externalKey }} · {{ change.path }} {{ change.fieldPath }}</dd><dt>{{ t('sync.existingId') }}</dt><dd class="sync-mono">{{ change.entityId }}</dd></dl></details>
     </article>
+    </details>
     <section v-if="presentation.references.length" class="sync-references"><h4>{{ t('sync.dependencies') }}</h4><ul><li v-for="reference in presentation.references" :key="reference.ownerId + reference.path"><span class="sync-pill is-warn">{{ reference.reason }}</span> <span class="sync-mono">{{ shortIdentity(reference.ownerId) }} → {{ shortIdentity(reference.targetId) }}</span> · <span class="sync-mono">{{ reference.path }}</span><details class="sync-advanced"><summary>{{ t('sync.advanced') }}</summary><span class="sync-mono sync-break">{{ reference.ownerId }} → {{ reference.targetId }}</span></details></li></ul></section>
     <details class="sync-advanced"><summary>{{ t('sync.advanced') }} · <span class="sync-mono">{{ shortIdentity(view.candidate.candidateDigest) }}</span></summary>
       <dl class="sync-key-values"><dt>{{ t('sync.candidateId') }}</dt><dd class="sync-mono">{{ view.candidate.id }}</dd><dt>{{ t('sync.digest') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.candidateDigest }}</dd><dt>{{ t('sync.definition') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.stamp.definitionRevision }}</dd><dt>{{ t('sync.coreIdentity') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.stamp.coreBuildId }}</dd><dt>{{ t('sync.rawDigest') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.upstream.rawSha256 }}</dd><template v-if="view.candidate.upstream.kind === 'git'"><dt>{{ t('sync.commitOid') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.upstream.commitOid }}</dd><dt>{{ t('sync.blobOid') }}</dt><dd class="sync-mono sync-break">{{ view.candidate.upstream.blobOid }}</dd></template></dl>

@@ -19,11 +19,15 @@ const publish = computed(() => { const id = selected.value?.candidateId; return 
 const artifact = computed(() => props.collaboration.preview?.stage === 'local' ? props.collaboration.preview.artifact : props.collaboration.preview?.stage === 'server' && 'artifact' in props.collaboration.preview.preview ? props.collaboration.preview.preview.artifact : null);
 const source = computed(() => artifact.value?.source ?? (selected.value?.stage === 'server' && 'source' in selected.value.preview ? selected.value.preview.source : null));
 const serverContentBytes = computed(() => selected.value?.stage === 'server' ? new TextEncoder().encode(JSON.stringify('artifact' in selected.value.preview ? selected.value.preview.artifact : selected.value.preview.plan)).length : 0);
+function mockBody(values: readonly number[]) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(values)); }
+  catch { return t('collaboration.monitor.binary') + ' · ' + bytes(values.length); }
+}
 </script>
 <template>
   <section v-if="collaboration.error" role="alert" class="preview-alert">
     <template v-if="producerError"><p>{{ t('collaboration.producerErrors.' + producerError + '.reason') }}</p><p>{{ t('collaboration.producerErrors.' + producerError + '.nextStep') }}</p></template>
-    <template v-else><p>{{ t(errorKey) }}</p><p v-if="!errorKey.endsWith('collaboration-key-unavailable')">{{ t('collaboration.reselectHint') }}</p></template>
+    <template v-else><p>{{ t(errorKey) }}</p><p v-if="!errorKey.endsWith('collaboration-key-unavailable') && !errorKey.includes('.grant_')">{{ t('collaboration.reselectHint') }}</p></template>
   </section>
 
   <section v-if="selected" class="publication-preview" data-testid="publication-preview">
@@ -44,6 +48,28 @@ const serverContentBytes = computed(() => selected.value?.stage === 'server' ? n
       <summary>{{ t('collaboration.fingerprint') }}: {{ selected.preview.candidateDigest.slice(0,12) }}…</summary>
       <span class="mono digest">{{ selected.preview.candidateDigest }}</span>
     </details>
+
+    <CollaborationArtifact v-if="artifact" :artifact="artifact" />
+
+    <template v-else-if="selected.stage === 'server' && 'plan' in selected.preview">
+      <h4>{{ t('collaboration.mockPlan') }}</h4>
+      <p>{{ t('collaboration.monitor.notice') }}</p>
+      <article v-for="route in selected.preview.plan.routes" :key="route.contractId">
+        <h5><code>{{ route.method }} {{ route.pathTemplate }}</code> · {{ t('collaboration.rules') }} {{ route.rules.length }}</h5>
+        <ol><li v-for="rule in route.rules" :key="rule.id">
+          <span v-if="!rule.conditions.length">{{ t('collaboration.monitor.always') }}</span>
+          <div v-for="(condition, i) in rule.conditions" :key="i">
+            {{ t('collaboration.monitor.' + condition.source) }}
+            <code>{{ 'pointer' in condition ? condition.pointer : condition.name }}</code>
+            {{ t('collaboration.monitor.' + condition.op) }}
+            <code v-if="'value' in condition">{{ condition.value }}</code>
+          </div>
+          <div>HTTP {{ rule.status }} · {{ rule.mediaType }} · {{ rule.delayMs }} ms</div>
+          <div v-for="(value, name) in rule.headers" :key="name"><code>{{ name }}: {{ value }}</code></div>
+          <pre v-if="rule.body.length" class="response-example">{{ mockBody(rule.body) }}</pre>
+        </li></ol>
+      </article>
+    </template>
 
     <template v-if="selected.stage === 'local'">
       <h4>{{ t('collaboration.localCeiling') }}</h4>
@@ -77,16 +103,6 @@ const serverContentBytes = computed(() => selected.value?.stage === 'server' ? n
       <button class="btn-primary" :disabled="collaboration.busy" data-testid="confirm-publication" @click="action(publish)">{{ t('collaboration.confirmPublication') }}</button>
     </template>
 
-    <CollaborationArtifact v-if="artifact" :artifact="artifact" />
-
-    <template v-else-if="selected.stage === 'server' && 'plan' in selected.preview">
-      <h4>{{ t('collaboration.mockPlan') }}</h4>
-      <div class="table-scroll"><table class="data-table">
-        <thead><tr><th>{{ t('collaboration.method') }}</th><th>{{ t('collaboration.path') }}</th><th class="num-cell">{{ t('collaboration.rules') }}</th></tr></thead>
-        <tbody><tr v-for="route in selected.preview.plan.routes" :key="route.contractId"><td class="mono">{{ route.method }}</td><td class="mono">{{ route.pathTemplate }}</td><td class="num-cell">{{ route.rules.length }}</td></tr></tbody>
-      </table></div>
-    </template>
-
     <div class="preview-foot">
       <button class="btn-secondary" data-testid="cancel-preview" @click="action(() => collaboration.cancelPreview())">{{ t('collaboration.cancelPreview') }}</button>
     </div>
@@ -95,6 +111,7 @@ const serverContentBytes = computed(() => selected.value?.stage === 'server' ? n
 </template>
 <style scoped src="../../styles/online-controls.css"></style>
 <style scoped>
+.response-example{max-height:12rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 
 .publication-preview{display:flex;flex-direction:column;gap:12px;min-width:0;border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:var(--radius-lg);background:var(--bg);box-shadow:var(--shadow-xs);padding:14px 16px 16px}
 .card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
