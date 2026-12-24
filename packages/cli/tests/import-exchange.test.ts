@@ -52,7 +52,8 @@ describe("CLI import exchange", () => {
     }
   });
 
-  it("previews one explicit collection merge, keeps --yes separate from --allow-lossy, and saves overwrite atomically", async () => {
+  // Several full disk reloads and CLI previews must finish before temporary-root cleanup.
+  it("previews one explicit collection merge, keeps --yes separate from --allow-lossy, and saves overwrite atomically", { timeout: 30_000 }, async () => {
     const temporary = await makeTempRoot("apicc-cli-import-exchange-");
     try {
       const workspaceRoot = join(temporary.path, "workspace");

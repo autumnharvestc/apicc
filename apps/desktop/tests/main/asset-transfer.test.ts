@@ -294,7 +294,7 @@ describe("asset transfer IPC", () => {
     } finally {
       await temporary.dispose();
     }
-  });
+  }, 90_000); // Real import, clone, move and repeated workspace reopens share this fixture.
 
   it("keeps masked import environment labels separate from preview-bound selection identity", async () => {
     const temporary = await makeTempRoot("apicc-masked-environment-");

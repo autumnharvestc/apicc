@@ -125,7 +125,8 @@ afterAll(() => {
 });
 
 describe("CLI document export", () => {
-  it("writes the selected API document without printing masked source credentials", async () => {
+  // Allow each owned subprocess (10 s) to settle, including the two-invocation cases.
+  it("writes the selected API document without printing masked source credentials", { timeout: 30_000 }, async () => {
     const outputPath = join(outputRoot, "api.md");
     const result = await runExport(["--format", "markdown", "--output", outputPath, "--api", apiId]);
 
@@ -138,7 +139,7 @@ describe("CLI document export", () => {
     expect(`${result.stdout}${result.stderr}`).not.toContain(syntheticSecret);
   });
 
-  it("does not create an output file when the requested scope has no matches", async () => {
+  it("does not create an output file when the requested scope has no matches", { timeout: 30_000 }, async () => {
     const outputPath = join(outputRoot, "no-match.md");
     const result = await runExport(["--format", "markdown", "--output", outputPath, "--tag", "missing-tag"]);
 
@@ -149,7 +150,7 @@ describe("CLI document export", () => {
     expect(`${result.stdout}${result.stderr}`).not.toContain(syntheticSecret);
   });
 
-  it("writes OpenAPI JSON and YAML with independent specification and info versions", async () => {
+  it("writes OpenAPI JSON and YAML with independent specification and info versions", { timeout: 30_000 }, async () => {
     const jsonPath = join(outputRoot, "api.openapi.json");
     const jsonResult = await runExport(["--format", "openapi-3.1", "--output", jsonPath, "--api", apiId, "--info-version", "4.2.0"]);
     expect(jsonResult.termination).toBe("exit");
@@ -169,7 +170,7 @@ describe("CLI document export", () => {
     expect(JSON.stringify(yaml)).not.toContain(syntheticSecret);
   });
 
-  it("requires --allow-lossy before writing an OpenAPI export with unsupported protocol semantics", async () => {
+  it("requires --allow-lossy before writing an OpenAPI export with unsupported protocol semantics", { timeout: 30_000 }, async () => {
     await saveWorkspace(lossyExportWorkspace());
     try {
       const deniedPath = join(outputRoot, "lossy-denied.json");
@@ -189,7 +190,7 @@ describe("CLI document export", () => {
     }
   });
 
-  it("returns a nonzero result for a write failure without printing source content", async () => {
+  it("returns a nonzero result for a write failure without printing source content", { timeout: 30_000 }, async () => {
     const outputPath = join(outputRoot, "missing-directory", "document.html");
     const result = await runExport(["--format", "html", "--output", outputPath, "--api", apiId]);
 
