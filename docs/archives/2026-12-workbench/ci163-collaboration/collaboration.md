@@ -1,6 +1,6 @@
 # 协作与分享的入口、接收与管理
 
-2026-12-22 · 基线 2b341a22 · CI163 后确认归档的产品方向，待实施。与[原始审查](review.md)、[五批验收](acceptance.md)和[需求清单](requirements.md#c01)一起使用。当前没有新样板，后续页面遵循[展示规范](../../../ui-presentation-guidelines.md)。
+2026-12-22 · 基线 2b341a22 · CI163 后确认的产品方向。实施范围及验证结果见[分模式证据](evidence.md)。与[原始审查](review.md)、[五批验收](acceptance.md)和[需求清单](requirements.md#c01)一起使用。当前没有新样板，后续页面遵循[展示规范](../../../ui-presentation-guidelines.md)。
 
 ## 谁在什么地方完成操作
 

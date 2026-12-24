@@ -1,6 +1,6 @@
 # CI163 后的协作、登录、版本、规范同步与项目资料
 
-2026-12-22 · feature/improve-261213 · 基线 2b341a2275211153745db6c830e973c34282571e · 分批实施中，未关闭
+2026-12-22 · feature/improve-261213 · 基线 2b341a2275211153745db6c830e973c34282571e · 2026-12-24 已实施并核对 295 条路径。增量、实机和未执行的门禁分别见[实施记录](progress.md)
 
 [审查问题与基线证据](review.md) · [协作入口与用户路径](collaboration.md) · [验收及会话诊断](acceptance.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md) · [实施记录](progress.md) · [后续评估](../../../backlog.md#ci163-collaboration-low)
 
@@ -84,11 +84,11 @@ V06 版本规范与并行版本、S10 上游扩展、M08 轻量项目资料、C1
 | 材料 | 材料版本、绑定和使用位置、实际任务输入、服务收件与运行历史 |
 | 协作 | 作者选择、最终预览、固定副本、接收者所见和撤销后实际访问 |
 
-遵循[追踪说明](../../../requirements-tracking.md)、[接口四项证据](../../../api-workbench-verification.md)和[增量验证约定](../../../affected-verification.md)。原始会话和日志仅在本机存放。实施时针对各入口补齐版本、定向验证、实机证据和独立审核。仅结构检查通过不能代表开发完成。
+遵循[追踪说明](../../../requirements-tracking.md)、[接口四项证据](../../../api-workbench-verification.md)和[增量验证约定](../../../affected-verification.md)。原始会话和日志仅在本机存放。各入口的版本、定向验证与实机记录在[分模式进度](evidence.md)，独立审核结果见[实施记录](progress.md)。仅结构检查通过不能代表开发完成。
 
 ```powershell
 node scripts/check-requirements.mjs docs/archives/2026-12-workbench/ci163-collaboration
 node scripts/check-requirements.mjs docs/archives/2026-12-workbench/ci163-collaboration --close
 ```
 
-初始范围摘要保存在 [scope.sha256](scope.sha256)。结构检查应通过。关闭检查在实施前应报告全部路径仍待实施。
+初始范围摘要保存在 [scope.sha256](scope.sha256)。初始 295 条路径均未关闭。最终仍使用这一范围和同一基线检查，详见[实施记录](progress.md)。

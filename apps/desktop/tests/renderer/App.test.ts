@@ -303,17 +303,22 @@ async function openLocalDir(wrapper: VueWrapper) {
     openTask = originalOpen(...args);
     return openTask;
   };
-  const workspaceMenu = home.find('[data-testid="home-workspace-more"]');
-  if (workspaceMenu.exists()) {
-    await workspaceMenu.trigger("click");
-    await expectBody("home-open-dir").trigger("click");
-  } else {
-    await home.get('[data-testid="home-open-dir"]').trigger("click");
-  }
+  const resolveRoot = vi.spyOn(workspace, "resolveRoot");
   try {
+    const workspaceMenu = home.find('[data-testid="home-workspace-more"]');
+    if (workspaceMenu.exists()) {
+      await workspaceMenu.trigger("click");
+      await expectBody("home-open-dir").trigger("click");
+    } else {
+      await home.get('[data-testid="home-open-dir"]').trigger("click");
+    }
+    // The memory API waits for fixture seeding before opening a directory.
+    await vi.waitFor(() => expect(resolveRoot).toHaveBeenCalled());
+    await resolveRoot.mock.results[0]!.value;
     await vi.waitFor(() => expect(openTask).not.toBeNull());
     await openTask;
   } finally {
+    resolveRoot.mockRestore();
     workspace.open = originalOpen;
   }
   await flushPromises();
@@ -2842,7 +2847,17 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       const openedMenu = new DOMWrapper(document.body).get('[data-menu-owner="tree-more"]');
       await openedMenu.get('[data-testid="node-rename"]').trigger("click");
       await expectBody("dialog-input").setValue("Renamed intake");
-      await expectBody("dialog-confirm").trigger("click");
+      // The real rename writes the workspace and reloads the tree. Wait for
+      // that action before using the DOM polling window for the path update.
+      const tree = wrapper.getComponent(SideTree).props("tree") as ReturnType<typeof useTreeStore>;
+      const rename = vi.spyOn(tree, "renameNode");
+      try {
+        await expectBody("dialog-confirm").trigger("click");
+        await vi.waitFor(() => expect(rename).toHaveBeenCalledOnce());
+        expect(rename).toHaveBeenCalledWith({ kind: "collection", locator: initial.locator }, "Renamed intake");
+        await rename.mock.results[0]!.value;
+      } finally { rename.mockRestore(); }
+      expect(collection()).toMatchObject({ id: initial.id, label: "Renamed intake" });
       await vi.waitFor(() => expect(wrapper.get('.request-path').text()).toBe("Renamed intake"));
       await startDraft();
       await wrapper.get('[data-testid="save-free-btn"]').trigger("click");
