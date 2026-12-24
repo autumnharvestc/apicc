@@ -212,7 +212,7 @@ export async function executionFixture(kind: "local" | "online" = "online", opti
       const body = JSON.parse(String(init.body));
       if (options.rejectSubmit) return Response.json({ code: options.rejectSubmit.code, message: "SYNTHETIC_PRIVATE_SERVER_ERROR_BODY" }, { status: options.rejectSubmit.status });
       if (accepted.has(body.intentId)) return Response.json({ code: "unexpected_resubmit" }, { status: 409 });
-      const { scriptRequirements: _requirements, ...preparation } = body.preparation;
+      const { scriptRequirements: _requirements, stressBinding: _stressBinding, ...preparation } = body.preparation;
       const jobId = String(98 + counts.submissions), executionId = String(99 + counts.submissions);
       const job = { jobId, executionId, agentId: "5", state: "queued", cancelState: "none", executionReleased: false, reportState: "none", task: { protocolVersion: 1, jobId, executionId, scope, submittedByUserId: "7", contractProjectId: f.project.id, snapshotId: body.snapshotId, target: body.target, ...(body.environmentId ? { environmentId: body.environmentId } : {}), policyVersion: "0", ...preparation } };
       accepted.set(body.intentId, { submission: body, job });
@@ -229,7 +229,7 @@ export async function executionFixture(kind: "local" | "online" = "online", opti
   const source = await createMcpSource(kind === "online" ? { onlineProfile: "online-member", ...f.deps } : { workspace: workspaceRoot, registry: createDefaultRegistry() });
   const locator = { workspaceId: kind === "online" ? "1" : oid(1), groupId: kind === "online" ? "2" : oid(2), projectId: f.project.id, collectionId: oid(4), folderIds: [], apiId: oid(5) };
   const input: McpPrepareInput = { projectId: kind === "online" ? "3" : f.project.id, location: { kind: "agent", agentId: "5" }, target: { kind: "debug", invocation: { mode: "case", locator, case: { ...locator, caseId: oid(6), scope: "base" } } } };
-  return { source, input, counts, controlRequests, cancellations, materialSignals, assets: f.assets, profileReads: () => profileReads, privateRoot,
+  return { source, input, counts, controlRequests, cancellations, materialSignals, assets: f.assets, deps: f.deps, profileReads: () => profileReads, privateRoot,
     meStatus: f.meStatus,
     relogin: () => loginMcpProfile({ id: "online-member", server: "https://service.example", username: "member", password: "ONLINE_SYNTHETIC_PASSWORD", scopes: [scope] }, f.deps),
     reopen: () => createMcpSource({ onlineProfile: "online-member", ...f.deps }),

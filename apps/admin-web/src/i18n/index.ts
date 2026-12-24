@@ -38,8 +38,8 @@ export function createAdminI18n() {
       en: { ...en, team:teamEn, governance:governanceEn, scope: { context:"Project settings", checking:"Checking access", denied:"Request access from the workspace or project administrator.", unavailable:"Could not verify access. Check the connection.", retry:"Retry", mockEmpty:"No shared Mock. Publish one from Collaboration & sharing in the desktop project.", moreMock:"Find more Mocks", impact:"Applies to future actions and is inherited by scopes without an override.", changes:"Changes", grantImpact:"Saving replaces explicit scheduling grants in this project.", grantAdd:"Add", grantRemove:"Remove", ai:"AI outbound" } }
     },
   });
-  i18n.global.mergeLocaleMessage('zh-CN',{paths:pathsZh});
-  i18n.global.mergeLocaleMessage('en',{paths:pathsEn});
+  i18n.global.mergeLocaleMessage('zh-CN',{paths:pathsZh,scope:{automation:"自动化接入"}});
+  i18n.global.mergeLocaleMessage('en',{paths:pathsEn,scope:{automation:"Automation access"}});
   return {
     i18n,
     setLocale(locale: Locale) {

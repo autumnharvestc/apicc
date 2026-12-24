@@ -145,6 +145,8 @@ export const rules = [
     desktop('main/preload-contract'), desktop('main/contract-ipc'), desktop('main/ipc'), desktop('renderer/api/ipc-plain-args')),
   rule('在线资产与版本冲突', /projectassets|onlineassets|onlineassetbaselines|projectfiles|contractfiles|contract-assets/i,
     store('onlineAssets'), panel('onlineAssetDrafts'), execution('projectFiles'), java('execution/ProjectAssetsApi')),
+  rule('自动化授权与远程 MCP 会话', /(?:\/server\/automation\/\w+\.java$|\/mcp\/remote(?:Main)?\.ts$|\/views\/AutomationView\.vue$)/,
+    java('automation/AutomationGrant'), admin('views/AutomationView'), 'packages/cli/tests/automation-remote.test.ts'),
   rule('平台 SDK 协议与独立制品', /^packages\/cli\/(?:platform-sdk\/|src\/platform\/|scripts\/pack-platform\.mjs$)/,
     'packages/cli/tests/platform-sdk.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),
   rule('同步契约', /syncContract|sync-input-boundary|generate-java-sync|\/sync\/(?:contract|SyncRuntimeClient|SyncChecks)/i,

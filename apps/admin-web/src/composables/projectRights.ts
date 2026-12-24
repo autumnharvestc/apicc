@@ -24,6 +24,7 @@ export function projectRights(a?: Access | null) {
         case 'project-sync-access': return this.sync;
         case 'project-sync-policy': return content && has('sync.manage');
         case 'project-schedule-policy':
+        case 'project-automation':
         case 'project-schedule-grants': return projectAdmin;
         case 'project-operations': return manage && content;
         case 'project-ai-policy': return manage;

@@ -3,6 +3,7 @@ import type { McpSource, McpRun, McpReport, McpProjectRead } from "./source.js";
 
 interface OnlineCapability {
   kind: "online";
+  readonly copySourceProjectId?: string;
   generation: string;
   projectRequest?(projectId:string, signal:AbortSignal):ReturnType<typeof import("@apicc/execution/client").createMemberExecutionRequest>;
   authenticate(signal: AbortSignal): Promise<void>;

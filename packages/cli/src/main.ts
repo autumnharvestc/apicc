@@ -1899,6 +1899,10 @@ async function runCliCommand(
     });
 
   registerAiCommands(program, { ...deps, registry, log, workspaceRoot: () => findWorkspaceRoot(process.cwd()) });
+  program.command("mcp-remote").description("启动远程 MCP 网关，监听本机回环地址并读取独立服务配置").action(async()=>{
+    const {runRemoteMcp}=await import("./mcp/remoteMain.js");
+    await runRemoteMcp();
+  });
   registerMcpProfileCommands(program, deps, log);
 
   // Import: preview by default; project creation and explicit single-module merge share the Core plan.

@@ -28,13 +28,20 @@ const profileSchema = z.object({
 export type McpProfile = z.infer<typeof profileSchema>;
 const documentSchema = z.object({ formatVersion: z.literal(1), profiles: z.array(profileSchema).max(100) }).strict();
 const userSchema = z.object({ id: EntityIdSchema, username: z.string(), displayName: z.string(), role: z.string() });
+const namedScope = ServerProjectScopeSchema.extend({ name: z.string(), workspaceName: z.string(), groupName: z.string() });
 export const automationIdentitySchema = z.object({
   subjectId: z.string().regex(/^automation:[0-9a-f-]{36}$/),
   mode: z.enum(["cli", "remote-member", "remote-machine"]),
   user: userSchema, expiresAt: z.string(), actions: z.array(z.string()), tools: z.array(z.string()),
-  project: ServerProjectScopeSchema.extend({ name: z.string(), workspaceName: z.string(), groupName: z.string() }),
+  project: namedScope, copySource: namedScope.optional(),
 });
 export type AutomationIdentity = z.infer<typeof automationIdentitySchema>;
+function grantedProjects(identity: AutomationIdentity) {
+  const {project, copySource} = identity;
+  if (copySource && (identity.mode==="cli" || copySource.workspaceId!==project.workspaceId ||
+      copySource.projectId===project.projectId)) throw new Error("附加来源项目与当前委托不匹配");
+  return copySource ? [project, copySource] : [project];
+}
 const profilePath = (deps: McpProfileDeps) => join(deps.mcpHomeDir ?? homedir(), ".apicc", "mcp", "profiles.json");
 function readDocument(deps: McpProfileDeps) {
   const path = profilePath(deps);
@@ -84,7 +91,7 @@ const scopesOf = (projects: Project[]) => projects.map(({ workspaceId, groupId, 
 export function automationProfile(id: string, server: string, identity: AutomationIdentity, tokenEnv?: string): McpProfile {
   if (!(Date.parse(identity.expiresAt) > Date.now())) throw new Error("委托已过期，请联系项目管理员");
   return profileSchema.parse({
-    id, server: canonicalServer(server), memberId: identity.user.id, subjectId: identity.subjectId, scopes: scopesOf([identity.project]),
+    id, server: canonicalServer(server), memberId: identity.user.id, subjectId: identity.subjectId, scopes: scopesOf(grantedProjects(identity)),
     generation: randomUUID(), credentialRef: identity.subjectId, expiresAt: identity.expiresAt, tokenEnv,
   });
 }
@@ -231,10 +238,10 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
     const request = createMemberExecutionRequest(binding, authenticatedFetch, requestSignal);
     if (profile.subjectId) {
       const identity = await request("GET", "automation/identity", undefined, automationIdentitySchema);
-      const grant = identity.project;
+      const granted = grantedProjects(identity);
       if (identity.user.id !== profile.memberId || identity.subjectId !== profile.subjectId || (identity.mode === "cli") === Boolean(remote) ||
-        !(Date.parse(identity.expiresAt) > Date.now()) || scopes.length !== 1 || !scopes.some(s =>
-          s.workspaceId === grant.workspaceId && s.groupId === grant.groupId && s.projectId === grant.projectId)) {
+        !(Date.parse(identity.expiresAt) > Date.now()) || scopes.length !== granted.length || !scopes.every((s,i) =>
+          s.workspaceId === granted[i]?.workspaceId && s.groupId === granted[i]?.groupId && s.projectId === granted[i]?.projectId)) {
         invalid = true;
         throw new Error("委托主体、有效期或授权项目已变化，请重新登录");
       }
@@ -246,7 +253,7 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
     return user;
   };
   const refresh = async (requestSignal: AbortSignal): Promise<Project[]> => {
-    if (delegated) return [{ ...delegated.project }];
+    if (delegated) return grantedProjects(delegated).map(project => ({ ...project }));
     if (!profile.discover) return scopes.map(scope => ({ ...scope, name: scope.projectId }));
     const list = await discoverProjects(createMemberExecutionRequest(binding, authenticatedFetch, requestSignal));
     scopes = scopesOf(list);
@@ -261,6 +268,7 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
   await refresh(signal);
   return { profile: current, user, subjectId: profile.subjectId ?? profile.memberId, projects, session, authenticate, fetch: authenticatedFetch,
     get actions() { return delegated?.actions; },
+    get copySourceProjectId() { return delegated?.copySource?.projectId; },
     logout: async () => { if (!profile.subjectId) await createMemberExecutionRequest(binding, authenticatedFetch)("POST", "auth/logout", undefined, z.undefined()); },
     isInvalid: () => invalid };
 }

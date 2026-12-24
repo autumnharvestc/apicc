@@ -172,6 +172,7 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
     if (job.state !== "ended") await member.cancel(context, { kind: "agent", agentId: reference.agentId }, reference.jobId, signal);
   });
   registerExecutionCapability(source, { kind: "online", generation: opened.profile.generation, authenticate, isInvalid: () => closed || opened.isInvalid(), contextFor, member,
+    get copySourceProjectId() { return opened.copySourceProjectId; },
     projectRequest(id, signal) { return createMemberExecutionRequest(opened.session.captureExecution(contextFor(id)),opened.fetch,signal); },
     rememberAgentJob(projectId, job) {
       if (!aliases.has(job.jobId) && aliases.size >= 1000) aliases.delete(aliases.keys().next().value!);

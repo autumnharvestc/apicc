@@ -33,6 +33,7 @@ import { consumeMemberTarget } from './memberPublication.js';
 import CollaborationView from '../views/CollaborationView.vue';
 import {createCollaborationApi} from '../api/collaboration.js';
 import OperationsView from '../views/OperationsView.vue';
+import AutomationView from '../views/AutomationView.vue';
 import AiPolicyView from '../views/AiPolicyView.vue';
 import SyncPolicyView from '../views/SyncPolicyView.vue';
 import ProjectSyncAccessView from '../views/ProjectSyncAccessView.vue';
@@ -91,6 +92,7 @@ export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
         {path:'workspaces/:id/projects/:projectId/sync-policy',name:'project-sync-policy',component:SyncPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         {path:'workspaces/:id/projects/:projectId/ai-policy',name:'project-ai-policy',component:AiPolicyView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         {path:'workspaces/:id/projects/:projectId/operations',name:'project-operations',component:OperationsView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
+        {path:'workspaces/:id/projects/:projectId/automation',name:'project-automation',component:AutomationView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         {path:'workspaces/:id/sync-access',name:'workspace-sync-access',component:ProjectSyncAccessView,props:route=>({client:deps.client,workspaceId:String(route.params.id)})},
         {path:'workspaces/:id/projects/:projectId/sync-access',name:'project-sync-access',component:ProjectSyncAccessView,props:route=>({client:deps.client,workspaceId:String(route.params.id),projectId:String(route.params.projectId)})},
         // 成员/项目 ACL（任务 4/5 渐次填充）：真实视图均注入 workspaces 实例

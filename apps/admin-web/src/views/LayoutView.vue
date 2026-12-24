@@ -59,6 +59,7 @@ const selectedKeys = computed(() => {
     "workspace-schedule-policy": "schedule-policy",
     "project-schedule-policy": "schedule-policy",
     "project-schedule-grants": "org",
+    "project-automation": "org",
     "workspace-operations":"operations",
     "project-operations":"operations",
     "workspace-ai-policy":"ai-policy",

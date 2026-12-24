@@ -1,6 +1,8 @@
 package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.core.GlobalExceptionHandler;
+import com.autumnharvestc.server.automation.AutomationAccess;
+import com.autumnharvestc.server.core.ApiException;
 import com.autumnharvestc.server.store.TokenRecord;
 import com.autumnharvestc.server.store.TokenRepo;
 import com.autumnharvestc.server.store.UserAccount;
@@ -49,6 +51,7 @@ public class AuthFilter extends OncePerRequestFilter {
     private final WebSessions web;
     @org.springframework.beans.factory.annotation.Autowired
     private org.springframework.core.env.Environment environment;
+    @org.springframework.beans.factory.annotation.Autowired private AutomationAccess automation;
     private static final java.util.regex.Pattern SCIM=java.util.regex.Pattern.compile(
             "/api/v1/scim/v2/([a-z][a-z0-9_-]{0,31})/(Users|Groups)(?:/[0-9a-f-]{36})?");
     public static final String ATTR_DEVICE="apicc.device";
@@ -75,6 +78,19 @@ public class AuthFilter extends OncePerRequestFilter {
         response.setHeader("Cache-Control","no-store");
         boolean browser=request.getHeader("Authorization")==null;
         String plainToken=browser ? web.cookie(request) : extractBearerToken(request);
+        if (!browser && plainToken!=null && plainToken.startsWith(AutomationAccess.PREFIX)) {
+            try {
+                automation.authenticate(plainToken,request);
+            } catch (ApiException ex) {
+                writeJson(response,ex.getStatus().value(),ex.getCode(),ex.getMessage());
+                return;
+            } catch (RuntimeException ex) {
+                writeJson(response,500,"internal_error","授权服务暂不可用");
+                return;
+            }
+            chain.doFilter(request,response);
+            return;
+        }
         if(browser && plainToken!=null && !web.allowed(request)) {
             writeJson(response,403,"browser_request_denied","请从同源 HTTPS 管理页面重试");
             return;

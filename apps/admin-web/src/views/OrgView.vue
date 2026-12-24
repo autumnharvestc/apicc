@@ -460,6 +460,7 @@ async function onProjectDelete(): Promise<void> {
             <div class="card-actions">
               <a-button v-if="rights(p.id).manage && rights(p.id).content" size="small" :data-testid="`org-operations-${p.id}`" @click="router.push({name:'project-operations',params:{id:workspaceId,projectId:p.id}})">{{t('team.operations')}}</a-button>
               <a-button v-if="rights(p.id).manage" size="small" :data-testid="`org-project-ai-${p.id}`" @click="router.push({name:'project-ai-policy',params:{id:workspaceId,projectId:p.id}})">{{t('scope.ai')}}</a-button>
+              <a-button v-if="rights(p.id).projectAdmin" size="small" :data-testid="`org-automation-${p.id}`" @click="router.push({name:'project-automation',params:{id:workspaceId,projectId:p.id}})">{{t('scope.automation')}}</a-button>
               <a-button v-if="rights(p.id).sync" size="small" :data-testid="`org-project-sync-${p.id}`" @click="router.push({name:'project-sync-access',params:{id:workspaceId,projectId:p.id}})">{{t('sync.accessTitle')}}</a-button>
               <a-button v-for="section in rights(p.id).sections" :key="section" size="small" :data-testid="`org-project-collaboration-${p.id}-${section}`" @click="router.push({name:'project-collaboration',params:{id:workspaceId,projectId:p.id},hash:'#'+section})">{{t('collaboration.sections.'+section)}}</a-button>
               <a-button v-if="agents && rights(p.id).content" size="small" :data-testid="`org-project-execution-${p.id}`" @click="openExecution(p.id)">{{ t('agents.projectTitle') }}</a-button>
