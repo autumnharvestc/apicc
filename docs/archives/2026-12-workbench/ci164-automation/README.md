@@ -1,6 +1,6 @@
 # CI164 后的 SDK、CLI 与 MCP 自动化接入
 
-2026-12-25 · `feature/improve-261213` · 基线 0863db7d439540e6385df79bb578897ee5c6abc9 · 方案已归档，尚未施工
+2026-12-25 · `feature/improve-261213` · 基线 0863db7d439540e6385df79bb578897ee5c6abc9 · 实施中，见[实施记录](progress.md)
 
 [初审与缺陷](review.md) · [基线实测](observations.md) · [两轮覆盖反查](coverage.md) · [按项目隔离的命令示例](project-scope.md) · [验收场景](acceptance.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md)
 
@@ -50,6 +50,6 @@
 
 ## 实施和交接
 
-- 当前为计划归档。基线实测使用正常 CLI 与程序化 MCP 客户端，未将程序化调用标为真实 Agent 验收。本轮没有新界面样板，后续涉及界面、管理台或报告的内容遵循[页面展示规范](../../../ui-presentation-guidelines.md)，以真实显示和操作复核。
+- 已开始按候选版本分批验证。基线实测使用正常 CLI 与程序化 MCP 客户端，未将程序化调用标为真实 Agent 验收。本轮没有新界面样板，后续涉及界面、管理台或报告的内容遵循[页面展示规范](../../../ui-presentation-guidelines.md)，以真实显示和操作复核。
 - 每批先按[追踪说明](../../../requirements-tracking.md)和[共同验收](acceptance.md)核对适用路径，执行固定基线增量和必要定向验证，独审后更新分模式证据，按[项目协作约定](../../../../AGENTS.md)及时本地提交。推送和全量门禁仍需当次授权。
 - [清单](requirements.md)与[证据](evidence.md)采用独立编号，调整后冻结摘要见 [scope.sha256](scope.sha256)。常规检查验证结构与范围。全部实施后再以 `--close` 检查所有模式均有证据。仅归档不构成验收完成。

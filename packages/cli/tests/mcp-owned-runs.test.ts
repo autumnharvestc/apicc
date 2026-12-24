@@ -5,9 +5,68 @@ import { expect, it, vi } from "vitest";
 import { boundedJson } from "../src/mcp/pagination.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createMcpLocalExecutionHost } from "../src/mcp/localExecution.js";
+import { createOwnedLocalRuns, safeRunFailure } from "../src/mcp/ownedRuns.js";
 import { executionCapabilityFor } from "../src/mcp/executionCapabilities.js";
 import { createScopedMcpServer } from "../src/mcp/server.js";
 import { executionFixture, localCaseExecutionFixture, onlineLocalCaseExecutionFixture, outcome, signal } from "./mcp-execution.fixture.js";
+
+it("A03 never downgrades an ended run or replaces the first settlement during delayed release", async () => {
+  const f = await localCaseExecutionFixture();
+  const owned = createOwnedLocalRuns(f.source);
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const releases: string[] = [];
+  try {
+    const id = f.input.projectId;
+    const run = owned.begin("ticket", "intent", id, id, { runId: "fast", location: { kind: "local" }, state: "preparing" }, "revision");
+    const original = owned.settle(run, safeRunFailure("FILE_SOURCE_CHANGED", "not-started"), async () => { releases.push("first"); await gate; });
+    const finishedAt = run.view.finishedAt;
+    const late = () => owned.running(run, { runId: "fast", location: { kind: "local" }, state: "running" });
+    late();
+    expect.soft(await f.source.getRun("fast", signal())).toMatchObject({ state: "ended", finishedAt });
+    const duplicate = owned.settle(run, safeRunFailure("local-run-cancelled", "not-started"), async () => { releases.push("duplicate"); });
+    finish();
+    await Promise.all([original, duplicate]);
+    await owned.settle(run, safeRunFailure("local-execution-failed", "uncertain"));
+    late();
+    expect.soft(owned.ticket("ticket")?.handle.state).toBe("ended");
+    expect.soft((await f.source.listRuns(id, {}, signal())).items).toMatchObject([{ state: "ended", reportState: "none", finishedAt }]);
+    expect.soft(await f.source.getReport("fast", {}, signal())).toMatchObject({ failure: { reasonCode: "FILE_SOURCE_CHANGED", executionFact: "not-started" } });
+    expect(releases).toEqual(["first"]);
+  } finally { finish(); owned.close(); await f.close(); }
+});
+
+it.each(["success","failure","cancel"])("A03 keeps online-local %s ended when the start acknowledgement arrives last", async situation => {
+  const f = await onlineLocalCaseExecutionFixture(situation==="failure");
+  if (situation!=="cancel") f.target.release();
+  const capability = executionCapabilityFor(f.source);
+  if (capability.kind !== "online") throw new Error("online source required");
+  const original = capability.member.start.bind(capability.member);
+  vi.spyOn(capability.member, "start").mockImplementation(async (...args) => {
+    const handle = await original(...args);
+    if(situation==="cancel") {
+      await vi.waitFor(()=>expect(f.target.requests).toHaveLength(1));
+      await capability.member.cancel(capability.contextFor(f.input.projectId),handle.location,handle.runId,signal());
+    }
+    await capability.member.report(capability.contextFor(f.input.projectId), handle.location, handle.runId, signal());
+    return handle;
+  });
+  const host = createMcpExecutionHost({ source: f.source, privateRoot: f.privateRoot });
+  try {
+    const prepared = await host.prepare(f.input, signal());
+    const input = { ticketId: prepared.ticketId, intentId: "already-ended" };
+    const handle = await host.start(input, signal());
+    expect(handle.state).toBe("ended");
+    expect(await f.source.getReport(handle.runId, {}, signal())).toMatchObject(situation==="cancel" ?
+      {failure:{reasonCode:"local-run-cancelled"}} : { report: { mode: "case", exchangeTotal: 1,
+      run:{passed:situation==="success"?1:0} } });
+    const view = await f.source.getRun(handle.runId, signal());
+    expect.soft(view).toMatchObject({ state: "ended", reportState: situation==="cancel"?"none":"archived", finishedAt: expect.any(String) });
+    expect.soft((await f.source.listRuns(f.input.projectId, {}, signal())).items).toEqual([view]);
+    expect.soft(await host.start(input, signal())).toMatchObject({ runId: handle.runId, state: "ended" });
+    expect(f.target.requests).toHaveLength(1);
+  } finally { await host.close(); await f.close(); }
+});
 
 // Each path keeps the real Core promise. Reading/paging is only through the original source API.
 it.each(["local", "online"] as const)("r55_owned_reads_%s_share_live_run_report_and_pagination", async kind => {

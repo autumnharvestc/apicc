@@ -26,9 +26,12 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
       const state = await load(signal);
       return state.workspace.groups.flatMap(group => group.projects.map(project => ({ projectId: project.id, name: project.name, workspaceId: state.workspace.id, groupId: group.id })));
     },
-    async readProject(projectId, signal) {
+    async readProject(projectId, signal, groupId) {
       const state = await load(signal);
-      for (const group of state.workspace.groups) {
+      const owners = state.workspace.groups.filter(group => (groupId === undefined || group.id === groupId)
+        && group.projects.some(project => project.id === projectId));
+      if (owners.length > 1) throw new Error("project-ambiguous");
+      for (const group of owners) {
         const project = group.projects.find(project => project.id === projectId);
         if (!project) continue;
         const snapshot = createProjectSnapshot(project);

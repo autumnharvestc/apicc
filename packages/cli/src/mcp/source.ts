@@ -4,7 +4,7 @@ import { createOnlineSource } from "./onlineSource.js";
 import type { McpProfileDeps } from "./profiles.js";
 
 export interface McpPage { limit?: number; cursor?: string }
-export interface McpReportDiagnostic { code: "unreadable" | "unattributable"; count: number; scope: "source" }
+export interface McpReportDiagnostic { code: "unreadable" | "unattributable" | "over-budget"; count: number; scope: "source" | "project" }
 export interface McpPageResult<T> { items: T[]; nextCursor?: string; diagnostics?: McpReportDiagnostic[] }
 export interface McpProjectRead { snapshot: ProjectSnapshot; binding: AiSourceBinding; revision: string; preferenceKey: string; workspaceId: string; groupId: string; projectId: string }
 export interface McpProjectRef { projectId: string; name: string; workspaceId: string; groupId: string }
@@ -18,10 +18,10 @@ export interface McpSource {
   aiPolicy?(projectId: string): import("@apicc/execution/client").AiPolicyResolver;
   readonly identity: Readonly<{ kind: "local" | "online"; bindingId: string; rootIdentity?: string; serverIdentity?: string; memberIdentity?: string }>;
   projects(signal: AbortSignal): Promise<McpProjectRef[]>;
-  readProject(projectId: string, signal: AbortSignal): Promise<McpProjectRead>;
+  readProject(projectId: string, signal: AbortSignal, groupId?: string): Promise<McpProjectRead>;
   listRuns(projectId: string, page: McpPage, signal: AbortSignal): Promise<McpPageResult<McpRun>>;
-  getRun(runId: string, signal: AbortSignal): Promise<McpRun>;
-  getReport(runId: string, selection: McpReportSelection, signal: AbortSignal): Promise<McpReport>;
+  getRun(runId: string, signal: AbortSignal, projectId?: string): Promise<McpRun>;
+  getReport(runId: string, selection: McpReportSelection, signal: AbortSignal, projectId?: string): Promise<McpReport>;
   close(): Promise<void>;
 }
 export type McpSourceOptions = McpProfileDeps & { registry?: PluginRegistry } & ({ workspace: string; onlineProfile?: never } | { workspace?: never; onlineProfile: string });

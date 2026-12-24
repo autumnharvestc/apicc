@@ -1,3 +1,4 @@
+import { checkedInput } from "../automation/catalog.js";
 import type { ProjectSnapshot, DebugInvocation, NetworkSelection } from "@apicc/core";
 import type { ExecutionLocation, MemberRunInput, MemberPreparationSummary, PreparedMemberRun } from "@apicc/execution/client";
 import { ExecutionHttpError, isFullOnlineJob } from "@apicc/execution/client";
@@ -16,6 +17,7 @@ import { createOwnedLocalRuns, McpLocalExecutionFailure, safeRunFailure } from "
 export type McpSavedTarget = { kind: "debug"; invocation: Extract<DebugInvocation, { mode: "case" }> }
   | Extract<MemberRunInput["target"], { kind: "suite" | "workflow" }>;
 export interface McpExecutionLimits {
+  localRetentionMs?: number;
   ticketTtlMs?: number;
   maxTickets?: number;
   activeLocalRuns?: number;
@@ -27,6 +29,7 @@ export interface McpExecutionLimits {
   journalTotalBytes?: number;
 }
 export interface McpPrepareInput {
+  expectedRevision?: string;
   projectId: string;
   location: ExecutionLocation;
   target: McpSavedTarget;
@@ -162,6 +165,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         if (input.location.kind === "agent") throw new Error("local-source-agent-not-supported");
         const project = await options.source.readProject(input.projectId, signal);
         assertOpen(); signal.throwIfAborted();
+        input = checkedInput(project, input);
         const prepared = await localHost.prepare(project.snapshot, input.target, input.environmentId, options.limits ?? {}, {
           signal, workspaceRoot: capability.root, scope: { workspaceId: project.workspaceId, groupId: project.groupId, projectId: project.snapshot.project.id },
           runConfig: { ...input.runConfig, scriptTimeoutMs: localConfig!.policy.scriptTimeoutMs,
@@ -183,6 +187,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         } catch (error) { await localHost.discard?.(prepared); throw error; }
       }
       const project = await options.source.readProject(input.projectId, signal);
+      input = checkedInput(project, input);
       const prepared = await capability.member.prepare({
         context: capability.contextFor(input.projectId), runId: randomUUID(), location: input.location,
         target: input.target, expectedVersion: project.binding.kind === "online" ? project.binding.projectVersion : "",
@@ -305,8 +310,10 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         const handle: McpRunHandle = { runId: started.runId, location: started.location, state: started.state };
         if (started.job) capability.rememberAgentJob(ticket.projectId, started.job);
         if (started.location.kind === "local") {
-          ticket.localHandle = handle;
-          const record = owned.get(started.runId)!; owned.running(record, handle);
+          const record = owned.get(started.runId)!;
+          ticket.localHandle = record.handle;
+          if (record.view.state === "ended") return record.handle;
+          owned.running(record, handle);
           return rememberOnlineRun(record.handle, ticket.projectId);
         }
         return rememberOnlineRun(handle, ticket.projectId);

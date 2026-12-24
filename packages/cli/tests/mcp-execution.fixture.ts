@@ -120,13 +120,14 @@ export async function localCaseExecutionFixture(options: { responseBody?: string
 }
 
 /** One actual online source/member; two saved local cases share this owned loopback target. */
-export async function onlineLocalCaseExecutionFixture() {
+export async function onlineLocalCaseExecutionFixture(failAssertion = false) {
   const target = await localCaseExecutionFixture();
   const f = await executionFixture("online", { configureProject(project) {
     const asset = project.collections[0]!.apis[0]!;
     asset.contract.request.baseUrl = target.baseUrl; asset.contract.request.path = "/saved-case";
     asset.contract.request.auth = { kind: "none" };
     if (asset.contract.request.protocol === "http") asset.contract.request.body = { kind: "none" };
+    if (failAssertion) asset.cases[0]!.assertions.push({ id:oid(15),target:"status",op:"eq",expected:"409" });
     const other = structuredClone(asset);
     other.contract.id = oid(8); other.contract.request.path = "/other-owned-case"; other.cases[0]!.id = oid(9);
     project.collections[0]!.apis.push(other);

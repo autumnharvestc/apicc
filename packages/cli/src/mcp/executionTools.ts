@@ -1,3 +1,5 @@
+import { scopeErrors, selectedProject } from "../automation/scope.js";
+import { selectTarget } from "../automation/catalog.js";
 import { z } from "zod";
 import { DebugInvocationSchema } from "@apicc/core/schema";
 import { ExecutionLocationSchema, RunConfigSchema, TaskTargetSchema } from "@apicc/execution/contract";
@@ -10,14 +12,15 @@ import { ExecutionHttpError } from "@apicc/execution/client";
 
 // Reuse the saved-target contracts, but never expose free requests, stress or operator permissions.
 const prepareSchema = z.object({
-  projectId: z.string().min(1).max(512), location: ExecutionLocationSchema,
+  projectId: z.string().min(1).max(512).optional(), projectRef:z.string().min(1).max(128).optional(),
+  targetRef:z.string().min(1).max(128).optional(), location: ExecutionLocationSchema,
   target: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("debug"), invocation: DebugInvocationSchema.options[1] }).strict(),
     TaskTargetSchema.options[2],
     // Core's custom JsonValue validator has the same z.json wire metadata, which SDK cannot emit.
     // Keep only this declaration projection JSON-Schema-compatible; Core still validates the target.
     TaskTargetSchema.options[3].extend({ inputs: z.record(z.string(), z.json()).optional() }),
-  ]), environmentId: z.string().min(1).max(512).optional(), runConfig: RunConfigSchema.omit({ stress: true }).optional(),
+  ]).optional(), environmentId: z.string().min(1).max(512).optional(), runConfig: RunConfigSchema.omit({ stress: true }).optional(),
 }).strict();
 const startSchema = z.object({ ticketId: z.string().uuid(), intentId: z.string().min(1).max(512) }).strict();
 const cancelSchema = z.object({ runId: z.string().min(1).max(512) }).strict();
@@ -65,9 +68,12 @@ function safeError(error: unknown, stage: ExecutionStage): string {
     return `${authorityReasons.get(error.code) ?? "固定输入材料缺失、不可读或无效"}；准备未完成，不会自动启动或重试。`;
   }
   if (error instanceof Error) {
+    const scope = scopeErrors.get(error.message);
+    if (scope) return scope + (stage === "prepare" ? "执行未开始，未返回执行票据。" : "");
     const known = safeReasons.get(error.message); if (known) return known;
     if (error.name === "ZodError") return "工具参数不符合保存目标和运行配置约束；请检查选择。";
   }
+  if (stage === "prepare") return "准备未完成，执行未开始，未返回执行票据。请检查目标、环境和运行能力。";
   return "执行操作被拒绝或未能完成；结果尚未确认，请查询原票据/运行，不要重新提交。原始错误与秘密未返回。";
 }
 
@@ -87,13 +93,17 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     }
   };
   server.registerTool("prepare-run", { title: "准备保存的执行目标", description: "只准备当前来源的保存 case/suite/workflow，不发送业务请求；权限、档位与额度由操作人启动配置固定。", inputSchema: prepareSchema, annotations: { readOnlyHint: false } }, async (input, extra) => invoke("prepare", async host => {
-    const summary = await host.prepare(input, extra.signal);
+    const source = await getSource();
+    const project = await selectedProject(source,input,extra.signal);
+    const target = selectTarget(source,project,input.targetRef,input.target);
+    const summary = await host.prepare({projectId:project.projectId,expectedRevision:project.revision,target,
+      location:input.location,environmentId:input.environmentId,runConfig:input.runConfig}, extra.signal);
     const targets = { debug: "保存用例调试", suite: "测试套件", workflow: "工作流" };
     const profiles = { "no-script": "无脚本", "trusted-core-script": "受信脚本" };
-    const targetId = input.target.kind === "debug" ? input.target.invocation.case.caseId
-      : input.target.kind === "suite" ? input.target.suiteId : input.target.workflowId;
+    const targetId = target.kind === "debug" ? target.invocation.case.caseId
+      : target.kind === "suite" ? target.suiteId : target.workflowId;
     const location = summary.location.kind === "local" ? "本机" : "代理 " + publicId(summary.location.agentId);
-    return { data: summary, text: `执行准备完成。项目 ${publicId(input.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
+    return { data: summary, text: `执行准备完成。项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
   }));
   server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
     const handle = await host.start(input, extra.signal);

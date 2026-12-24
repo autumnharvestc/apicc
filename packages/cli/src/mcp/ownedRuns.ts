@@ -104,13 +104,19 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
       records.set(handle.runId, run); tickets.set(ticketId, run); intents.set(key, run); metadataBytes += bytes; revision++;
       return run;
     },
-    running(run: OwnedLocalRun, handle: McpRunHandle) { run.handle.state = handle.state; run.view.state = handle.state; revision++; },
+    running(run: OwnedLocalRun, handle: McpRunHandle) {
+      // A fast member result may settle while the start receipt is still being written.
+      if (run.view.state === "ended") return;
+      run.handle.state = handle.state; run.view.state = handle.state; revision++;
+    },
     settle(run: OwnedLocalRun, value: Payload | OnlineReport, release?: () => Promise<void>, forget?: () => void): Promise<void> {
+      if (run.settling) return run.settling;
+      if (run.view.finishedAt !== undefined) return Promise.resolve();
       const settling = (async () => {
         const payload: Payload = "output" in value || "kind" in value ? value as Payload
           : safeRunFailure(value.reasonCode, value.executionFact === "not-started" ? "not-started" : "uncertain");
         const uncertain = "executionFact" in payload && payload.executionFact === "uncertain";
-        run.handle.state = "ended"; run.view.state = "ended"; run.view.finishedAt = new Date().toISOString();
+        run.handle.state = "ended"; run.view.state = "ended"; run.view.finishedAt = new Date().toISOString(); revision++;
         if (!uncertain && release) {
           try { await release(); } catch { run.payload = safeRunFailure(undefined, "uncertain"); run.view.reportState = "none"; revision++; return; }
         }

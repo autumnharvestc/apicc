@@ -1,16 +1,19 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { contractAiView, prepareAiContext, projectAiAsset, redactAiText, renderContractMarkdown, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
+import { contractAiView, prepareAiContext, projectAiAsset, redactAiText, renderContractMarkdown } from "@apicc/core";
 import { createHash } from "node:crypto";
-import type { DeepReadonly } from "@apicc/core/assets/context";
-import type { McpProjectRead, McpSource } from "./source.js";
+import { apis, caseId, catalog } from "../automation/catalog.js";
+import { listProjects, projectReference, resolveProject, scopeErrors, selectedProject } from "../automation/scope.js";
+import type { McpSource } from "./source.js";
 import { boundedJson, createPager } from "./pagination.js";
 
+const selectSchema = { projectId: z.string().min(1).optional(), projectRef: z.string().min(1).optional() };
 const pageSchema = { limit: z.number().int().min(1).max(200).optional().describe("页大小，默认 50，范围 1–200"), cursor: z.string().max(128).optional().describe("此固定来源签发的 opaque cursor") };
 const omitted = ["scripts", "dataset-rows", "request-response-bodies", "secret-values"];
 const text = (value: string) => ({ content: [{ type: "text" as const, text: value }] });
 function failure(error: unknown): string {
   const message = error instanceof Error ? error.message : "";
+  if (scopeErrors.has(message)) return scopeErrors.get(message)!;
   if (message === "context-budget") return "MCP context-budget：报告上下文超过输入预算；请缩小选择或分页读取。";
   if (message.includes("report-expired") || (error as { status?: number })?.status === 410) return "MCP report-expired：报告已到期或已清理；不会自动重跑。";
   if (message.includes("report-not-archived")) return "MCP report-not-archived：报告尚未归档；请稍后重新读取。";
@@ -20,28 +23,6 @@ function failure(error: unknown): string {
   if (message.includes("report-unreadable") || message.includes("invalid-response") || message.includes("invalid-core-output") || error instanceof z.ZodError) return "MCP report-unreadable：报告为空、未采集、已损坏或格式不受支持；不会自动重跑。";
   return "MCP 读取失败：来源/权限或选择已失效或数据不可读；请重新登录或选择当前授权的资产/报告。";
 }
-function* apis(project: McpProjectRead): Generator<{ api: DeepReadonly<ApiAsset>; apiPath: string; locator: AiApiLocator }> {
-  const prefix = `groups/${project.groupId}/projects/${project.projectId}`;
-  function* folderRows(folder: DeepReadonly<ContractFolder>, path: string, collectionId: string, folderIds: string[]): ReturnType<typeof apis> {
-    for (const api of folder.apis) yield { api, apiPath: `${path}/apis/${api.contract.id}`, locator: { collectionId, folderIds, apiId: api.contract.id } };
-    for (const child of folder.folders) yield* folderRows(child, `${path}/folders/${child.id}`, collectionId, [...folderIds, child.id]);
-  }
-  for (const collection of project.snapshot.project.collections) {
-    const path = `${prefix}/collections/${collection.id}`;
-    for (const api of collection.apis) yield { api, apiPath: `${path}/apis/${api.contract.id}`, locator: { collectionId: collection.id, folderIds: [], apiId: api.contract.id } };
-    for (const folder of collection.folders) yield* folderRows(folder, `${path}/folders/${folder.id}`, collection.id, [folder.id]);
-  }
-}
-function* assets(project: McpProjectRead) {
-  for (const { api, apiPath, locator } of apis(project)) {
-    yield { assetId: `api:${api.contract.id}`, kind: "api", name: redactAiText(api.contract.metadata.name), apiPath };
-    for (const saved of api.cases) yield { assetId: caseId(api.contract.id, saved.id, saved.scope), kind: "case", name: redactAiText(saved.name), apiPath, locator: { ...locator, caseId: saved.id, scope: saved.scope } };
-  }
-  for (const kind of ["models", "components", "workflows", "datasets", "suites", "environments"] as const) {
-    for (const asset of project.snapshot.project[kind] ?? []) yield { assetId: `${kind}:${asset.id}`, kind, name: redactAiText(asset.name), apiPath: undefined };
-  }
-}
-const caseId = (apiId: string, id: string, scope: string) => `case:${apiId}:${encodeURIComponent(id)}:${encodeURIComponent(scope)}`;
 interface ReadPayload { data: Record<string, unknown>; revision: string; limitations?: string[]; evidenceComplete?: boolean }
 
 export function registerSourceTools(server: McpServer, getSource: () => Promise<McpSource>, maxBytes: number, legacy = true) {
@@ -87,17 +68,31 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
       }
     });
   };
-  tool("list-assets", "列出固定来源的项目或项目资产摘要；默认省略脚本、正文和数据行。", { projectId: z.string().optional(), ...pageSchema }, async (args, source, signal) => {
-    if (!args.projectId) {
-      const projects = (await source.projects(signal)).map(({ projectId, name, workspaceId, groupId }) => ({ projectId, name, workspaceId, groupId }));
+  tool("list-assets", "不传项目时列授权项目。按 projectRef 查资产，用 targetRef 准备执行。", {
+    ...selectSchema,...pageSchema,kind:z.string().optional(),name:z.string().optional(),method:z.string().optional(),
+    path:z.string().optional(),tag:z.string().optional(),directory:z.string().optional(),status:z.string().optional(),
+    executable:z.boolean().optional(),
+  }, async (args, source, signal) => {
+    const {projectId, projectRef, cursor, limit, ...filter} = args;
+    if (!projectId && !projectRef) {
+      if(Object.keys(filter).some(key=>key!=="name")) throw new Error("project-required");
+      const projects = (await listProjects(source,signal)).map(p=>({...p,name:redactAiText(p.name)}))
+        .filter(p=>!args.name || p.name.toLowerCase().includes(args.name.toLowerCase()));
       const revision = createHash("sha256").update(boundedJson(projects, 16 * 1024 * 1024)).digest("hex");
-      return { data: pager.page(projects.map(project => ({ ...project, name: redactAiText(project.name) })), args, `${source.identity.bindingId}:${revision}:projects`), revision };
+      return { data: pager.page(projects, args, source.identity.bindingId+":"+revision+":projects"), revision };
     }
-    const project = await source.readProject(args.projectId, signal);
-    return { data: pager.page(assets(project), args, `${source.identity.bindingId}:${args.projectId}:${project.revision}:assets`), revision: project.revision };
+    const project=await selectedProject(source,args,signal);
+    return { data: pager.page(catalog(source,project,filter), args,
+      JSON.stringify([source.identity.bindingId,projectReference(source,project),project.revision,filter,limit])), revision:project.revision };
   });
-  tool("get-asset", "读取同源资产的安全投影；API 契约默认省略正文，数据集仅列与行数。", { projectId: z.string(), assetId: z.string().max(256) }, async (args, source, signal) => {
-    const project = await source.readProject(args.projectId, signal);
+  tool("get-asset", "读取同源资产的安全投影；API 契约默认省略正文，数据集仅列列名与行数。", { ...selectSchema, assetId: z.string().max(256).optional(), assetRef:z.string().max(128).optional() }, async (args, source, signal) => {
+    const project = await selectedProject(source,args,signal);
+    if(args.assetRef!==undefined) {
+      const row=Array.from(catalog(source,project)).find(item=>item.assetRef===args.assetRef);
+      if(!row || (args.assetId!==undefined && args.assetId!==row.assetId)) throw new Error("target-unavailable");
+      args={...args,assetId:row.assetId};
+    }
+    if(!args.assetId) throw new Error("asset-unavailable");
     for (const { api, locator } of apis(project)) {
       if (args.assetId === `api:${api.contract.id}`) return { data: { ...projectAiAsset(project.snapshot, { kind: "api", locator }), cases: api.cases.map(saved => ({ id: saved.id, name: redactAiText(saved.name), scope: redactAiText(saved.scope) })) }, revision: project.revision };
       for (const saved of api.cases) if (args.assetId === caseId(api.contract.id, saved.id, saved.scope)) return { data: projectAiAsset(project.snapshot, { kind: "case", locator: { ...locator, caseId: saved.id, scope: saved.scope } }), revision: project.revision };
@@ -108,10 +103,17 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
     }
     throw new Error("asset-unavailable");
   });
-  tool("list-runs", "分页列出已授权项目的既有运行和归档状态；不会启动执行。", { projectId: z.string(), ...pageSchema }, async (args, source, signal) => ({ data: await source.listRuns(args.projectId, args, signal), revision: (await source.readProject(args.projectId, signal)).revision }));
-  tool("get-run", "读取 opaque 运行 ID 对应的当前状态；不会重跑不可读报告。", { runId: z.string().max(256) }, async (args, source, signal) => { const run = await source.getRun(args.runId, signal); return { data: run, revision: (await source.readProject(run.projectId, signal)).revision }; });
-  tool("get-report", "读取已验证归属的既有报告安全证据；仅可显式选择已有安全有界正文位置。", { runId: z.string().max(256), bodySelection: z.array(z.string().max(256)).max(20).optional() }, async (args, source, signal) => {
-    const selected = await source.getReport(args.runId, { bodySelection: args.bodySelection }, signal);
+  tool("list-runs", "分页列出已授权项目的既有运行和归档状态；不会启动执行。", { ...selectSchema, ...pageSchema }, async (args, source, signal) => {
+    const project = await selectedProject(source,args,signal);
+    return {data:await source.listRuns(project.projectId,args,signal),revision:project.revision};
+  });
+  tool("get-run", "读取 opaque 运行 ID 对应的当前状态；不会重跑不可读报告。", { ...selectSchema, runId: z.string().max(256) }, async (args, source, signal) => { const ref=await resolveProject(source,args,signal,true);
+    const run = await source.getRun(args.runId,signal,ref.projectId);
+    if(run.projectId!==ref.projectId) throw new Error("project-scope-mismatch"); return { data: run, revision: (await source.readProject(run.projectId, signal)).revision }; });
+  tool("get-report", "读取已验证归属的既有报告安全证据；仅可显式选择已有安全有界正文位置。", { ...selectSchema, runId: z.string().max(256), bodySelection: z.array(z.string().max(256)).max(20).optional() }, async (args, source, signal) => {
+    const ref = await resolveProject(source,args,signal,true);
+    const selected = await source.getReport(args.runId, { bodySelection: args.bodySelection }, signal,ref.projectId);
+    if(selected.project.projectId!==ref.projectId) throw new Error("project-scope-mismatch");
     const project = selected.project;
     if (selected.failure) return { data: { reportId: selected.reportId, reportRevision: selected.revision, failure: selected.failure }, revision: project.revision,
       evidenceComplete: false, limitations: ["no-native-report", "request-facts-not-collected", "execution-will-not-be-resubmitted"] };
@@ -119,17 +121,14 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
     return { data: { reportId: selected.reportId, reportRevision: selected.revision, source: preview.source, evidence: preview.evidence, omitted: preview.omitted, evidenceSelection: preview.evidenceSelection }, revision: project.revision, evidenceComplete: preview.omitted.length === 0, limitations: [...omitted, "evidence-is-not-complete-request-facts"] };
   });
   if (legacy) {
-    tool("list-apis", "兼容接口摘要数组；显式 limit/cursor 返回分页 envelope，超预算须分页。", pageSchema, async (args, source, signal) => {
-      const projects = await source.projects(signal); const captured: McpProjectRead[] = [];
-      for (const ref of projects) {
-        captured.push(await source.readProject(ref.projectId, signal));
-      }
+    tool("list-apis", "兼容接口摘要数组；显式 limit/cursor 返回分页 envelope，超预算须分页。", {...selectSchema,...pageSchema}, async (args, source, signal) => {
+      const captured = [await selectedProject(source,args,signal,true)];
       function* rows() {
         for (const project of captured) for (const { api, apiPath } of apis(project)) {
           yield { id: api.contract.id, name: redactAiText(api.contract.metadata.name), protocol: api.contract.request.protocol, url: redactAiText(`${api.contract.request.baseUrl}${api.contract.request.path}`), apiPath };
         }
       }
-      if (args.limit !== undefined || args.cursor !== undefined) return pager.page(rows(), args, `${source.identity.bindingId}:${captured.map(project => project.revision).join(":")}:apis`);
+      if (args.limit !== undefined || args.cursor !== undefined) return pager.page(rows(), args, `${source.identity.bindingId}:${captured.map(project => projectReference(source,project)+":"+project.revision).join(":")}:apis`);
       const complete: Array<Record<string, string>> = []; let bytes = 2;
       for (const row of rows()) {
         bytes += Buffer.byteLength(boundedJson(row, maxBytes)) + (complete.length ? 1 : 0);
@@ -138,11 +137,12 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
       }
       return complete;
     }, false);
-    server.registerTool("get-api-design", { description: "按 list-apis 完整 UUID 定位符读取安全 Markdown 设计；默认省略正文。", inputSchema: { apiPath: z.string().min(1) }, annotations: { readOnlyHint: true } }, async ({ apiPath }, extra) => {
+    server.registerTool("get-api-design", { description: "按 list-apis 完整 UUID 定位符读取安全 Markdown 设计；默认省略正文。", inputSchema: { ...selectSchema, apiPath: z.string().min(1) }, annotations: { readOnlyHint: true } }, async ({ apiPath,...selection }, extra) => {
       try {
         const source = await getSource();
-        for (const ref of await source.projects(extra.signal)) {
-          const project = await source.readProject(ref.projectId, extra.signal);
+        for (const ref of await listProjects(source,extra.signal)) {
+          if ((selection.projectId && selection.projectId !== ref.projectId) || (selection.projectRef && selection.projectRef !== ref.projectRef) || !apiPath.startsWith("groups/"+ref.groupId+"/projects/"+ref.projectId+"/")) continue;
+          const project = await selectedProject(source,ref,extra.signal);
           for (const row of apis(project)) if (row.apiPath === apiPath) {
             boundedJson(contractAiView(row.api, project.snapshot.context, { includeBodies: false }), maxBytes);
             const output = renderContractMarkdown(row.api, project.snapshot.context, { includeBodies: false });

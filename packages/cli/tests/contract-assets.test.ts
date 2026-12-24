@@ -1211,9 +1211,16 @@ describe("contract workspace CLI/MCP consumption", () => {
   it("list-apis returns complete UUID paths including every folder ancestor", async () => {
     const client = await connectMcp();
     try {
-      const result = await client.callTool({ name: "list-apis", arguments: {} });
+      const unscoped = await client.callTool({ name: "list-apis", arguments: {} });
+      expect(unscoped.isError).toBe(true);
+      const projects = await client.callTool({ name: "list-assets", arguments: {} });
+      const {items}= (projects.structuredContent as {data:{items:{groupId:string;projectRef:string}[]}}).data;
+      const projectRef=items.find(item=>item.groupId===groupA)!.projectRef;
+      expect(items.find(item=>item.groupId===groupB)!.projectRef).not.toEqual(projectRef);
+      const result = await client.callTool({ name: "list-apis", arguments: {projectRef} });
       const rows = JSON.parse(resultText(result as never)) as Array<{ id: string; apiPath: string }>;
       expect(rows.find((row) => row.id === deepApiId)?.apiPath).toBe(deepApiPath);
+      expect(rows.some(row=>row.id===otherApiId)).toBe(false);
     } finally {
       await client.close();
     }
