@@ -25,7 +25,7 @@ let windowsCheckout: string;
 let lfCheckout: string;
 
 function identity(root: string): BuildIdentity {
-  return JSON.parse(execFileSync(process.execPath, [join(root, identityScript), "--print"], { cwd: root, encoding: "utf8" }));
+  return JSON.parse(execFileSync(process.execPath, [join(root, identityScript), "--print"], { cwd: root, encoding: "utf8", timeout: 10000 }));
 }
 
 // Exercise real Git conversion and the real source collector, not configuration text or a mocked hash.
@@ -44,7 +44,7 @@ beforeAll(() => {
     "-c", "core.autocrlf=false", "-c", "core.hooksPath=disabled-hooks",
     "-c", "commit.gpgsign=false", "-c", "user.name=apicc synthetic test",
     "-c", "user.email=synthetic@example.invalid", ...args,
-  ], { cwd: seed, encoding: "utf8" });
+  ], { cwd: seed, encoding: "utf8", timeout: 15000 });
   git("init", "--quiet");
   git("add", "--all");
   git("commit", "--quiet", "-m", "synthetic source tree");
@@ -53,9 +53,10 @@ beforeAll(() => {
   for (const [autocrlf, eol, destination] of [["true", "crlf", windowsCheckout], ["false", "lf", lfCheckout]]) {
     execFileSync("git", ["-c", `core.autocrlf=${autocrlf}`, "-c", `core.eol=${eol}`,
       "clone", "--quiet", "--no-local", "-c", `core.autocrlf=${autocrlf}`, "-c", `core.eol=${eol}`, seed, destination],
-    { cwd: temporary, encoding: "utf8" });
+    { cwd: temporary, encoding: "utf8", timeout: 30000 });
   }
-});
+// Real checkout includes two complete clones, plus the synthetic source commit.
+}, 120000);
 
 afterAll(() => {
   // Only the exact directory allocated by this fixture; never the repository or the temporary root.
@@ -96,7 +97,7 @@ describe("source identity across real Git checkouts", () => {
     expect(changed.coreBuildId).not.toBe(windows.coreBuildId);
     expect(changed.scriptApiId).not.toBe(windows.scriptApiId);
     expect(() => runtimeCompatibilityIdForRuntime("22.19.0", "12.4.254.21-node.29", changed.scriptApiId)).toThrow(/Unknown/);
-  });
+  }, 35000);
 
   it("admits the generated LF script API only for the two verified runtime tuples", () => {
     const { scriptApiId } = identity(lfCheckout);

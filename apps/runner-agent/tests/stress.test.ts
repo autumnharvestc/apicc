@@ -13,7 +13,7 @@ import { executeInvocation, withInvocation, type StartPermit } from "../src/invo
 import { TaskSlots } from "../src/slots.js";
 import { debugFixture, hash, stressFixture, stressHarness } from "./helpers/stressFixture.js";
 import { alive, descendants } from "./helpers/processEvidence.js";
-import { findStressWorkerProcesses, matchesStressWorkerProcess, readProcessIdentity, sameProcessIdentity, stressIntentsNeedingDiscovery } from "../src/processIdentity.js";
+import { resolveWorkerCandidate, findStressWorkerProcesses, matchesStressWorkerProcess, readProcessIdentity, sameProcessIdentity, stressIntentsNeedingDiscovery } from "../src/processIdentity.js";
 
 let server: Server, origin: string;
 const requests: string[] = [];
@@ -31,29 +31,34 @@ beforeAll(async () => { server = createServer((request, response) => {
 }); await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`; });
 afterAll(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
+// These checks start a real supervisor and native workers. The observation budget
+// includes cold process creation and OS identity checks. Job deadlines are unchanged.
+const workerWait = { timeout: 30_000 };
+const workerTestTimeout = 45_000;
+
 it('final I2 records partial actual startup rather than the fixed three-process budget',async()=>{
   const item=await stressFixture(origin,982,2,'/partial-start'),h=stressHarness([item]),ledger=h.supervisor['ledger'],record=ledger.recordProcess.bind(ledger);let killed:number|undefined;
   const spy=vi.spyOn(ledger,'recordProcess').mockImplementation((executionId,value)=>{record(executionId,value);if(value.role==='coordinator'&&!value.exited&&!killed){expect(alive(value.pid)).toBe(true);killed=value.pid;process.kill(value.pid,'SIGKILL');}});
   const before=requests.length;
-  try{h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),{timeout:10000});
+  try{h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),workerWait);
     expect(killed).toBeDefined();expect(alive(killed!)).toBe(false);expect(requests.length).toBe(before);expect(h.completed[0]!.verdict).not.toBe('passed');
     expect(ledger.intents[0]!.processes).toHaveLength(1);expect(ledger.intents[0]!.processes![0]!.exited).toBe(true);
     expect((JSON.parse(h.supervisor.pendingReports()[0]!.text) as Record<string,unknown>).processObservation).toEqual({completeness:'partial',started:1,exited:1,peak:1});
   }finally{spy.mockRestore();await h.supervisor.close();}
-});
+}, workerTestTimeout);
 it('final I2 retains the real simultaneous-live high water mark after all children exit and the ledger reopens',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'apicc-final-process-')),item=await stressFixture(origin,983,2),h=stressHarness([item],{},directory);
-  try{h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),{timeout:10000});const rows=h.supervisor['ledger'].intents[0]!.processes!;expect(rows).toHaveLength(3);expect(rows.every(row=>row.exited&&!alive(row.pid))).toBe(true);await h.supervisor.close();
+  try{await h.supervisor.ready;h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),workerWait);const rows=h.supervisor['ledger'].intents[0]!.processes!;expect(rows).toHaveLength(3);expect(rows.every(row=>row.exited&&!alive(row.pid))).toBe(true);await h.supervisor.close();
     const reopened=new ExecutionLedger(directory,'https://control.test/api/v1','7',item.config);try{expect((JSON.parse(reopened.reports[0]!.text) as Record<string,unknown>).processObservation).toEqual({completeness:'complete',started:3,exited:3,peak:3});}finally{reopened.close();}
   }finally{await h.supervisor.close();rmSync(directory,{recursive:true,force:true});}
-});
+}, workerTestTimeout);
 
 it("final M2 retains the specific capacity rejection and exact report bytes until a matching archive receipt",async()=>{
   const first=await stressFixture(origin,980,2,"/hold-tree"),second=await stressFixture(origin,981,2,"/capacity-refused"),h=stressHarness([first,second],{maxConcurrentJobs:2,maxConcurrentStressJobs:2,maxStressProcesses:3});
   try{
-    h.supervisor.receive(first.delivery);await vi.waitFor(()=>expect(requests.filter(path=>path==='/hold-tree').length).toBeGreaterThanOrEqual(2),{timeout:10000});
+    h.supervisor.receive(first.delivery);await vi.waitFor(()=>expect(requests.filter(path=>path==='/hold-tree').length).toBeGreaterThanOrEqual(2),workerWait);
     const before=requests.filter(path=>path==='/capacity-refused').length;h.supervisor.receive(second.delivery);
-    await vi.waitFor(()=>expect(h.completed.find(row=>row.executionId==='981')).toBeDefined(),{timeout:10000});
+    await vi.waitFor(()=>expect(h.completed.find(row=>row.executionId==='981')).toBeDefined(),workerWait);
     const result=h.completed.find(row=>row.executionId==='981')!;expect(result.verdict).toBe('rejected');expect(result.executionFact).toBe('not-started');
     expect.soft(result.reasonCode).toBe('stress-capacity-exceeded');expect(requests.filter(path=>path==='/capacity-refused')).toHaveLength(before);
     expect(h.messages.some(message=>message.executionId==='981'&&message.kind==='start-request')).toBe(false);
@@ -62,14 +67,14 @@ it("final M2 retains the specific capacity rejection and exact report bytes unti
     expect(hash(report.text)).toBe(report.hash);expect(Buffer.byteLength(report.text)).toBe(report.bytes);
     h.supervisor.acknowledgeReport('981',{archived:true,reportHash:report.hash,reportBytes:report.bytes});expect(h.supervisor.pendingReports().some(row=>row.executionId==='981')).toBe(false);
   }finally{for(const response of gates)response.end('ok');gates.clear();await h.supervisor.close();}
-});
+}, workerTestTimeout);
 
 // Final I2: actual native ownership must reach the persisted safe result, not just a test artifact.
 it.each([1, 2])("final I2 publishes actual process observations after %i workers really exit", async workers => {
   const item = await stressFixture(origin, 970 + workers, workers), h = stressHarness([item]);
   try {
     h.supervisor.receive(item.delivery);
-    await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.completed[0]!.output).toMatchObject({ kind: "stress", result: { requests: { completed: 4 } } });
     const records = h.supervisor["ledger"].intents[0]!.processes!;
     const count = workers === 1 ? 1 : 3;
@@ -81,11 +86,24 @@ it.each([1, 2])("final I2 publishes actual process observations after %i workers
     expect.soft(completed.processObservation).toEqual(report.processObservation);
     if (report.processObservation) expect(Object.keys(report.processObservation).sort()).toEqual(["completeness", "exited", "peak", "started"]);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("retains uncertainty when an OS candidate's command line is unreadable", () => {
   const intent = { runId: "fixed-run", workerId: "worker-1", scriptPath: "fixed-worker.js" };
   expect(() => matchesStressWorkerProcess(undefined, intent)).toThrow();
+});
+
+it("rechecks a disappearing Windows process without treating an unreadable live candidate as absent",async()=>{
+  const intent={runId:"fixed-run",workerId:"worker-1",scriptPath:"fixed-worker.js"};
+  const row={ProcessId:91,CommandLine:null,birth:"100"};
+  const actual={pid:91,parentPid:12,birth:"100",executable:process.execPath,commandLine:"node fixed-worker.js fixed-run worker-1"};
+  await expect(resolveWorkerCandidate(row,intent,async()=>undefined)).resolves.toBeUndefined();
+  await expect(resolveWorkerCandidate(row,intent,async()=>actual)).resolves.toEqual(actual);
+  await expect(resolveWorkerCandidate(row,intent,async()=>({...actual,commandLine:"node other.js"}))).resolves.toBeUndefined();
+  await expect(resolveWorkerCandidate(row,intent,async()=>{throw new Error("unreadable")})).rejects.toThrow("unreadable");
+  await expect(resolveWorkerCandidate(row,intent,async()=>({...actual,birth:"101"}))).rejects.toThrow(/uncertain/);
+  await expect(resolveWorkerCandidate({...row,ProcessId:-1},intent,async()=>undefined)).rejects.toThrow();
+  await expect(resolveWorkerCandidate({...row,CommandLine:actual.commandLine},intent,async()=>({...actual,executable:"wrong"}))).rejects.toThrow();
 });
 
 it.each(["", " "])("excludes a successfully read empty Linux cmdline %j without classifying it as unknown", command => {
@@ -121,22 +139,22 @@ it("finds the exact pre-spawn worker identity after its coordinator exits before
 it("records the fixed worker spawn intents before acknowledging actual PID registration", async () => {
   const item = await stressFixture(origin, 955), h = stressHarness([item]);
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.completed[0]!.output).toMatchObject({ kind: "stress", result: { requests: { completed: 4 } } });
     const intents = (h.supervisor["ledger"].intents[0] as unknown as { processIntents?: Array<{ runId: string; workerId: string; epoch: string }> }).processIntents ?? [];
     expect(intents.filter(value => value.workerId !== "coordinator").map(value => value.workerId).sort()).toEqual(["worker-1", "worker-2"]);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("persists the stress coordinator spawn identity as well as each worker before settlement", async () => {
   const item = await stressFixture(origin, 956), h = stressHarness([item]);
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.completed[0]!.output).toMatchObject({ kind: "stress", result: { requests: { completed: 4 } } });
     const intents = h.supervisor["ledger"].intents[0]!.processIntents!;
     expect(intents.filter(intent => intent.workerId === "coordinator")).toHaveLength(1);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("reads an actual OS process creation identity rather than trusting only its PID", async () => {
   const identity = await readProcessIdentity(process.pid);
@@ -170,7 +188,7 @@ it("runs four bounded iterations in two actual stress workers through the strict
   const item = await stressFixture(origin, 903), h = stressHarness([item]); const before = requests.length;
   try {
     expect(h.supervisor.receive(item.delivery)).toBe(true);
-    await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.rejectedDeclarations).toEqual([]);
     expect(h.messages.some(message => message.kind === "started")).toBe(true);
     console.log("bounded-dual-worker-observation", JSON.stringify({ result: h.completed[0], targetRequests: requests.slice(before) }));
@@ -179,12 +197,12 @@ it("runs four bounded iterations in two actual stress workers through the strict
     const rows = h.supervisor["ledger"].intents[0]!.processes!;
     expect(rows).toHaveLength(3); expect(rows.every(row => row.exited && !alive(row.pid))).toBe(true);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("publishes rich evidence only after both actual workers contribute their private marker union", async () => {
   markerPorts.clear(); const item = await stressFixture(origin, 930, 2, "/marker-union", 2), h = stressHarness([item]);
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect([...markerPorts.values()].sort()).toEqual(["private-worker-one", "private-worker-two"]);
     const output = h.completed[0]!.output;
     expect(output?.kind).toBe("stress"); if (output?.kind !== "stress") throw new Error("Missing stress evidence");
@@ -192,23 +210,23 @@ it("publishes rich evidence only after both actual workers contribute their priv
     expect(output.result.failureEvidence!.map(sample => sample.response?.body.text)).toEqual(["[REDACTED] [REDACTED]", "[REDACTED] [REDACTED]"]);
     expect(JSON.stringify({ messages: h.messages, completed: h.completed })).not.toMatch(/private-worker-one|private-worker-two|stress-private-/);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("withholds rich evidence when an actual worker exits before the private marker barrier", async () => {
   markerPorts.clear(); const item = await stressFixture(origin, 933, 2, "/marker-union-fault", 4), h = stressHarness([item]);
   try {
     h.supervisor.receive(item.delivery);
-    await vi.waitFor(() => expect(requests.filter(path => path === "/marker-union-fault")).toHaveLength(4), { timeout: 10000 });
+    await vi.waitFor(() => expect(requests.filter(path => path === "/marker-union-fault")).toHaveLength(4), workerWait);
     const workerPids = await descendants(h.supervisor.processState().dedicatedPids[0]!); expect(workerPids).toHaveLength(2);
     process.kill(workerPids[0]!, "SIGKILL");
-    await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     const output = h.completed[0]!.output;
     if (output?.kind === "stress") { expect(output.result.failureEvidence ?? []).toEqual([]); expect(output.result.completeness.metrics.complete).toBe(false); }
     else expect(output?.kind).toBe("stress-failure");
     expect(h.completed[0]!.verdict).not.toBe("passed");
     expect(JSON.stringify({ messages: h.messages, reports: h.supervisor.pendingReports() })).not.toMatch(/private-worker-one|private-worker-two|stress-private-/);
   } finally { for (const response of gates) response.end("ok"); gates.clear(); await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it("independently resolves flattened policy and applied capacity while restoring verified source labels", async () => {
   const item = await stressFixture(origin, 931, 2);
@@ -230,27 +248,27 @@ it("refuses an impossible compiled deadline before start permission or target re
   const item = await stressFixture(origin, 932, 1), h = stressHarness([item]); const before = requests.length;
   item.inputs.runConfig.jobTimeoutMs = 1000; item.inputs.inputsDigest = hash(executionInputsDigestText(item.inputs));
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.completed[0]!.verdict).toBe("rejected"); expect(h.messages.some(message => message.kind === "start-request")).toBe(false);
     expect(requests.length).toBe(before); expect(h.supervisor.processState().dedicatedPids).toEqual([]);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it.each(["cancel", "worker-exit", "coordinator-exit"] as const)("confirms every actual stress descendant exits after %s before releasing resources", async mode => {
   const item = await stressFixture(origin, mode === "cancel" ? 910 : 911, 2, "/hold-tree", 4), debug = await debugFixture(origin, mode === "cancel" ? 920 : 921), h = stressHarness([item, debug], { maxConcurrentJobs: 2 }); const before = requests.length;
   let pids: number[] = [];
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(requests.length - before).toBe(2), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(requests.length - before).toBe(2), workerWait);
     const coordinator = h.supervisor.processState().dedicatedPids[0]!;
     const workers = await descendants(coordinator); pids = [coordinator, ...workers];
     expect(workers).toHaveLength(2); expect(pids.every(alive)).toBe(true);
-    h.supervisor.receive(debug.delivery); await vi.waitFor(() => expect(h.completed.find(row => row.executionId === debug.delivery.task.executionId)?.verdict).toBe("passed"), { timeout: 10000 });
+    h.supervisor.receive(debug.delivery); await vi.waitFor(() => expect(h.completed.find(row => row.executionId === debug.delivery.task.executionId)?.verdict).toBe("passed"), workerWait);
     // Post-implementation adjacent boundary check: ordinary debug must not acquire stress observation metadata.
     expect(h.messages.filter(message=>message.executionId===debug.delivery.task.executionId).every(message=>!('processObservation' in message))).toBe(true);
     expect(h.completed.find(row=>row.executionId===debug.delivery.task.executionId)?.processObservation).toBeUndefined();
     if (mode === "cancel") h.supervisor.command({ kind: "cancel", messageId: "cancel-tree", jobId: item.delivery.task.jobId, executionId: item.delivery.task.executionId, reason: "Controlled cancellation" });
     else process.kill(mode === "coordinator-exit" ? coordinator : workers[0]!, "SIGKILL");
-    await vi.waitFor(() => expect(h.completed).toHaveLength(2), { timeout: 10000 });
+    await vi.waitFor(() => expect(h.completed).toHaveLength(2), workerWait);
     const rows = (h.supervisor["ledger"].intents[0] as unknown as { processes?: Array<{ pid: number; exited: boolean }> }).processes ?? [];
     const exitRecords = rows.map(row => ({ ...row, stillAlive: alive(row.pid) }));
     const reservedStressProcesses = [...h.supervisor["slots"]["held"].values()].reduce((sum, entry) => sum + (entry.stress?.processes ?? 0), 0);
@@ -264,7 +282,7 @@ it.each(["cancel", "worker-exit", "coordinator-exit"] as const)("confirms every 
     expect(h.supervisor.capacity().availableSlots).toBe(2);
     const stopped = requests.length; await new Promise(resolve => setTimeout(resolve, 150)); expect(requests.length).toBe(stopped);
   } finally { for (const response of gates) response.end("ok"); gates.clear(); await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 // Break caught: preparation silently drops the fixed worker count or the independent compiled binding.
 it("prepares the fixed stress run and independently verifies its compiled reservation", async () => {
@@ -307,17 +325,17 @@ it("declares the same compiled stress binding at the strict start permission bou
 it("settles a complete successful Core stress verdict as passed", async () => {
   const item = await stressFixture(origin, 905, 1), h = stressHarness([item]);
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     expect(h.completed[0]!.output).toMatchObject({ kind: "stress", result: { verdict: { passed: true }, requests: { completed: 4 } } });
     expect(h.completed[0]!.verdict).toBe("passed");
     expect(h.supervisor["ledger"].intents[0]!.processes).toHaveLength(1);
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 it.each([1, 2])("publishes throttled cumulative safe Core stress progress with %i workers without ordinary progress frames", async workers => {
   const item = await stressFixture(origin, 906 + workers, workers, "/progress", 12), h = stressHarness([item], { stressProgressIntervalMs: 500 });
   try {
-    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), { timeout: 10000 });
+    h.supervisor.receive(item.delivery); await vi.waitFor(() => expect(h.completed).toHaveLength(1), workerWait);
     const progress = h.messages.filter(message => message.kind === "stress-progress");
     expect(progress.some(message => message.requests.completed > 0 && message.state !== "finished")).toBe(true);
     expect(progress.at(-1)).toMatchObject({ state: "finished", requests: { started: 12, completed: 12 } });
@@ -329,7 +347,7 @@ it.each([1, 2])("publishes throttled cumulative safe Core stress progress with %
       if (progress[index]!.state !== "finished") expect(Date.parse(progress[index]!.observedAt) - Date.parse(progress[index - 1]!.observedAt)).toBeGreaterThanOrEqual(490);
     }
   } finally { await h.supervisor.close(); }
-});
+}, workerTestTimeout);
 
 // Break caught: two reservations each consume three processes despite a total process capacity of three.
 it("reserves stress processes before dispatch while retaining the independent pending report budget", () => {

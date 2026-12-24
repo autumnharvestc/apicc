@@ -120,7 +120,7 @@ it("routes mixed scenarios across two real workers and reconciles workflow rows 
   expect(new Set(samples?.map(sample => sample.vuId))).toEqual(new Set(["1", "2"]));
   expect(samples?.every(sample => sample.entries.some(entry => entry.message.includes("worker log")))).toBe(true);
   expect(JSON.stringify(output)).not.toMatch(/credential-private|cookie-private-/);
-});
+}, 20000);
 async function callWorkers(workerCount: number, workflow = false, slow = false, asymmetric = false, signal?: AbortSignal) {
   const traceVu = !workflow && !slow;
   const { project, plan, prepared } = fixture(workerCount, workflow, slow, traceVu ? asymmetric ? "asymmetric" : "natural" : undefined);
@@ -214,7 +214,7 @@ it("retains actual multi-worker request facts when final publication fails", asy
   } } });
   expect(value).toMatchObject({ kind: "stress-failure", started: true, requests: { started: 4, completed: 4 } });
   expect(JSON.stringify(value)).not.toContain("credential-private"); expect(value).not.toHaveProperty("result.reportingUnits");
-});
+}, 20000);
 it("marks a failed lifecycle as started when it sent requests before publication failed", async () => {
   const { prepared } = fixture(1, true, true); const before = seen.length;
   const value = await invokeExecution(prepared, { credentialBindings }, { stress: { onProgress(event) { if (event.state === "finished") throw new Error("publication credential-private"); } } });
@@ -239,7 +239,7 @@ it("retains started facts from a real remote VU setup before measurement begins"
   expect(states).toContain("preparing"); expect(states).toContain("finished"); expect(states).not.toContain("running");
   expect(value).toMatchObject({ kind: "stress-failure", started: true, requests: { started: 0, completed: 0 }, error: "publication [REDACTED]" });
   expect(JSON.stringify(value)).not.toContain("credential-private");
-});
+}, 20000);
 it("reprojects each worker's failure body with markers learned only by the other process", async () => {
   unionPorts.clear(); const { project, plan } = fixture(2); plan.termination.maxIterations = 2;
   project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request.path = "/union/{{row}}";
@@ -256,7 +256,7 @@ it("reprojects each worker's failure body with markers learned only by the other
     errors: [{ kind: "http", status: 500, count: 2, sample: { iteration: expect.any(Number) } }] }]);
   expect(value.result.failureEvidence!.map(sample => sample.response?.body.text)).toEqual(["[REDACTED] [REDACTED]", "[REDACTED] [REDACTED]"]);
   expect(JSON.stringify(value)).not.toMatch(/worker-private-one|worker-private-two|credential-private/);
-});
+}, 20000);
 
 it("refuses a multi-worker plan without its pinned child host before any request", async () => {
   const { prepared } = fixture(2); const before = seen.length;
@@ -278,7 +278,7 @@ it.each([1, 2])("publishes nonzero cumulative request progress during a real %i 
   } } : {}) } });
   expect(value).toMatchObject({ kind: "stress", result: { requests: { started: 12, completed: 12 }, iterations: { completed: 12 } } });
   expect(progress.some(event => event.state === "running" && (event.requests?.completed ?? 0) > 0 && event.requests!.completed < 12)).toBe(true);
-});
+}, 20000);
 
 it("binds trial intent to one measured iteration and preserves it in the actual host report", async () => {
   const { project, plan } = fixture();

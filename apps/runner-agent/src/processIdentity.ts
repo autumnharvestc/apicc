@@ -16,21 +16,36 @@ export function matchesStressWorkerProcess(commandLine: unknown, intent: StressP
 export function stressIntentsNeedingDiscovery<T extends StressProcessIntent>(intents: Iterable<T>, processes: ReadonlyMap<string, { identity?: NativeProcessIdentity }>): T[] {
   return [...intents].filter(intent => !processes.get(`${intent.runId}/${intent.workerId}`)?.identity);
 }
+type WindowsCandidate = { ProcessId:number; birth?:string; CommandLine?:string|null };
+
+/** CIM can lose CommandLine when a process exits while the snapshot is being enumerated. */
+export async function resolveWorkerCandidate(row: WindowsCandidate, intent: StressProcessIntent,
+  read: (pid:number)=>Promise<NativeProcessIdentity|undefined> = readProcessIdentity): Promise<NativeProcessIdentity|undefined> {
+  if (!Number.isSafeInteger(row.ProcessId) || row.ProcessId <= 0) throw new Error("Invalid OS process candidate");
+  const unreadable = row.CommandLine == null;
+  if (!unreadable && !matchesStressWorkerProcess(row.CommandLine, intent)) return;
+  const actual = await read(row.ProcessId);
+  if (!actual) return; // An exact PID lookup confirmed exit. A failed lookup still throws.
+  if (actual.pid !== row.ProcessId || !row.birth || row.birth !== actual.birth)
+    throw new Error("Fixed worker OS ownership is uncertain");
+  const matches = matchesStressWorkerProcess(actual.commandLine, intent);
+  if (unreadable && !matches) return;
+  if (!matches || actual.executable.toLowerCase() !== process.execPath.toLowerCase())
+    throw new Error("Fixed worker OS ownership is uncertain");
+  return actual;
+}
 /** Discover only an already-authorized fixed worker identity, including an OS-reparented worker. */
 export async function findStressWorkerProcesses(intent: StressProcessIntent): Promise<NativeProcessIdentity[]> {
   const matches = (command: unknown) => matchesStressWorkerProcess(command, intent);
   const found: NativeProcessIdentity[] = [];
   if (process.platform === "win32") {
     const name = basename(process.execPath).replace(/'/g, "''");
-    const command = `@(Get-CimInstance Win32_Process -Filter \"Name='${name}'\" | Select-Object ProcessId,ParentProcessId,@{n='birth';e={$_.CreationDate.ToUniversalTime().Ticks.ToString()}},ExecutablePath,CommandLine) | ConvertTo-Json -Compress`;
+    const command = `$ErrorActionPreference='Stop'; @(Get-CimInstance Win32_Process -Filter \"Name='${name}'\" | Select-Object ProcessId,ParentProcessId,@{n='birth';e={$_.CreationDate.ToUniversalTime().Ticks.ToString()}},ExecutablePath,CommandLine) | ConvertTo-Json -Compress`;
     const { stdout } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 5000, maxBuffer: 1048576 });
     const rows = stdout.trim() ? ([] as unknown[]).concat(JSON.parse(stdout)) : [];
     for (const raw of rows) {
-      const row = raw as { ProcessId: number; CommandLine?: string };
-      if (!matches(row.CommandLine)) continue;
-      const actual = await readProcessIdentity(row.ProcessId);
-      if (actual && matches(actual.commandLine) && actual.executable.toLowerCase() === process.execPath.toLowerCase()) found.push(actual);
-      else if (actual) throw new Error("Fixed worker OS ownership is uncertain");
+      const actual = await resolveWorkerCandidate(raw as WindowsCandidate, intent);
+      if (actual) found.push(actual);
     }
   } else {
     for (const entry of await readdir("/proc")) {
@@ -50,7 +65,7 @@ export async function findStressWorkerProcesses(intent: StressProcessIntent): Pr
 export async function readProcessIdentity(pid: number): Promise<NativeProcessIdentity | undefined> {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid process identity");
   if (process.platform === "win32") {
-    const command = `Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | Select-Object ProcessId,ParentProcessId,@{n='birth';e={$_.CreationDate.ToUniversalTime().Ticks.ToString()}},ExecutablePath,CommandLine | ConvertTo-Json -Compress`;
+    const command = `$ErrorActionPreference='Stop'; Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' | Select-Object ProcessId,ParentProcessId,@{n='birth';e={$_.CreationDate.ToUniversalTime().Ticks.ToString()}},ExecutablePath,CommandLine | ConvertTo-Json -Compress`;
     const { stdout } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, timeout: 5000, maxBuffer: 131072 });
     if (!stdout.trim()) return undefined;
     const value = JSON.parse(stdout);

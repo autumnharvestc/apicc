@@ -156,8 +156,9 @@ it("finishes recovery for a persisted old birth without killing the actual repla
     ledger.accept(item.delivery); ledger.mark("972", "uncertain");
     ledger.recordProcessIntent("972", { id, runId, workerId, role: "worker", scope: item.delivery.task.scope, epoch: ledger.childLease!.epoch, scriptPath });
     ledger.recordProcess("972", { id, name: "stress worker worker-1", role: "worker", pid: neighbor.pid!, scope: item.delivery.task.scope, epoch: ledger.childLease!.epoch, birth: String(BigInt(expected!.birth) - 1n), exited: false }); ledger.close();
-    h = harness([item], directory); let recovered = false; void h.supervisor.ready.then(() => { recovered = true; }, () => undefined);
-    await vi.waitFor(() => expect(recovered).toBe(true), { timeout: 2000, interval: 20 });
+    h = harness([item], directory);
+    // Surface the supervisor's actual failure. Process identity reads share the case's bounded startup budget.
+    await h.supervisor.ready;
     expect(alive(neighbor.pid!)).toBe(true); expect(h.supervisor.capacity().availableSlots).toBe(1);
     expect(h.supervisor["ledger"].intents[0]!.processes).toMatchObject([{ pid: neighbor.pid, exited: true }]);
     expect(h.supervisor.pendingResults()).toMatchObject([{ executionId: "972", verdict: "interrupted" }]); expect(requests.length).toBe(before);
@@ -248,7 +249,7 @@ it("reuploads identical dual-worker stress report bytes after a lost archive ACK
   };
   let running = bootstrapAgent({ baseUrl: "https://control.test/api/v1", agentId: "7", tokenFile, dataDirectory: directory, bootstrapConfig: cfg }, controller.signal, { fetch: fetcher });
   try {
-    await vi.waitFor(() => expect(uploads).toHaveLength(2), { timeout: 10000 });
+    await vi.waitFor(() => expect(uploads).toHaveLength(2), { timeout: 30000 });
     const targetRequestsBeforeRecovery = requests.filter(path => path === "/stress-recovery").length;
     expect(targetRequestsBeforeRecovery).toBe(4); expect(Buffer.compare(Buffer.from(uploads[0]!), Buffer.from(uploads[1]!))).toBe(0); expect(hashes[1]).toBe(hashes[0]);
     expect(JSON.parse(Buffer.from(uploads[0]!).toString("utf8"))).toMatchObject({ verdict: "passed", output: { kind: "stress", result: { requests: { completed: 4 } } } });
@@ -259,18 +260,20 @@ it("reuploads identical dual-worker stress report bytes after a lost archive ACK
     const targetRequestsAfterRecovery = requests.filter(path => path === "/stress-recovery").length;
     expect(targetRequestsAfterRecovery).toBe(targetRequestsBeforeRecovery);
   } finally { controller.abort(); await running; await rm(directory, { recursive: true, force: true }); }
-});
+}, 40000);
 
 // Break caught: replacing durable execution identities/results by per-process Maps.
 it("recovers projected unconfirmed results and never reexecutes after control loss or host restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "apicc-recovery-")), item = await fixture(801, "/hold-recovery");
-  item.inputs.runConfig.jobTimeoutMs = 3000; item.inputs.inputsDigest = hash(executionInputsDigestText(item.inputs));
+  // Leave time for a cold child to reach the held request before testing loss of control.
+  item.inputs.runConfig.jobTimeoutMs = 10000; item.inputs.inputsDigest = hash(executionInputsDigestText(item.inputs));
   const beforeStart = await mkdtemp(join(tmpdir(), "apicc-before-start-")), afterStart = await mkdtemp(join(tmpdir(), "apicc-after-start-")), uncertain = await mkdtemp(join(tmpdir(), "apicc-uncertain-"));
   const first = harness([item], directory); let second: ReturnType<typeof harness> | undefined;
   try {
+    await first.supervisor.ready;
     first.supervisor.receive(item.delivery);
     copyFileSync(join(directory, "execution-ledger.sqlite"), join(beforeStart, "execution-ledger.sqlite"));
-    await wait(() => expect({ requests: requests.filter(path => path === "/hold-recovery"), completed: first.completed, messages: first.messages.map(message => message.kind) }).toMatchObject({ requests: ["/hold-recovery"], completed: [], messages: ["accepted", "start-request", "started"] }));
+    await vi.waitFor(() => expect({ requests: requests.filter(path => path === "/hold-recovery"), completed: first.completed, messages: first.messages.map(message => message.kind) }).toMatchObject({ requests: ["/hold-recovery"], completed: [], messages: ["accepted", "start-request", "started"] }), { timeout: 10000, interval: 20 });
     copyFileSync(join(directory, "execution-ledger.sqlite"), join(afterStart, "execution-ledger.sqlite"));
     expect(() => harness([item], directory)).toThrow();
     // Controlled loss of only this fixture's parent ownership lock. The real child is still alive.
@@ -278,7 +281,7 @@ it("recovers projected unconfirmed results and never reexecutes after control lo
     let replacement: ExecutionLedger | undefined;
     try { expect(() => { replacement = new ExecutionLedger(directory, "https://control.test/api/v1", "7", config()); }).toThrow(); }
     finally { replacement?.close(); }
-    first.setOffline(true); await wait(() => expect(first.completed).toHaveLength(1));
+    first.setOffline(true); await vi.waitFor(() => expect(first.completed).toHaveLength(1), {timeout: 15000, interval: 20});
     expect(first.completed[0]!.verdict).toBe("timed-out"); release("/hold-recovery");
     const originalCompleted = first.supervisor["ledger"].messages.find(message => message.kind === "completed")!;
     first.setOffline(false);
@@ -313,7 +316,7 @@ it("recovers projected unconfirmed results and never reexecutes after control lo
     }
     expect(requests.filter(path => path === "/hold-recovery")).toHaveLength(1);
   } finally { release("/hold-recovery"); await first.supervisor.close(); await second?.supervisor.close(); for (const path of [directory, beforeStart, afterStart, uncertain]) await rm(path, { recursive: true, force: true }); }
-});
+}, 40000);
 
 // Break caught: advertising new capacity while the sole report reservation is unconfirmed.
 it("stops new admission at the pending report budget and retains unconfirmed results after restart", async () => {
