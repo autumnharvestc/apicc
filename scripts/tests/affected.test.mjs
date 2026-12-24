@@ -101,7 +101,7 @@ test('CI158: the readiness probe and both seeders reach first-login consumers ac
     const env = checks.find(s => s.args.includes(agentTest)).env;
     assert.equal(env.APICC_RUNNER_E2E_IMAGE, checks[build].args.at(-2));
     assert.equal(env.APICC_RUNNER_E2E_JAR, '');
-    assert.equal(env.APICC_F7F_JAR, '');
+    assert.equal(checks.find(s => s.args.includes('apps/runner-agent/tests/f7f-acceptance.test.ts')).env.APICC_F7F_JAR, '');
     assert.equal(env.APICC_RUNNER_E2E_HOLD_FOR_UI, '0');
   }
   assert.ok(commands(analyze([agentTest])).some(s => s.startsWith('docker build -f Dockerfile.agent ')));
@@ -116,6 +116,40 @@ test('online execution builds the real Electron stress child before starting the
   assert.ok(at >= 0 && at < steps.findIndex(s => s.includes(worker)));
   assert.equal(steps.filter(s => s === compile).length, 1);
   assert.ok(!commands(analyze([desktop + '/tests/renderer/App.test.ts'])).includes(compile));
+});
+
+test('CI164: clean runner probes build their real child processes and use separate private batches', () => {
+  const e2e = 'apps/runner-agent/tests/e2e-server.test.ts';
+  const f7f = 'apps/runner-agent/tests/f7f-acceptance.test.ts';
+  const other = 'apps/runner-agent/tests/public-readiness.test.ts';
+  const worker = desktop + '/tests/main/online/execution.test.ts';
+  const compile = 'pnpm -C apps/desktop build:electron';
+  for (const selected of [[e2e], [f7f], [other, e2e, f7f], [other, e2e, f7f, worker]]) {
+    const checks = jobs(analyze(selected));
+    const steps = checks.map(job => [job.tool, ...job.args].join(' '));
+    assert.equal(steps.filter(step => step === compile).length, 1);
+    assert.ok(steps.indexOf('pnpm -C packages/execution build') >= 0);
+    assert.ok(steps.indexOf('pnpm -C packages/execution build') < steps.indexOf(compile));
+    for (const file of [e2e, f7f].filter(file => selected.includes(file))) {
+      const batches = checks.filter(job => job.args.includes(file));
+      assert.equal(batches.length, 1);
+      assert.deepEqual(batches[0].args.slice(2), [file]);
+      assert.ok(steps.indexOf(compile) < checks.indexOf(batches[0]));
+      assert.deepEqual(Object.keys(batches[0].env).sort(), file === f7f ? ['APICC_F7F_JAR'] :
+        ['APICC_RUNNER_E2E_HOLD_FOR_UI', 'APICC_RUNNER_E2E_IMAGE', 'APICC_RUNNER_E2E_JAR']);
+    }
+    if (selected.includes(f7f)) {
+      for (const pkg of ['apps/runner-agent', 'apps/collaboration-runtime', 'apps/share-viewer']) {
+        const build = steps.indexOf('pnpm -C ' + pkg + ' build');
+        assert.ok(build >= 0 && build < steps.findIndex(s => s.includes(f7f)), pkg);
+      }
+    }
+    if (!selected.includes(e2e)) assert.ok(!steps.some(s => s.startsWith('docker build ')));
+    if (selected.includes(other)) assert.equal(checks.filter(job => job.args.includes(other)).length, 1);
+  }
+  for (const file of [other, 'apps/runner-agent/tests/f7d-acceptance.test.ts', 'packages/cli/tests/f7e-acceptance.test.ts']) {
+    assert.ok(!commands(analyze([file])).includes(compile), file);
+  }
 });
 
 test('CI158: terminal progress changes select real delivery, receipt and ledger maintenance', () => {

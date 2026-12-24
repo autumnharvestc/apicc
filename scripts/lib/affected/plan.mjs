@@ -30,6 +30,8 @@ export function deferredTests(ordered) {
 const sdk = 'packages/plugin-sdk', core = 'packages/core', execution = 'packages/execution';
 const runtime = 'apps/collaboration-runtime', viewer = 'apps/share-viewer', desktop = 'apps/desktop';
 const admin = 'apps/admin-web', cli = 'packages/cli', agent = 'apps/runner-agent';
+const runnerE2e = agent + '/tests/e2e-server.test.ts', runnerF7f = agent + '/tests/f7f-acceptance.test.ts';
+const isolated = file => privateSuites.has(file) || file === runnerE2e || file === runnerF7f;
 const dependencies = new Map([
   [sdk, []], [core, [sdk]], [execution, [core]], [runtime, [execution]], [viewer, [core]],
   [agent, [execution]], [admin, [execution]], [desktop, [execution, viewer]], [cli, [execution]],
@@ -202,10 +204,11 @@ export function jobs(p) {
   }
   const selected = Object.keys(p.tests).sort();
   const needsServer = selected.some(f => privateSuites.has(f));
+  const collaborationProbe = selected.includes(runnerF7f);
   const touched = new Set(p.modules);
   if (needsServer) touched.add('server');
   const runtimeChange = p.changes.some(f => /^(packages\/(?:plugin-sdk|core|execution)|apps\/collaboration-runtime)\/(?!tests\/)/.test(f));
-  const boundary = runtimeChange || touched.has('server') || p.changes.some(f => /-boundary\.json$/.test(f));
+  const boundary = runtimeChange || touched.has('server') || collaborationProbe || p.changes.some(f => /-boundary\.json$/.test(f));
   const build = new Set();
   function need(pkg) {
     if (build.has(pkg)) return;
@@ -217,6 +220,7 @@ export function jobs(p) {
     if ([cli, admin, agent, viewer, runtime, execution, core].includes(pkg)) need(pkg);
   }
   if (boundary) need(runtime);
+  if (collaborationProbe) need(viewer);
   for (const pkg of dependencies.keys()) {
     if (build.has(pkg)) pnpm(pkg, 'build');
     if (touched.has(pkg) && !['scripts', 'server', admin, viewer].includes(pkg)) pnpm(pkg, 'typecheck');
@@ -227,8 +231,9 @@ export function jobs(p) {
     }
     if (boundary && pkg === runtime) step('node', 'apps/collaboration-runtime/scripts/generate-java-boundary.mjs', '--check');
   }
-  // The real child is forked from dist-electron, outside Vitest's TS loader.
-  if (selected.includes(desktop + '/tests/main/online/execution.test.ts')) pnpm(desktop, 'build:electron');
+  // Both runner probes import dist-electron in a child outside Vitest's TS loader.
+  if (selected.includes(desktop + '/tests/main/online/execution.test.ts') ||
+      selected.includes(runnerE2e) || collaborationProbe) pnpm(desktop, 'build:electron');
   const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
   if (needsServer) step('mvn', ...mvn, `-Dapicc.build.directory=../local/affected/acceptance/${p.id ?? 'preview'}/maven`, '-DskipTests', 'package');
   else if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
@@ -237,7 +242,7 @@ export function jobs(p) {
   }
   // Keep each worktree's candidate separate from CI and manual acceptance images.
   const image = 'apicc-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
-  if (needsServer || selected.includes(agent + '/tests/e2e-server.test.ts')) {
+  if (needsServer || selected.includes(runnerE2e)) {
     step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }
   function testBatch(pkg, tests) {
@@ -247,23 +252,23 @@ export function jobs(p) {
       step('mvn', ...mvn, '-Dtest=' + classes.join(','), '-Dsurefire.failIfNoSpecifiedTests=true', 'test');
     } else {
       const env = {};
-      if (tests.includes('apps/runner-agent/tests/e2e-server.test.ts')) {
+      if (tests.includes(runnerE2e)) {
         env.APICC_RUNNER_E2E_IMAGE = image;
         env.APICC_RUNNER_E2E_JAR = '';
         env.APICC_RUNNER_E2E_HOLD_FOR_UI = '0';
       }
       if (privateSuites.has(tests[0])) env.APICC_AFFECTED_ACCEPTANCE_IMAGE = image;
-      if (tests.includes('apps/runner-agent/tests/f7f-acceptance.test.ts')) env.APICC_F7F_JAR = '';
+      if (tests.includes(runnerF7f)) env.APICC_F7F_JAR = '';
       const args = ['scripts/lib/affected/vitest.mjs', pkg, ...tests];
       if (Object.keys(env).length) result.push({ tool: 'node', args, env });
       else step('node', ...args);
     }
   }
   for (const pkg of dependencies.keys()) {
-    const tests = selected.filter(f => owner(f) === pkg && !privateSuites.has(f));
+    const tests = selected.filter(f => owner(f) === pkg && !isolated(f));
     const limit = pkg === 'server' ? javaLimit : fileLimit;
     for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
-    for (const file of selected) if (owner(file) === pkg && privateSuites.has(file)) testBatch(pkg, [file]);
+    for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
   return result;
 }
