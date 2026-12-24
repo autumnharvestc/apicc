@@ -31,10 +31,10 @@ async function captureProject(source: McpSource, path: string, signal: AbortSign
 }
 async function selectSourceReport(source: McpSource, project: McpProjectRead, reportId: string, signal: AbortSignal) {
   let cursor: string | undefined;
-  for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
+  for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
     const page = await source.listRuns(project.projectId, { limit: 200, cursor }, signal);
     if (page.items.some(run => run.runId === reportId)) {
-      const selected = await source.getReport(reportId, {}, signal);
+      const selected = await source.getReport(reportId, {}, signal, project.projectId);
       if (selected.project.projectId !== project.projectId || selected.project.groupId !== project.groupId || selected.project.workspaceId !== project.workspaceId) throw new Error("AI 报告归属与来源不匹配");
       if (!selected.report) throw new Error("AI 报告未采集：执行未开始或结果不确定，没有原生报告；不会重跑");
       return { ...selected, report: selected.report };
@@ -207,7 +207,7 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
     }
     deps.log(`既有报告：${reports.length} 份（只读；通过 --report 选择 ID）`);
     deps.log("仅列出归属可靠且格式可读的当前项目报告；旧归属未知报告不可选择");
-    if (diagnostics.size) deps.log(`受控归档来源级省略：不可读 ${diagnostics.get("unreadable") ?? 0} 份；归属不明 ${diagnostics.get("unattributable") ?? 0} 份（不归入当前项目；不展示文件名或路径）。`);
+    if (diagnostics.size) deps.log(`受控归档省略：不可读 ${diagnostics.get("unreadable") ?? 0} 份；归属不明 ${diagnostics.get("unattributable") ?? 0} 份；超额 ${diagnostics.get("over-budget") ?? 0} 份。未归属的旧记录不计入当前项目。`);
     for (const item of reports) deps.log(`${item.runId}；${item.startedAt ?? "开始时间未采集"} → ${item.finishedAt ?? "结束时间未采集"}；归档状态 ${({ archived: "已归档", expired: "已到期", none: "未归档", pending: "归档中" } as Record<string, string>)[String(item.reportState)] ?? item.reportState}；定义 ${item.definitionRevision ?? "未知"}`);
     if (cursor) deps.log("已达到 CLI 1000 份枚举上限，仍有报告未列出；请使用固定 MCP 连接分页读取，不能跨连接复用游标。");
     } finally { await source.close(); }
@@ -294,7 +294,7 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
         const current = await source.readProject(captured.read.projectId, signal);
         if (!sameAiSourceBinding(captured.read.binding, current.binding)) throw new Error("AI source/来源已改变；请重新预览并确认");
         if (selectedReport) {
-          const currentReport = await source.getReport(selectedReport.reportId, {}, signal);
+          const currentReport = await source.getReport(selectedReport.reportId, {}, signal, captured.read.projectId);
           if (currentReport.revision !== selectedReport.revision) throw new Error("AI archive changed：报告内容已改变；请重新预览并确认");
         }
       };

@@ -31,7 +31,9 @@ it.each(["local","agent"] as const)("online %s prepares from discovery alone and
     const [{targetRef}] = assets;
     expect(targetRef).toMatch(/^target:/);
     const [env] = await page({projectRef,kind:"environments",name:"env-10"});
-    const location = kind === "agent" ? {kind,agentId:"5"} : {kind};
+    const [agent]=await page({projectRef,kind:"agents",executable:true});
+    expect(agent.id).toBeTruthy();
+    const location = kind === "agent" ? {kind,agentId:agent.id} : {kind};
     const input={projectRef,location,targetRef,environmentId:env.id};
     const result = await call("prepare-run",input);
     expect(result.isError,JSON.stringify(result.content)).toBeFalsy();

@@ -1,3 +1,4 @@
+import { cancelRecoveredAgent } from "./onlineSource.js";
 import { checkedInput } from "../automation/catalog.js";
 import type { ProjectSnapshot, DebugInvocation, NetworkSelection } from "@apicc/core";
 import type { ExecutionLocation, MemberRunInput, MemberPreparationSummary, PreparedMemberRun } from "@apicc/execution/client";
@@ -75,8 +76,8 @@ export interface McpLocalExecutionHost {
 }
 export interface McpExecutionHost {
   prepare(input: McpPrepareInput, signal: AbortSignal): Promise<McpPreparedSummary>;
-  start(input: { ticketId: string; intentId: string }, signal: AbortSignal): Promise<McpRunHandle>;
-  cancel(runId: string, signal: AbortSignal): Promise<void>;
+  start(input: { ticketId: string; intentId: string; projectId?: string }, signal: AbortSignal): Promise<McpRunHandle>;
+  cancel(runId: string, signal: AbortSignal, projectId?: string): Promise<void>;
   close(): Promise<void>;
 }
 export interface McpExecutionHostOptions extends Pick<CredentialHostOptions, "secretStore" | "credentialPrivateRoot" | "networkPrivateRoot"> {
@@ -92,7 +93,7 @@ export class McpExecutionOutcomeUncertainError extends Error {
     super(`execution-outcome-uncertain (${reasonCode})；请仅查询原 intent，勿重新提交`);
   }
 }
-type McpTicketBase = { summary: McpPreparedSummary; projectId: string; contractProjectId: string; createdAt: string; intentId?: string; pendingIntent?: string; pending?: Promise<McpRunHandle>; attempted?: boolean; rejected?: boolean; discard(): Promise<void> };
+type McpTicketBase = { preferenceKey:string; summary: McpPreparedSummary; projectId: string; contractProjectId: string; createdAt: string; intentId?: string; pendingIntent?: string; pending?: Promise<McpRunHandle>; attempted?: boolean; rejected?: boolean; discard(): Promise<void> };
 type McpOwnedLocalOperation = { handle: McpRunHandle; controller: AbortController; completion: Promise<InvocationOutput> };
 type LocalDeadline = { controller: AbortController; jobTimeoutMs: number; deadlineAt: string; clear(): void };
 type McpExecutionTicket = McpTicketBase & ({ kind: "online"; prepared: PreparedMemberRun; localHandle?: McpRunHandle } | { kind: "local"; prepared: PreparedExecution; deadline: LocalDeadline; run?: McpOwnedLocalOperation });
@@ -103,7 +104,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
   const localHost = options.localHost ?? defaultLocalHost;
   const tickets = createMcpTickets<McpExecutionTicket>(options.limits);
   const journal = createMcpIntentJournal(options.privateRoot, options.limits);
-  const owned = createOwnedLocalRuns(options.source, options.limits);
+  const owned = createOwnedLocalRuns(options.source, options.limits,options.privateRoot);
   const runs = new Map<string, McpOwnedRun>();
   const ownedOnlineLocal = new Map<PreparedMemberRun, () => Promise<void>>();
   let closed = false;
@@ -180,7 +181,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
           budgets: { jobTimeoutMs: deadline!.jobTimeoutMs }, deadlineAt: deadline!.deadlineAt,
           limitations: ["local-default-policy", "job-deadline-includes-prepare-and-ticket-wait", "cancel-grace-is-not-hard-termination"],
           definitionRevision: prepared.snapshot.definitionRevision, expiresAt: new Date(Date.now() + tickets.ttlMs).toISOString() });
-        tickets.add(ticketId, { kind: "local", prepared, deadline: deadline!, summary, projectId: input.projectId, contractProjectId: project.snapshot.project.id,
+        tickets.add(ticketId, { kind: "local", preferenceKey: project.preferenceKey, prepared, deadline: deadline!, summary, projectId: input.projectId, contractProjectId: project.snapshot.project.id,
           createdAt: new Date().toISOString(), discard: async () => { deadline!.clear(); await localHost.discard?.(prepared); } });
         deadlineTicket = ticketId; published = true;
         return summary;
@@ -197,7 +198,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       const ticketId = randomUUID();
       const summary: McpPreparedSummary = Object.freeze({ ...prepared.summary, ticketId, definitionRevision: project.snapshot.definitionRevision,
         expiresAt: new Date(Date.now() + tickets.ttlMs).toISOString() });
-      tickets.add(ticketId, { kind: "online", prepared, summary, projectId: input.projectId, contractProjectId: project.snapshot.project.id, createdAt: new Date().toISOString(), discard: () => capability.member.discardPrepared(prepared) });
+      tickets.add(ticketId, { kind: "online", preferenceKey: project.preferenceKey, prepared, summary, projectId: input.projectId, contractProjectId: project.snapshot.project.id, createdAt: new Date().toISOString(), discard: () => capability.member.discardPrepared(prepared) });
       return summary;
       } finally { if (!published) deadline?.clear(); release(); }
     },
@@ -207,12 +208,16 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       signal = AbortSignal.any([signal, preparationLifetime.signal]);
       const consumed = owned.ticket(input.ticketId);
       if (consumed) {
+        if(input.projectId!==undefined && consumed.projectId!==input.projectId) throw new Error("project-scope-mismatch");
         if (consumed.intentId !== input.intentId) throw new Error("intent_conflict");
         await authenticate(signal); assertOpen(); signal.throwIfAborted();
+        if(consumed.preferenceKey && consumed.preferenceKey!==(await options.source.readProject(consumed.projectId,signal)).preferenceKey)
+          throw new Error("project-scope-mismatch");
         return consumed.handle;
       }
       await tickets.assertUnusedFresh(input.ticketId);
       const ticket = tickets.get(input.ticketId);
+      if(ticket && input.projectId!==undefined && ticket.projectId!==input.projectId) throw new Error("project-scope-mismatch");
       if (ticket?.kind === "local") signal = AbortSignal.any([signal, ticket.deadline.controller.signal]);
       if (ticket?.intentId !== undefined && ticket.intentId !== input.intentId) throw new Error("intent_conflict");
       if (ticket?.pendingIntent !== undefined && ticket.pendingIntent !== input.intentId) throw new Error("intent_conflict");
@@ -226,10 +231,10 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         if (ticket.run) return ticket.run.handle;
         const project = await options.source.readProject(ticket.projectId, signal);
         assertOpen(); signal.throwIfAborted();
-        if (project.snapshot.definitionRevision !== ticket.summary.definitionRevision) throw new Error("mcp-ticket-definition-changed");
+        if (project.preferenceKey !== ticket.preferenceKey || project.snapshot.definitionRevision !== ticket.summary.definitionRevision) throw new Error("mcp-ticket-definition-changed");
         const controller = ticket.deadline.controller;
         const handle: McpRunHandle = { runId: ticket.summary.runId, location: ticket.summary.location, state: "running" };
-        const record = owned.begin(input.ticketId, input.intentId, ticket.projectId, ticket.contractProjectId, handle, ticket.summary.definitionRevision);
+        const record = owned.begin(input.ticketId, input.intentId, ticket.projectId, ticket.contractProjectId, handle, ticket.summary.definitionRevision,ticket.preferenceKey);
         ticket.intentId = input.intentId;
         const completion = Promise.resolve().then(() => localHost.start(ticket.prepared, handle.runId, controller.signal)).finally(ticket.deadline.clear);
         const run: McpOwnedLocalOperation = { handle, controller, completion };
@@ -248,11 +253,12 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       if (capability.kind !== "online" || ticket?.kind === "local") return unimplemented();
       if (!ticket || ticket.attempted) {
         const receipt = await journal.read(input.ticketId);
+        if(receipt && input.projectId!==undefined && receipt.projectId!==input.projectId) throw new Error("project-scope-mismatch");
         if (!receipt) throw new Error("mcp-ticket-unavailable");
         if (receipt.intentId !== input.intentId) throw new Error("intent_conflict");
         if (receipt.state === "rejected" || ticket?.rejected) throw new Error("intent_conflict");
         const context = capability.contextFor(receipt.projectId);
-        if (receipt.serverIdentity !== options.source.identity.serverIdentity || receipt.memberId !== context.ownerId
+        if (receipt.serverIdentity !== options.source.identity.serverIdentity || receipt.memberId !== options.source.identity.memberIdentity
           || receipt.profileGeneration !== capability.generation || receipt.workspaceId !== context.scope.workspaceId || receipt.groupId !== context.scope.groupId) throw new Error("mcp-receipt-source-changed");
         const prior = await capability.member.findIntent(context, input.intentId, signal);
         if (!prior) throw new Error("execution-outcome-uncertain");
@@ -275,7 +281,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       const summary = ticket.prepared.summary;
       const receipt: McpIntentReceipt = {
         formatVersion: 1, ticketId: input.ticketId, intentId: input.intentId, sourceKind: "online",
-        serverIdentity: options.source.identity.serverIdentity!, memberId: context.ownerId, profileGeneration: capability.generation,
+        serverIdentity: options.source.identity.serverIdentity!, memberId: options.source.identity.memberIdentity!, profileGeneration: capability.generation,
         workspaceId: context.scope.workspaceId, groupId: context.scope.groupId, projectId: context.scope.projectId,
         contractProjectId: ticket.contractProjectId, location: summary.location, snapshotId: summary.snapshotId,
         manifestHash: summary.manifestHash, definitionRevision: ticket.summary.definitionRevision, assetVersion: summary.assetVersion,
@@ -294,7 +300,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       await tickets.assertUnusedFresh(input.ticketId);
       if (summary.location.kind === "local") {
         const record = owned.begin(input.ticketId, input.intentId, ticket.projectId, ticket.contractProjectId,
-          { runId: summary.runId, location: summary.location, state: "preparing" }, ticket.summary.definitionRevision);
+          { runId: summary.runId, location: summary.location, state: "preparing" }, ticket.summary.definitionRevision,ticket.preferenceKey);
         record.stop = () => capability.member.stopOwnedLocalRun(ticket.prepared);
       }
       ticket.intentId = input.intentId;
@@ -333,11 +339,14 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       try { return await operation; }
       finally { if (ticket) { ticket.pending = undefined; ticket.pendingIntent = undefined; } }
     },
-    async cancel(runId, signal) {
+    async cancel(runId, signal, projectId) {
       assertOpen();
       signal.throwIfAborted();
       const local = owned.get(runId);
       if (local) {
+        if(projectId!==undefined && local.projectId!==projectId) throw new Error("project-scope-mismatch");
+        if(local.preferenceKey && local.preferenceKey!==(await options.source.readProject(local.projectId,signal)).preferenceKey)
+          throw new Error("project-scope-mismatch");
         const capability = executionCapabilityFor(options.source);
         if (capability.kind === "online") {
           await authenticate(signal); assertOpen(); signal.throwIfAborted();
@@ -346,7 +355,8 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         return;
       }
       const run = runs.get(runId);
-      if (!run) throw new Error("mcp-run-unavailable");
+      if(run && projectId!==undefined && run.projectId!==projectId) throw new Error("project-scope-mismatch");
+      if (!run) return cancelRecoveredAgent(options.source,runId,signal,projectId);
       if (run.kind === "local") {
         run.operation.controller.abort(new Error("mcp-local-run-cancelled"));
         await run.operation.completion.catch(() => {});

@@ -1,4 +1,4 @@
-import { scopeErrors, selectedProject } from "../automation/scope.js";
+import { scopeErrors, selectedProject, resolveProject } from "../automation/scope.js";
 import { selectTarget } from "../automation/catalog.js";
 import { z } from "zod";
 import { DebugInvocationSchema } from "@apicc/core/schema";
@@ -22,8 +22,9 @@ const prepareSchema = z.object({
     TaskTargetSchema.options[3].extend({ inputs: z.record(z.string(), z.json()).optional() }),
   ]).optional(), environmentId: z.string().min(1).max(512).optional(), runConfig: RunConfigSchema.omit({ stress: true }).optional(),
 }).strict();
-const startSchema = z.object({ ticketId: z.string().uuid(), intentId: z.string().min(1).max(512) }).strict();
-const cancelSchema = z.object({ runId: z.string().min(1).max(512) }).strict();
+const scopeFields={projectId:z.string().min(1).optional(),projectRef:z.string().min(1).optional()};
+const startSchema = z.object({ ...scopeFields, ticketId: z.string().uuid(), intentId: z.string().min(1).max(512) }).strict();
+const cancelSchema = z.object({ ...scopeFields, runId: z.string().min(1).max(519) }).strict();
 
 const safeReasons = new Map<string, string>([
   ["intent_conflict", "意图与原固定输入冲突；不得换票据重发，请查询原运行。"],
@@ -36,6 +37,7 @@ const safeReasons = new Map<string, string>([
   ["mcp-local-active-capacity", "活动或不确定运行已满；请先查询和收束原运行。"],
   ["mcp-local-intent-metadata-capacity", "防重元数据额度已满；原运行仍可查询，不会忘记已消费意图。"],
   ["mcp-execution-host-closed", "本宿主已关闭，不能再启动运行。"],
+  ["mcp-result-storage-unavailable","私有运行回执无法安全写入，请先检查存储位置及访问权限。"],
   ["mcp-run-unavailable", "本宿主没有该运行的精确取消引用；未按 ID 猜测或取消其他运行。"],
   ["mcp-ticket-unavailable", "票据不可用或无法对账；不代表从未执行，请勿重新提交。"],
   ["execution-outcome-uncertain", "执行结果不确定；仅可查询原票据和意图，请勿重新提交。"],
@@ -77,7 +79,7 @@ function safeError(error: unknown, stage: ExecutionStage): string {
   return "执行操作被拒绝或未能完成；结果尚未确认，请查询原票据/运行，不要重新提交。原始错误与秘密未返回。";
 }
 
-export function registerExecutionTools(server: McpServer, getSource: () => Promise<McpSource>, getHost: () => Promise<McpExecutionHost>, maxBytes: number): void {
+export function registerExecutionTools(server: McpServer, getSource: () => Promise<McpSource>, getHost: () => Promise<McpExecutionHost>, maxBytes: number, remote = false): void {
   const publicId = (id: string) => /^[A-Za-z0-9_.-]{1,128}$/.test(id) ? id : "见已选对象";
   const result = (source: McpSource | undefined, data: object, message: string, isError = false) => {
     const value = { content: [{ type: "text" as const, text: message }], structuredContent: { source: source?.identity ?? null, data }, ...(isError ? { isError: true } : {}) };
@@ -94,6 +96,7 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
   };
   server.registerTool("prepare-run", { title: "准备保存的执行目标", description: "只准备当前来源的保存 case/suite/workflow，不发送业务请求；权限、档位与额度由操作人启动配置固定。", inputSchema: prepareSchema, annotations: { readOnlyHint: false } }, async (input, extra) => invoke("prepare", async host => {
     const source = await getSource();
+    if(remote && input.location.kind!=="agent") throw new Error("project-scope-mismatch");
     const project = await selectedProject(source,input,extra.signal);
     const target = selectTarget(source,project,input.targetRef,input.target);
     const summary = await host.prepare({projectId:project.projectId,expectedRevision:project.revision,target,
@@ -106,12 +109,14 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     return { data: summary, text: `执行准备完成。项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
   }));
   server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
-    const handle = await host.start(input, extra.signal);
+    const ref=await resolveProject(await getSource(),input,extra.signal,true);
+    const handle = await host.start({...input,projectId:ref.projectId}, extra.signal);
     const locations = { local: "本地", agent: "代理" }, states = { preparing: "准备中", running: "运行中", queued: "排队中", ended: "已结束" };
     return { data: handle, text: `票据 ${input.ticketId} 已接纳运行 ${handle.runId}。位置 ${locations[handle.location.kind]}，状态 ${states[handle.state]}。业务请求可能已发出并改变数据。接纳不保证业务完成或成功。用 get-run/get-report 读取原运行，勿换 intentId 重发。` };
   }));
   server.registerTool("cancel-run", { title: "取消精确拥有的运行", description: "只取消本宿主已知的精确运行；本地等待实际收束，在线按当前成员权限提出取消。", inputSchema: cancelSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("cancel", async host => {
-    await host.cancel(input.runId, extra.signal);
+    const ref=await resolveProject(await getSource(),input,extra.signal,true);
+    await host.cancel(input.runId, extra.signal,ref.projectId);
     return { data: { runId: input.runId }, text: `运行 ${input.runId} 的取消请求已处理。已发送的业务请求无法撤回。远端请求被接纳不代表已终止，请查询原运行状态。` };
   }));
 }

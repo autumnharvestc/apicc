@@ -1,11 +1,11 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Command } from "commander";
 import { createExecutionEvidenceCollector, createProjectSnapshot, prepareTestData, resolveSuitePlan, suiteCaseRequests, SuiteRunner, suiteToRunResult, validateSuiteData, validateSuiteExecution,
   type PluginRegistry, type SuiteRunOverrides } from "@apicc/core";
 import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./credentials.js";
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
 import { createOutputSanitizer } from "./output.js";
+import { prepareReports } from "./reporting.js";
+import type { CliMachineOutput } from "./machineOutput.js";
 
 interface TestOptions {
   project: string;
@@ -19,6 +19,7 @@ interface TestOptions {
 }
 export function registerTestingCommands(program: Command, host: {
   registry: PluginRegistry;
+  machine?: CliMachineOutput;
   log: (line: string) => void;
   workspaceRoot: () => string | null;
   credentialOptions: CredentialHostOptions;
@@ -63,27 +64,27 @@ export function registerTestingCommands(program: Command, host: {
           const preview = validateSuiteData(plan, data);
           validateSuiteExecution(snapshot, plan, host.registry);
           if (mode === "preview") { host.log(JSON.stringify(preview)); return; }
-          for (const format of plan.reporters) if (format !== "json" && !host.registry.getReporter(format)) throw new Error(`未注册报告格式: ${format}`);
+          const publish = prepareReports({ kind: "suite", registry: host.registry, root, projectId: project.id,
+            runsDir: opts.runsDir, reporters: plan.reporters.length ? plan.reporters.join(",") : "json" });
           const prepared = await prepareExecutionRunFromSnapshot(workspace, group.id, project, snapshot, suiteCaseRequests(snapshot, plan), host.credentialOptions,
             undefined, undefined, { workspaceRoot: root, environmentId: plan.environmentId, preparedTestData: data, signal: controller.signal });
           const output = createOutputSanitizer(prepared.secrets);
           sanitizer = output;
           const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: plan.environmentId, dataDigest: data.digest, datasetId: plan.datasetId }, prepared.secrets, { mode: opts.evidence as "none" | "failures" | "all" });
+          host.machine?.started();
           const result = await new SuiteRunner({ registry: host.registry }).run(prepared.run, plan, { workspaceRoot: root, signal: controller.signal,
             observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: (execution, identity) => evidence.observe(execution, { ...identity, workflowId: plan.entries.find((entry) => entry.id === identity.entryId)?.workflowId }) });
           sanitizer = evidence.boundary();
-          const safe = evidence.projectRun(suiteToRunResult(result));
-          const outDir = opts.runsDir ?? join(root, ".apicc", "runs"); mkdirSync(outDir, { recursive: true });
-          writeFileSync(join(outDir, `suite-run-${result.suiteRunId}.json`), JSON.stringify(safe, null, 2));
-          // JSON is durable before optional presentation formats; C1 owns richer evidence projection.
-          let reportFailure = false;
-          for (const format of plan.reporters) if (format !== "json") try { await host.registry.getReporter(format)!.render(safe, outDir); }
-          catch { reportFailure = true; host.log(`${format} 报告渲染失败；安全 JSON 已保留`); }
+          const safe = evidence.projectRun({ ...suiteToRunResult(result), requestFacts: result.requestFacts });
+          const outcome = await publish(safe, line => host.log(sanitizer.redactText(line)));
+          host.machine?.setReport(outcome);
           host.log(output.redactText(`套件条目 ${result.total} · 通过 ${result.passed} · 失败 ${result.failed} · 跳过 ${result.skipped}；实际用例行 ${safe.total}`));
-          process.exitCode = result.verdict === "passed" && !reportFailure ? 0 : 1;
+          process.exitCode = result.verdict === "passed" && !outcome.errors.length ? 0 : 1;
         } catch (error) {
           process.exitCode = 1;
-          host.log(sanitizer.redactText(error instanceof Error ? error.message : "套件执行失败"));
+          const message = sanitizer.redactText(error instanceof Error ? error.message : "套件执行失败");
+          if (host.machine) host.machine.fail(new Error(message));
+          else host.log(message);
         } finally {
           if (mode === "run") { process.off("SIGINT", abort); process.off("SIGTERM", abort); }
         }

@@ -4,6 +4,7 @@ import type { McpSource, McpRun, McpReport, McpProjectRead } from "./source.js";
 interface OnlineCapability {
   kind: "online";
   generation: string;
+  projectRequest?(projectId:string, signal:AbortSignal):ReturnType<typeof import("@apicc/execution/client").createMemberExecutionRequest>;
   authenticate(signal: AbortSignal): Promise<void>;
   isInvalid(): boolean;
   contextFor(projectId: string): MemberExecutionContext;
@@ -20,8 +21,8 @@ export type McpExecutionCapability = OnlineCapability | LocalCapability;
 const capabilities = new WeakMap<McpSource, McpExecutionCapability>();
 export interface OwnedRunReader {
   revision(): number;
-  list(projectId: string): McpRun[];
-  get(runId: string): McpRun | undefined;
+  list(projectId: string, preferenceKey?: string): McpRun[];
+  get(runId: string, preferenceKey?: string): McpRun | undefined;
   report(runId: string, project: McpProjectRead, signal: AbortSignal): Promise<McpReport>;
 }
 const readers = new WeakMap<McpSource, Set<OwnedRunReader>>();

@@ -16,6 +16,7 @@ import { createOutputSanitizer } from "../output.js";
 import { assertWorkspaceUsable, listApiLocations, loadWorkspace, locateApi } from "../workspace.js";
 import { boundedJson } from "./pagination.js";
 import { createMcpSource, type McpSource } from "./source.js";
+import {listProjects} from "../automation/scope.js";
 import { registerSourceTools } from "./sourceTools.js";
 import { createMcpExecutionHost, type McpExecutionHostOptions } from "./execution.js";
 import { registerExecutionTools } from "./executionTools.js";
@@ -24,6 +25,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export interface McpServerOptions extends CredentialHostOptions {
+  remote?: boolean;
+  allowWrite?: boolean;
+  allowStress?: boolean;
   allowRun?: boolean;
   registry?: PluginRegistry;
   log?: (line: string) => void;
@@ -43,11 +47,11 @@ export function createScopedMcpServer(source: McpSource, options: McpServerOptio
   const host = options.allowRun ? executionHost(source, options) : undefined;
   const server = new McpServer({ name: "apicc", version });
   installToolResultBudget(server, maxBytes);
-  registerSourceTools(server, async () => source, maxBytes);
+  registerSourceTools(server, async () => source, maxBytes,!options.remote);
   if (host) {
-    registerExecutionTools(server, async () => source, async () => host, maxBytes);
+    registerExecutionTools(server, async () => source, async () => host, maxBytes,options.remote);
     const capability = executionCapabilityFor(source);
-    if (capability.kind === "local") registerLegacyRunCase(server, capability.root, options, maxBytes);
+    if (capability.kind === "local" && !options.remote) registerLegacyRunCase(server, capability.root, options, maxBytes,source);
   }
   const close = server.close.bind(server);
   let closing: Promise<void> | undefined;
@@ -97,7 +101,7 @@ export function createMcpServer(root: string, options: McpServerOptions = {}): M
   const server = new McpServer({ name: "apicc", version });
   let source: Promise<McpSource> | undefined;
   let host: Promise<ReturnType<typeof createMcpExecutionHost>> | undefined;
-  const getSource = () => source ??= createMcpSource({ workspace: root, registry });
+  const getSource = () => source ??= createMcpSource({ workspace: root, registry,privateRoot:options.privateRoot });
   const maxBytes = outputBudget(options);
   installToolResultBudget(server, maxBytes);
   registerSourceTools(server, getSource, maxBytes);
@@ -114,7 +118,7 @@ export function createMcpServer(root: string, options: McpServerOptions = {}): M
   return server;
 }
 
-function registerLegacyRunCase(server: McpServer, root: string, options: McpServerOptions, maxBytes: number): void {
+function registerLegacyRunCase(server: McpServer, root: string, options: McpServerOptions, maxBytes: number, source?: McpSource): void {
   const registry = options.registry ?? createDefaultRegistry();
   const credentialOptions = {
     ...(options.secretStore ? { secretStore: options.secretStore } : {}),
@@ -131,7 +135,7 @@ function registerLegacyRunCase(server: McpServer, root: string, options: McpServ
           caseId: z.string().min(1).describe("用例 ID（见 get-api-design 产出的用例表）"),
         },
       },
-      async ({ apiPath, caseId }) => {
+      async ({ apiPath, caseId },extra) => {
         let sanitizer = createOutputSanitizer([]);
         let attempted = false; let executed = false;
         const boundedError = (message: string) => {
@@ -144,6 +148,8 @@ function registerLegacyRunCase(server: McpServer, root: string, options: McpServ
           }
         };
         try {
+          if (source && !(await listProjects(source,extra.signal)).some(p=>apiPath.startsWith("groups/"+p.groupId+"/projects/"+p.projectId+"/")))
+            return boundedError("项目与当前来源不匹配，请重新选择。");
           const state = await loadWorkspace(registry, root);
           assertWorkspaceUsable(state);
           const location = locateApi(state.workspace, apiPath);

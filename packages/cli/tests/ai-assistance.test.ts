@@ -10,6 +10,7 @@ import { parse as parseYaml } from "yaml";
 import { createAiConfigRepository, createDefaultAiConfigDocument, createDefaultRegistry, createProjectSnapshot, fileStorage, aiCredentialAudience, type AiConfigDocument, type AiSecretBackend, type Workspace } from "@apicc/core";
 import { runCli, type RunCliDeps } from "../src/main.js";
 import { readLocalAiReports } from "../src/ai/commands.js";
+import { localReportId } from "../src/mcp/reports.js";
 import { onlineFixture } from "./mcp-online.fixture.js";
 import { createMcpSource } from "../src/mcp/source.js";
 
@@ -70,7 +71,7 @@ function savedReport(f: Awaited<ReturnType<typeof fixture>>, patch: Record<strin
     executionIdentity: { projectId, definitionRevision: f.snapshot.definitionRevision }, collectionId, collectionName: "existing report",
     startedAt: "2026-10-30T00:00:00.000Z", finishedAt: "2026-10-30T00:00:01.000Z", total: 0, passed: 0, failed: 0, cases: [], ...patch };
   const path = join(directory, name); writeFileSync(path, JSON.stringify(report));
-  return { path, reportId: `report:${createHash("sha256").update(name).digest("hex")}` };
+  return { path, reportId: localReportId(f.root, projectId, name, "legacy") };
 }
 
 describe("personal model selection and native assistance", () => {
@@ -119,7 +120,7 @@ describe("personal model selection and native assistance", () => {
   });
   it('final B pending CLI branch posterior validation rejects a real owned non-case report', async () => {
     const f = await fixture(), path = join(f.root, '.apicc', 'runs'); mkdirSync(path, { recursive: true });
-    const name = 'owned-stress.json', reportId = `report:${createHash('sha256').update(name).digest('hex')}`;
+    const name = 'owned-stress.json', reportId = localReportId(f.root, projectId, name, "legacy");
     writeFileSync(join(path, name), JSON.stringify({ projectId, definitionRevision: f.snapshot.definitionRevision, concurrency: 1, totalRequests: 0, ok: 0, failed: 0, durationMs: 1, rps: 0,
       latency: { min: 0, avg: 0, max: 0, p50: 0, p90: 0, p95: 0, p99: 0 }, statusDist: {}, errorKinds: {}, startedAt: 0, finishedAt: 1 }));
     expect(readLocalAiReports(f.root, projectId).find(item => item.reportId === reportId)?.report).toMatchObject({ concurrency: 1 });
@@ -327,15 +328,20 @@ describe("confirmed output and saved report boundaries", () => {
     expect(() => readLocalAiReports(f.root, projectId)).toThrow(/报告.*边界/);
     expect(f.requests).toEqual([]);
   });
-  it("bounds the saved report directory rather than reading arbitrarily many files", async () => {
+  it("A06 lists 101 saved reports in bounded pages", async () => {
     const f = await fixture();
     for (let n = 0; n < 101; n++) savedReport(f, {}, `run-${n}.json`);
-    await expect(f.run(["reports", projectPath])).rejects.toThrow(/报告.*数量/);
+    await f.run(["reports", projectPath]);
+    expect(f.logs.filter(line => line.startsWith("report:"))).toHaveLength(101);
   });
-  it("bounds each saved report byte size before parsing", async () => {
+  it("A06 bounds each report before parsing and keeps other reports readable", async () => {
     const f = await fixture(); const selected = savedReport(f);
     writeFileSync(selected.path, " ".repeat(16 * 1024 * 1024 + 1));
-    await expect(f.run(["reports", projectPath])).rejects.toThrow(/报告.*大小/);
+    const readable = savedReport(f, {}, "readable.json");
+    await f.run(["reports", projectPath]);
+    expect(f.logs.join("\n")).toContain(readable.reportId);
+    expect(f.logs.join("\n")).toMatch(/超额\s*1/);
+    expect(f.logs.join("\n")).not.toContain(selected.reportId);
   });
 });
 

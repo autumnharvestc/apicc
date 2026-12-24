@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceOutputBoundary } from "@apicc/core";
 import { homedir, platform } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -106,9 +106,12 @@ import {
   stableCredentialError,
   type CredentialHostOptions,
 } from "./credentials.js";
+import { registerOAuthAuthorization } from "./mcp/authorization.js";
 import type { ExecutionCredentialSelection } from "./credentials.js";
 import { createOutputSanitizer } from "./output.js";
 import { registerTestingCommands } from "./testing.js";
+import { assertCustomDirectory, prepareReports } from "./reporting.js";
+import { CliMachineOutput, parseMachineOutput } from "./machineOutput.js";
 import {
   assertWorkspaceUsable,
   listApiLocations,
@@ -401,19 +404,6 @@ async function readSecretFromStdin(): Promise<string> {
   return chunks.join("").replace(/\r?\n$/, "");
 }
 
-let lastRunFileTime = 0;
-let runFileSequence = 0;
-function nextRunFileId(): string {
-  const now = Date.now();
-  if (now > lastRunFileTime) {
-    lastRunFileTime = now;
-    runFileSequence = 0;
-  } else {
-    runFileSequence += 1;
-  }
-  return `${lastRunFileTime.toString(36).padStart(10, "0")}${runFileSequence.toString(36).padStart(4, "0")}`;
-}
-
 /** CLI 入口绝对路径（dist/bin.js）：由本模块编译产物位置推导，子进程 worker 与父进程同一份安装。 */
 function cliEntryPath(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "bin.js");
@@ -665,19 +655,37 @@ export async function runCli(
   log: (line: string) => void = console.log,
   deps: RunCliDeps = {},
 ): Promise<number> {
+  const options = parseMachineOutput(argv);
+  if (!options.enabled) return runCliCommand(argv, registry, log, deps);
+  const machine = new CliMachineOutput();
+  let code = 0;
+  try {
+    if (options.duplicate) throw new Error("不能重复指定全局 --output");
+    code = await runCliCommand(options.args, registry, machine.log, deps, machine);
+  } catch (error) { machine.fail(error); }
+  const result = machine.finish(code, log);
+  process.exitCode = result;
+  return result;
+}
+
+async function runCliCommand(
+  argv: string[], registry: PluginRegistry, log: (line: string) => void, deps: RunCliDeps, machine?: CliMachineOutput,
+): Promise<number> {
   const hostLog = log;
   // 进入时重置进程退出码：同进程多次调用 runCli（编程/测试场景）互不串扰，
   // 各命令只反映本次调用的结果（bin.ts 执行完毕后会把返回值写回 process.exitCode）。
   process.exitCode = 0;
   const { Command, Option } = await import("commander");
   const program = new Command();
+  if (machine) program.exitOverride().configureOutput({ writeOut: log, writeErr: () => {} });
+  program.addHelpText("after", "\n在子命令前加 --output json 获取版本化机器结果。");
   const hostVersion: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
   let pluginHost: UserPluginHost | undefined;
   const getPluginHost = () => pluginHost ??= createUserPluginHost({ hostVersion, registry, homeDir: deps.pluginsHomeDir,
     enabled: (program.opts() as { plugins?: boolean }).plugins !== false && deps.loadPlugins !== false });
   program.name("apicc").description("apicc 命令行——接口定义与测试驱动开发").version(hostVersion);
-  registerTestingCommands(program, { registry, log, workspaceRoot: () => findWorkspaceRoot(process.cwd()), credentialOptions: credentialHostOptions(deps) });
-  const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, root: () => findWorkspaceRoot(process.cwd()) ?? undefined, credentials: credentialHostOptions(deps),
+  registerTestingCommands(program, { registry, log, machine, workspaceRoot: () => findWorkspaceRoot(process.cwd()), credentialOptions: credentialHostOptions(deps) });
+  const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, machine, root: () => findWorkspaceRoot(process.cwd()) ?? undefined, credentials: credentialHostOptions(deps),
     workerArgs: (identity) => [cliEntryPath(), "stress-plan-worker", "--run-id", identity.runId, "--worker-id", identity.workerId], spawnWorker: deps.spawnLocalStressWorker,
     prepareLegacy: async (configuration, signal, workerRegistry) => {
       const registry = workerRegistry;
@@ -734,6 +742,7 @@ export async function runCli(
   const credentials = program.command("credentials").description("绑定、检查或移除项目凭据（值仅从标准输入读取）");
   credentials
     .command("save")
+    .alias("rotate")
     .argument("<projectPath>", "项目完整 UUID 路径（groups/<groupId>/projects/<projectId>）")
     .argument("<refId>", "项目接口认证中引用的 opaque ref ID")
     .description("从标准输入绑定 test-auto 凭据，不接受 argv 明文且不回显")
@@ -795,7 +804,7 @@ export async function runCli(
       log(`凭据已移除：${projectPath} ${ref.id}`);
     });
 
-  const oauth = program.command("oauth").description("查看或操作项目 OAuth profile（授权码首次授权请使用桌面端）");
+  const oauth = program.command("oauth").description("管理项目 OAuth 配置，授权码模式使用 authorize");
   async function resolveOAuthContext(projectPath: string, environmentId?: string) {
     const root = findWorkspaceRoot(process.cwd());
     if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
@@ -837,6 +846,7 @@ export async function runCli(
     ...(summary.grantedScope === undefined ? {} : { grantedScope: summary.grantedScope }),
     ...(summary.errorCode === undefined ? {} : { errorCode: summary.errorCode }),
   });
+  registerOAuthAuthorization(oauth, deps, resolveOAuthContext, prepareOAuthNetwork, log);
   oauth.command("list")
     .argument("<projectPath>", "项目完整 UUID 路径")
     .option("--env <environmentId>", "环境 UUID；省略表示项目级 profile")
@@ -865,7 +875,7 @@ export async function runCli(
       const summary = (await host.listProfiles()).find((item) => item.profile.profileId === profileId);
       if (summary === undefined) throw new Error("[OAUTH_PROFILE_NOT_FOUND] 未找到指定 profile");
       if (summary.profile.flow !== "client_credentials") {
-        throw new Error("[OAUTH_AUTHORIZATION_REQUIRED] CLI acquire 仅支持 client_credentials；授权码首次授权请使用桌面端");
+        throw new Error("[OAUTH_AUTHORIZATION_REQUIRED] CLI acquire 仅支持 client_credentials，请使用 apicc oauth authorize 完成授权码首次授权");
       }
       const network = await prepareOAuthNetwork(context);
       const coordinator = createOAuthProfileCoordinator({
@@ -929,7 +939,7 @@ export async function runCli(
     .command("run")
     .argument("<collectionPath>", "集合完整 UUID 路径（groups/<groupId>/projects/<projectId>/collections/<collectionId>）")
     .requiredOption("--env <name>", "环境名称")
-    .option("--reporters <list>", "报告格式，逗号分隔", "html")
+    .option("--reporters <list>", "报告格式 json,html,junit 或已注册插件，逗号分隔", "html")
     .option("--runs-dir <dir>", "运行历史输出目录")
     .option("--fail-fast", "首个失败后停止", false)
     .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
@@ -941,6 +951,7 @@ export async function runCli(
       assertWorkspaceUsable(state);
       const location = locateCollection(state.workspace, collectionPath);
       const { collection, project } = location;
+      const publish = prepareReports({ kind: "collection", registry, root, projectId: project.id, runsDir: opts.runsDir, reporters: opts.reporters });
       const env = project.environments.find((candidate) => candidate.name === opts.env);
       if (!env) throw new Error(`未找到环境: ${opts.env}`);
 
@@ -975,14 +986,22 @@ export async function runCli(
         failFast: opts.failFast,
       });
       // Host persists only the projected result; do not let Core write an unredacted raw result.
-      const runsOutDir = opts.runsDir ?? join(root, ".apicc", "runs");
+      const requestFacts = { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 };
       let result: import("@apicc/core").RunResult;
       const evidence = createExecutionEvidenceCollector({ projectId: runPrepared.snapshot.project.id, definitionRevision: runPrepared.snapshot.definitionRevision, environmentId: env.id, dataDigest: runPrepared.run.preparedTestData?.digest }, runPrepared.secrets, { mode: opts.evidence });
       let runFailure = false;
       let runError: string | undefined;
       const httpSession = createHttpSession();
       try {
-        result = await runner.run(runPrepared.run, collection.id, { environmentId: env.id, workspaceRoot: root, httpSession, observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe });
+        machine?.started();
+        result = await runner.run(runPrepared.run, collection.id, { environmentId: env.id, workspaceRoot: root, httpSession, observeContainerConsole: evidence.observeContainerConsole,
+          observeHttp(event) { if (event.type === "request") requestFacts.httpExchanges++; },
+          observeCaseExecution(execution, identity) {
+            requestFacts.requestStarted += Number(execution.requestStarted === true);
+            requestFacts.requestCompleted += Number(execution.requestCompleted === true);
+            evidence.observe(execution, identity);
+          },
+        });
       } catch (error) {
         if (!(error instanceof CollectionRunError)) throw error;
         result = error.partialResult;
@@ -991,18 +1010,12 @@ export async function runCli(
       } finally {
         await httpSession.close();
       }
-      const safeResult = evidence.projectRun(result);
+      const safeResult = evidence.projectRun({ ...result, requestFacts, ...(runFailure && { moduleStopped: true as const }) });
       if (runError) safeLog(evidence.boundary().redactText(runError).slice(0, 4096));
-      mkdirSync(runsOutDir, { recursive: true });
-      writeFileSync(join(runsOutDir, `run-${nextRunFileId()}.json`), JSON.stringify(safeResult, null, 2));
-      for (const format of opts.reporters.split(",")) {
-        const reporter = registry.getReporter(format.trim());
-        if (!reporter) throw new Error(`未注册报告格式: ${format}`);
-        try { const file = await reporter.render(safeResult, runsOutDir, { alreadyProjected: true }); safeLog(`报告已生成: ${file}`); }
-        catch { runFailure = true; safeLog(`${format} 报告渲染失败；安全 JSON 已保留`); }
-      }
+      const outcome = await publish(safeResult, safeLog);
+      machine?.setReport(outcome);
       safeLog(`总计 ${safeResult.total} · 通过 ${safeResult.passed} · 失败 ${safeResult.failed}`);
-      process.exitCode = runFailure || safeResult.failed > 0 ? 1 : 0;
+      process.exitCode = outcome.errors.length || runFailure || safeResult.failed > 0 ? 1 : 0;
     });
 
   // 工作流运行（任务 8）：复用 run 命令的加载/定位/报告模式；结构校验（含环拒绝）由 WorkflowRunner
@@ -1015,7 +1028,7 @@ export async function runCli(
     .option("--inputs <json>", "本次工作流 JSON 输入")
     .option("--concurrency <n>", "本次叶子并发数（1..32）", (value: string) => parsePositiveIntegerOption(value, "--concurrency", 32))
     .option("--timeout-ms <n>", "本次总期限毫秒（1..3600000）", (value: string) => parsePositiveIntegerOption(value, "--timeout-ms", 3600000))
-    .option("--reporters <list>", "报告格式，逗号分隔", "html")
+    .option("--reporters <list>", "报告格式 json,html,junit 或已注册插件，逗号分隔", "html")
     .option("--runs-dir <dir>", "运行历史输出目录")
     .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
     .action(async (workflowPath: string, opts: { inputs?: string; concurrency?: number; timeoutMs?: number; env?: string; forceDraft: boolean; reporters: string; runsDir?: string; evidence: "none" | "failures" | "all" }) => {
@@ -1038,6 +1051,7 @@ export async function runCli(
       validateWorkflowRunOptions(workflow, overrides);
       const snapshot = createProjectSnapshot(project);
       const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id, allowDraft: opts.forceDraft });
+      const publish = prepareReports({ kind: "workflow", registry, root, projectId: project.id, targetId: workflow.id, runsDir: opts.runsDir, reporters: opts.reporters });
       const selected = workflowPlanRequests(snapshot, plan);
       const credentialSelections = selected;
       const controller = new AbortController(); const cancel = () => controller.abort();
@@ -1074,6 +1088,7 @@ export async function runCli(
       const runner = new WorkflowRunner({ registry, environmentId: env?.id, failFast: false });
       const httpSession = createHttpSession();
       try {
+        machine?.started();
         wfr = evidence.projectWorkflow(await runner.run(runPrepared.run, workflow.id, {
           environmentId: env?.id,
           workspaceRoot: root,
@@ -1087,19 +1102,8 @@ export async function runCli(
       }
       const result = wfr.report!;
       finalBoundary = evidence.boundary();
-      // The projected raw result is durable before any reporter is invoked.
-      const runsOutDir = opts.runsDir ?? join(root, ".apicc", "runs");
-      mkdirSync(runsOutDir, { recursive: true });
-      let json = JSON.stringify(result, null, 2);
-      if (Buffer.byteLength(json) > 16 * 1024 * 1024) json = JSON.stringify(result);
-      if (Buffer.byteLength(json) > 16 * 1024 * 1024) throw new Error("Workflow JSON exceeds capacity");
-      writeFileSync(join(runsOutDir, `workflow-${wfr.workflowId}-${randomUUID()}.json`), json);
-      let reportFailure = false;
-      for (const format of opts.reporters.split(",")) {
-        const reporter = registry.getReporter(format.trim());
-        try { if (!reporter) throw new Error("报告格式未注册"); const file = await reporter.render(result, runsOutDir, { alreadyProjected: true }); safeLog(`报告已生成: ${file}`); }
-        catch { reportFailure = true; safeLog(`${format} 报告渲染失败；安全 JSON 已保留`); }
-      }
+      const outcome = await publish(result, safeLog);
+      machine?.setReport(outcome);
       for (const w of wfr.warnings) safeLog(`[警告] ${w}`);
       for (const node of wfr.nodeResults) {
         if (node.state === "skipped") {
@@ -1108,7 +1112,7 @@ export async function runCli(
       }
       safeLog(`节点统计：总计 ${wfr.total} · 通过 ${wfr.passed} · 失败 ${wfr.failed} · 跳过 ${wfr.skipped}`);
       safeLog(`最终调用：${wfr.verdict} · 真实执行行 ${result.total} · 历史失败行 ${result.failed}`);
-      process.exitCode = reportFailure || !runPrepared || wfr.verdict !== "passed" ? 1 : 0;
+      process.exitCode = outcome.errors.length || !runPrepared || wfr.verdict !== "passed" ? 1 : 0;
       } finally { process.removeListener("SIGINT", cancel); process.removeListener("SIGTERM", cancel); }
     });
 
@@ -1213,6 +1217,7 @@ export async function runCli(
             return abortedDebugResult(plan, runId, startedAt, { markers: preparedSecrets, projectionReliable });
           }
           httpSession = createHttpSession();
+          machine?.started({ runId });
           return runDebugExecution(plan, prepared.run, {
             registry,
             workspaceRoot: root,
@@ -1246,7 +1251,10 @@ export async function runCli(
         }
       }
 
-      log(JSON.stringify(safeResult, null, 2));
+      if (machine) machine.set({ status: result.failureKind === "aborted" ? "cancelled"
+        : result.failureKind === "config" && result.exchangeTotal === 0 ? "rejected"
+        : result.failureKind !== undefined || result.run.failed > 0 ? "failed" : "succeeded", data: safeResult });
+      else log(JSON.stringify(safeResult, null, 2));
       process.exitCode = result.failureKind !== undefined || result.run.failed > 0 ? 1 : 0;
     });
 
@@ -1293,11 +1301,12 @@ export async function runCli(
     .option("--allow-target <origin>", "本次运行确认的 HTTP(S) origin（可重复）", collectOption, [])
     .option("--shards <n>", "分片数（必须 <= concurrency；>1 走多 shard 协调）", Number, 1)
     .option("--shard-timeout <s>", "单 shard 超时秒数", Number, 300)
+    .option("--reporters <list>", "压测报告格式 json,html，逗号分隔", "json")
     .option("--runs-dir <dir>", "报告输出目录")
     .action(async (apiPath: string, opts: {
       case: string; env?: string; concurrency: number; iterations?: number; duration?: number; maxRps?: number;
       maxErrorRate?: number; maxAssertionFailureRate?: number; maxP95Ms?: number; minRps?: number;
-      connectionMode: "pooled" | "fresh"; allowTarget: string[]; shards: number; shardTimeout: number; runsDir?: string;
+      connectionMode: "pooled" | "fresh"; allowTarget: string[]; shards: number; shardTimeout: number; runsDir?: string; reporters: string;
     }) => {
       // 所有终止/分片守卫都在工作区读取、目标解析和 worker spawn 之前执行。
       if (!Number.isSafeInteger(opts.shards) || opts.shards < 1) {
@@ -1347,15 +1356,14 @@ export async function runCli(
         ...(opts.minRps !== undefined ? { minRps: opts.minRps } : {}),
       };
       const hasThresholds = Object.keys(thresholds).length > 0;
-      // 产物隔离（规格 §6，对齐 run-workflow）：StressReport JSON 落 runs 目录，默认 .apicc/runs。
-      const runsOutDir = opts.runsDir ?? join(root, ".apicc", "runs");
-      mkdirSync(runsOutDir, { recursive: true });
+      const publish = prepareReports({ kind: "stress", registry, root, projectId: targetInfo.project.id, targetId: apiId, runsDir: opts.runsDir, reporters: opts.reporters });
 
       let report: StressReport;
       let shardFailureCount = 0;
       const stressAbort = new AbortController(), cancelStress = () => stressAbort.abort();
       process.on("SIGINT", cancelStress); process.on("SIGTERM", cancelStress);
       try {
+      machine?.started();
       if (opts.shards === 1) {
         // 单 shard：既有进程内路径，零行为变化（裁定 C：不挂 distributed 段，保持 M2-C 报告原样）。
         report = await createRunner({
@@ -1427,11 +1435,11 @@ export async function runCli(
           .join("; ");
         throw new Error(`压测报告契约校验失败[current_report_invalid]：${detail}`);
       }
-      report = currentReport.data;
-      report.projectId = targetInfo.project.id;
-      report.definitionRevision = targetInfo.prepared.snapshot.definitionRevision;
-      report = redactExecutionOutput(report, sanitizer);
-      writeFileSync(join(runsOutDir, `stress-${apiId}-${Date.now()}.json`), JSON.stringify(report, null, 2));
+      const safeReport = redactExecutionOutput({ ...currentReport.data, projectId: targetInfo.project.id,
+        definitionRevision: targetInfo.prepared.snapshot.definitionRevision }, sanitizer);
+      report = safeReport;
+      const outcome = await publish(safeReport, log);
+      machine?.setReport(outcome);
       const l = report.latency;
       log(`压测完成：总计 ${report.totalRequests} · 成功 ${report.ok} · 失败 ${report.failed} · RPS ${report.rps.toFixed(1)}`);
       log(
@@ -1484,7 +1492,7 @@ export async function runCli(
       }
       // 退出码：任一 shard 失败 → 1；否则沿用「全部请求失败且 total>0 → 1」
       // （压测关注面是性能画像而非断言成败）。
-      process.exitCode = shardFailureCount > 0 || report.verdict?.passed === false ? 1 : 0;
+      process.exitCode = outcome.errors.length || shardFailureCount > 0 || report.verdict?.passed === false ? 1 : 0;
     });
 
   // 分布式压测 worker（M2-D 任务 2）：由 run-stress --shards 协调端以子进程方式调起，也可手工单独运行。
@@ -1718,7 +1726,8 @@ export async function runCli(
     .description("导出当前项目的 Markdown、HTML 或 OpenAPI 文档")
     .argument("<projectPath>", "项目完整 UUID 路径（groups/<groupId>/projects/<projectId>）")
     .requiredOption("--format <format>", "导出格式：markdown、html、openapi-3.0 或 openapi-3.1")
-    .requiredOption("--output <path>", "输出文件路径")
+    .option("--output-file <path>", "输出文件路径")
+    .option("--output <path>", "输出文件路径（兼容旧命令）")
     .option("--encoding <encoding>", "OpenAPI 编码：json 或 yaml", "json")
     .option("--info-version <version>", "OpenAPI info.version（不影响 OpenAPI 规范版本）")
     .option("--allow-lossy", "确认接受诊断中列出的 OpenAPI 语义损失", false)
@@ -1727,7 +1736,8 @@ export async function runCli(
     .option("--tag <tag...>", "导出任一命中所选标签的接口")
     .action(async (projectPath: string, opts: {
       format: string;
-      output: string;
+      output?: string;
+      outputFile?: string;
       encoding: string;
       infoVersion?: string;
       allowLossy: boolean;
@@ -1742,7 +1752,9 @@ export async function runCli(
       if (openapiFormat && opts.encoding !== "json" && opts.encoding !== "yaml") {
         throw new Error("--encoding 只支持 json 或 yaml");
       }
-      if (!opts.output.trim()) throw new Error("--output 必须提供文件路径");
+      if (opts.output !== undefined && opts.outputFile !== undefined) throw new Error("--output 与 --output-file 只能选择一个");
+      const file = opts.outputFile ?? opts.output;
+      if (!file?.trim()) throw new Error("请用 --output-file 或 --output 提供文件路径");
       const filters = [opts.collection, opts.api, opts.tag].filter((filter) => filter !== undefined);
       if (filters.length > 1) throw new Error("--collection、--api、--tag 只能选择一种范围");
       const scope: DocumentScope = opts.collection !== undefined
@@ -1788,10 +1800,11 @@ export async function runCli(
         count = projection.apis.length;
       }
       try {
-        writeDocumentAtomically(opts.output, content);
+        writeDocumentAtomically(file, content);
       } catch {
         throw new Error("文档导出失败：无法写入目标文件");
       }
+      machine?.set({ status: "succeeded", data: { file, count, format: opts.format } });
       log(`文档已导出：${count} 个接口路径（${opts.format}${openapiFormat ? `/${opts.encoding}` : ""}）`);
     });
 
@@ -1814,6 +1827,10 @@ export async function runCli(
     .description("启动固定来源 stdio MCP（默认只读；保存目标执行需 --allow-run）")
     .option("--workspace <root>", "固定的本地工作区根目录（与 --online-profile 互斥）")
     .option("--online-profile <id>", "固定的在线成员来源 profile；须事先独立登录")
+    .option("--project <ref>", "限制为该来源下唯一的项目引用")
+    .option("--local-retention-ms <n>", "本机脱敏报告保留时间，0 表示不留存", Number)
+    .option("--allow-write", "开放项目资产变更工具",false)
+    .option("--allow-stress", "开放压测操作，执行仍需明确授权",false)
     .option("--max-output-bytes <n>", "单次输出预算，默认 131072，范围 4096–1048576 bytes", Number)
     .option("--allow-run", "注册 prepare-run/start-run/cancel-run；本地兼容 run-case（默认只读）", false)
     .addOption(new Option("--local-profile <profile>", "仅本地来源执行档位；不是模型参数").choices(["no-script", "trusted-core-script"]).default("no-script"))
@@ -1825,7 +1842,7 @@ export async function runCli(
     .option("--journal-receipt-bytes <n>", "单项防重元数据上限，默认16384，范围4096–1048576 bytes", Number)
     .option("--journal-max-records <n>", "防重元数据数量（本机内存/在线私有journal），默认1000，范围1–10000", Number)
     .option("--journal-total-bytes <n>", "防重元数据总量，默认8388608，范围1048576–134217728 bytes", Number)
-    .action(async (opts: { workspace?: string; onlineProfile?: string; allowRun: boolean; maxOutputBytes?: number;
+    .action(async (opts: { workspace?: string; onlineProfile?: string; project?: string; localRetentionMs?:number;allowWrite:boolean;allowStress:boolean;allowRun: boolean; maxOutputBytes?: number;
       localProfile: "no-script" | "trusted-core-script"; ticketTtlMs?: number; maxTickets?: number;
       activeLocalRuns?: number; terminalLocalRuns?: number; terminalLocalBytes?: number;
       journalReceiptBytes?: number; journalMaxRecords?: number; journalTotalBytes?: number }) => {
@@ -1836,12 +1853,19 @@ export async function runCli(
       const { createScopedMcpServer } = await import("./mcp/server.js");
       const { createMcpSource } = await import("./mcp/source.js");
       const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
-      const source = await createMcpSource({ ...deps, registry, workspace: opts.workspace, onlineProfile: opts.onlineProfile } as import("./mcp/source.js").McpSourceOptions);
+      const privateRoot=join(deps.mcpHomeDir ?? homedir(), ".apicc", "mcp", "execution");
+      const source = await createMcpSource({ ...deps, registry, privateRoot, workspace: opts.workspace, onlineProfile: opts.onlineProfile } as import("./mcp/source.js").McpSourceOptions);
       let server: ReturnType<typeof createScopedMcpServer>;
-      try { server = createScopedMcpServer(source, { ...credentialHostOptions(deps), allowRun: opts.allowRun, registry,
+      try {
+        if(opts.project!==undefined) {
+          const {lockProjectScope,listProjects}=await import("./automation/scope.js");
+          lockProjectScope(source,opts.project);
+          await listProjects(source,new AbortController().signal);
+        }
+        server = createScopedMcpServer(source, { ...credentialHostOptions(deps), allowRun: opts.allowRun, allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,
         maxOutputBytes: opts.maxOutputBytes, localProfile: opts.localProfile,
-        privateRoot: join(deps.mcpHomeDir ?? homedir(), ".apicc", "mcp", "execution"),
-        limits: { ticketTtlMs: opts.ticketTtlMs, maxTickets: opts.maxTickets, activeLocalRuns: opts.activeLocalRuns,
+        privateRoot,
+        limits: { localRetentionMs:opts.localRetentionMs,ticketTtlMs: opts.ticketTtlMs, maxTickets: opts.maxTickets, activeLocalRuns: opts.activeLocalRuns,
           terminalLocalRuns: opts.terminalLocalRuns, terminalLocalBytes: opts.terminalLocalBytes,
           journalReceiptBytes: opts.journalReceiptBytes, journalMaxRecords: opts.journalMaxRecords, journalTotalBytes: opts.journalTotalBytes },
       }); } catch (error) { await source.close(); throw error; }
@@ -2046,12 +2070,12 @@ export async function runCli(
 
 function writeDocumentAtomically(outputPath: string, content: string): void {
   const target = resolve(outputPath);
+  assertCustomDirectory(dirname(target));
   const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
   try {
     writeFileSync(temporary, content, { encoding: "utf8", flag: "wx" });
-    renameSync(temporary, target);
-  } catch (error) {
-    try { unlinkSync(temporary); } catch { /* The temporary file was not created or was already moved. */ }
-    throw error;
+    linkSync(temporary, target);
+  } finally {
+    try { unlinkSync(temporary); } catch { /* Nothing was created if the parent was unavailable. */ }
   }
 }

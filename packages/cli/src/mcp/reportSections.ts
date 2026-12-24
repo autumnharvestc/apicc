@@ -1,0 +1,175 @@
+import { assertAiReportOwnership, reportingUnits, safeAiValue, type AiReadableReport, type CaseOutcome,
+  type DebugOutcome, type EvidencePreview, type SafeExecutionEvidence } from "@apicc/core";
+import { pageLimit, type createPager } from "./pagination.js";
+import { z } from "zod";
+import type { McpPage, McpReport } from "./source.js";
+
+export type ReportSection = "summary" | "failures" | "rows" | "nodes" | "evidence";
+type State = "collected" | "not-collected" | "omitted";
+type Item = Record<string, unknown>;
+type Section = { state: State; items: Iterable<Item> };
+const sections = ["summary", "failures", "rows", "nodes", "evidence"] as const;
+// A private receipt keeps only measured values, stable UUIDs and enumerated states.
+// In particular, even bounded assertion messages can repeat a response body.
+const safeString = z.union([z.string().uuid(), z.enum(["debug", "suite", "workflow", "collection", "stress",
+  "passed", "failed", "aborted", "skipped", "omitted", "collected", "not-collected", "responded", "entered",
+  "prepared", "headers-received", "node-start", "node-end", "node-failure", "recovered", "transport", "assertion",
+  "config", "script", "http", "extraction", "incomplete", "no-data"])]);
+const keyName = z.string().regex(/^[A-Za-z]{1,36}$/);
+const safeScalar = z.union([z.boolean(), z.number(), safeString]);
+const retainedItem = z.record(keyName, z.union([safeScalar, z.record(keyName, safeScalar)]));
+export const retainedReportSchema = z.record(z.enum(sections), z.object({
+  state: z.enum(["collected", "not-collected", "omitted"]), items: z.array(retainedItem).max(1000),
+}).strict());
+export type RetainedReport = z.infer<typeof retainedReportSchema>;
+const omitted = ["scripts", "request-response-bodies", "secret-values", "dataset-rows", "headers"];
+
+/** Allow-list individual scalars. Never spread untrusted optional report extensions into tool output. */
+function fields(value: object, keys: string): Item {
+  const result: Item = {};
+  for (const key of keys.split(" ")) {
+    const field = (value as Item)[key];
+    if (typeof field === "string") {
+      result[key] = String(safeAiValue(field)).slice(0, 512);
+      if (field.length > 512) result.truncated = true;
+    } else if (typeof field === "number" && Number.isFinite(field) || typeof field === "boolean") result[key] = field;
+  }
+  return result;
+}
+
+function assertionFailure(evidence: SafeExecutionEvidence) {
+  const failed = evidence.assertions?.find(item => !item.pass);
+  if (!failed) return {};
+  // Only the already bounded, non-sensitive evidence projection can provide expected and actual.
+  const hidden = failed.selector.omitted || failed.selector.truncated
+    || /cookie|password|secret|credential|token|authorization|api[-_]?key|密码|密钥|凭据|令牌/i.test(failed.selector.text);
+  const preview = (item?: EvidencePreview) => !item || item.omitted || hidden ? undefined : String(safeAiValue(item.text)).slice(0, 256);
+  return { expected: preview(failed.expected), actual: preview(failed.actual),
+    assertionState: hidden || failed.expected?.omitted || failed.actual?.omitted ? "omitted" : "collected",
+    assertionTruncated: !!(failed.expected?.truncated || failed.actual?.truncated) };
+}
+
+function evidenceRow(evidence: SafeExecutionEvidence, projectId: string, revision: string | undefined): Item {
+  if (evidence.identity.projectId !== projectId || evidence.identity.definitionRevision !== revision) throw new Error("MCP report-unowned");
+  const item = { state: evidence.state, truncated: evidence.truncated };
+  if (evidence.state !== "collected") return item;
+  return { ...item, ...fields(evidence.identity, "entryId rowIndex nodeId nodeVisitId attempt suiteRow workflowId"),
+    ...fields(evidence.timings ?? {}, "requestMs scriptMs iterationMs"),
+    ...fields(evidence.response ?? {}, "status"), ...assertionFailure(evidence) };
+}
+
+function* outcomes(rows: Array<CaseOutcome | DebugOutcome>, section: ReportSection, owner: string, revision?: string): Generator<Item> {
+  for (const [index, row] of rows.entries()) {
+    if (section === "failures" && (row.passed || row.skipped)) continue;
+    if (section === "evidence") {
+      if (row.evidence) yield { index, ...evidenceRow(row.evidence, owner, revision) };
+      continue;
+    }
+    const failed = row.assertions.find(item => !item.pass);
+    const item = fields(row, "apiId apiName caseId caseName entryId nodeId nodeVisitId attempt row scope suiteRow workflowId passed skipped durationMs failureKind");
+    // Operators can include response and expected values verbatim in both message and error.
+    if (failed) item.assertion = { code: z.enum(["ASSERTION_MISSING", "ASSERTION_LIMIT", "ASSERTION_CONFIG", "ASSERTION_FAILED"])
+      .safeParse("code" in failed ? failed.code : undefined).data ?? "ASSERTION_FAILED" };
+    if (row.evidence) item.evidence = evidenceRow(row.evidence, owner, revision);
+    yield { index, ...item };
+  }
+}
+
+function* entries(items: readonly object[], keys: string): Generator<Item> {
+  for (const [index, item] of items.entries()) yield { index, ...fields(item, keys) };
+}
+
+function sectionOf(report: AiReadableReport, section: ReportSection, owner: string): Section {
+  assertAiReportOwnership(report, owner);
+  const available = (items: Iterable<Item>, partial = false): Section => ({ items, state: partial ? "omitted" : "collected" });
+  const absent: Section = { state: "not-collected", items: [] };
+  if ("outcomes" in report && "sourceProjectRevision" in report) {
+    if (section === "summary") return available([{ kind: "debug", ...fields(report.run, "total passed failed skipped"),
+      ...fields(report, "startedAt finishedAt exchangeTotal omittedExchangeCount failureCode") }]);
+    if (section === "nodes") return absent;
+    if (section === "evidence" && report.exchanges.length) return available(report.exchanges.map((item, index) => ({
+      index, ...fields(item, "rowIndex order hopIndex transportState durationMs failureCode"), ...fields(item.response ?? {}, "status"),
+    })), !!report.omittedExchangeCount);
+    if (section === "evidence" && !report.outcomes.some(row => row.evidence?.state === "collected"))
+      return report.outcomes.some(row => row.evidence?.state === "omitted") ? available([], true) : absent;
+    return available(outcomes(report.outcomes, section, owner, report.sourceProjectRevision));
+  }
+  if ("cases" in report) {
+    if (section === "summary") {
+      const { summary } = reportingUnits(report);
+      return available([{ ...fields(report, "kind startedAt finishedAt definitionRevision"), ...fields(summary, "total passed failed skipped entryDiagnostics"),
+        requestState: report.requestFacts ? "collected" : "not-collected",
+        ...fields(report.requestFacts ?? {}, "requestStarted requestCompleted httpExchanges") }]);
+    }
+    if (section === "nodes") {
+      if (!report.trace) return absent;
+      return available(entries(report.trace.events, "nodeId nodeVisitId entryId invocationId type state failureKind code attempt iteration suiteRow delayMs"), report.trace.truncated);
+    }
+    if (section === "evidence" && !report.cases.some(row => row.evidence?.state === "collected"))
+      return report.evidenceOmitted || report.cases.some(row => row.evidence?.state === "omitted") ? available([], true) : absent;
+    const rows = outcomes(report.cases, section, owner, report.definitionRevision);
+    if (section !== "failures") return available(rows, report.evidenceOmitted);
+    return available((function* () {
+      yield* rows;
+      const { invocations, diagnostics } = reportingUnits(report);
+      for (const unit of invocations) if (unit.verdict === "failed" || unit.verdict === "aborted") {
+        yield fields(unit, "entryId workflowId invocationId suiteRow verdict");
+      }
+      yield* entries(diagnostics, "entryId workflowId suiteRow status");
+    })(), report.evidenceOmitted);
+  }
+  if (section === "summary") {
+    const basic = { kind: "stress", ...fields(report, "startedAt finishedAt durationMs"), ...fields(report.verdict ?? {}, "status") };
+    if ("iterations" in report) return available([{ ...basic, iterations: fields(report.iterations, "started completed passed failed aborted dropped"),
+      requests: fields(report.requests, "started completed eligibleCompleted failed"), httpExchanges: fields(report.httpExchanges, "started completed") }]);
+    return available([{ ...basic, ...fields(report, "totalRequests ok failed incomplete") }]);
+  }
+  if (section === "nodes" && "nodes" in report) return available(entries(report.nodes, "nodeId workflowId visits passed failed aborted skipped other"));
+  if (section === "rows" || section === "nodes" || !report.failureEvidence?.length) return absent;
+  if (!report.failureEvidence.some(item => item.state === "collected"))
+    return report.failureEvidence.some(item => item.state === "omitted") ? available([], true) : absent;
+  return available(report.failureEvidence.map((item, index) => ({ index, ...evidenceRow(item, owner, report.definitionRevision) })));
+}
+
+function retainScalars(item: Item) {
+  const data: Record<string, z.infer<typeof safeScalar>> = {};
+  for (const [key, field] of Object.entries(item)) {
+    if (["error", "apiName", "caseName", "actual", "expected", "message"].includes(key)) continue;
+    if (typeof field === "number" || typeof field === "boolean") data[key] = field;
+    else if (typeof field === "string" && safeString.safeParse(field).success) data[key] = field;
+  }
+  return data;
+}
+
+export function retainReport(report: AiReadableReport, owner: string): RetainedReport {
+  const retained = {} as RetainedReport;
+  for (const section of sections) {
+    const input = sectionOf(report, section, owner);
+    const output = retained[section] = { state: input.state, items: [] as RetainedReport[ReportSection]["items"] };
+    for (const item of input.items) {
+      if (output.items.length >= 1000) { output.state = "omitted"; break; }
+      const row: RetainedReport[ReportSection]["items"][number] = retainScalars(item);
+      for (const key of ["iterations", "requests", "httpExchanges", "evidence"]) {
+        if (item[key] && typeof item[key] === "object") {
+          const nested = retainScalars(item[key] as Item);
+          if (Object.keys(nested).length) row[key] = nested;
+          else output.state = "omitted";
+        }
+      }
+      if (Object.keys(row).some(key => key !== "index")) output.items.push(row);
+      else output.state = "omitted";
+    }
+  }
+  return retained;
+}
+
+/** Section pages skip the full AI-context serialization, retaining a separate bounded response budget. */
+export function projectReportPage(selected: McpReport, page: McpPage & { section: ReportSection }, pager: Pick<ReturnType<typeof createPager>, "page">) {
+  const { project, reportId, revision: reportRevision } = selected;
+  const key = JSON.stringify(["report", project.preferenceKey, project.revision, reportId, reportRevision, page.section, pageLimit(page)]);
+  const content: Section = selected.report ? sectionOf(selected.report, page.section, project.snapshot.project.id)
+    : selected.retained ? selected.retained[page.section]
+    : { items: [{ ...selected.failure }], state: "not-collected" };
+  return { reportId, reportRevision, section: page.section, state: content.state, ...pager.page(content.items, page, key),
+    omitted: selected.retained ? [...omitted, "private-text", "assertion-values"] : omitted };
+}

@@ -211,8 +211,8 @@ it.each(["cancel", "close"] as const)("owned_lifecycle_local_%s_aborts_and_waits
     const invocation = f.invocations[0]!;
     let returned = false, secondReturned = false;
     stopping = outcome(() => action === "cancel" ? host.cancel(run.runId, signal()) : host.close()).then(result => { returned = true; return result; });
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect.soft(invocation.signal.aborted).toBe(true);
+    // Cancel revalidates the project on disk before it may signal the owner.
+    await vi.waitFor(() => expect(invocation.signal.aborted).toBe(true));
     expect.soft(returned).toBe(false);
     if (action === "close") {
       secondClose = outcome(() => host.close()).then(result => { secondReturned = true; return result; });

@@ -1,10 +1,12 @@
-import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createProjectSnapshot, fileStorage, prepareAiContext, type Workspace } from "@apicc/core";
 import { createMcpSource } from "../src/mcp/source.js";
+import { localReportDirectory, localReportId, readLocalReport } from "../src/mcp/reports.js";
+import { projectReportPage, retainReport, retainedReportSchema } from "../src/mcp/reportSections.js";
+import { createPager } from "../src/mcp/pagination.js";
 import { onlineFixture } from "./mcp-online.fixture.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -40,19 +42,154 @@ it('F7f minimum MCP report200 refuses unavailable original task binding after re
 });
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const pid = "00000000-0000-4000-8000-000000000003";
-async function fixture() {
+const otherId = "00000000-0000-4000-8000-000000000009";
+async function fixture(twoProjects = false) {
   const root = mkdtempSync(join(tmpdir(), "apicc-mcp-reports-")); roots.push(root);
   const project = { id: pid, name: "project", variables: {}, globals: { query: [], headers: [], cookies: [], body: [] }, collections: [], models: [], components: [], workflows: [], environments: [], stressPolicy: {} };
   const workspace = { formatVersion: 1, id: "00000000-0000-4000-8000-000000000001", name: "workspace", variables: {}, groups: [{ id: "00000000-0000-4000-8000-000000000002", name: "group", projects: [project] }] } as Workspace;
+  if (twoProjects) workspace.groups[0]!.projects.push({ ...structuredClone(project), id: otherId });
   const initial = await fileStorage.load(root); await fileStorage.save(root, workspace, { expectedRevision: initial.revision, deletions: [] });
   const revision = createProjectSnapshot(project).definitionRevision;
   const directory = join(root, ".apicc", "runs"); mkdirSync(directory, { recursive: true });
   const save = (name: string, patch: Record<string, unknown> = {}) => {
     writeFileSync(join(directory, name), JSON.stringify({ projectId: pid, definitionRevision: revision, executionIdentity: { projectId: pid, definitionRevision: revision }, collectionId: "collection", collectionName: "report", startedAt: "2026-10-30T00:00:00.000Z", finishedAt: "2026-10-30T00:00:01.000Z", total: 0, passed: 0, failed: 0, cases: [], ...patch }));
-    return `report:${createHash("sha256").update(name).digest("hex")}`;
+    return localReportId(root, pid, name, "legacy");
   };
-  return { root, directory, save, source: await createMcpSource({ workspace: root }) };
+  return { root, directory, save, revision, source: await createMcpSource({ workspace: root }) };
 }
+
+it("A06 indexes 100, 101 and 1000 mixed legacy reports before paging and keeps A independent", async () => {
+  const f = await fixture(true), signal = new AbortController().signal;
+  const source = f.source;
+  const a = f.save("one.json");
+  const other = JSON.parse(readFileSync(join(f.directory, "one.json"), "utf8"));
+  other.projectId = other.executionIdentity.projectId = otherId;
+  try {
+    for (let index = 1; index <= 1000; ++index) {
+      writeFileSync(join(f.directory, `b-${index}.json`), JSON.stringify(other));
+      if (![100, 101, 1000].includes(index)) continue;
+      const first = await source.listRuns(otherId, { limit: 1 }, signal);
+      expect(first.items).toHaveLength(1); expect(first.nextCursor).toBeTruthy();
+      const second = await source.listRuns(otherId, { limit: 1, cursor: first.nextCursor }, signal);
+      expect(second.items[0]!.runId).not.toBe(first.items[0]!.runId);
+      expect((await source.listRuns(pid, { limit: 1 }, signal)).items.map(item => item.runId)).toEqual([a]);
+      await expect(source.getRun(a, signal, otherId)).rejects.toThrow(/unavailable|unowned/);
+      await expect(source.getReport(a, {}, signal, otherId)).rejects.toThrow(/unavailable|unowned/);
+      await expect(source.listRuns(pid, { limit: 1, cursor: first.nextCursor }, signal)).rejects.toThrow(/cursor/);
+    }
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await source.listRuns(otherId, { limit: 200, cursor }, signal);
+      expect(page.items.length).toBeLessThanOrEqual(100);
+      for (const item of page.items) { expect(item.projectId).toBe(otherId); seen.add(item.runId); }
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(seen.size).toBe(1000);
+    expect((await source.getReport(a, {}, signal, pid)).report).toMatchObject({ projectId: pid });
+  } finally { await source.close(); }
+}, 30000);
+
+it("A06 new project partitions isolate corrupt, oversized and conflicting files without invalidating other cursors", async () => {
+  const f = await fixture(true), signal = new AbortController().signal;
+  f.save("a.json"); f.save("b.json");
+  const a = await f.source.listRuns(pid, { limit: 1 }, signal);
+  const b = localReportDirectory(f.root, otherId);
+  const valid = JSON.parse(readFileSync(join(f.directory, "a.json"), "utf8"));
+  writeFileSync(join(b, "conflict.json"), JSON.stringify(valid));
+  valid.projectId = valid.executionIdentity.projectId = otherId;
+  writeFileSync(join(b, "a.json"), JSON.stringify(valid));
+  writeFileSync(join(b, "corrupt.json"), "{");
+  writeFileSync(join(b, "big.json"), "");
+  truncateSync(join(b, "big.json"), 16 * 1024 * 1024 + 1);
+  try {
+    const second = await f.source.listRuns(pid, { limit: 1, cursor: a.nextCursor }, signal);
+    expect(second.items).toHaveLength(1); expect(second.diagnostics).toEqual([]);
+    const page = await f.source.listRuns(otherId, { limit: 1 }, signal);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]!.runId).not.toBe(a.items[0]!.runId);
+    expect(page.diagnostics).toEqual(expect.arrayContaining(["unreadable", "unattributable", "over-budget"].map(code => ({ code, count: 1, scope: "project" }))));
+    const id = localReportId(f.root, otherId, "a.json");
+    expect(page.items[0]!.runId).toBe(id);
+    expect(readLocalReport(f.root, otherId, id)?.report).toMatchObject({ projectId: otherId });
+    expect(readLocalReport(f.root, pid, id)).toBeUndefined();
+    await expect(f.source.getReport(localReportId(f.root, otherId, "big.json"), {}, signal, otherId)).rejects.toThrow(/预算/);
+    expect(readFileSync(join(b, "corrupt.json"), "utf8")).toBe("{");
+  } finally { await f.source.close(); }
+});
+
+it("I03 legacy reindexing is idempotent but a same-ID clone cannot consume the original report handle", async () => {
+  const f = await fixture(), clone = await fixture(), signal = new AbortController().signal;
+  const a = f.save("same.json"), b = clone.save("same.json");
+  try {
+    expect(a).not.toEqual(b);
+    await expect(clone.source.getReport(a, {}, signal, pid)).rejects.toThrow(/unavailable/);
+    await f.source.close();
+    const reopened = await createMcpSource({ workspace: f.root });
+    try {
+      expect((await reopened.listRuns(pid, {}, signal)).items.map(item => item.runId)).toEqual([a]);
+      expect((await reopened.getReport(a, {}, signal, pid)).report).toMatchObject({ projectId: pid });
+    } finally { await reopened.close(); }
+  } finally { await f.source.close(); await clone.source.close(); }
+});
+
+it("A06 reads a failure at the tail of a long archive without including unrelated or private fields", async () => {
+  const f = await fixture();
+  const runId = f.save("tail.json", { total: 102, passed: 101, failed: 1, cases: Array.from({ length: 102 }, (_, row) => ({
+    apiId: "api", apiName: "operation", caseId: `case-${row}`, caseName: "saved", row, passed: row < 101, durationMs: 1,
+    error: row < 101 ? "extra".repeat(500) : "received PRIVATE_RESPONSE instead of matching value", assertions: row < 101 ? [] : [{ pass: false, message: "expected PRIVATE_PLAINTEXT" }],
+    privateData: "PRIVATE_BODY",
+  })), trace: { totalEvents: 2, truncated: false, events: [
+    { type: "node-start", nodeId: "setup" }, { type: "node-failure", state: "failed", nodeId: "last", script: "PRIVATE_SCRIPT" },
+  ] } });
+  const server = createScopedMcpServer(f.source), client = new Client({ name: "sections", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(a), server.connect(b)]);
+    const read = async (section: string, cursor?: string) => {
+      const result = await client.callTool({ name: "get-report", arguments: { projectId: pid, runId, section, cursor, limit: 1 } });
+      expect(JSON.stringify(result)).not.toMatch(/PRIVATE_RESPONSE|PRIVATE_PLAINTEXT|PRIVATE_TOKEN|PRIVATE_BODY|PRIVATE_SCRIPT/);
+      return (result.structuredContent as { data: { items: Array<Record<string, unknown>>; state: string; nextCursor?: string } }).data;
+    };
+    expect(await read("summary")).toMatchObject({ items: [{ total: 102, passed: 101, failed: 1 }] });
+    const rows = await read("rows");
+    expect(rows.items).toMatchObject([{ caseId: "case-0" }]);
+    expect(rows.nextCursor).toBeTruthy();
+    expect((await read("rows", rows.nextCursor)).items).toMatchObject([{ caseId: "case-1" }]);
+    expect(await read("failures")).toMatchObject({ items: [{ caseId: "case-101", row: 101, passed: false }] });
+    const nodes = await read("nodes");
+    expect(nodes.items).toMatchObject([{ nodeId: "setup" }]);
+    expect((await read("nodes", nodes.nextCursor)).items).toMatchObject([{ nodeId: "last", state: "failed" }]);
+    expect((await read("evidence")).state).toBe("not-collected");
+    const mismatch = await client.callTool({ name: "get-report", arguments: { projectId: pid, runId, section: "nodes", cursor: rows.nextCursor, limit: 1 } });
+    expect(mismatch.isError).toBe(true);
+  } finally { await client.close(); await server.close(); }
+});
+
+it("A05 restart preserves nested numeric metrics, not assertion text or a false collected status", async () => {
+  const f = await fixture(), signal = new AbortController().signal;
+  try {
+    const preview = (text: string) => ({ text, truncated: false });
+    const evidence = { identity: { projectId: pid, definitionRevision: f.revision }, state: "collected", truncated: false,
+      scriptDiagnostics: "not-collected", response: { status: 403, body: preview("PRIVATE_BODY"), headers: preview("") },
+      assertions: [{ pass: false, id: preview("1"), op: preview("equals"), code: preview("ASSERTION_FAILED"),
+        message: preview("PRIVATE_MESSAGE"), selector: preview("authorization"),
+        actual: preview("PRIVATE_ACTUAL"), expected: preview("PRIVATE_EXPECTED") }] };
+    const row = { apiId: "api", apiName: "name", caseId: "saved", caseName: "case", durationMs: 2, passed: false, assertions: [] };
+    const id = f.save("evidence.json", { total: 1, failed: 1, cases: [{ ...row, evidence }] });
+    const { report } = await f.source.getReport(id, {}, signal, pid);
+    const safe = retainedReportSchema.parse(retainReport(report!, pid));
+    expect(safe.rows.items[0]).toMatchObject({ evidence: { status: 403, assertionState: "omitted" } });
+    expect(JSON.stringify(safe)).not.toContain("PRIVATE_");
+    const unavailable = f.save("unavailable.json", { total: 1, failed: 1, cases: [
+      { ...row, evidence: { ...evidence, state: "not-collected" } }] });
+    const missing = await f.source.getReport(unavailable, {}, signal, pid);
+    expect(retainReport(missing.report!, pid).evidence.state).toBe("not-collected");
+    const stress = retainedReportSchema.parse(retainReport({ projectId: pid, iterations: { completed: 7 },
+      requests: { completed: 10 }, httpExchanges: { started: 12 } } as unknown as import("@apicc/core").AiReadableReport, pid));
+    expect(stress.summary.items).toMatchObject([{ iterations: { completed: 7 }, requests: { completed: 10 }, httpExchanges: { started: 12 } }]);
+  } finally { await f.source.close(); }
+});
 
 // Final M4: a real bounded report projection can exceed context bytes before
 // the tool output budget; the remedy must not diagnose a login failure.
@@ -125,6 +262,22 @@ it("lists online jobs and reads the archived report bound to the fixed source", 
     const read = await source.getReport(page.items[0]!.runId, {}, signal);
     expect(read.report).toMatchObject({ projectId: f.project.id, total: 0 });
     expect(f.requests.filter(request => !request.url.endsWith("/auth/login")).every(request => request.method === "GET")).toBe(true);
+  } finally { await source.close(); }
+});
+
+it("A06 online report sections respect the selected project before requesting the report", async () => {
+  const f = await onlineFixture(); roots.push(f.home);
+  const source = await createMcpSource({ onlineProfile: "online-member", ...f.deps });
+  const signal = new AbortController().signal;
+  try {
+    const [run] = (await source.listRuns("3", {}, signal)).items;
+    await expect(source.getRun(run!.runId, signal, "4")).rejects.toThrow(/scope|unavailable/);
+    await expect(source.getReport(run!.runId, {}, signal, "4")).rejects.toThrow(/scope|unavailable/);
+    expect(f.requests.some(item => item.url.endsWith("/jobs/99/report"))).toBe(false);
+    const selected = await source.getReport(run!.runId, {}, signal, "3");
+    const summary = projectReportPage(selected, { section: "summary" }, createPager());
+    expect(summary).toMatchObject({ state: "collected", items: [{ total: 0, passed: 0, failed: 0, requestState: "not-collected" }] });
+    expect(projectReportPage(selected, { section: "nodes" }, createPager()).state).toBe("not-collected");
   } finally { await source.close(); }
 });
 

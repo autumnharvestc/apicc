@@ -49,8 +49,10 @@ const receiptSchema = z.object({
   budgets: z.record(z.string(), z.number().finite().nonnegative()), state: z.enum(["submitting", "uncertain", "accepted", "ended", "rejected"]),
   createdAt: z.string().datetime(), updatedAt: z.string().datetime(), knownRunId: text.optional(), knownExecutionId: text.optional(),
 }).strict();
-const sameIntent = (a: McpIntentReceipt, b: McpIntentReceipt) => a.serverIdentity === b.serverIdentity && a.memberId === b.memberId
-  && a.workspaceId === b.workspaceId && a.groupId === b.groupId && a.projectId === b.projectId && a.intentId === b.intentId;
+type Owner = Pick<McpIntentReceipt, "serverIdentity" | "memberId" | "projectId" | "workspaceId" | "groupId">;
+const sameOwner = (a: Owner, b: Owner) => a.serverIdentity === b.serverIdentity && a.memberId === b.memberId
+  && a.workspaceId === b.workspaceId && a.groupId === b.groupId && a.projectId === b.projectId;
+const sameIntent = (a: McpIntentReceipt, b: McpIntentReceipt) => sameOwner(a, b) && a.intentId === b.intentId;
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException)?.code;
 const pathKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
 
@@ -78,23 +80,23 @@ export function createMcpIntentJournal(privateRoot: string, options: McpJournalL
       throw new Error("mcp-intent-journal-unavailable");
     }
   }
-  async function read(ticketId: string): Promise<McpIntentReceipt | null> {
+  async function read(ticketId: string, limit = receiptBytes): Promise<McpIntentReceipt | null> {
     if (!z.string().uuid().safeParse(ticketId).success) return null;
     if (!await ensureDirectory(false)) return null;
     const path = join(directory, `${ticketId}.json`);
     try {
       const stat = await lstat(path);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > receiptBytes) throw new Error();
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > limit) throw new Error();
       const handle = await open(path, "r");
       try {
-        const buffer = Buffer.alloc(receiptBytes + 1);
+        const buffer = Buffer.alloc(stat.size + 1);
         let bytes = 0;
         while (bytes < buffer.length) {
           const part = await handle.read(buffer, bytes, buffer.length - bytes, null);
           if (!part.bytesRead) break;
           bytes += part.bytesRead;
         }
-        if (bytes > receiptBytes) throw new Error();
+        if (bytes !== stat.size) throw new Error();
         const receipt = receiptSchema.parse(JSON.parse(buffer.subarray(0, bytes).toString("utf8")));
         if (receipt.ticketId !== ticketId) throw new Error();
         return receipt;
@@ -117,25 +119,40 @@ export function createMcpIntentJournal(privateRoot: string, options: McpJournalL
     try { await ensureDirectory(false); return await action(); }
     finally { await rmdir(lock).catch(() => {}); }
   }
-  async function scan(): Promise<Array<{ receipt: McpIntentReceipt; bytes: number }>> {
+  async function scan(owner: Owner, reservedId?: string) {
     const entries = await opendir(directory);
     const result: Array<{ receipt: McpIntentReceipt; bytes: number }> = [];
+    let files = 0, bytes = 0, scanned = 0;
     for await (const entry of entries) {
+      if (++scanned > 10002) throw new Error("mcp-intent-journal-capacity");
       if (entry.name === ".write.lock") continue;
+      // Only readers may encounter another writer before its atomic rename.
+      // Admission and updates hold the lock. Any leftover then needs reconciliation.
+      if (reservedId===undefined && entry.isFile() && entry.name.startsWith(".receipt-") && entry.name.endsWith(".tmp")
+        && z.uuidv4().safeParse(entry.name.slice(9, -4)).success) continue;
       const ticketId = entry.name.endsWith(".json") ? entry.name.slice(0, -5) : "";
       if (!z.string().uuid().safeParse(ticketId).success || !entry.isFile()) throw new Error("mcp-intent-journal-unavailable");
-      if (result.length >= count) throw new Error("mcp-intent-journal-capacity");
-      const receipt = await read(ticketId);
+      // The old flat journal retains an independent global enumeration ceiling.
+      const size = (await lstat(join(directory, entry.name))).size;
+      bytes += size;
+      if (++files > 10000 || bytes > 134217728) throw new Error("mcp-intent-journal-capacity");
+      const receipt = await read(ticketId, 1048576);
       if (!receipt) throw new Error("mcp-intent-receipt-unreadable");
-      result.push({ receipt, bytes: (await lstat(join(directory, entry.name))).size });
+      if (!sameOwner(receipt, owner)) {
+        if (ticketId === reservedId) throw new Error("intent_conflict");
+        continue;
+      }
+      result.push({ receipt, bytes: size });
     }
-    return result;
+    return { rows: result, bytes, files };
   }
-  async function atomicWrite(receipt: McpIntentReceipt, rows: Awaited<ReturnType<typeof scan>>): Promise<void> {
+  async function atomicWrite(receipt: McpIntentReceipt, { rows, bytes, files }: Awaited<ReturnType<typeof scan>>): Promise<void> {
     const serialized = JSON.stringify(receiptSchema.parse(receipt));
     const size = Buffer.byteLength(serialized);
     const old = rows.find(row => row.receipt.ticketId === receipt.ticketId);
-    if (size > receiptBytes || (!old && rows.length >= count) || rows.reduce((sum, row) => sum + row.bytes, 0) - (old?.bytes ?? 0) + size > totalBytes) throw new Error("mcp-intent-journal-capacity");
+    if (size > receiptBytes || (!old && (rows.length >= count || files >= 10000))
+      || bytes - (old?.bytes ?? 0) + size > 134217728
+      || rows.reduce((sum, row) => sum + row.bytes, 0) - (old?.bytes ?? 0) + size > totalBytes) throw new Error("mcp-intent-journal-capacity");
     if (old && !sameIntent(old.receipt, receipt)) throw new Error("intent_conflict");
     const temporary = join(directory, `.receipt-${randomUUID()}.tmp`);
     try {
@@ -147,11 +164,20 @@ export function createMcpIntentJournal(privateRoot: string, options: McpJournalL
     finally { await rm(temporary, { force: true }).catch(() => {}); }
   }
   return {
-    read,
-    write: (receipt: McpIntentReceipt) => locked(async () => atomicWrite(receipt, await scan())),
+    read: (id: string) => read(id),
+    // Recovery is read-only. An old confirmation never grants permission to submit a new job.
+    async findAccepted(owner: Owner, jobId: string) {
+      if (!await ensureDirectory(false)) return undefined;
+      const matches = (await scan(owner)).rows.map(row => row.receipt).filter(entry =>
+        entry.location.kind === "agent" && entry.knownRunId === jobId && entry.knownExecutionId
+        && (entry.state === "accepted" || entry.state === "ended"));
+      if (new Set(matches.map(entry => entry.knownExecutionId)).size > 1) throw new Error("mcp-receipt-binding-mismatch");
+      return matches[0];
+    },
+    write: (receipt: McpIntentReceipt) => locked(async () => atomicWrite(receipt, await scan(receipt, receipt.ticketId))),
     admit: (receipt: McpIntentReceipt) => locked(async () => {
-      const rows = await scan();
-      const prior = rows.find(row => sameIntent(row.receipt, receipt) && row.receipt.state !== "rejected");
+      const rows = await scan(receipt, receipt.ticketId);
+      const prior = rows.rows.find(row => sameIntent(row.receipt, receipt) && row.receipt.state !== "rejected");
       if (prior) return prior.receipt;
       await atomicWrite(receipt, rows);
       return null;

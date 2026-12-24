@@ -1,10 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { contractAiView, prepareAiContext, projectAiAsset, redactAiText, renderContractMarkdown } from "@apicc/core";
+import { contractAiView, prepareAiContext, redactAiText, renderContractMarkdown } from "@apicc/core";
 import { createHash } from "node:crypto";
-import { apis, caseId, catalog } from "../automation/catalog.js";
+import { readAsset, agentList } from "../automation/assets.js";
+import { apis, catalog } from "../automation/catalog.js";
 import { listProjects, projectReference, resolveProject, scopeErrors, selectedProject } from "../automation/scope.js";
 import type { McpSource } from "./source.js";
+import { projectReportPage } from "./reportSections.js";
 import { boundedJson, createPager } from "./pagination.js";
 
 const selectSchema = { projectId: z.string().min(1).optional(), projectRef: z.string().min(1).optional() };
@@ -16,6 +18,8 @@ function failure(error: unknown): string {
   if (scopeErrors.has(message)) return scopeErrors.get(message)!;
   if (message === "context-budget") return "MCP context-budget：报告上下文超过输入预算；请缩小选择或分页读取。";
   if (message.includes("report-expired") || (error as { status?: number })?.status === 410) return "MCP report-expired：报告已到期或已清理；不会自动重跑。";
+  if (message.includes("report-not-retained")) return "MCP report-not-retained：本次未保留报告，请查询原运行状态。";
+  if (message.includes("execution-outcome-uncertain")) return "原运行结果不确定，请按原提交意图查询，勿重新提交。";
   if (message.includes("report-not-archived")) return "MCP report-not-archived：报告尚未归档；请稍后重新读取。";
   if (message.includes("report-unowned") || message.includes("scope-mismatch") || message.includes("binding-mismatch") || message.includes("source-mismatch")) return "MCP report-unowned：报告归属或执行来源不匹配；不可读取。";
   if (message.includes("预算") || message.includes("output-budget")) return "MCP 输出超过预算；请分页（limit/cursor）或缩小选择。";
@@ -35,9 +39,9 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
     const noun = name.includes("asset") ? "资产" : name.includes("report") ? "报告" : "运行";
     let detail = "";
     if (name === "get-run") {
-      const states: Record<string, string> = { queued: "排队中", preparing: "准备中", running: "运行中", ended: "已结束" };
-      const archives: Record<string, string> = { archived: "已归档", expired: "已到期", none: "未归档", pending: "归档中" };
-      detail = `运行状态：${states[String(data.state)] ?? redactAiText(String(data.state ?? "未采集"))}；报告状态：${archives[String(data.reportState)] ?? redactAiText(String(data.reportState ?? "未采集"))}。`;
+      const states: Record<string, string> = { queued: "排队中", preparing: "准备中", running: "运行中", ended: "已结束", unknown:"状态待核实" };
+      const archives: Record<string, string> = { archived: "已归档", expired: "已到期", none: "未归档", pending: "归档中", "not-retained":"未留存", unknown:"待核实" };
+      detail = `运行状态：${states[String(data.state)] ?? redactAiText(String(data.state ?? "未采集"))}；报告状态：${archives[String(data.reportState)] ?? redactAiText(String(data.reportState ?? "未采集"))}。${data.retentionUntil ? `保留至 ${String(data.retentionUntil)}。` : ""}`;
     }
     if (name === "get-report" && Array.isArray(data.evidence)) {
       const evidence = data.evidence as Array<{ kind: string; state: string; value: unknown }>;
@@ -82,39 +86,31 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
       return { data: pager.page(projects, args, source.identity.bindingId+":"+revision+":projects"), revision };
     }
     const project=await selectedProject(source,args,signal);
-    return { data: pager.page(catalog(source,project,filter), args,
+    const items = filter.kind==="agents" ? await agentList(source,project,signal,filter) : catalog(source,project,filter);
+    return { data: pager.page<unknown>(items, args,
       JSON.stringify([source.identity.bindingId,projectReference(source,project),project.revision,filter,limit])), revision:project.revision };
   });
   tool("get-asset", "读取同源资产的安全投影；API 契约默认省略正文，数据集仅列列名与行数。", { ...selectSchema, assetId: z.string().max(256).optional(), assetRef:z.string().max(128).optional() }, async (args, source, signal) => {
     const project = await selectedProject(source,args,signal);
-    if(args.assetRef!==undefined) {
-      const row=Array.from(catalog(source,project)).find(item=>item.assetRef===args.assetRef);
-      if(!row || (args.assetId!==undefined && args.assetId!==row.assetId)) throw new Error("target-unavailable");
-      args={...args,assetId:row.assetId};
-    }
-    if(!args.assetId) throw new Error("asset-unavailable");
-    for (const { api, locator } of apis(project)) {
-      if (args.assetId === `api:${api.contract.id}`) return { data: { ...projectAiAsset(project.snapshot, { kind: "api", locator }), cases: api.cases.map(saved => ({ id: saved.id, name: redactAiText(saved.name), scope: redactAiText(saved.scope) })) }, revision: project.revision };
-      for (const saved of api.cases) if (args.assetId === caseId(api.contract.id, saved.id, saved.scope)) return { data: projectAiAsset(project.snapshot, { kind: "case", locator: { ...locator, caseId: saved.id, scope: saved.scope } }), revision: project.revision };
-    }
-    for (const kind of ["models", "components", "workflows", "datasets", "suites", "environments"] as const) {
-      const asset = project.snapshot.project[kind]?.find(item => args.assetId === `${kind}:${item.id}`);
-      if (asset) return { data: projectAiAsset(project.snapshot, { kind, id: asset.id }), revision: project.revision };
-    }
-    throw new Error("asset-unavailable");
+    return readAsset(source,project,args);
   });
   tool("list-runs", "分页列出已授权项目的既有运行和归档状态；不会启动执行。", { ...selectSchema, ...pageSchema }, async (args, source, signal) => {
     const project = await selectedProject(source,args,signal);
     return {data:await source.listRuns(project.projectId,args,signal),revision:project.revision};
   });
-  tool("get-run", "读取 opaque 运行 ID 对应的当前状态；不会重跑不可读报告。", { ...selectSchema, runId: z.string().max(256) }, async (args, source, signal) => { const ref=await resolveProject(source,args,signal,true);
+  tool("get-run", "按运行引用或 intent:原意图读取状态；不会重跑不可读报告。", { ...selectSchema, runId: z.string().min(1).max(519) }, async (args, source, signal) => { const ref=await resolveProject(source,args,signal,true);
     const run = await source.getRun(args.runId,signal,ref.projectId);
     if(run.projectId!==ref.projectId) throw new Error("project-scope-mismatch"); return { data: run, revision: (await source.readProject(run.projectId, signal)).revision }; });
-  tool("get-report", "读取已验证归属的既有报告安全证据；仅可显式选择已有安全有界正文位置。", { ...selectSchema, runId: z.string().max(256), bodySelection: z.array(z.string().max(256)).max(20).optional() }, async (args, source, signal) => {
+  tool("get-report", "按运行引用或 intent:原意图读取已验证归属的既有报告安全证据；仅可显式选择已有安全有界正文位置。", { ...selectSchema, ...pageSchema, section:z.enum(["summary","rows","nodes","failures","evidence"]).optional(), runId: z.string().min(1).max(519), bodySelection: z.array(z.string().max(256)).max(20).optional() }, async (args, source, signal) => {
     const ref = await resolveProject(source,args,signal,true);
     const selected = await source.getReport(args.runId, { bodySelection: args.bodySelection }, signal,ref.projectId);
-    if(selected.project.projectId!==ref.projectId) throw new Error("project-scope-mismatch");
+    if(projectReference(source,selected.project)!==ref.projectRef) throw new Error("project-scope-mismatch");
     const project = selected.project;
+    if (args.section || args.cursor || args.limit || selected.retained) {
+      if (args.bodySelection?.length) throw new Error("selection-unavailable");
+      const data=projectReportPage(selected,{...args,section:args.section??"summary"},pager);
+      return {data,revision:project.revision,evidenceComplete:data.state==="collected",limitations:data.omitted};
+    }
     if (selected.failure) return { data: { reportId: selected.reportId, reportRevision: selected.revision, failure: selected.failure }, revision: project.revision,
       evidenceComplete: false, limitations: ["no-native-report", "request-facts-not-collected", "execution-will-not-be-resubmitted"] };
     const preview = prepareAiContext({ purpose: "report-analysis", reportId: selected.reportId, report: selected.report, snapshot: project.snapshot, context: project.snapshot.context, source: project.binding, bodySelection: args.bodySelection ?? [] });

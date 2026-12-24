@@ -3,16 +3,18 @@ import { realpathSync } from "node:fs";
 import { aiPersonalProjectKey, createDefaultRegistry, createProjectSnapshot, type PluginRegistry } from "@apicc/core";
 import { assertWorkspaceUsable, loadWorkspace } from "../workspace.js";
 import type { McpSource } from "./source.js";
-import { readLocalAiReports, readLocalReportArchive } from "./reports.js";
-import { createPager } from "./pagination.js";
-import { registerExecutionCapability, ownedRunReadersFor } from "./executionCapabilities.js";
+import { archivePageSize, createLocalReportIndex, readLocalReport } from "./reports.js";
+import { createPager, pageLimit } from "./pagination.js";
+import { registerExecutionCapability } from "./executionCapabilities.js";
+import { bindPrivateRoot, localRun, localRunList } from "./retainedRuns.js";
 
-export async function createLocalSource(root: string, registry: PluginRegistry = createDefaultRegistry()): Promise<McpSource> {
+export async function createLocalSource(root: string, registry: PluginRegistry = createDefaultRegistry(), privateRoot?: string): Promise<McpSource> {
   const canonicalRoot = realpathSync(root);
-  const rootIdentity = createHash("sha256").update(canonicalRoot).digest("hex");
+  const rootIdentity = createHash("sha256").update(process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot).digest("hex");
   const bindingId = randomUUID();
   let closed = false;
   const pager = createPager();
+  const index = createLocalReportIndex(canonicalRoot);
   const load = async (signal: AbortSignal) => {
     if (closed) throw new Error("MCP source closed；请重新连接");
     signal.throwIfAborted();
@@ -20,6 +22,11 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
     signal.throwIfAborted(); return state;
   };
   await load(new AbortController().signal);
+  const owner = async (projectId: string | undefined, signal: AbortSignal) => {
+    const refs = projectId === undefined ? await source.projects(signal) : [{ projectId }];
+    if (refs.length !== 1) throw new Error("MCP report unavailable；请明确选择项目");
+    return source.readProject(refs[0]!.projectId, signal);
+  };
   const source: McpSource = {
     identity: Object.freeze({ kind: "local", bindingId, rootIdentity }),
     async projects(signal) {
@@ -41,35 +48,32 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
       throw new Error("MCP project unavailable");
     },
     async listRuns(projectId, page, signal) {
+      const limit = pageLimit(page);
       const project = await source.readProject(projectId, signal);
-      const archive = readLocalReportArchive(canonicalRoot, projectId); const reports = archive.items;
-      const archiveRevision = archive.revision;
-      const owned = ownedRunReadersFor(source);
-      const items = [...owned.flatMap(reader => reader.list(projectId)), ...reports.map(({ reportId, report }) => ({ runId: reportId, projectId, state: "ended", reportState: "archived", startedAt: report.startedAt, finishedAt: report.finishedAt, definitionRevision: report.definitionRevision }))];
-      return { ...pager.page(items, page, `${bindingId}:${projectId}:${project.revision}:${archiveRevision}:${owned.map(reader => reader.revision()).join(":")}:runs`), diagnostics: archive.diagnostics };
+      const archive = await index(projectId, signal);
+      const live = localRunList(source, project);
+      const key = createHash("sha256").update(JSON.stringify(["runs", project.preferenceKey, project.revision, archive.revision, live, limit])).digest("hex");
+      return { ...pager.page([...live, ...archive.items], { ...page, limit: Math.min(limit, archivePageSize) }, key), diagnostics: archive.diagnostics };
     },
-    async getRun(runId, signal) {
-      for (const reader of ownedRunReadersFor(source)) {
-        const run = reader.get(runId);
-        if (run) { await source.readProject(run.projectId, signal); return run; }
-      }
-      const read = await source.getReport(runId, {}, signal);
-      if (!read.report) throw new Error("MCP report-unreadable");
-      return { runId, projectId: read.project.projectId, state: "ended", reportState: "archived", startedAt: read.report.startedAt, finishedAt: read.report.finishedAt, definitionRevision: "sourceProjectRevision" in read.report ? read.report.sourceProjectRevision : read.report.definitionRevision };
+    async getRun(runId, signal, projectId) {
+      const project = await owner(projectId, signal);
+      const local = localRun(source, project, runId, signal);
+      if (local) return local.run;
+      const read = readLocalReport(canonicalRoot, project.projectId, runId);
+      if (!read) throw new Error("MCP run unavailable；未找到当前项目下可核验的回执");
+      return { runId, projectId: project.projectId, state: "ended", reportState: "archived", startedAt: read.report.startedAt, finishedAt: read.report.finishedAt, definitionRevision: read.report.definitionRevision };
     },
-    async getReport(runId, _selection, signal) {
-      for (const reader of ownedRunReadersFor(source)) {
-        const run = reader.get(runId);
-        if (run) return reader.report(runId, await source.readProject(run.projectId, signal), signal);
-      }
-      for (const project of await source.projects(signal)) {
-        const selected = readLocalAiReports(canonicalRoot, project.projectId).find(report => report.reportId === runId);
-        if (selected) return { reportId: runId, revision: selected.revision, report: selected.report, project: await source.readProject(project.projectId, signal) };
-      }
+    async getReport(runId, _selection, signal, projectId) {
+      const project = await owner(projectId, signal);
+      const local = localRun(source, project, runId, signal);
+      if (local) return local.report();
+      const selected = readLocalReport(canonicalRoot, project.projectId, runId);
+      if (selected) return { ...selected, project };
       throw new Error("MCP report unavailable；仅接受归属可靠的 opaque 报告 ID");
     },
     async close() { closed = true; pager.clear(); },
   };
+  bindPrivateRoot(source, privateRoot);
   registerExecutionCapability(source, { kind: "local", root: canonicalRoot, async authenticate(signal) { await load(signal); }, isInvalid: () => closed });
   return source;
 }

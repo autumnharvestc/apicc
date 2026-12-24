@@ -1,5 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { z } from "zod";
 import {
@@ -7,7 +6,7 @@ import {
   createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker,
   type StressPlan, type PluginRegistry, type PreparedTestData, type StressWorkerChannel,
   StressWorkerSpecSchema, type StressWorkerRuntime,
-  parseStressReport, compareStressReports, renderStressHtml,
+  parseStressReport, compareStressReports,
   stressArrivalWindowNotices,
   createUserPluginHostFromSnapshot, assertPluginRuntimeSnapshot, type PluginRuntimeSnapshotV1,
 } from "@apicc/core";
@@ -15,6 +14,8 @@ import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./c
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
 import { localStressClockDomain, processStressWorkerChannel, spawnLocalStressWorker } from "./stressWorkerTransport.js";
 import { localStressClock } from "./nodeStressClock.js";
+import { prepareReports } from "./reporting.js";
+import type { CliMachineOutput } from "./machineOutput.js";
 import { runNodeStressPlan } from "@apicc/execution/host";
 export { localStressClock } from "./nodeStressClock.js";
 const workerConfigSchema = z.object({ kind: z.literal("plan"), root: z.string(), projectPath: z.string(), plan: StressPlanSchema,
@@ -41,6 +42,7 @@ export async function prepareCliStressPlan(registry: PluginRegistry, root: strin
 export { createPlanGate } from "@apicc/execution/host";
 
 export interface StressPlanCommandDeps {
+  machine?: CliMachineOutput;
   hostVersion: string; pluginSnapshot(): Promise<PluginRuntimeSnapshotV1>;
   registry: PluginRegistry; root(): string | undefined; credentials: CredentialHostOptions; log(line: string): void;
   workerArgs(identity: { runId: string; workerId: string }): string[];
@@ -65,34 +67,40 @@ export function registerStressPlanCommands(program: Command, deps: StressPlanCom
   program.command("run-stress-plan").argument("<projectPath>").requiredOption("--plan <file>")
     .option("--shards <n>", "本机 worker 数", Number, 1).option("--shard-timeout <s>", "worker 超时秒数", Number, 300)
     .option("--allow-target <origin>", "本次确认 origin", (value: string, all: string[]) => [...all, value], []).option("--runs-dir <dir>")
+    .option("--reporters <list>", "压测报告格式 json,html，逗号分隔。默认保存 JSON")
     .option("--html <file>", "自包含离线 HTML 报告").option("--baseline <reportFile>", "显式基线报告文件")
-    .action(async (projectPath: string, opts: { plan: string; shards: number; shardTimeout: number; allowTarget: string[]; runsDir?: string; html?: string; baseline?: string }) => {
+    .action(async (projectPath: string, opts: { plan: string; shards: number; shardTimeout: number; allowTarget: string[]; runsDir?: string; html?: string; baseline?: string; reporters?: string }) => {
       const root = deps.root(); if (!root) throw new Error("未找到 apicc.workspace.yaml");
       const raw: unknown = JSON.parse(readFileSync(opts.plan, "utf8"));
       const saved = SavedStressPlanSchema.safeParse(raw), plan = saved.success ? saved.data.plan : StressPlanSchema.parse(raw);
-      const baseline = opts.baseline ? parseStressReport(JSON.parse(readFileSync(opts.baseline, "utf8"))) : undefined;
+      let baseline: ReturnType<typeof parseStressReport> | undefined;
+      if (opts.baseline !== undefined) {
+        try { baseline = parseStressReport(JSON.parse(readFileSync(opts.baseline, "utf8"))); }
+        catch { throw new Error("压测基线报告不可读或格式无效"); }
+      }
       if (!Number.isSafeInteger(opts.shards) || opts.shards < 1 || opts.shards > plan.maxVus) throw new Error("shards exceeds VU capacity");
       const timeout = opts.shardTimeout * 1000; if (!Number.isFinite(timeout) || timeout <= 0 || timeout > Number.MAX_SAFE_INTEGER) throw new Error("Invalid shard-timeout");
       const confirmedTargetOrigins = opts.allowTarget.map((value) => { const parsed = new URL(value); if (!["http:", "https:"].includes(parsed.protocol) || parsed.origin !== value) throw new Error("Invalid target origin"); return parsed.origin; });
       const controller = new AbortController(), cancel = () => controller.abort(); process.on("SIGINT", cancel); process.on("SIGTERM", cancel);
       try {
         const { execution, evidence, prepared } = await prepareCliStressPlan(deps.registry, root, projectPath, plan, deps.credentials, controller.signal);
-        if (baseline?.projectId && baseline.projectId !== execution.compiled.projectId) throw new Error("Cannot compare different projects");
+        if (baseline && baseline.projectId !== execution.compiled.projectId) throw new Error("压测基线报告不属于当前项目或缺少归属");
+        const publish = prepareReports({ kind: "stress-plan", registry: deps.registry, root, projectId: execution.compiled.projectId,
+          runsDir: opts.runsDir, reporters: opts.reporters ?? (opts.html === undefined ? "json" : "json,html"), html: opts.html });
+        deps.machine?.started();
         const report = await runNodeStressPlan(execution, { registry: deps.registry, evidence, workspaceRoot: root }, { signal: controller.signal, confirmedTargetOrigins,
           ...(opts.shards > 1 ? { workers: { count: opts.shards, timeoutMs: timeout, argsFor: deps.workerArgs,
           configuration: { kind: "plan", root, projectPath, plan, definitionRevision: prepared.snapshot.definitionRevision, credentialVersions: prepared.run.credentialBindings.versions,
             networkIdentity: prepared.network!.identity, preparedTestData: prepared.run.preparedTestData, confirmedTargetOrigins,
             pluginRuntimeVersion: 1, pluginRuntimeSnapshot: await deps.pluginSnapshot() },
           spawnWorker: (identity: { runId: string; workerId: string }) => deps.spawnWorker ? deps.spawnWorker(identity, timeout, prepareWorker) : Promise.resolve(spawnLocalStressWorker(deps.workerArgs(identity), timeout)) } } : {}) });
-        const runId = report.runId;
-        const dir = opts.runsDir ?? join(root, ".apicc", "runs"); mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, `stress-plan-${runId}.json`), JSON.stringify(report, null, 2));
         const comparison = baseline ? compareStressReports(baseline, report) : undefined;
-        if (opts.html) writeFileSync(opts.html, renderStressHtml(report, comparison));
+        const outcome = await publish(report, deps.log, comparison);
+        deps.machine?.setReport(outcome);
         if (comparison) deps.log(`基线比较：${JSON.stringify(comparison)}`);
         deps.log(`压测完成：迭代 ${report.iterations.completed}/${report.iterations.planned} · 请求 ${report.requests.eligibleCompleted} · verdict: ${report.verdict.status}`);
         for (const notice of stressArrivalWindowNotices(report)) deps.log(notice.message);
-        process.exitCode = report.verdict.passed ? 0 : 1;
+        process.exitCode = report.verdict.passed && !outcome.errors.length ? 0 : 1;
       } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); }
     });
   program.command("stress-plan-worker").requiredOption("--run-id <id>").requiredOption("--worker-id <id>")

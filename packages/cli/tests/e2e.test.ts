@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDefaultRegistry, fileStorage, reportingUnits } from "@apicc/core";
 import type { PluginRegistry, RunResult, ShardOutcome, Workspace } from "@apicc/core";
 import { runCli as runCliActual, type RunCliDeps } from "../src/main.js";
+import { localReportDirectory } from "../src/mcp/reports.js";
 import { localStressWorker } from "./helpers/localStressWorker.js";
 import { createGeneratorMetricsCollector } from "@apicc/core";
 
@@ -273,7 +274,7 @@ describe("CLI 端到端", () => {
     );
     expect(code).toBe(0);
     const { readdirSync, existsSync } = await import("node:fs");
-    const defaultRunsDir = join(root, ".apicc", "runs");
+    const defaultRunsDir = localReportDirectory(root, PROJECT_A);
     const produced = readdirSync(defaultRunsDir);
     expect(produced.some((f) => f.endsWith(".json"))).toBe(true);
     expect(produced.some((f) => f.endsWith(".html"))).toBe(true);
@@ -401,8 +402,8 @@ describe("CLI 端到端", () => {
       (line) => logs.push(line),
     );
     expect(code).toBe(0);
-    // 报告生成：默认落 <root>/.apicc/runs；原始结果 JSON（workflow-*.json）与报告同目录
-    const runsDir = join(root, ".apicc", "runs");
+    // 默认落当前项目分区，原始结果 JSON（workflow-*.json）与报告同目录。
+    const runsDir = localReportDirectory(root, PROJECT_A);
     const produced = readdirSync(runsDir);
     expect(produced.some((f) => f.endsWith(".xml"))).toBe(true);
     expect(logs.join("\n")).toContain("报告已生成");
