@@ -8,6 +8,17 @@ import { snapshot, delta, hash } from '../lib/affected/git.mjs';
 import { plan, jobs, rules, isTest, checkJavaReports, pendingGap } from '../lib/affected/plan.mjs';
 import { bindCandidate, ciRetests, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from '../lib/affected/history.mjs';
 
+test('affected Vitest scheduling accepts serial execution without changing the default or allowing extra workers', async () => {
+  const { configureWorkers } = await import('../lib/affected/workers.mjs');
+  for (const [apicc, inherited, expected] of [
+    [undefined, undefined, 2], ['1', '8', 1], [undefined, '1', 1], ['8', '8', 2], ['0', 'unlimited', 2],
+  ]) {
+    const env = { APICC_AFFECTED_VITEST_WORKERS: apicc, VITEST_MAX_WORKERS: inherited };
+    assert.equal(configureWorkers(env), expected);
+    assert.equal(env.VITEST_MAX_WORKERS, String(expected));
+  }
+});
+
 const root = resolve(import.meta.dirname, '../..');
 const desktop = 'apps/desktop';
 const transfer = desktop + '/tests/renderer/components/stressTransfer.test.ts';
@@ -690,6 +701,21 @@ test('commits, staged rename, deletion and untracked names survive NUL parsing a
   writeFileSync(join(dir, '新 文件.ts'), '2');
   const b = snapshot(dir, 'HEAD~1');
   assert.deepEqual(delta(b, a, true), ['新 文件.ts']);
+  const before = {...process.env};
+  try {
+    process.env.VITEST_MAX_WORKERS = '8';
+    process.env.APICC_AFFECTED_VITEST_WORKERS = '1';
+    const serial = snapshot(dir, 'HEAD~1');
+    delete process.env.APICC_AFFECTED_VITEST_WORKERS;
+    const normal = snapshot(dir, 'HEAD~1');
+    assert.notEqual(serial.environment, normal.environment);
+    assert.deepEqual(delta(normal, serial, true), normal.changes);
+  } finally {
+    for (const name of ['VITEST_MAX_WORKERS', 'APICC_AFFECTED_VITEST_WORKERS']) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  }
   assert.deepEqual(delta(b, { ...a, environment: 'different' }, true), b.changes);
   assert.throws(() => snapshot(dir, '--help'));
 });

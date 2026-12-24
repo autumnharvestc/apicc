@@ -3,6 +3,7 @@ import { resolve, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acceptanceEnv, privateSuites } from './acceptance.mjs';
 import { isTest } from './plan.mjs';
+import { configureWorkers } from './workers.mjs';
 import AffectedReporter from './reporter.mjs';
 
 const [pkg, ...files] = process.argv.slice(2);
@@ -18,15 +19,17 @@ if (image && files.some(f => privateSuites.has(f))) {
 const cwd = resolve(root, pkg);
 const require = createRequire(resolve(cwd, 'package.json'));
 process.chdir(cwd);
+const maxWorkers = configureWorkers(process.env);
 const {createVitest} = await import(pathToFileURL(require.resolve('vitest/node')).href);
 const filters = files.map(f => f.slice(pkg.length + 1));
-const ctx = await createVitest('test', { watch: false, run: true, maxWorkers: 2, allowOnly: false,
+const ctx = await createVitest('test', { watch: false, run: true, maxWorkers, allowOnly: false,
   reporters: ['default', new AffectedReporter()] });
 const exact = list => {
   const actual = list.map(spec => relative(root, spec.moduleId).replaceAll('\\', '/')).sort();
   if (JSON.stringify(actual) !== JSON.stringify([...files].sort())) throw Error('Vitest 收集范围不符 ' + actual.join(', '));
 };
 try {
+  if (ctx.config.maxWorkers > maxWorkers) throw Error("Vitest 并发数超过指定上限");
   // Vitest CLI path filters are substring matches. Never start before resolving the actual set.
   exact(await ctx.globTestSpecifications(filters));
   const {testModules, unhandledErrors} = await ctx.start(filters);

@@ -1,3 +1,4 @@
+import { affectedWorkers } from './workers.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
@@ -37,7 +38,7 @@ export function snapshot(root, ref, tools = {}) {
   const content = Object.fromEntries(changes.map(f => [f, digest(f)]));
   const config = files.filter(f => /^(scripts\/(lib\/affected\/|test-affected)|\.github\/workflows\/)|(^|\/)(package\.json|pnpm-.*yaml|\.npmrc|pom\.xml|(?:vite|vitest|tsconfig).*?\.(ts|json))$/.test(f));
   const environment = hash(JSON.stringify([process.platform, process.arch, process.execPath, process.version, tools,
-    process.env.NODE_OPTIONS, process.env.JAVA_HOME, process.env.CI, config.map(f => [f, digest(f)])]));
+    process.env.NODE_OPTIONS, process.env.JAVA_HOME, process.env.CI, affectedWorkers(process.env), config.map(f => [f, digest(f)])]));
   // Staged-only bytes cannot be certified by tests executed against a different worktree.
   const unstaged = new Set(list('diff', '--name-only', '--no-renames', '-z', '--'));
   const partial = list('diff', '--cached', '--name-only', '--no-renames', '-z', '--').filter(f => unstaged.has(f) || untracked.includes(f));
