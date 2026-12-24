@@ -30,6 +30,23 @@ export async function until<T>(read: () => Promise<T>, accept: (value: T) => boo
   while (Date.now() < deadline) { try { const value = await read(); if (accept(value)) return value; last = value; } catch (error) { last = error; } await new Promise(resolve => setTimeout(resolve, 100)); }
   throw new Error(`Readiness not reached: ${JSON.stringify(last, Object.getOwnPropertyNames(last ?? {}))}`);
 }
+/** Read only this launch's completed HTTPS binding, never an earlier port or a pre-bind log. */
+export function javaHttpsPort() {
+  let port: number | undefined;
+  const tails = { stdout: "", stderr: "" };
+  return {
+    get port() { return port; },
+    read(stream: keyof typeof tails, bytes: Buffer) {
+      if (port !== undefined) return;
+      const text = tails[stream] + bytes.toString("utf8");
+      for (const match of text.matchAll(/\bTomcat started on port ([1-9]\d{0,4}) \(https\)/g)) {
+        const bound = Number(match[1]);
+        if (bound <= 65535) { port = bound; return; }
+      }
+      tails[stream] = text.slice(-64);
+    },
+  };
+}
 /** Own private Maven output/data/certs/cwd; stop confirmation precedes any optional cleanup. */
 export async function serverFixture(options: { artifactJar?: string; evidenceParent?: string; variables?: NodeJS.ProcessEnv; dataDirectory?: string; proxyPort?: number } = {}) {
   const parent = options.evidenceParent ?? join(repo, "local/f7b-t11"); mkdirSync(parent, { recursive: true });
@@ -56,7 +73,7 @@ export async function serverFixture(options: { artifactJar?: string; evidencePar
   key(["-importcert", "-noprompt", "-alias", "ca", "-keystore", "control.p12", "-storepass", password, "-file", "control-ca.pem"]);
   key(["-importcert", "-alias", "control", "-keystore", "control.p12", "-storepass", password, "-file", "control.pem"]);
   writeFileSync(join(root, "materials-key"), Buffer.alloc(32, 11));
-  const port = await freePort(), proxyPort = options.proxyPort ?? await freePort(); const baseUrl = `https://${authorityHost}:${proxyPort}`;
+  let backend: ReturnType<typeof javaHttpsPort> | undefined;
   const dispatcher = new Agent({ connect: { ca: readFileSync(join(root, "control-ca.pem"), "utf8"), rejectUnauthorized: true } });
   const installedFetch = dispatcherFetch as unknown as typeof fetch;
   const trustedFetch: typeof fetch = (input, init) => installedFetch(input, { ...init, dispatcher } as RequestInit);
@@ -64,12 +81,13 @@ export async function serverFixture(options: { artifactJar?: string; evidencePar
     memberSubmissions: [] as Array<{ path: string; status: number; intentId: string; jobId: string; responseDropped: boolean }> };
   const proxy = createHttpsServer({ pfx: readFileSync(join(root, "control.p12")), passphrase: password }, async (request, response) => {
     try {
-      const path = request.url!;
+      const path = request.url!, target = backend;
       if (faults.offline && path.startsWith("/api/v1/runner/")) { response.writeHead(503); response.end("synthetic control outage"); return; }
       const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const bytes = Buffer.concat(chunks); const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) if (value !== undefined && !["host", "connection", "content-length", "transfer-encoding"].includes(key)) headers.set(key, Array.isArray(value) ? value.join(", ") : value);
-      const upstream = await trustedFetch(`https://localhost:${port}${path}`, { method: request.method, headers, ...(bytes.length ? { body: bytes } : {}), redirect: "error" });
+      if (!target?.port || target !== backend) { response.writeHead(502); response.end("synthetic upstream unavailable"); return; }
+      const upstream = await trustedFetch(`https://127.0.0.1:${target.port}${path}`, { method: request.method, headers, ...(bytes.length ? { body: bytes } : {}), redirect: "error" });
       const body = Buffer.from(await upstream.arrayBuffer());
       // Test-side fault only, after the real Java member POST has returned success.
       // Runner message/report acknowledgement faults cannot stand in for this path.
@@ -87,16 +105,36 @@ export async function serverFixture(options: { artifactJar?: string; evidencePar
       response.writeHead(upstream.status, { "content-type": upstream.headers.get("content-type") ?? "application/json" }); response.end(body);
     } catch (error) { appendFileSync(join(root, "proxy.log"), `${String(error)}\n`); if (!response.destroyed) { response.writeHead(502); response.end("synthetic upstream unavailable"); } }
   });
-  await new Promise<void>(resolve => proxy.listen(proxyPort, "0.0.0.0", resolve));
+  await new Promise<void>((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(options.proxyPort ?? 0, "0.0.0.0", () => { proxy.off("error", reject); resolve(); });
+  });
+  const baseUrl = `https://${authorityHost}:${(proxy.address() as { port: number }).port}`;
   let child: ChildProcess | undefined;
   const start = async (variables: NodeJS.ProcessEnv = {}) => {
     appendFileSync(join(root, "process-environment.jsonl"), JSON.stringify({startedAt:new Date().toISOString(),variables,selectedEnvironment:Object.fromEntries(Object.entries({...process.env,...variables}).filter(([key])=>/^(SPRING_|APICC_SCHEDULER|APICC_NOTIFICATION|JAVA_HOME)/i.test(key)))})+"\n");
-    child = spawn(exe("java"), ["-jar", jar, `--server.port=${port}`, "--server.ssl.enabled=true", `--server.ssl.key-store=${join(root, "control.p12")}`, "--server.ssl.key-store-type=PKCS12", `--server.ssl.key-store-password=${password}`, `--apicc.server.data-dir=${options.dataDirectory ?? join(root, "data")}`, `--apicc.execution.materials.master-key-file=${join(root, "materials-key")}`, `--apicc.execution.control-base-url=${baseUrl}/api/v1`, "--apicc.server.allow-registration=true", "--apicc.server.admin-username=t11-owner", "--apicc.server.admin-password=t11-password8", `--apicc.server.console-dir=${join(repo, "apps/admin-web/dist")}`], { cwd: root, env: { ...process.env, ...variables }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    for (const stream of [child.stdout, child.stderr]) stream?.on("data", bytes => appendFileSync(join(root, "server.log"), bytes));
-    await until(() => trustedFetch(`${baseUrl}/api/v1/ping`).then(async response => response.ok && (await response.json() as { status: string }).status === "ok"), Boolean, 60000);
+    const binding = javaHttpsPort();
+    backend = binding;
+    const launched = child = spawn(exe("java"), ["-jar", jar, "--server.address=127.0.0.1", "--server.port=0", "--logging.level.org.springframework.boot.web.embedded.tomcat.TomcatWebServer=INFO", "--server.ssl.enabled=true", `--server.ssl.key-store=${join(root, "control.p12")}`, "--server.ssl.key-store-type=PKCS12", `--server.ssl.key-store-password=${password}`, `--apicc.server.data-dir=${options.dataDirectory ?? join(root, "data")}`, `--apicc.execution.materials.master-key-file=${join(root, "materials-key")}`, `--apicc.execution.control-base-url=${baseUrl}/api/v1`, "--apicc.server.allow-registration=true", "--apicc.server.admin-username=t11-owner", "--apicc.server.admin-password=t11-password8", `--apicc.server.console-dir=${join(repo, "apps/admin-web/dist")}`], { cwd: root, env: { ...process.env, ...variables }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    for (const stream of ["stdout", "stderr"] as const) launched[stream]?.on("data", (bytes: Buffer) => {
+      appendFileSync(join(root, "server.log"), bytes);
+      binding.read(stream, bytes);
+    });
+    let launchError: Error | undefined;
+    launched.once("error", error => { launchError = error; });
+    launched.once("exit", () => { if (backend === binding) backend = undefined; });
+    const ready = await until(async () => {
+      if (launchError || launched.exitCode !== null || launched.signalCode !== null) return "exited";
+      if (!binding.port) return "waiting";
+      const response = await trustedFetch(`${baseUrl}/api/v1/ping`, { signal: AbortSignal.timeout(3000) });
+      if (!response.ok) { await response.body?.cancel(); return "waiting"; }
+      return (await response.json() as { status: string }).status === "ok" ? "ready" : "waiting";
+    }, state => state !== "waiting", 60000);
+    if (ready !== "ready") throw launchError ?? new Error(`Private Java exited before readiness (code=${launched.exitCode} signal=${launched.signalCode}). See server.log`);
   };
   const stop = async () => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    backend = undefined;
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
     const exited = new Promise<void>(resolve => child!.once("exit", () => resolve()));
     let forced = false;
     child.kill("SIGTERM");
