@@ -82,7 +82,7 @@ async function loadSystemBackend(): Promise<CredentialBackend> {
   };
 }
 
-export function createSystemSecretStore(options: SystemStoreOptions): SecretStore {
+export function createSystemSecretStore(options: SystemStoreOptions): SecretStore & Required<Pick<SecretStore, "metadata">> {
   const usesDefaultBackend = options.loadBackend === undefined;
   let backendPromise: Promise<CredentialBackend> | undefined;
   const getBackend = (): Promise<CredentialBackend> => {
@@ -203,6 +203,15 @@ export function createSystemSecretStore(options: SystemStoreOptions): SecretStor
       const value = await readStoredValue(scope, ref, pointer.generation, pointer.policy);
       if (value === null) throw new CredentialError("CREDENTIAL_MISSING", ref.id);
       return value;
+    },
+
+    async metadata(scope, ref) {
+      validateRef(options.privateRoot, scope, ref);
+      const pointer = await readIndex(scope, ref.id);
+      if (!pointer) return { state: "missing" };
+      validatePointerPolicy(pointer.policy, ref.id);
+      if (pointer.policy !== ref.policy) throw new CredentialError("CREDENTIAL_POLICY_UNSUPPORTED", ref.id);
+      return { state: "indexed", version: pointer.version };
     },
 
     async version(scope, ref) {

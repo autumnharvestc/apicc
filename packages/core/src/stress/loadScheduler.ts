@@ -69,6 +69,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
       metrics: { complete: source.metrics.complete, reasons: [...source.metrics.reasons] }, load: { complete: source.load.complete, reasons: [...source.load.reasons] } };
     for (const reason of numbers.incompleteReasons) { status.metrics.complete = false; if (!status.metrics.reasons.includes(reason)) status.metrics.reasons.push(reason); }
     deps.onProgress?.({ runId: deps.runId, state, phase, stageId, atMs, activeVus: vus.filter((v) => v.busy).length, startedIterations: started, completedIterations: completed, droppedIterations: dropped,
+      ...(numbers.scenarios && { scenarios: numbers.scenarios }),
       requests: terminal ? { ...terminal.requests } : numbers.requests, completeness: status });
   };
   const abort = () => { acceptedAbortOffset ??= offset(); stopReason = deps.signal.reason === "user" ? "user" : "root-abort"; mark("execution", "cancelled"); controller.abort(); changed(); };

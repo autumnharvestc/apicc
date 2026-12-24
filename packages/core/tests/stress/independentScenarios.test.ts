@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import { createExecutionEvidenceCollector } from "../../src/report/evidence.js";
-import { compileStressPlan, type StressClock } from "../../src/stress/execution.js";
+import { compileStressPlan, type StressClock, type StressProgress } from "../../src/stress/execution.js";
 import { runStressSchedule } from "../../src/stress/loadScheduler.js";
 import { createStressAccumulator } from "../../src/stress/metrics.js";
 import { createStressRequestGate } from "../../src/stress/requestGate.js";
@@ -132,12 +132,12 @@ describe("independent load on one coordinator", () => {
         const timer = setTimeout(resolve, ms + wakeDelayMs);
         signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
       }); } };
-    const starts: number[][] = [], closed: string[] = [];
+    const starts: number[][] = [], closed: string[] = [], samples: StressProgress[] = [];
     const abort = new AbortController();
     const run = runStressSchedule(schedule, { clock, runId: "run", signal: abort.signal, arrivalPolicy,
       gate: createStressRequestGate({ clock, maxConcurrency: 1, authorizeRequest() {} }),
       evidence: createExecutionEvidenceCollector({ projectId: "p", definitionRevision: "r" }, []),
-      metrics: createStressAccumulator(metricPlan, "run"),
+      metrics: createStressAccumulator(metricPlan, "run"), onProgress: sample => samples.push(sample),
       async createVu(id) {
         const times: number[] = [];
         starts.push(times);
@@ -155,8 +155,16 @@ describe("independent load on one coordinator", () => {
     const result = await run;
     expect(closed).toEqual(starts.map((_, i) => String(i + 1)));
     expect(vi.getTimerCount()).toBe(0);
-    return { starts, result };
+    return { starts, result, samples };
   }
+
+  it("C04 snapshots every formal scenario in declaration order without leaking names or future counts", async () => {
+    const { samples, result } = await measure(plan, 2000);
+    expect(samples[0]?.scenarios).toEqual([0, 1, 2].map(index => ({ index, started: 0, passed: 0, failed: 0, aborted: 0 })));
+    expect(samples.some(s => s.state === "running" && s.scenarios?.some(row => row.started > row.passed))).toBe(true);
+    expect(samples.at(-1)?.scenarios).toEqual(result.scenarios!.map(({ started, passed, failed, aborted }, index) =>
+      ({ index, started, passed, failed, aborted })));
+  });
 
   it("overlaps delayed arrivals and VU stages while draining an earlier count-limited scenario", async () => {
     const { starts, result } = await measure(plan, 2000);

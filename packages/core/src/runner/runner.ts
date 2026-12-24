@@ -1,4 +1,5 @@
 import { privateEnvironmentReader, privateLayer } from "../credentials/privateVariables.js";
+import { resolveEnterpriseProtocol } from "../plugins/enterprise.js";
 import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -271,6 +272,7 @@ export class CollectionRunner {
             resolver: caseResolver, envVars, envBaseUrl: baseUrl, globals: mutableGlobals(globals), persisted, persistedSnapshot,
           }, {
             resolveProtocol: opts.resolveProtocol ?? ((request) => this.deps.registry.getProtocol(request)),
+            resolveEnterprise: binding => resolveEnterpriseProtocol(this.deps.registry, project.id, opts.workspaceRoot, binding),
             resolveSdkProtocol: opts.resolveSdkProtocol ?? (opts.resolveProtocol ? undefined : (request) => this.deps.registry.getSdkProtocol(request)),
             beforeSend: opts.beforeSend,
             requireResolvedAddress: opts.requireResolvedAddress,

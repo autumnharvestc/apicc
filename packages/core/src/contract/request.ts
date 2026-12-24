@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EnterpriseProtocolSchema, type EnterpriseProtocol } from "./enterprise.js";
 
 import { HttpMethodSchema, type HttpMethod } from "../domain/primitives.js";
 import { RequestSettingsOverrideSchema, type RequestSettingsOverride } from "../request/settings.js";
@@ -224,6 +225,7 @@ interface RequestInheritance {
 
 export interface HttpRequest extends RequestInheritance {
   protocol: "http";
+  enterprise?: EnterpriseProtocol;
   method: HttpMethod;
   baseUrl: string;
   path: string;
@@ -265,6 +267,7 @@ export type ApiRequest = HttpRequest | WebSocketRequest | SoapRequest;
 
 const httpRequestSchema = z.object({
   protocol: z.literal("http"),
+  enterprise: EnterpriseProtocolSchema.optional(),
   method: HttpMethodSchema,
   baseUrl: z.string(),
   path: z.string(),

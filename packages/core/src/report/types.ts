@@ -30,6 +30,8 @@ export interface WorkflowReportingUnit {
 export interface RequestFacts { requestStarted: number; requestCompleted: number; httpExchanges: number }
 
 export interface CaseOutcome extends Partial<WorkflowNodeIdentity> {
+  /** Pinned enterprise identity only. Parameter values remain outside the summary. */
+  enterpriseProtocol?: { id: string; version: string; digest: string; operation: string };
   evidence?: SafeExecutionEvidence;
   entryId?: string;
   suiteRow?: number;

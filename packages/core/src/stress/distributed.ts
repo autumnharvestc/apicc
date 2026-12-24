@@ -130,7 +130,8 @@ export async function createLocalStressWorkerDeps(schedule: StressSchedule, opti
           requests[key] = total;
         } cached.value.incompleteReasons.forEach(reason => reasons.add(reason)); }
       }
-      return { requests, incompleteReasons: [...reasons] };
+      // The coordinator alone owns iteration counts. Only request observations come from workers.
+      return { ...own, requests, incompleteReasons: [...reasons] };
     }, finish(context) {
       if (!privateComplete && !options.allowNumericFailure) throw new Error("Private evidence completion incomplete; merged output withheld");
       const completeness = { ...context.completeness, metrics: { complete: context.completeness.metrics.complete && failures.size === 0, reasons: [...new Set([...context.completeness.metrics.reasons, ...failures])] } };

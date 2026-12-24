@@ -27,6 +27,8 @@ export class CredentialError extends Error {
 }
 
 export interface SecretStore {
+  /** Index only. Never unlocks a secret or asserts that the underlying value is usable. */
+  metadata?(scope: CredentialScope, ref: SecretRef): Promise<{ state: "indexed"; version: string } | { state: "missing" }>;
   put(scope: CredentialScope, ref: SecretRef, value: string): Promise<void>;
   resolve(scope: CredentialScope, ref: SecretRef, expectedVersion?: string): Promise<string>;
   version(scope: CredentialScope, ref: SecretRef): Promise<string>;

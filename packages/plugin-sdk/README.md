@@ -2,7 +2,7 @@
 
 apicc 本机插件的公开 SDK，包版本 0.1.0、API 主版本 1。当前宿主产品版本为 0.1.0；插件通过静态清单 `engines.apicc` 单独声明宿主兼容范围。这三个版本各有用途，不能互相替代。
 
-本包无运行时依赖，不导入或重新导出 Core、Electron 或内部资源句柄。Node.js 要求 >=22.19.0。
+本包不导入或重新导出 Core、Electron 或内部资源句柄。Node.js 要求 >=22.19.0。作者自检入口按宿主相同的 semver 规则核对版本。
 
 ## 本地作者流程
 
@@ -29,7 +29,9 @@ pnpm test
 
 `@apicc/plugin-sdk` 导出纯 DTO 类型、`definePlugin`、`validatePluginManifest`、`validatePluginConfig` 和 `validatePluginContribution`。V1 贡献类型为 protocol、auth、assert、importer、reporter；既有 scriptEngine/storage 试验 API 不属于 SDK V1。
 
-`@apicc/plugin-sdk/testing` 提供 `checkPluginContract`。它实际执行同步 setup，校验声明与注册是否对应，并返回收集到的贡献供作者调用；不会代作者执行具有副作用的 protocol/reporter。
+`@apicc/plugin-sdk/testing` 提供 `checkPluginContract`。传入解析后的 `staticManifest` 以及目标 `hostVersion`，会在 setup 前核对静态声明和宿主版本，默认宿主版本为 0.1.0。然后执行同步 setup，校验声明与注册是否对应，返回收集到的贡献供作者测试。
+
+`@apicc/plugin-sdk/importer` 公开 `createHttpImportProject(input: HttpImportInputV1)`，可从项目名称、模块名称、具名请求的 HTTP 方法和绝对地址生成草稿项目。地址仅接受 HTTP(S) 来源与路径。作者可以读取 `diagnostics[].path` 定位原输入，宿主对最终项目另做完整结构与引用检查。示例见 `examples/plugin-sdk-v1`。
 
 生成包中下面的作者测试可直接执行：
 
@@ -53,6 +55,6 @@ expect(assertion.evaluate({ id: 1 }, "id", { found: true, getModel: () => undefi
 
 `apicc plugins list` 显示准入诊断与贡献计数；修改后重启宿主生效。无清单的旧试验插件须补 V1 清单并迁移到公开 SDK 的 definePlugin/context.register。API、宿主范围或静态冲突在执行模块前拒绝；同步 setup 失败则撤销整次注册，诊断保留，不能回滚任意外部副作用。
 
-文本 reporter 应读取 ReportView.rows，并分别展示可选 logical/requestFacts。逻辑恢复成功不能抹去执行行失败；输入始终来自该次运行已有 evidence 输出策略的投影，没有新增凭据 API。自由 reporter ID 当前只支持 CLI collection/workflow；suite 与桌面仍采用 html/json/junit 固定枚举，F6 压测报告链不扩展。
+文本报告器应区分 `ReportViewV1.rows`、可选的 `logical` 和 `requestFacts`。兼容入口由 `supports` 声明，缺省为集合和工作流。要支持套件，显式加入 `suite`。压测另行声明 `stress.versions`、`stress.evidence` 和 `stress.render`。版本 1 用于单目标，版本 2 用于计划。证据范围为 `none` 或 `summary`。后者只提供样本保留及截断计数，未采集的指标保留为空。
 
 登记插件意味着信任其以你的本机用户权限执行，插件不是沙箱。不会从工作区自动安装或加载插件。完整说明见 apicc 仓库 `docs/plugins.md`。

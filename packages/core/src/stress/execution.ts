@@ -251,6 +251,8 @@ export interface StressProgress {
   readonly phase: StressPhase | null; readonly stageId: string | null; readonly atMs: number;
   readonly activeVus: number; readonly startedIterations: number; readonly completedIterations: number; readonly droppedIterations: number;
   readonly requests: StressReportV2["requests"];
+  /** Formal iterations in plan order. Missing for a single target and older workers. */
+  readonly scenarios?: readonly { readonly index: number; readonly started: number; readonly passed: number; readonly failed: number; readonly aborted: number }[];
   readonly completeness: StressCompleteness;
 }
 export interface StressExecutionDeps {
@@ -352,7 +354,8 @@ export type StressMetricsSummary = DeepReadonly<Pick<StressReportV2, "scenarios"
 export interface StressAccumulator {
   observe(event: StressMetricEvent): void;
   /** Bounded read-only numbers; does not finish or consume final-snapshot sequence. */
-  readProgress(): { requests: { started: number; completed: number; eligibleCompleted: number; failed: number }; incompleteReasons: readonly StressCompletenessReason[] };
+  readProgress(): { requests: { started: number; completed: number; eligibleCompleted: number; failed: number };
+    scenarios?: StressProgress["scenarios"]; incompleteReasons: readonly StressCompletenessReason[] };
   snapshot(): StressAggregateSnapshot;
   merge(snapshot: StressAggregateSnapshot): void;
   finish(context: StressFinishContext): StressMetricsSummary;

@@ -10,9 +10,22 @@ export const StressProgressMessageSchema = z.object({ ...JobMessageIdentityShape
   observedAt: z.string().datetime(), runId: OpaqueIdSchema, state: z.enum(["preparing", "ready", "running", "stopping", "finished"]),
   phase: StressPhaseSchema.nullable(), stageId: z.string().min(1).nullable(), atMs: z.number().finite().nonnegative(),
   activeVus: nonNegative, startedIterations: nonNegative, completedIterations: nonNegative, droppedIterations: nonNegative,
+  scenarios: z.array(z.object({ index: nonNegative.max(15), started: nonNegative, passed: nonNegative, failed: nonNegative,
+    aborted: nonNegative }).strict()).min(1).max(16).optional(),
   requests: StressRequestsSchema, completeness: StressCompletenessSchema,processObservation:StressProcessObservationSchema.optional(),
 }).strict().superRefine((progress, ctx) => {
   if (progress.completedIterations > progress.startedIterations) ctx.addIssue({ code: "custom", path: ["completedIterations"], message: "completed iterations exceed started iterations" });
+  if (progress.scenarios) {
+    let started = 0, completed = 0;
+    for (const [index, row] of progress.scenarios.entries()) {
+      if (row.index !== index || row.passed + row.failed + row.aborted > row.started)
+        ctx.addIssue({ code: "custom", path: ["scenarios", index], message: "invalid scenario identity or cumulative counts" });
+      started += row.started;
+      completed += row.passed + row.failed;
+    }
+    if (started !== progress.startedIterations || completed !== progress.completedIterations)
+      ctx.addIssue({ code: "custom", path: ["scenarios"], message: "scenario iteration totals disagree" });
+  }
   const requests = progress.requests;
   if (requests.completed > requests.started || requests.eligibleCompleted > requests.completed || requests.failed > requests.eligibleCompleted) ctx.addIssue({ code: "custom", path: ["requests"], message: "invalid cumulative request counts" });
 });

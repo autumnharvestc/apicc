@@ -103,7 +103,7 @@ export const htmlReporter: Reporter = {
     const primary = result.reportingMode ? `${label(result.reportingMode === "mixed-suite-v2" ? "混合逻辑报告单位" : "最终逻辑调用")} · ${counts(units.summary)}` : counts(result);
     const rows = result.cases.map((c) => `
       <tr class="${c.skipped ? "skip" : c.passed ? "pass" : "fail"}">
-        <td>${escapeHtml(c.nodeId ?? "-")}</td><td>${escapeHtml(c.apiName)}</td><td>${escapeHtml(c.caseName)}</td>
+        <td>${escapeHtml(c.nodeId ?? "-")}</td><td>${escapeHtml(c.apiName)}${c.enterpriseProtocol ? "<br><small>" + escapeHtml(c.enterpriseProtocol.id + " · " + c.enterpriseProtocol.version + " · " + c.enterpriseProtocol.operation) + "</small>" : ""}</td><td>${escapeHtml(c.caseName)}</td>
         <td>${c.row !== undefined ? c.row + 1 : "-"}</td><td>${label(c.skipped ? "跳过" : c.passed ? "通过" : "失败")}</td>
         <td>${c.durationMs.toFixed(1)}</td>
         <td>${[c.skipReason ? escapeHtml(c.skipReason) : "", c.error ? escapeHtml(c.error) : "", ...c.assertions.filter((a) => !a.pass).map((a) => escapeHtml(a.message))].filter(Boolean).join("; ") || "-"}<details><summary>${label("执行证据 / 完整身份")}</summary><p>${escapeHtml(caseReportingIdentity(c))}</p><pre>${escapeHtml(JSON.stringify(c.evidence ?? { state: "not-collected", reason: "旧记录未采集" }, null, 2))}</pre></details></td>

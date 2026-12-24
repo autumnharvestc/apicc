@@ -54,6 +54,7 @@ interface CredentialBackend {
 }
 
 interface SecretStore {
+  metadata(scope: CredentialScope, ref: SecretRef): Promise<{state:"indexed";version:string}|{state:"missing"}>;
   put(scope: CredentialScope, ref: SecretRef, value: string): Promise<void>;
   resolve(scope: CredentialScope, ref: SecretRef, expectedVersion?: string): Promise<string>;
   version(scope: CredentialScope, ref: SecretRef): Promise<string>;
@@ -157,6 +158,20 @@ describe("createSystemSecretStore", () => {
   afterEach(async () => {
     if (privateRoot) await rm(privateRoot, { recursive: true, force: true });
     privateRoot = "";
+  });
+
+  it("exposes only project-scoped metadata without reading or loading the credential backend", async () => {
+    const { createSystemSecretStore } = await loadSystemStoreModule();
+    const fake = makeBackend();
+    const store = createSystemSecretStore({ privateRoot, loadBackend: async () => fake.backend });
+    await store.put(scope, ref, "synthetic-private-value");
+    const version = await store.version(scope, ref);
+    const loadBackend = vi.fn(async () => fake.backend);
+    const reader = createSystemSecretStore({ privateRoot, loadBackend });
+    await expect(reader.metadata(scope, ref)).resolves.toStrictEqual({ state: "indexed", version });
+    await expect(reader.metadata({ ...scope, projectId: "83490ea1-96b1-4032-a05d-09c6089ab304" }, ref)).resolves.toStrictEqual({ state: "missing" });
+    await expect(reader.metadata(scope, { ...ref, policy: "unknown" })).rejects.toMatchObject({ code: "CREDENTIAL_POLICY_UNSUPPORTED" });
+    expect(loadBackend).not.toHaveBeenCalled();
   });
 
   it("stores a verified generation and resolves it after reopening without putting the value in the index", async () => {

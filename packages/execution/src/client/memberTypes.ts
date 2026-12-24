@@ -82,13 +82,18 @@ export type OnlineLocalResult = z.infer<typeof OnlineLocalResultSchema>;
 
 export const MemberRunInputSchema = z.object({ context: OnlineExecutionContextSchema, runId: z.string().uuid(), location: ExecutionLocationSchema, target: z.discriminatedUnion('kind', [TaskTargetSchema.options[1], TaskTargetSchema.options[2], TaskTargetSchema.options[3]]), expectedVersion: ConfigVersionSchema, environmentId: z.string().uuid().optional(), debugSessionId: z.string().min(1).optional(), runConfig: RunConfigSchema, materials: CandidateMaterialSelectionSchema, localOnlyRefIds: z.array(z.string()), network: FixedNetworkInputSchema.optional() }).strict();
 export type MemberRunInput = z.infer<typeof MemberRunInputSchema>;
+export const MemberStressInputSchema = MemberRunInputSchema.extend({
+  target: TaskTargetSchema.options[0], debugSessionId: z.never().optional(),
+});
+export type MemberStressInput = z.infer<typeof MemberStressInputSchema>;
 export type MemberExecutionContext = OnlineExecutionContext;
 export interface MemberSession { captureExecution(context: MemberExecutionContext): { serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void } }
-export interface MemberExecutionDependencies { privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
+export interface MemberExecutionDependencies { protocolHomeDir?:string; privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
 declare const preparedMemberRun: unique symbol;
 export interface MemberPreparationSummary {
   readonly runId:string; readonly location:ExecutionLocation; readonly snapshotId:string; readonly manifestHash:string;
-  readonly assetVersion:string; readonly environmentId:string|null; readonly targetKind:MemberRunInput['target']['kind'];
+  readonly assetVersion:string; readonly environmentId:string|null; readonly targetKind:MemberRunInput['target']['kind'] | 'stress';
+  readonly stress?: Readonly<{ sessionId?: string; configVersion?: string; maxRequestConcurrency: number; maxRps: number | null; dataDigest?: string }>;
   readonly executionProfile:'no-script'|'trusted-core-script'; readonly policyVersion:string;
   readonly materialVersions:Readonly<Record<string,string>>; readonly scriptPlanDigest:string;
   readonly budgets:Readonly<{jobTimeoutMs:number;scriptTimeoutMs:number;cancelGraceMs:number;maxJobTimeoutMs:number;maxScriptTimeoutMs:number;totalInputBytes:number;reportBytes:number}>;
@@ -101,7 +106,9 @@ export interface MemberStartedRun { runId: string; location: ExecutionLocation; 
 export type MemberLocalStatus = { runId: string; location: { kind: 'local' }; state: 'preparing' | 'running' | 'ended' };
 export interface MemberExecutionClient {
   assets(context: MemberExecutionContext, signal: AbortSignal): Promise<OnlineProjectView>;
-  prepare(input: MemberRunInput, signal: AbortSignal): Promise<PreparedMemberRun>;
+  prepare(input: MemberRunInput, signal: AbortSignal): Promise<PreparedMemberRun & { summary: { targetKind: MemberRunInput["target"]["kind"] } }>;
+  prepareStress(inputs: readonly MemberStressInput[], signal: AbortSignal, onProgress?: (progress: import("@apicc/core").StressProgress) => void): Promise<PreparedMemberRun[]>;
+  startStressBatch(tickets: readonly PreparedMemberRun[], intentId: string, signal: AbortSignal): Promise<OnlineJob[]>;
   discardPrepared(prepared: PreparedMemberRun): Promise<void>;
   stopOwnedLocalRun(prepared: PreparedMemberRun): Promise<void>;
   releaseLocalResult(prepared: PreparedMemberRun): Promise<void>;

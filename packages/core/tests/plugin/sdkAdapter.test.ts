@@ -25,6 +25,23 @@ function fixture(contributions: PluginContributionV1[]) {
 }
 
 describe("SDK host adapters", () => {
+  it("F02-8 limits stress evidence to selected counters, keeping payloads and plan inputs private",async()=>{
+    const registry=createDefaultRegistry();
+    let observed:unknown;
+    const catalog=fixture([{kind:"reporter",id:"example.demo/reporter.stress",supports:["suite"],async render(){return "summary";},
+      stress:{versions:[1],evidence:"summary",async render(view){observed=view;return "stress";}}}]);
+    installSdkContributions(registry,catalog,{});
+    const reporter=registry.getReporter("example.demo/reporter.stress")!;
+    expect(reporter.supports).toEqual(["suite"]);
+    const result={totalRequests:8,failed:3,ok:5,durationMs:2300,rps:2,latency:{p95:300},eligibleCompletedAttempts:6,
+      verdict:{passed:false},distributed:{shards:2,dataComplete:true},
+      failureEvidence:[{state:"collected",truncated:true,response:{content:"PRIVATE_BODY"}}],safety:{origin:"PRIVATE_ORIGIN"}} as never;
+    await reporter.stress!.render(result,".",{alreadyProjected:true});
+    expect(observed).toMatchObject({kind:"stress",sourceVersion:1,verdict:"failed",caseRows:{total:8,passed:5,failed:3},workers:2,
+      iterations:null,requests:null,evidence:{retainedSamples:1,truncatedSamples:1}});
+    expect(JSON.stringify(observed)).not.toContain("PRIVATE");
+    await expect(reporter.stress!.render(result,".")).rejects.toThrow("projected");
+  });
   it("uses assertion descriptors and detached JSON/model views in the real assertion path", () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0].projects[0];
     const snapshot = createProjectSnapshot(project);

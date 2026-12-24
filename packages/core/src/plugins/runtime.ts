@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { createDefaultRegistry } from "../shared.js";
+import { setWorkspaceProtocolResolver } from "./enterprise.js";
+import { protocolMarket, workspaceProtocolScope } from "./market.js";
 import { createPluginCatalog } from "../plugin/catalog.js";
 import { freezeDto } from "../plugin/sdkViews.js";
 import { PluginLoadError, validProductVersion } from "./compatibility.js";
@@ -50,6 +52,9 @@ function createHost(options: PluginLoaderOptions & { hostVersion: string }, expe
     if (expected && expected.hostVersion !== options.hostVersion) mismatch(`实际宿主版本 ${options.hostVersion} 与父进程 ${expected.hostVersion} 不一致`);
     const enabled = expected?.enabled ?? options.enabled !== false;
     const registry = options.registry ?? createDefaultRegistry();
+    setWorkspaceProtocolResolver(registry, (binding,projectId,root) =>
+      !enabled || expected || !root ? undefined : protocolMarket(options.homeDir).list(workspaceProtocolScope(root,projectId))
+        .find(item => item.enabled && item.digest === binding.digest));
     const state: PluginLoadState = { catalog: createPluginCatalog(), entries: [] };
     let summary: PluginLoadResult;
     if (expected) {

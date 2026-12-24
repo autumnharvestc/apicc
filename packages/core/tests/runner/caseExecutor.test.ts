@@ -122,6 +122,18 @@ function deps(client: ProtocolClient, beforeSend?: CaseExecutionDeps["beforeSend
 }
 
 describe("executeCase", () => {
+  it("accepts an exact expected HTTP status only in functional tests and still checks the payload",async()=>{
+    const explicit={ id:"known-error",target:"status" as const,op:"eq",expected:"404" };
+    const test=(assertions:typeof testCase.assertions,status=404,lease=false)=>executeCase(
+      {...input({testCase:{...testCase,preOperations:[],postOperations:[],assertions}}),...(lease?{readonlyInput:{name:"key",value:"one"}}:{})},
+      {...deps({name:"missing",canHandle:()=>true,execute:async()=>({...response,status})}),
+        resolveAssert:op=>builtinAssertOperators.find(o=>o.op===op)});
+    expect((await test([explicit])).outcome.passed).toBe(true);
+    expect((await test([explicit],503)).failureKind).toBe("http");
+    expect((await test([{...explicit,op:"regex",expected:"4.*"}])).failureKind).toBe("http");
+    expect((await test([explicit,{...explicit,id:"payload",target:"bodyJson",path:"$.ok",expected:"wrong"}])).outcome.passed).toBe(false);
+    expect((await test([explicit],404,true)).outcome.passed).toBe(false);
+  });
   it("treats an explicitly approved HTTP error as expected only for a matching contract assertion", async () => {
     const get = { responses: { 400: { description: "invalid", content: { "application/json": { schema: { type: "integer" } } } } } };
     const { project } = parseContractOpenapi({ openapi: "3.1.0", servers: [{url:"http://example.test"}], paths: { "/orders": { get } } });

@@ -6,8 +6,10 @@ import { hasUrlDotSegment, normalizeResolvedBaseUrl, renderQueryValue, resolvePa
 import { materializeBody, type RuntimeBody } from "./body.js";
 import { materializeParameters, RequestMaterializationError, type MaterializedParameter } from "./parameters.js";
 import { effectiveAuth, parameterLayers, pathPrefixes, withPathPrefixes } from "./containerSettings.js";
+import { protocolHeaders, type InstalledProtocol } from "../contract/enterprise.js";
 
 export interface MaterializeInputs {
+  approvedProtocol?: InstalledProtocol;
   resolve(template: string): string;
   /** Interactive request debugging must not silently send a placeholder as data. */
   requireResolvedAddress?: boolean;
@@ -101,6 +103,11 @@ export function materializeRequest(
 
   switch (request.protocol) {
     case "http": {
+      if (request.enterprise) {
+        if (Object.keys(headers).some(key => /^x-apicc-/i.test(key)))
+          throw new RequestMaterializationError("ENTERPRISE_PROTOCOL_CONFLICT", "请求头与企业协议保留字段冲突");
+        Object.assign(headers, protocolHeaders(request.enterprise, inputs.approvedProtocol));
+      }
       const body = materializeBody(request.body, inputs.globals.body ?? [], inputs.resolve);
       return body === undefined
         ? { protocol: "http", method: request.method, ...common }

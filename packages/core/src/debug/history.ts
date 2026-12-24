@@ -245,6 +245,17 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return DebugHistoryReadResultSchema.parse({ record: read.record ?? null, diagnostics: read.diagnostic ? [read.diagnostic] : [] });
   }
 
+  async function deleteOwned(historyIdValue:string,ownerKeyValue:string):Promise<boolean>{
+    const historyId=parseHistoryId(historyIdValue),ownerKey=parseOwnerKey(ownerKeyValue);
+    const root=await canonicalRoot(false);
+    if(!root)return false;
+    const path=safeChild(root,join("records",ownerKey,historyId+".json"));
+    const {record}=await readRecordFile(root,path,ownerKey,historyId);
+    if(!record||!await unlinkOwnedFile(root,path))return false;
+    await unlinkOwnedFile(root,sidecarPath(root,ownerKey,historyId));
+    return true;
+  }
+
   async function remove(historyIdValue: string): Promise<boolean> {
     const historyId = parseHistoryId(historyIdValue);
     const root = await canonicalRoot(false);
@@ -343,7 +354,7 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
     return undefined;
   }
 
-  return { append, list, listTasks, listOwned, get, getOwned, delete: remove, cleanup, getPreferences, updatePreferences, originalLocation, rememberOriginalLocation };
+  return { append, list, listTasks, listOwned, get, getOwned, deleteOwned, delete: remove, cleanup, getPreferences, updatePreferences, originalLocation, rememberOriginalLocation };
 
   async function canonicalRoot(create: boolean): Promise<string | null> {
     if (create) await mkdir(configuredRoot, { recursive: true });

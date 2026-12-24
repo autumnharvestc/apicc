@@ -17,6 +17,28 @@ async function resolveAll(input: SyncPlanInput,decision: "take-source" | "keep-c
   return resolveSyncCandidate({candidate,decisions:decide(candidate,decision),planInput:input});
 }
 describe("complete fixed candidate decisions", () => {
+  it("keeps optional project documentation across legacy reads, copies and real module sync", async () => {
+    const f = await threeWayFixture();
+    const legacy = projectFiles(f.localProject);
+    const original = await readProject(legacy);
+    expect(original).not.toHaveProperty("description");
+    expect(projectFiles(original)).toEqual(legacy);
+    const description = "订单服务\n仅用于样例环境";
+    f.localProject.description = description;
+    const saved = projectFiles(f.localProject);
+    expect(saved.filter(file => legacy.find(old => old.path === file.path)?.content !== file.content)
+      .map(file => file.path)).toEqual(["project.yaml"]);
+    const copy = await readProject(saved);
+    expect(copy.description).toBe(description);
+    expect(createProjectSnapshot(copy).definitionRevision).not.toBe(createProjectSnapshot(original).definitionRevision);
+    copy.id = randomUUID();
+    expect((await readProject(projectFiles(copy))).description).toBe(description);
+    f.remoteProject.collections[0].apis[0].contract.metadata.description = "updated upstream";
+    const input = f.planInput();
+    const updated = await applyResolved(input, await resolveAll(input));
+    expect(updated.collections[0].apis[0].contract.metadata.description).toBe("updated upstream");
+    expect(updated.description).toBe(description);
+  });
   it.each(["application/x-www-form-urlencoded", "multipart/form-data"])("rejects partial form sync decisions that orphan a %s rule after a local rename", async media => {
     const document = (maximum: number) => {
       const schema = { type: "object", required: ["qty"], properties: { qty: { type: "integer", minimum: 1, maximum } } };

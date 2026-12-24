@@ -3,7 +3,7 @@ import type {
 } from "./types.js";
 
 export interface PluginProblemV1 {
-  code: "manifest_invalid" | "invalid_config" | "contribution_invalid" | "setup_failed";
+  code: "manifest_invalid" | "manifest_mismatch" | "host_incompatible" | "invalid_config" | "contribution_invalid" | "setup_failed";
   path: string;
   reason: string;
 }
@@ -160,6 +160,19 @@ export function validatePluginContribution(input: unknown, manifest: PluginManif
     if (!Array.isArray(input.supports) || input.supports.length === 0
         || input.supports.some(value => !supported.includes(value)) || new Set(input.supports).size !== input.supports.length) {
       problem("contribution.supports", "Supports must list distinct existing V1 kinds");
+    }
+  }
+  if (input.kind === "reporter") {
+    if (input.supports !== undefined && (!Array.isArray(input.supports)
+      || !input.supports.length || input.supports.some(value => !["collection", "workflow", "suite"].includes(value))
+      || new Set(input.supports).size !== input.supports.length)) {
+      problem("contribution.supports", "List distinct compatible report kinds");
+    }
+    const stress=input.stress;
+    if (stress!==undefined && (!isObject(stress) || !Array.isArray(stress.versions) || !stress.versions.length
+      || stress.versions.some(v=>v!==1&&v!==2) || new Set(stress.versions).size!==stress.versions.length
+      || (stress.evidence!=="none"&&stress.evidence!=="summary") || typeof stress.render!=="function")) {
+      problem("contribution.stress","Declare compatible stress report versions, evidence scope and renderer");
     }
   }
   if (input.kind === "assert" && input.descriptor !== undefined) {

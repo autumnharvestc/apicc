@@ -68,7 +68,32 @@ export interface ReportViewV1 {
 }
 export interface ReporterContributionV1 {
   kind: "reporter"; id: ContributionIdV1; label?: string;
+  /** An omitted list preserves the original collection and workflow entry points. */
+  supports?: readonly ReportViewV1["kind"][];
+  stress?: {
+    versions: readonly (1 | 2)[];
+    evidence: "none" | "summary";
+    render(report: Readonly<StressReportViewV1>, outDir: string): Promise<string>;
+  };
   render(report: Readonly<ReportViewV1>, outDir: string): Promise<string>;
+}
+/** Counters are whole-run totals. Retained samples never supply totals or percentiles. */
+export interface StressReportViewV1 {
+  formatVersion: 1;
+  kind: "stress";
+  sourceVersion: 1 | 2;
+  verdict: "passed" | "failed" | "aborted" | "incomplete" | "no-data" | "unknown";
+  complete: boolean;
+  durationMs: number;
+  workers: number;
+  timeAligned: boolean | null;
+  caseRows: { total: number; passed: number; failed: number };
+  iterations: { started: number; completed: number; passed: number; failed: number; aborted: number; dropped: number } | null;
+  requests: { started: number; completed: number; eligibleCompleted: number } | null;
+  rps: number | null;
+  p95Ms: number | null;
+  statistics: { method: "exact-nearest-rank" | "log-histogram"; exact: boolean; relativeError: number } | null;
+  evidence?: { retainedSamples: number; truncatedSamples: number } | null;
 }
 export interface RequestFileViewV1 {
   readonly fileRef: string; readonly filename?: string; readonly sizeBytes?: number;

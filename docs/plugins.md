@@ -12,9 +12,11 @@ SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 
 | auth | AuthContributionV1 | 现有 bearer/basic/apikey；用户显式绑定后生成认证补丁 |
 | assert | AssertContributionV1 | 用例断言 op 使用完整贡献 ID |
 | importer | ImporterContributionV1 | 现有导入入口 |
-| reporter | ReporterContributionV1 | CLI collection/workflow 的 run/run-workflow --reporters 完整贡献 ID |
+| reporter | ReporterContributionV1 | CLI 集合、工作流、套件和压测使用 `--reporters` 加完整贡献 ID |
 
-suite 与桌面报告选择器仍固定为 html/json/junit，F6 压测报告链不扩展。插件列表出现 reporter 不代表这些选择器可以选择它。
+报告器通过 `supports` 明确声明支持的 `collection`、`workflow` 和 `suite`。旧插件省略该字段时沿用集合与工作流。压测还需注册 `stress.render`，并用 `stress.versions` 区分单目标 1 与计划 2，用 `stress.evidence` 选择 `none` 或仅样本计数 `summary`。宿主会在业务发送前拒绝未声明的组合。压测视图只投影计数、完整性、工作进程、统计精度和指标，缺失维度保留为空，不向回调提供请求正文、脚本或计划输入。
+
+作者可将解析后的 `staticManifest`、目标 `hostVersion` 和 `config` 一起传入 `checkPluginContract`，自检会在注册前核对清单与兼容范围。HTTP 导入器可从 `@apicc/plugin-sdk/importer` 引入 `createHttpImportProject` 构造草稿项目，诊断位置沿用作者的输入行。详见[完整示例](../examples/plugin-sdk-v1/README.md)。
 
 ## 生成和构建作者工程
 
@@ -91,12 +93,54 @@ config 只放 configSchema.fields 声明的非敏感 string/number/boolean/enum 
 }
 ```
 
-这段是假定已提供相应贡献的协议插件配置，不能用于只有 assert/reporter 的 demo。只支持既有协议与认证 kind，未绑定时使用内置实现；不会自动替换内置能力。
+使用上述配置前要把贡献 ID 替换成实际安装的标识。生成器的基础模板只含断言与报告器，仓库完整示例另含 `protocol.managed`、`auth.standard` 等扩展。未显式绑定时保留内置实现。
 
 ```bash
 apicc plugins list
 apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apicc-plugin-demo/reporter.text
 ```
+
+## 桌面导出已保存的报告
+
+在本地运行记录打开报告，选择「插件导出」，按名称、版本和贡献标识选择兼容的报告器，再选保存位置。取消保存或关闭面板会保留原报告。宿主导出前复查项目归属和报告摘要，导出不会重新执行任务。旧记录缺少可核对的归属或摘要时无法导出。没有兼容插件时可关闭面板，完成本机登记后重启再试。
+
+## 企业协议市场
+
+在管理台的项目代理设置中打开「企业协议市场」。项目管理员选择声明文件、注明来源并决定是否允许离线使用，提交审核。审核中不能安装。在核对版本、操作、字段、离线范围和包摘要后批准。要用于代理，还要选择已关联到本项目的节点并确认部署。管理台记录操作人、节点、时间和包摘要，展示最近 40 次操作。
+
+声明式协议 `apicc-rpc-v1` 复用宿主管理的 HTTP 地址、方法、正文、认证、超时、取消和断言。包声明协议名称、版本、业务操作和公开参数，不能提供脚本、传输实现、端点或凭据。可将下面的示例另存为 UTF-8 文件。
+
+```json
+{
+  "format": "apicc-rpc-v1",
+  "id": "orders.rpc",
+  "name": "Order lookup",
+  "version": "1.2.3",
+  "operations": ["find", "reserve"],
+  "fields": [
+    { "id": "channel", "name": "Channel", "kind": "choice", "required": true, "options": ["web", "mobile"] }
+  ]
+}
+```
+
+字段类型支持 `choice`、`integer` 和 `token`。单包最多 32 KiB、32 个操作和 16 个字段。项目保存定义时会记录包摘要、版本、选中操作和参数。发送示例时，服务收到 `X-APICC-Protocol: orders.rpc@1.2.3`、`X-APICC-Operation: find` 和 `X-APICC-Field-channel: web`。这些保留头不允许被请求重写。企业协议不能叠加个人协议插件，暂不支持压测。
+
+在桌面端打开 HTTP 请求的协议菜单，选择「企业协议与市场」。在线项目会刷新批准清单。离线项目只列出此前已同步且获准离线使用的版本。在本项目安装所需版本，选择操作和参数后应用到草稿，再保存请求。取消编辑不会写入请求，已单独确认的安装仍然有效。卸载或撤回后，原绑定继续保存在项目里，发送时明确拒绝。若要恢复普通 HTTP，需要在编辑器中明确解除绑定，检查草稿并保存。
+
+CLI 使用独立的 `market` 子命令。线上操作传成员配置和线上项目 ID，本地操作传工作区路径和该工作区的项目 UUID。下面的标识和摘要需替换为实际值。
+
+```sh
+apicc market list --profile team --project-id 33 --search orders
+apicc market install <digest> --profile team --project-id 33
+apicc market list --workspace ./project --project-id <uuid>
+apicc market export <digest> --file ./orders.json --workspace ./project --project-id <uuid>
+apicc market install <digest> --file ./orders.json --workspace ./project --project-id <uuid>
+apicc market upgrade <new-digest> --workspace ./project --project-id <uuid>
+apicc market rollback <previous-digest> --workspace ./project --project-id <uuid>
+apicc market uninstall <digest> --workspace ./project --project-id <uuid>
+```
+
+离线导入要和本机个人身份曾经同步的批准内容逐字节相同。同一摘要有多个来源时，可按列表返回的 `--issuer` 选择授权来源。委托身份单独保存安装记录，不能为个人或其他委托安装协议。项目文件不能触发自动安装。在线本机在准备和确认启动时分别核对有效版本与项目许可，代理在准备和收到启动许可后按当前作业再次核对节点部署。撤回不改变运行中的任务或已保存的项目定义。与平台断开的离线副本，需在原在线项目重新同步后才能得知撤回。
 
 ## 诊断、升级与信任
 

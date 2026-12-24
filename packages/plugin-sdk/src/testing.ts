@@ -1,5 +1,17 @@
+import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import { validatePluginConfig, validatePluginContribution, validatePluginManifest, type PluginProblemV1 } from "./manifest.js";
-import type { PluginContributionV1, PluginDefinitionV1, ReadonlyJsonObject } from "./types.js";
+import type { PluginContributionV1, PluginDefinitionV1, PluginManifestV1, ReadonlyJsonObject } from "./types.js";
+
+const semver=createRequire(import.meta.url)("semver") as {
+  valid(version:string):string|null;
+  validRange(range:string):string|null;
+  satisfies(version:string,range:string):boolean;
+};
+function comparable(manifest:PluginManifestV1){
+  return {...manifest,capabilities:[...manifest.capabilities].sort(),
+    contributions:[...manifest.contributions].sort((a,b)=>a.id.localeCompare(b.id))};
+}
 
 export interface PluginContractCheckV1 {
   ok: boolean;
@@ -10,10 +22,25 @@ export interface PluginContractCheckV1 {
 /** Run synchronous setup against a temporary collector; failed checks publish nothing. */
 export function checkPluginContract(
   definition: PluginDefinitionV1,
-  options: { config?: ReadonlyJsonObject } = {},
+  options: { config?: ReadonlyJsonObject; staticManifest?: unknown; hostVersion?: string } = {},
 ): PluginContractCheckV1 {
   const manifestCheck = validatePluginManifest(definition?.manifest);
   if (!manifestCheck.ok) return { ok: false, problems: manifestCheck.problems, contributions: [] };
+  const fail=(code:PluginProblemV1["code"],path:string,reason:string):PluginContractCheckV1=>
+    ({ok:false,problems:[{code,path,reason}],contributions:[]});
+  if (Object.hasOwn(options,"staticManifest")) {
+    const checked=validatePluginManifest(options.staticManifest);
+    if(!checked.ok) return {ok:false,problems:checked.problems,contributions:[]};
+    if(!isDeepStrictEqual(comparable(checked.manifest!),comparable(manifestCheck.manifest!)))
+      return fail("manifest_mismatch","manifest","Static and runtime plugin declarations differ");
+  }
+  const {version,engines,entry}=manifestCheck.manifest!;
+  if(!semver.valid(version)) return fail("manifest_invalid","manifest.version","Expected a SemVer version");
+  if(!semver.validRange(engines.apicc)) return fail("manifest_invalid","manifest.engines.apicc","Expected a SemVer range");
+  if(!entry.startsWith("./")&&!entry.startsWith("../")) return fail("manifest_invalid","manifest.entry","Expected a relative entry");
+  const hostVersion=options.hostVersion??"0.1.0";
+  if(!semver.valid(hostVersion)||!semver.satisfies(hostVersion,engines.apicc))
+    return fail("host_incompatible","manifest.engines.apicc","Host "+hostVersion+" does not satisfy "+engines.apicc);
   // Keep declaration identity independent of author objects mutated during setup.
   const manifest = {
     ...manifestCheck.manifest!,

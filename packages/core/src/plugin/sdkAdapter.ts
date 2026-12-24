@@ -2,12 +2,13 @@ import { z } from "zod";
 import type { AuthKindV1, CapabilityV1, PluginContributionV1, ProtocolKindV1, ReadonlyJsonValue, ResponseViewV1 } from "@apicc/plugin-sdk";
 import type { PluginCatalog } from "./catalog.js";
 import type { PluginRegistry, SdkRegistryResolver } from "./registry.js";
-import type { AssertOperator, AuthProvider, Importer, ProtocolClient, Reporter, ExecutionResponse } from "./types.js";
+import type { AssertOperator, AuthProvider, Importer, ProtocolClient, ExecutionResponse } from "./types.js";
+import type { HostReporter as Reporter } from "./reporterSupport.js";
 import type { ProjectAssetContextReadView } from "../assets/context.js";
 import { ProjectSchema } from "../domain/model.js";
 import { createProjectSnapshot } from "../assets/snapshot.js";
 import { ResponseSelectorFields } from "../testing/model.js";
-import { authPatchSchema, contributionInvalid, freezeDto, jsonView, reportView, requestViews, responseView } from "./sdkViews.js";
+import { authPatchSchema, contributionInvalid, freezeDto, jsonView, reportView, requestViews, responseView, stressReportView } from "./sdkViews.js";
 
 export interface PluginBindings {
   protocol?: Partial<Record<ProtocolKindV1, string>>;
@@ -66,7 +67,22 @@ export function prepareSdkContribution(contribution: PluginContributionV1): SdkA
     }
     case "reporter": {
       const render = contribution.render;
-      const value: Reporter = { format: id, async render(result, outDir, output) { return z.string().parse(await render(reportView(result, output), outDir)); } };
+      const supports = [...(contribution.supports ?? ["collection", "workflow"] as const)];
+      const value: Reporter = { format: id, supports, async render(result, outDir, output) {
+        const view=reportView(result, output);
+        if (!supports.includes(view.kind)) throw contributionInvalid("Reporter does not support this report kind");
+        return z.string().parse(await render(view, outDir));
+      } };
+      if (contribution.stress) {
+        const versions=[...contribution.stress.versions];
+        const { evidence, render: renderStress }=contribution.stress;
+        value.stress={versions,evidence,async render(result,outDir,output){
+          if (!output?.alreadyProjected) throw contributionInvalid("A projected stress report is required");
+          const view=stressReportView(result,evidence);
+          if (!versions.includes(view.sourceVersion)) throw contributionInvalid("Unsupported stress report version");
+          return z.string().parse(await renderStress(view,outDir));
+        }};
+      }
       return freezeDto({ ...base, kind, value });
     }
     case "auth": {

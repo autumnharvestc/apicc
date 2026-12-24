@@ -1,9 +1,11 @@
 import type {
   AssertOperator, AuthProvider, ExecutableRequest, Importer, PluginContext, PluginDefinition,
-  PluginRegistryApi, ProtocolClient, Reporter, ScriptEngine, StorageAdapter,
+  PluginRegistryApi, ProtocolClient, ScriptEngine, StorageAdapter,
 } from "./types.js";
+import type { HostReporter as Reporter } from "./reporterSupport.js";
 
 export interface PluginRegistry extends PluginRegistryApi {
+  registerReporter(reporter: Reporter): void;
   /** Core-only resolver; SDK setup contexts never receive this registry. */
   installSdkResolver(resolver: SdkRegistryResolver): void;
   getAssert(op: string): AssertOperator | undefined;

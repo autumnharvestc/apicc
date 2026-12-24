@@ -1,10 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync,rmSync } from 'node:fs';
+import { protocolMarket,memberProtocolScope } from '@apicc/core';
 import { readdir, readFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContractWorkspaceSchema, encodeContractProjectFiles, type ContractProject, type SecretStore } from '@apicc/core';
+import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema, type ContractProject, type SecretStore } from '@apicc/core';
 import { workspaceFixture } from '../../../core/tests/helpers/contractFixtures.js';
 import { projectAssetsManifestHash } from '../../src/host/prepare.js';
 import { defaultPolicyConfig, defaultAgentConfig, runtimeCompatibilityIdForRuntime } from '../../src/contract/index.js';
@@ -22,7 +24,7 @@ function projectFixture(configure?: (project: ContractProject) => void) {
   const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) }));
   return { project, assets: { ...context.scope, format: 'contract-files-v1' as const, contractProjectId: project.id, version: '1', manifestHash: projectAssetsManifestHash(files), files } };
 }
-function fixture(configure?: (project: ContractProject) => void, options?: { localStore?: () => SecretStore; token?:()=>string|Promise<string>; assertCurrent?:()=>void; response?: (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined> }) {
+function fixture(configure?: (project: ContractProject) => void, options?: { protocolHomeDir?:string;localStore?: () => SecretStore; token?:()=>string|Promise<string>; assertCurrent?:()=>void; response?: (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined> }) {
   const { project, assets } = projectFixture(configure), requests: Array<{ url: string; method: string; body: any }> = [];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url); requests.push({ url: path, method: init?.method ?? 'GET', body: init?.body && JSON.parse(String(init.body)) });
@@ -32,7 +34,7 @@ function fixture(configure?: (project: ContractProject) => void, options?: { loc
     if (path.endsWith('/local-materials')) return Response.json({ snapshotId: '66', scope: context.scope, credentials: [], attachments: [] });
     return Response.json({ code: 'job_not_found' }, { status: 404 });
   };
-  const client = createMemberExecutionClient({ session: { captureExecution: () => ({ serverId: context.serverId, userId: '7', token: options?.token??(async () => 'member-token'), assertCurrent: options?.assertCurrent??(()=>{}) }) }, fetch: fetcher, localStore: options?.localStore });
+  const client = createMemberExecutionClient({ protocolHomeDir:options?.protocolHomeDir,session: { captureExecution: () => ({ serverId: context.serverId, userId: '7', token: options?.token??(async () => 'member-token'), assertCurrent: options?.assertCurrent??(()=>{}) }) }, fetch: fetcher, localStore: options?.localStore });
   const input: MemberRunInput = { context, runId: randomUUID(), location: { kind: 'local' as const }, target: { kind: 'workflow' as const, workflowId: project.workflows[0]!.id }, expectedVersion: '1', runConfig: {}, materials: { projectId: '33', credentials: [], attachments: [] }, localOnlyRefIds: [] };
   return { client, input, project, assets, requests };
 }
@@ -80,6 +82,64 @@ async function cleanupResult(action:()=>Promise<void>){
   try{return {value:await action(),error:null};}catch(error){return {value:undefined,error:error instanceof Error?error.message:String(error)};}
 }
 describe('member execution client', () => {
+  it("F05-7 checks online-local installation and fresh approval at preparation and again after confirmation",async()=>{
+    const home=mkdtempSync(join(tmpdir(),"member-market-"));
+    const receipts:string[]=[];
+    const server=createServer((req,res)=>{receipts.push(String(req.headers["x-apicc-protocol"]));res.end("ok");});
+    await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+    const baseUrl="http://127.0.0.1:"+(server.address() as {port:number}).port;
+    const payload=JSON.stringify({format:"apicc-rpc-v1",id:"orders.rpc",name:"Orders",version:"1.0.0",operations:["find"],fields:[]});
+    const digest=createHash("sha256").update(payload).digest("hex");
+    const entry={payload,digest,source:"QA",status:"approved" as const,agents:[],allowOffline:false};
+    const scope=memberProtocolScope(context.serverId,"7","11","33"),store=protocolMarket(home);
+    store.refresh(scope,{revision:1,items:[entry]});
+    let revoked=false;
+    const f=fixture(project=>{
+      setCleanupTarget(project,baseUrl);
+      const request=project.collections[0]!.apis[0]!.contract.request;
+      if(request.protocol!=="http")throw new Error("fixture");
+      request.enterprise={id:"orders.rpc",version:"1.0.0",digest,operation:"find",parameters:{}};
+    },{protocolHomeDir:home,response:path=>path.endsWith("/protocols")?Response.json({revision:revoked?2:1,items:revoked?[]:[entry]}):undefined});
+    const next=()=>({...savedCaseInput(f),runId:randomUUID()});
+    try{
+      await expect(f.client.prepare(next(),signal())).rejects.toThrow(/protocol/);
+      store.change(scope,"install",digest);
+      const first=next(),prepared=await f.client.prepare(first,signal());
+      await f.client.start(prepared,"orders-confirm",signal());
+      const output=await f.client.report(context,first.location,first.runId,signal());
+      expect(JSON.stringify(output)).toContain("orders.rpc");
+      expect(receipts).toEqual(["orders.rpc@1.0.0"]);
+      const second=next(),stale=await f.client.prepare(second,signal());
+      revoked=true;
+      await expect(f.client.start(stale,"orders-stale",signal())).rejects.toThrow(/protocol/);
+      expect(receipts).toHaveLength(1);
+    }finally{await f.client.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));rmSync(home,{recursive:true,force:true});}
+  });
+  it('C02 prepares stress through a distinct admission path and sends a bounded C03 trial once', async () => {
+    const target = await ownedCleanupTarget();
+    const f = fixture(project => setCleanupTarget(project, target.baseUrl));
+    const collection = f.project.collections[0]!, api = collection.apis[0]!;
+    const plan = StressPlanSchema.parse({ formatVersion: 1,
+      target: { kind: "case", collectionId: collection.id, apiId: api.contract.id, caseId: api.cases[0]!.id },
+      load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 }, maxRps: 10, gracefulStopMs: 1000 });
+    const input = { ...f.input, debugSessionId: undefined, target: { kind: "stress" as const, plan },
+      runConfig: { stress: { workerCount: 1, trial: true as const, confirmedTargetOrigins: [target.baseUrl] } } };
+    try {
+      await expect(f.client.prepare(input as unknown as MemberRunInput, signal())).rejects.toThrow();
+      await expect(f.client.prepareStress([{ ...input, target: { ...input.target, plan: { ...plan, termination: { maxIterations: 2 } } } }], signal())).rejects.toThrow(/trial/i);
+      const progress: string[] = [];
+      const [ticket] = await f.client.prepareStress([{ ...input, runId: randomUUID() }], signal(), item => progress.push(item.state));
+      expect(target.hits).toHaveLength(0);
+      expect(ticket!.summary).toMatchObject({ targetKind: "stress", policyVersion: "0" });
+      const started = await f.client.start(ticket!, "stress-once", signal());
+      await vi.waitFor(() => expect(target.hits).toHaveLength(1));
+      target.release();
+      const result = await f.client.report(context, input.location, started.runId, signal());
+      expect(result).toMatchObject({ output: { kind: "stress", result: { iterations: { completed: 1 }, requests: { completed: 1 } } } });
+      expect(progress).toContain("running");
+      expect(target.hits).toHaveLength(1);
+    } finally { target.release(); await f.client.close(); await target.close(); }
+  });
   it.each(['local','agent'])('excludes unrelated files before preparing and starting %s requests',async location=>{
     const f=location==='agent'?await agentFixture():fixture();
     const stale={refId:'expired',version:'1',hash:'a'.repeat(64)};

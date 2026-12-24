@@ -212,6 +212,10 @@ function redactCaseOutput(raw: CaseOutcome, boundary: EvidenceOutputBoundary): C
     }, boundary));
   }
   return { ...workflowIdentityDto(raw), apiId: raw.apiId, caseId: raw.caseId, scope: raw.scope, locator: raw.locator && structuredClone(raw.locator), row: raw.row, nodeId: raw.nodeId, entryId: raw.entryId, suiteRow: raw.suiteRow,
+    ...(raw.enterpriseProtocol && {enterpriseProtocol:{
+      id:boundary.redactText(raw.enterpriseProtocol.id),version:boundary.redactText(raw.enterpriseProtocol.version),
+      digest:boundary.redactText(raw.enterpriseProtocol.digest),operation:boundary.redactText(raw.enterpriseProtocol.operation),
+    }}),
     apiName: boundary.redactText(raw.apiName), caseName: boundary.redactText(raw.caseName), passed: raw.passed, skipped: raw.skipped, skipReason: raw.skipReason, durationMs: raw.durationMs, failureKind: raw.failureKind,
     error: raw.error === undefined ? undefined : boundary.redactText(raw.error),
     assertions: raw.assertions.map((item) => ({ pass: item.pass, kind: item.kind, code: item.code, message: boundary.redactText(item.message),

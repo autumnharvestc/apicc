@@ -1,4 +1,5 @@
 export { version } from "./version.js";
+export * from "./contract/enterprise.js";
 export { ContainerSettingsSchema, previewContainerSettings, scopedRequestSettings, type ContainerSettings, type ContainerPreviewRow } from "./request/containerSettings.js";
 export * from "./ai/config.js";
 export * from "./ai/budgets.js";
@@ -217,6 +218,7 @@ export type {
   PluginContext, PluginRegistryApi, PluginDefinition,
 } from "./plugin/types.js";
 export { createPluginRegistry, type PluginRegistry } from "./plugin/registry.js";
+export type { HostReporter } from "./plugin/reporterSupport.js";
 export type {
   PluginManifest, PluginContributionSummary, PluginLoadEntry, PluginLoadResult, PluginLoaderOptions,
 } from "./plugins/types.js";
@@ -362,7 +364,9 @@ export { projectAiAsset } from "./ai/assetView.js";
 export type { AiAssetSelection, AiAssetProjection } from "./ai/assetView.js";
 export { runAiAssistance, AiAssistanceError } from "./ai/assistance.js";
 export type { AiSourceBinding, AiSourceSummary, AiApiLocator, AiContextInput, AiContextPreview, AiEvidence, AiBusinessRequest, AiReadableReport, AiSafeChoice, AiBodyChoice, AiContextChoices } from "./ai/context.js";
-export { assertAiReportOwnership } from "./ai/analysis.js";
+export { assertAiReportOwnership, parseAnalysisOutput } from "./ai/analysis.js";
+export { parseAiCaseOutput } from "./ai/suggest.js";
+export { parseAiAssertionWireOutput } from "./ai/assertions.js";
 export type { AiBusinessResult, AiAnalysisResult, AiPurpose, AiResolvedInvocation, AiInvocationHost, AiProgress } from "./ai/types.js";
 export type { AiAssertionCandidate, AiAssertionContext } from "./ai/assertions.js";
 export type { AiCaseExplanation } from "./ai/suggest.js";

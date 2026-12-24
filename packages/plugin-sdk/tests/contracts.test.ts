@@ -4,6 +4,7 @@ import {
   type AssertContributionV1, type PluginManifestV1, type PluginSetupContextV1,
 } from "../src/index.js";
 import { checkPluginContract } from "../src/testing.js";
+import { createHttpImportProject } from "../src/httpImport.js";
 
 const demoManifest: PluginManifestV1 = {
   manifestVersion: 1, id: "example.demo", name: "apicc-plugin-demo", version: "0.1.0",
@@ -21,6 +22,36 @@ const demoAssert: AssertContributionV1 = {
 };
 
 describe("SDK author contracts", () => {
+  it("F02-5 builds only the selected HTTP fields and locates invalid data without echoing input", () => {
+    const input={name:"orders",collection:"api",requests:[{name:"list",method:"GET" as const,url:"https://example.test/v1"}]};
+    const result=createHttpImportProject(input);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.project).toMatchObject({name:"orders",collections:[{name:"api",apis:[{contract:{request:{
+      protocol:"http",method:"GET",baseUrl:"https://example.test",path:"/v1"
+    }}}]}]});
+    const invalid=createHttpImportProject({...input,requests:[{...input.requests[0],url:"https://user:PRIVATE@example.test/api"}]});
+    expect(invalid.diagnostics[0]).toMatchObject({code:"invalid_url",path:"requests.0.url"});
+    expect(JSON.stringify(invalid)).not.toContain("PRIVATE");
+  });
+  it("F02-6/8 rejects unsupported and contradictory report declarations", () => {
+    const id="example.demo/reporter.any" as const;
+    const plugin=definePlugin({manifest:{...demoManifest,capabilities:["reporter"],contributions:[{kind:"reporter",id}]},
+      setup(ctx){ctx.register({kind:"reporter",id,async render(){return "file";},supports:["suite","suite"],
+        stress:{versions:[3],evidence:"raw",render:false}} as never);}});
+    expect(checkPluginContract(plugin).problems.map(p=>p.path)).toEqual(expect.arrayContaining(["contribution.supports","contribution.stress"]));
+  });
+  it("F02-1 matches the static and runtime declarations and checks versions before setup", () => {
+    let setupCount=0;
+    const plugin=definePlugin({manifest:demoManifest,setup(ctx){setupCount++;ctx.register(demoAssert);}});
+    const run=(hostVersion:string,staticManifest:unknown=demoManifest)=>checkPluginContract(plugin,{hostVersion,staticManifest});
+    expect(run("0.2.0").problems[0]?.code).toBe("host_incompatible");
+    expect(run("0.1.0",{...demoManifest,version:"0.1.1"}).problems[0]?.code).toBe("manifest_mismatch");
+    expect(run("0.1.0",{...demoManifest,apiVersion:2}).problems[0]?.path).toBe("manifest.apiVersion");
+    expect(checkPluginContract({...plugin,manifest:{...demoManifest,engines:{apicc:"abc"}}}).ok).toBe(false);
+    expect(setupCount).toBe(0);
+    expect(run("0.1.0",{...demoManifest}).ok).toBe(true);
+    expect(setupCount).toBe(1);
+  });
   it("collects a real assertion that distinguishes present and missing fields", () => {
     const check = checkPluginContract(definePlugin({
       manifest: demoManifest,

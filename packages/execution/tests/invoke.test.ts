@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
+import { createHash } from "node:crypto";
 import { createProjectSnapshot, createHttpSession, WorkflowSchema, StressPlanSchema, createBuiltinExecutionRegistry, runDebugExecution, collectionScriptRequirements, type DebugInvocation } from "@apicc/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { prepareExecution, invokeExecution, createExecutionRegistry, type PrepareExecutionInput } from "../src/host/index.js";
@@ -57,6 +58,26 @@ function fixture() {
   const invocation: DebugInvocation = { mode: "case", locator, case: { ...locator, caseId: ids.case, scope: "base" } };
   return { project, collection, folder, asset, invocation };
 }
+
+it("F05-7 checks the actual selected package before starting debug, suite and workflow", async () => {
+  const { project, asset, invocation } = fixture();
+  const before = hits;
+  const payload = JSON.stringify({ format:"apicc-rpc-v1",id:"orders.rpc",version:"1.2.0",name:"Orders",operations:["find"],fields:[] });
+  const digest = createHash("sha256").update(payload).digest("hex");
+  if (asset.contract.request.protocol !== "http") throw new Error("invalid fixture");
+  asset.contract.request.enterprise = {id:"orders.rpc",version:"1.2.0",operation:"find",parameters:{},digest};
+  const targets: PrepareExecutionInput["target"][] = [{kind:"debug",invocation},{kind:"suite",suiteId,allowDraft:false},{kind:"workflow",workflowId}];
+  for (const [index,target] of targets.entries()) {
+    const prepared = prepareExecution({ snapshot:createProjectSnapshot(project),target,profile:"no-script" });
+    expect(prepared.requiredCapabilities).toContain("protocol:apicc-rpc-v1");
+    await expect(invokeExecution(prepared,{credentialBindings:credentials})).rejects.toThrow(/protocol/);
+    await expect(invokeExecution(prepared,{credentialBindings:credentials},{protocols:[{payload:payload+" ",digest}]})).rejects.toThrow();
+    expect(hits).toBe(before+index);
+    const output = await invokeExecution(prepared,{credentialBindings:credentials},{protocols:[{payload,digest}]});
+    expect(JSON.stringify(output)).toContain("orders.rpc");
+    expect(hits).toBe(before+index+1);
+  }
+});
 
 it("checks effective per-field limits before execution for debug, suite, workflow and stress", () => {
   const { project, collection, folder, asset, invocation } = fixture();

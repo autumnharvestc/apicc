@@ -2,6 +2,8 @@ import { createSystemSecretStore as createInternalSystemSecretStore } from "./cr
 import type { SecretStore as SecretStoreContract } from "./credentials/types.js";
 
 export * from "./shared.js";
+export { authorizeProtocols, parseProtocolRelease } from "./plugins/enterprise.js";
+export * from "./plugins/market.js";
 export { contractAiView, safeAiValue, redactAiText } from "./ai/contractView.js";
 export { createAiInvocationHost } from "./ai/invocation.js";
 export type { AiInvocationDependencies } from "./ai/invocation.js";

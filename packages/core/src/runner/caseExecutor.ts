@@ -89,6 +89,7 @@ export interface CaseExecutionDeps {
   pluginRunId?: string;
   pluginVuId?: string;
   resolveProtocol(request: ExecutableRequest): ProtocolClient | undefined;
+  resolveEnterprise?(binding: import("../contract/enterprise.js").EnterpriseProtocol): import("../contract/enterprise.js").InstalledProtocol | undefined;
   /** Pure SDK binding preselection; absent callers still recheck the delegated first hop. */
   resolveSdkProtocol?(request: ExecutableRequest): ProtocolClient | undefined;
   resolveAuth(type: string): AuthProvider | undefined;
@@ -315,6 +316,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     if (includeLease && input.readonlyInput) resolver.setRuntime(input.readonlyInput.name, input.readonlyInput.value);
   };
   const effectiveRequest = getEffectiveCaseRequest(asset, testCase);
+  const enterprise = effectiveRequest.protocol === "http" ? effectiveRequest.enterprise : undefined;
   const signal = deps.timeouts?.signal;
   let clientOptions: HttpExecuteOptions | undefined;
   let ownedPluginTransport: ReturnType<typeof createHttpClient> | undefined;
@@ -393,7 +395,9 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       ...(signal === undefined ? {} : { signal }),
       ...(effectiveRequest.protocol === "http" ? resolvedSettings : {}),
     };
+    const approvedProtocol = enterprise && deps.resolveEnterprise?.(enterprise);
     const materialize = () => mutableRequest(materializeRequest(contract, input.assetContext, {
+      approvedProtocol,
       resolve: (template) => resolver.resolve(template, name => { if (templateReferences.size < 32) templateReferences.add(name); }),
       requireResolvedAddress: deps.requireResolvedAddress,
       envBaseUrl: input.envBaseUrl,
@@ -401,6 +405,8 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       credentials: input.credentialBindings,
     }, effectiveRequest));
     request = materialize(); materialized = structuredClone(request);
+    const rpc = enterprise && Object.entries(request.headers).filter(([name]) => /^x-apicc-/i.test(name));
+    if (enterprise) capture?.write("request", "info", enterprise.id + "@" + enterprise.version + " · " + enterprise.operation);
     observeCredentialQuery(request.query, remember);
     // Rebind untouched fields on pre-script variable writes; direct edits retain precedence.
     refreshRequest = () => {
@@ -513,6 +519,9 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     }
     const client = sdkClient ?? deps.resolveProtocol(request);
     if (!client) throw invalidRequest(`无可用协议客户端处理 ${request.url}`);
+    if (rpc && (client.sdkProtocol || request.protocol !== "http" || rpc.some(([k,v]) => request.headers[k] !== v)
+      || Object.keys(request.headers).filter(k => /^x-apicc-/i.test(k)).length !== rpc.length))
+      throw invalidRequest("企业协议不能叠加个人传输插件或改写保留字段");
     // Share the original gate/timing/release path between ordinary protocols and
     // the SDK's restored first hop. Nothing is admitted for the pre-rewrite URL.
     const executeAttempt = async (transport: ProtocolClient, actualRequest: ExecutableRequest, options: HttpExecuteOptions): Promise<ExecutionResponse> => {
@@ -622,8 +631,13 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   }
   // A matching, explicitly selected error branch is a valid functional test.
   // Load samples keep their independent HTTP success criterion.
-  const acceptedBranch = prepared.assertions.assertions.some((entry, i) =>
-    entry.choices?.length && assertionOutcomes[i]?.pass);
+  const acceptedBranch = prepared.assertions.assertions.some((entry, i) => {
+    const outcome = assertionOutcomes[i];
+    if (!outcome?.pass) return false;
+    // A broad match or an assertion about another field cannot opt out of HTTP failure.
+    return Boolean(entry.choices?.length) || (entry.selector.target === "status" && entry.assertion.op === "eq"
+      && response !== undefined && outcome.expected === String(response.status));
+  });
   if (error === undefined && response && (input.readonlyInput ? response.status < 200 || response.status >= 300 : response.status >= 400 && request.protocol !== "soap" && !acceptedBranch)) {
     error = `HTTP 响应失败: ${response.status}`;
     failureKind = "http";
@@ -633,6 +647,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
   const iterationTimeMs = now() - started;
   const outcome: CaseOutcome = {
     apiId: contractId, apiName, caseId: testCase.id, caseName: testCase.name,
+    ...(enterprise && { enterpriseProtocol: { id: enterprise.id, version: enterprise.version, digest: enterprise.digest, operation: enterprise.operation } }),
     row: input.isDataDriven ? input.rowIndex : undefined,
     ...(input.locator ? { locator: { ...input.locator, folderIds: [...input.locator.folderIds] } } : {}),
     scope: testCase.scope,

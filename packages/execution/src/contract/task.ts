@@ -12,7 +12,8 @@ export const TaskTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stress"), plan: StressPlanSchema }).strict(),
   z.object({ kind: z.literal("debug"), invocation: DebugInvocationSchema }).strict(),
   z.object({ kind: z.literal("suite"), suiteId: z.string().uuid(), datasetId: z.string().uuid().optional(), allowDraft: z.boolean() }).strict(),
-  z.object({ kind: z.literal("workflow"), workflowId: z.string().uuid(), inputs: z.record(z.string(), JsonValueSchema).optional() }).strict(),
+  z.object({ kind: z.literal("workflow"), workflowId: z.string().uuid(), inputs: z.record(z.string(), JsonValueSchema).optional(),
+    maxConcurrency:z.number().int().min(1).max(32).optional(), timeoutMs:z.number().int().min(1).max(3600000).optional(), allowDraft:z.literal(true).optional() }).strict(),
 ]);
 export const ExecutionLocationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("local") }).strict(),

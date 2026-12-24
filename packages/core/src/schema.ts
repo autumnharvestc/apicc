@@ -1,4 +1,5 @@
 /** Side-effect-light schema entry point for renderer/preload runtime validation. */
+export * from "./contract/enterprise.js";
 export * from "./ai/config.js";
 export { ContainerSettingsSchema, previewContainerSettings, effectiveAuth, parameterLayers, pathPrefixes,
   type ContainerSettings, type ContainerPreviewRow } from "./request/containerSettings.js";

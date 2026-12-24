@@ -21,7 +21,7 @@ const hash = (text: string | Uint8Array) => createHash("sha256").update(text).di
 const workflowId = "10000000-0000-4000-8000-000000000092";
 let server: Server; let proxyServer: Server; let baseUrl: string; let proxyUrl: string; let identity: BuildIdentity;
 let compatibility: string;
-const seen: Array<{ path: string; authorization?: string; proxyAuthorization?: string; cookie?: string; body: string }> = [];
+const seen: Array<{ path: string; protocol?: string; authorization?: string; proxyAuthorization?: string; cookie?: string; body: string }> = [];
 const gates = new Map<string, ServerResponse>();
 const proxyAuthorizations: Array<string | undefined> = [];
 beforeAll(async () => {
@@ -31,7 +31,7 @@ beforeAll(async () => {
     let body = ""; request.on("data", data => { body += data; });
     request.on("end", () => {
       const path = new URL(request.url!, "http://target").pathname;
-      seen.push({ path, authorization: request.headers.authorization, proxyAuthorization: request.headers["proxy-authorization"] as string | undefined, cookie: request.headers.cookie, body });
+      seen.push({ path, protocol:request.headers["x-apicc-protocol"] as string|undefined, authorization: request.headers.authorization, proxyAuthorization: request.headers["proxy-authorization"] as string | undefined, cookie: request.headers.cookie, body });
       response.setHeader("content-type", "application/json");
       if (path.includes("set-cookie")) response.setHeader("set-cookie", "login=host-memory-cookie; Path=/");
       if (path.includes("hold")) gates.set(path, response); else response.end(JSON.stringify({ value: path, body, ...(path === "/network" ? { networkEcho: "proxy-private-value", networkBasic: `Basic ${Buffer.from("proxy-user:proxy-private-value").toString("base64")}` } : {}) }));
@@ -91,12 +91,13 @@ async function task(id: number, path: string, kind: "debug" | "workflow" | "suit
   return { delivery, inputs, materials, prepared };
 }
 type Fixture = Awaited<ReturnType<typeof task>>;
-function harness(fixtures: Fixture[], overrides: Partial<AgentConfig> = {}, permitChange?: (permit: Extract<AgentCommandV1, { kind: "start-permit" }>) => void, inputDelayMs = 0, hostSessionId = "host-1") {
+function harness(fixtures: Fixture[], overrides: Partial<AgentConfig> = {}, permitChange?: (permit: Extract<AgentCommandV1, { kind: "start-permit" }>) => void, inputDelayMs = 0, hostSessionId = "host-1", loadProtocols?:()=>Promise<import("@apicc/core").ProtocolRelease[]>) {
   const completed: SettledExecution[] = []; const messages: AgentMessageV1[] = [];
   const config = { ...defaultAgentConfig, minFreeDiskBytes: 1, sharedDebugIdleMs: 150, ...overrides };
   const supervisor = new AgentSupervisor({ serverId: "https://control.test/api/v1", agentId: "7", sessionId: hostSessionId, runtimeCompatibilityId: compatibility, identity, config, configVersion: "1",
     loadInputs: async selected => { if (inputDelayMs) await new Promise(resolve => setTimeout(resolve, inputDelayMs)); return fixtures.find(item => item.delivery.task.executionId === selected.executionId)!.inputs; },
     loadMaterials: async selected => fixtures.find(item => item.delivery.task.executionId === selected.executionId)!.materials,
+    loadProtocols,
     transport: { exchange: async () => ({ deliveries: [], commands: [] }), send: async batch => {
       messages.push(...batch);
       for (const message of batch) if (message.kind === "start-request") {
@@ -143,6 +144,30 @@ it("retains ownership of the actual coordinator after its post-fork ledger write
     const expected = await creation; if (failedPid && expected) { const current = await readProcessIdentity(failedPid); if (current && sameProcessIdentity(expected, current)) process.kill(failedPid, "SIGKILL"); await vi.waitFor(() => expect(alive(failedPid!)).toBe(false)); }
   }
 });
+
+it("F05-4 executes only this node's assigned package and rejects missing or withdrawn approvals before business traffic", async () => {
+  const payload=JSON.stringify({format:"apicc-rpc-v1",id:"orders.rpc",version:"1.2.3",name:"Orders",operations:["find"],fields:[]});
+  const digest=createHash("sha256").update(payload).digest("hex");
+  for(const [index,status] of ["missing","withdrawn","approved"].entries()){
+    const debug=await task(361+index,"/rpc-"+status,"debug","",false,baseUrl,project=>{
+      const req=project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request;
+      if(req.protocol!=="http")throw new Error("fixture");
+      req.enterprise={id:"orders.rpc",version:"1.2.3",digest,operation:"find",parameters:{}};
+    });
+    let enabled=status!=="missing";
+    const {supervisor,completed}=harness([debug],{},()=>{if(status==="withdrawn")enabled=false;},0,"host-1",async()=>enabled?[{digest,payload}]:[]);
+    const start=seen.length;
+    try {
+      supervisor.receive(debug.delivery);
+      await wait(()=>expect(completed).toHaveLength(1));
+      expect(completed[0]!.verdict).toBe(status==="approved"?"passed":"rejected");
+      if(status==="approved"){
+        expect(seen.slice(start)).toMatchObject([{path:"/rpc-approved",protocol:"orders.rpc@1.2.3"}]);
+        expect(supervisor.pendingReports()[0]?.text).toContain("orders.rpc");
+      } else expect(seen).toHaveLength(start);
+    }finally{await supervisor.close();}
+  }
+},20000);
 
 it("retains Core logical failures in the completed message and archive without rewriting physical counts", async () => {
   const debug = await task(301, "/logical-post-failure", "debug", "// trusted inherited operation", false, baseUrl, project => {

@@ -10,7 +10,10 @@
   "entry": "./dist/index.js",
   "capabilities": [
     "assert",
-    "reporter"
+    "reporter",
+    "protocol",
+    "auth",
+    "importer"
   ],
   "contributions": [
     {
@@ -20,6 +23,22 @@
     {
       "kind": "reporter",
       "id": "local.apicc-plugin-demo/reporter.text"
+    },
+    {
+      "kind": "protocol",
+      "id": "local.apicc-plugin-demo/protocol.managed"
+    },
+    {
+      "kind": "auth",
+      "id": "local.apicc-plugin-demo/auth.standard"
+    },
+    {
+      "kind": "auth",
+      "id": "local.apicc-plugin-demo/auth.demo-signature"
+    },
+    {
+      "kind": "importer",
+      "id": "local.apicc-plugin-demo/importer.http-lines"
     }
   ]
 }

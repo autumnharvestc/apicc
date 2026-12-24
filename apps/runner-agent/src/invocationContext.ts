@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
+import { selectedProtocolReleases } from "@apicc/execution/host";
+import type { ProtocolRelease } from "@apicc/core";
 import { prepareTestData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apicc/execution/host";
 import { ExecutionInputsSchema, ProjectRunMaterialsSchema, executionInputsDigestText, logicalNetworkPath, runtimeCompatibilityIdForRuntime, resolveEffectiveConfig, type AgentConfig, type ConfigSource, type ExecutionInputs, type ProjectRunMaterials, type TaskEnvelopeV1, type PolicyConfig, type AgentCommandV1 } from "@apicc/execution/contract";
 import type { BuildIdentity } from "@apicc/execution/buildIdentity";
 export type StartPermit = Extract<AgentCommandV1, { kind: "start-permit" }>;
-export interface InvocationDTO { task: TaskEnvelopeV1; inputs: ExecutionInputs; materials: ProjectRunMaterials; serverId: string; minFreeDiskBytes: number; runtimeCompatibilityId: string; appliedAgentConfig?: AgentConfig; deadlineAt?: number }
+export interface InvocationDTO { task: TaskEnvelopeV1; inputs: ExecutionInputs; materials: ProjectRunMaterials; serverId: string; minFreeDiskBytes: number; runtimeCompatibilityId: string; appliedAgentConfig?: AgentConfig; deadlineAt?: number; protocols?: ProtocolRelease[] }
 export interface PreparedMetadata { project: PreparedProjectFiles; credentialVersions: Readonly<Record<string, string>>; inputBytes: number }
 /** Public localization keys only: exception text, material values and host paths never cross the control boundary. */
 export type PreparationReasonCode = "runtime-mismatch" | "script-admission-denied" | "fixed-input-mismatch" | "policy-mismatch" | "input-capacity-exceeded" | "result-capacity-exceeded" | "stress-capacity-exceeded" | "shared-debug-capacity-exceeded" | "debug-session-expired" | "debug-session-scope-mismatch" | "debug-session-capacity-exceeded";
@@ -75,6 +77,8 @@ export async function withInvocation<T>(raw: InvocationDTO, signal: AbortSignal,
   try { inputBytes = createInputBudget({ assets: inputs.snapshot.assets, materials, paths, network: inputs.network, sampleBytes: uploads.sampleBytes }, policy).check(); }
   catch { rejectPreparation("input-capacity-exceeded"); }
   const promised = reserveInput?.(inputBytes) ?? 0;
+  if(dto.protocols && inputBytes + Buffer.byteLength(JSON.stringify(dto.protocols)) > policy.totalInputBytes)
+    rejectPreparation("input-capacity-exceeded");
   return withDeclaredInputFiles(materials, paths, { totalInputBytes: policy.totalInputBytes, minFreeDiskBytes: minFreeDiskBytes + promised }, async files => {
     for (const path of uploads.paths) files.pathFor(path);
     for (const selection of project.prepared.selections) { const driver = selection.testCase?.dataDriver; if (driver && !("kind" in driver)) files.pathFor(driver.sourcePath); }
@@ -96,7 +100,11 @@ export async function executeInvocation(dto: InvocationDTO, permit: StartPermit,
   validateRuntime(dto.task, identity, dto.runtimeCompatibilityId);
   return withInvocation(dto, signal, async (metadata, materials) => {
     validatePermit(dto, metadata, permit); signal.throwIfAborted();
-    if (dto.task.target.kind !== "stress") { onBusinessStart?.(); return invokeExecution(metadata.project.prepared, materials, { signal }); }
+    if (dto.task.target.kind !== "stress") {
+      const protocols=selectedProtocolReleases(metadata.project.prepared,dto.protocols);
+      onBusinessStart?.();
+      return invokeExecution(metadata.project.prepared, materials, { signal, protocols });
+    }
     let confirmed = false;
     const started = () => { if (!confirmed) { confirmed = true; onBusinessStart?.(); } };
     const output = await invokeExecution(metadata.project.prepared, materials, { signal, stress: { ...stress, onProgress(progress) { if (progress.state === "running" || progress.requests.started > 0) started(); stress?.onProgress?.(progress); } } });

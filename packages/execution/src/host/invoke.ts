@@ -1,5 +1,7 @@
 import { CollectionRunError, SuiteRunner, WorkflowRunner, runDebugExecution, createHttpSession, prepareTestData, bindPreparedTestData, testDataSelectionsForRequests, collectCredentialMarkersForRequests, selectCredentialRequests, suiteToRunResult, workflowToRunResult, type CredentialBindings, type PreparedTestData, type PreparedRequestFiles, type PreparedNetworkRun, type HttpSession, type DebugResult, type RunResult, type WorkflowRunResult, type CaseOutcome } from "@apicc/core";
 import { createExecutionRegistry } from "./registry.js";
+import { authorizeProtocols, type ProtocolRelease } from "@apicc/core";
+import { selectedProtocolReleases } from "./protocols.js";
 import type { ExecutionRegistry } from "./registry.js";
 import { assertPreparedExecution, type PreparedExecution, type DebugSessionScope } from "./prepare.js";
 import { createHostOutput } from "./output.js";
@@ -15,8 +17,9 @@ function sameSessionScope(left: DebugSessionScope, right: DebugSessionScope): bo
 }
 /** One call owns its registry, observations and variable state. */
 export type InvocationRegistryFactory = (options: { profile: PreparedExecution["profile"]; scriptTimeoutMs?: number }) => ExecutionRegistry | Promise<ExecutionRegistry>;
-export async function invokeExecution(prepared: PreparedExecution, materials: ExecutionMaterials, options: { signal?: AbortSignal; registryFactory?: InvocationRegistryFactory; stress?: Omit<NodeStressRunOptions, "signal" | "confirmedTargetOrigins"> } = {}): Promise<InvocationOutput> {
+export async function invokeExecution(prepared: PreparedExecution, materials: ExecutionMaterials, options: { signal?: AbortSignal; protocols?: readonly ProtocolRelease[]; registryFactory?: InvocationRegistryFactory; stress?: Omit<NodeStressRunOptions, "signal" | "confirmedTargetOrigins"> } = {}): Promise<InvocationOutput> {
   assertPreparedExecution(prepared);
+  const protocols = selectedProtocolReleases(prepared, options.protocols);
   if (materials.debugSession && (prepared.target.kind !== "debug" || !prepared.debugSessionScope || !sameSessionScope(materials.debugSession.scope, prepared.debugSessionScope))) throw new Error("Debug session scope mismatch");
   if (prepared.debugSessionScope && !materials.debugSession) throw new Error("Selected debug session is unavailable");
   const credentialBindings = materials.credentialBindings; const network = materials.network;
@@ -51,6 +54,7 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
   }
   const output = createHostOutput({ projectId: prepared.snapshot.project.id, definitionRevision: prepared.snapshot.definitionRevision, environmentId: prepared.environmentId, dataDigest: data.digest }, markers, prepared.evidenceLimits);
   const registry = await (options.registryFactory ?? createExecutionRegistry)({ profile: prepared.profile, scriptTimeoutMs: prepared.scriptTimeoutMs });
+  if(protocols.length) authorizeProtocols(registry,prepared.snapshot.project.id,protocols);
   const observed: CaseOutcome[] = []; let started = 0; let completed = 0; let httpExchanges = 0;
   const observeHttp = (event: import("@apicc/core").HttpHopObservation) => { if (event.type === "request") httpExchanges++; };
   const observe = (execution: Parameters<typeof output.collector.observe>[0], identity: Parameters<typeof output.collector.observe>[1]) => { observed.push(execution.outcome); started += Number(execution.requestStarted === true); completed += Number(execution.requestCompleted === true); output.collector.observe(execution, identity); };
@@ -67,7 +71,7 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
       terminalRun = suiteToRunResult(await new SuiteRunner({ registry }).run(run, prepared.suitePlan!, { signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeContainerConsole: output.collector.observeContainerConsole, observeCaseExecution: observe, observeHttp }));
       return { kind: "suite", result: output.projectRun(terminalRun) };
     }
-    const result = await new WorkflowRunner({ registry }).run(run, prepared.target.workflowId, { environmentId: prepared.environmentId, inputs: prepared.target.inputs, signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeContainerConsole: output.collector.observeContainerConsole, observeCaseExecution: observe, observeHttp });
+    const result = await new WorkflowRunner({ registry }).run(run, prepared.target.workflowId, { environmentId: prepared.environmentId, inputs: prepared.target.inputs, maxConcurrency:prepared.target.maxConcurrency, timeoutMs:prepared.target.timeoutMs, signal: options.signal, workspaceRoot: materials.workspaceRoot, requestSettings: prepared.requestSettings, observeContainerConsole: output.collector.observeContainerConsole, observeCaseExecution: observe, observeHttp });
     terminalRun = workflowToRunResult(result);
     return { kind: "workflow", result: output.projectWorkflow(result) };
   } catch (error) {

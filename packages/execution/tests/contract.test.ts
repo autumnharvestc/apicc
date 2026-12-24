@@ -130,6 +130,16 @@ describe("task and message contract", () => {
   it("accepts the typed stress resource reservation", () => expect(StressReservationSchema.safeParse(reservation).success).toBe(true));
   it("accepts typed external stress execution metadata", () => expect(StressExecutionMetadataSchema.safeParse(stressMetadata).success).toBe(true));
   it("accepts cumulative stress progress without equating iterations to requests", () => expect(AgentMessageV1Schema.safeParse(stressProgress).success).toBe(true));
+  it("C04 accepts bounded ordered scenario samples and rejects arbitrary or inconsistent counts", () => {
+    const first = { index: 0, started: 3, passed: 1, failed: 1, aborted: 0 };
+    const last = { index: 1, started: 1, passed: 0, failed: 0, aborted: 1 };
+    const valid = (scenarios: unknown[]) => AgentMessageV1Schema.safeParse({ ...stressProgress, scenarios }).success;
+    expect(valid([first, last])).toBe(true);
+    for (const rows of [[], [first], [last, first], [first, { ...last, aborted: 2 }], [{ ...first, name: "private" }, last],
+      [{ ...first, passed: 2 }, last], Array.from({ length: 17 }, (_, index) => ({ ...last, index }))]) {
+      expect(valid(rows)).toBe(false);
+    }
+  });
   it("accepts the existing Core stress plan as a dedicated target", () => {
     const plan = { formatVersion: 1, target: { kind: "workflow", workflowId: "flow" }, load: { kind: "constant-vus", vus: 2 }, maxVus: 2, termination: { maxIterations: 4 } };
     expect(TaskTargetSchema.safeParse({ kind: "stress", plan }).success).toBe(true);

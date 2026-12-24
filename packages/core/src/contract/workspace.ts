@@ -45,6 +45,7 @@ export interface ContractProject {
   directoryOrder?: Record<string, string[]>;
   id: string;
   name: string;
+  description?: string;
   variables: Record<string, string>;
   globals: ProjectGlobals;
   environments: Environment[];
@@ -108,6 +109,7 @@ export const ContractCollectionSchema: z.ZodType<ContractCollection> = z.object(
 export const ContractProjectSchema: z.ZodType<ContractProject> = z.object({
   id: ContainerIdSchema,
   name: z.string(),
+  description: z.string().optional(),
   variables: StringRecordSchema(z.string()).default({}),
   globals: ProjectGlobalsSchema,
   environments: z.array(ContractEnvironmentSchema).default([]),

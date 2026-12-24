@@ -134,6 +134,7 @@ const GroupFileSchema = z.object({
 const ProjectFileSchema = z.object({
   id: IdSchema,
   name: z.string(),
+  description: z.string().optional(),
   variables: StringRecordSchema(z.string()).default({}),
   globals: ProjectGlobalsSchema,
   environments: z.array(ContractEnvironmentSchema).default([]),
@@ -268,6 +269,7 @@ function encodeProject(files: Map<string, string>, groupId: string, project: Con
   const { id, name, variables, globals, environments, workflows, stressPolicy } = project;
   addYamlFile(files, projectMetadataFilePath(groupId, project.id), ProjectFileSchema, {
     id, name, variables, globals, environments, workflows, stressPolicy,
+    ...(project.description === undefined ? {} : { description: project.description }),
     ...(project.stressPlans === undefined ? {} : { stressPlans: project.stressPlans }),
     ...(project.mock === undefined ? {} : { mock: project.mock }),
     ...(project.directoryOrder ? { directoryOrder: project.directoryOrder } : {}),
@@ -1080,6 +1082,7 @@ async function loadProjects(
     projects.push({
       id: data.id,
       name: data.name,
+      ...(data.description === undefined ? {} : { description: data.description }),
       variables: data.variables,
       globals: data.globals,
       environments: data.environments,

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { ReadonlyJsonValue, ReportViewV1, RequestViewV1, ResponseViewV1 } from "@apicc/plugin-sdk";
+import type { ReadonlyJsonValue, ReportViewV1, RequestViewV1, ResponseViewV1, StressReportViewV1 } from "@apicc/plugin-sdk";
+import type { ReadableStressReport } from "../stress/reportV2.js";
 import type { ExecutableRequest, ExecutionResponse, HttpExecuteOptions, ReporterOutputOptions } from "./types.js";
 import type { LocalFileReference } from "../contract/request.js";
 import { HttpMethodSchema } from "../domain/primitives.js";
@@ -112,6 +113,40 @@ export function responseView(response: ExecutionResponse): ResponseViewV1 {
     ...(response.bodyBytes === undefined ? {} : { bodyBytes: new Uint8Array(response.bodyBytes) }),
     ...(response.rawHeaders === undefined ? {} : { rawHeaders: response.rawHeaders.map(([k, v]) => [k, v] as const) }),
     ...Object.fromEntries((["textAvailable", "jsonAvailable", "encodedBytes", "decodedBytes", "declaredLength"] as const).filter(k => response[k] !== undefined).map(k => [k, response[k]])) });
+}
+
+/** An allowlist of whole-run counters. No plan inputs, endpoint names, samples, logs or runtime handles. */
+export function stressReportView(raw: ReadableStressReport, evidence:"none"|"summary"): Readonly<StressReportViewV1> {
+  const statistics=raw.statistics;
+  const common={
+    formatVersion:1 as const,
+    durationMs:raw.durationMs,
+    caseRows:{total:raw.totalRequests,passed:raw.ok,failed:raw.failed},
+    statistics:statistics?{method:statistics.method,exact:statistics.exact,relativeError:statistics.relativeError}:null,
+    ...(evidence==="summary"&&{evidence:raw.failureEvidence?{
+      retainedSamples:raw.failureEvidence.length,truncatedSamples:raw.failureEvidence.filter(item=>item.truncated).length,
+    }:null}),
+  };
+  if("formatVersion" in raw){
+    const {started,completed,passed,failed,aborted,dropped}=raw.iterations;
+    return freezeDto<StressReportViewV1>({...common,kind:"stress",sourceVersion:2,verdict:raw.verdict.status,
+      complete:!raw.incomplete&&Object.values(raw.completeness).every(v=>v.complete)&&raw.distributed?.dataComplete!==false,
+      workers:raw.distributed?.workers??1,timeAligned:raw.distributed?.timeAligned??raw.timeline.aligned,
+      iterations:{started,completed,passed,failed,aborted,dropped},
+      requests:{started:raw.requests.started,completed:raw.requests.completed,eligibleCompleted:raw.requests.eligibleCompleted},
+      rps:raw.rps.availability==="available"?raw.rps.value:null,
+      p95Ms:raw.latency.availability==="available"?raw.latency.value.p95:null,
+    });
+  }
+  const requests=raw.endpoints?.reduce((sum,{requests:r})=>({
+    started:sum.started+r.started,completed:sum.completed+r.completed,eligibleCompleted:sum.eligibleCompleted+r.eligibleCompleted,
+  }),{started:0,completed:0,eligibleCompleted:0})??null;
+  return freezeDto<StressReportViewV1>({...common,kind:"stress",sourceVersion:1,
+    verdict:raw.verdict?(raw.verdict.passed?"passed":"failed"):"unknown",
+    complete:!raw.incomplete&&raw.distributed?.dataComplete!==false,
+    workers:raw.distributed?.shards??1,timeAligned:null,iterations:null,requests,rps:raw.rps,
+    p95Ms:(raw.eligibleCompletedAttempts??0)>0?raw.latency.p95:null,
+  });
 }
 
 export function reportView(raw: RunResult, output?: ReporterOutputOptions): Readonly<ReportViewV1> {

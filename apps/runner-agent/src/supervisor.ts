@@ -1,6 +1,8 @@
 import { TaskDeliveryV1Schema, AgentCommandV1Schema, StressProgressMessageSchema, EntityIdSchema, OpaqueIdSchema, validateAgentConfig, MIN_FAULT_REPORT_BYTES, type AgentConfig, type AgentControlTransport, type AgentCommandV1, type TaskDeliveryV1, type ExecutionInputs, type ProjectRunMaterials, type PolicyConfig, type AgentMessageV1 } from "@apicc/execution/contract";
 import type { BuildIdentity } from "@apicc/execution/buildIdentity";
 import { assertStressExecutionDeadline, type InvocationOutput } from "@apicc/execution/host";
+import { requiredProtocols, selectedProtocolReleases } from "@apicc/execution/host";
+import type { ProtocolRelease } from "@apicc/core";
 import { reportingUnits } from "@apicc/core/report/units";
 import { performance } from "node:perf_hooks";
 import { TaskSlots } from "./slots.js";
@@ -23,6 +25,7 @@ export interface SupervisorOptions {
   transport: AgentControlTransport;
   loadInputs(task: TaskDeliveryV1["task"], signal: AbortSignal): Promise<ExecutionInputs>;
   loadMaterials(task: TaskDeliveryV1["task"], signal: AbortSignal): Promise<ProjectRunMaterials>;
+  loadProtocols?(task: TaskDeliveryV1["task"], signal: AbortSignal): Promise<ProtocolRelease[]>;
   onSettled?(result: SettledExecution): void;
 }
 interface ActiveCall {
@@ -134,6 +137,13 @@ export class AgentSupervisor {
       if (this.config.workerUnresponsiveAfterMs <= inputs.policy.maxScriptTimeoutMs + this.config.workerHeartbeatIntervalMs) rejectPreparation("policy-mismatch");
       const metadata = await withInvocation(dto, call.controller.signal, async value => value, call.session?.session, this.config.minFreeDiskBytes, bytes => { this.slots.resources(task.executionId, bytes, inputs.policy.reportBytes); this.ledger.reserve(task.executionId, inputs.policy.reportBytes); return this.slots.committedInputExcept(task.executionId); });
       dto.minFreeDiskBytes = this.config.minFreeDiskBytes + this.slots.committedInputExcept(task.executionId);
+      if(requiredProtocols(metadata.project.prepared).length) {
+        dto.protocols=selectedProtocolReleases(metadata.project.prepared,await this.options.loadProtocols?.(task,call.controller.signal));
+        const bytes=metadata.inputBytes+Buffer.byteLength(JSON.stringify(dto.protocols));
+        if(bytes>inputs.policy.totalInputBytes)rejectPreparation("input-capacity-exceeded");
+        this.slots.resources(task.executionId,bytes,inputs.policy.reportBytes);
+        call.controller.signal.throwIfAborted();
+      }
       const kind = selectDispatch(metadata.project, task, this.config);
       if (task.target.kind === "stress") assertStressExecutionDeadline(metadata.project.prepared, call.admittedAt + duration - performance.now());
       if (metadata.project.prepared.stressBinding && !this.slots.reserveStress(task.executionId, metadata.project.prepared.stressBinding.reservation)) rejectPreparation("stress-capacity-exceeded");
@@ -183,6 +193,15 @@ export class AgentSupervisor {
   private async run(call: ActiveCall): Promise<void> {
     const task = call.delivery.task; call.running = true;
     try {
+      if(call.dto?.protocols) {
+        try {
+          call.dto.protocols=selectedProtocolReleases(call.metadata!.project.prepared,await this.options.loadProtocols?.(task,call.controller.signal));
+          call.controller.signal.throwIfAborted();
+        } catch {
+          await this.finish(call,{executionId:task.executionId,verdict:call.timedOut?"timed-out":call.cancelled?"cancelled":"rejected",reasonCode:"preparation-rejected"});
+          return;
+        }
+      }
       if(task.target.kind==='stress')this.ledger.observeProcesses(task.executionId,call.metadata!.project.prepared.stressBinding!.reservation.processes);
       const worker = task.dispatchKind === "shared-debug" ? await this.sharedWorker() : new TaskWorker(this.config, false, this.options.identity, this.ledger.childLease, task.target.kind === "stress" ? { task, record: value => this.ledger.recordProcess(task.executionId, value), recordIntent: value => this.ledger.recordProcessIntent(task.executionId, value) } : undefined);
       call.worker = worker; await worker.ready;
@@ -204,7 +223,7 @@ export class AgentSupervisor {
     const sequence = (call.stressSequence ?? 0) + 1;
     // Explicit projection: no worker exception, material, marker or arbitrary property crosses control IPC.
     const observation=this.ledger.processObservation(call.delivery.task.executionId);
-    const checked = StressProgressMessageSchema.safeParse({ ...this.messageIdentity(call, `stress-progress-${sequence}`), kind: "stress-progress", sequence, observedAt: new Date().toISOString(), runId: value.runId, state: value.state, phase: value.phase, stageId: value.stageId, atMs: value.atMs, activeVus: value.activeVus, startedIterations: value.startedIterations, completedIterations: value.completedIterations, droppedIterations: value.droppedIterations, requests: value.requests, completeness: value.completeness,...(observation?{processObservation:observation}:{}) });
+    const checked = StressProgressMessageSchema.safeParse({ ...this.messageIdentity(call, `stress-progress-${sequence}`), kind: "stress-progress", sequence, observedAt: new Date().toISOString(), runId: value.runId, state: value.state, phase: value.phase, stageId: value.stageId, atMs: value.atMs, activeVus: value.activeVus, startedIterations: value.startedIterations, completedIterations: value.completedIterations, droppedIterations: value.droppedIterations, requests: value.requests, ...(value.scenarios && {scenarios:value.scenarios}), completeness: value.completeness,...(observation?{processObservation:observation}:{}) });
     if (!checked.success) return;
     call.stressSequence = sequence; call.lastStressProgressAt = now;
     void this.emit(checked.data);

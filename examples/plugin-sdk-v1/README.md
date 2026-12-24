@@ -1,6 +1,6 @@
 # apicc-plugin-demo
 
-SDK V1 本地作者包：断言 `local.apicc-plugin-demo/assert.has-field` 与文本报告器 `local.apicc-plugin-demo/reporter.text`。
+SDK V1 本地作者包包含受管传输、两种认证、断言、HTTP 导入和文本报告器。每项贡献以 `local.apicc-plugin-demo/` 开头。
 API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范围由清单 engines.apicc 声明。
 
 ## 构建与测试
@@ -40,9 +40,18 @@ apicc plugins list
 apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apicc-plugin-demo/reporter.text
 ```
 
-reporter 的自由格式 ID 目前仅支持 CLI collection/workflow（run/run-workflow）；suite 与桌面选择器仍固定 html/json/junit，F6 压测报告链不扩展。
-文本分别展示执行行、可选逻辑结果及请求事实；逻辑恢复通过不会抹掉执行行失败。输入是宿主按本次运行策略投影的 ReportView，不是私密凭据访问入口。
-协议/认证贡献仅在用户 bindings.protocols / bindings.auths 显式绑定现有 kind 后启用，默认保持内置。
+## 验证各类贡献
+
+| 贡献 | 操作及观察 |
+| --- | --- |
+| `protocol.managed` | 用户在 `bindings.protocols` 对 `http`、`websocket` 或 `soap` 设置完整贡献 ID。请求加入 `X-Demo-Managed: 1`，由宿主传输一次，取消或传输失败原样返回。 |
+| `auth.standard` | 在 `bindings.auths` 对 `bearer`、`basic` 或 `apikey` 设置完整贡献 ID，按请求定义生成认证头或查询项。 |
+| `auth.demo-signature` | 仅在隔离样例中替换 `bearer` 绑定。演示以合成令牌签署协议和 URL，无防重放设计，不用于生产系统。 |
+| `assert.has-field` | 断言目标为 `bodyJson`，期望值填写字段名。区分目标不存在、类型不符和字段缺失，在有证据的失败项显示差异路径。 |
+| `importer.http-lines` | 创建扩展名为 `.apicc-http` 的文件，每行填写 `GET https://example.test/orders` 形式的请求。先运行 `apicc import orders.apicc-http --group orders` 预览，再附加 `--yes` 写入草稿项目。查询、片段及内嵌凭据会被拒绝。 |
+| `reporter.text` | 对 `run`、`run-workflow`、`test run`、`run-stress` 和 `run-stress-plan` 传入 `--reporters local.apicc-plugin-demo/reporter.text`。普通报告分列执行行、逻辑结果和请求事实，压测分列用例行、请求、迭代和证据样本。 |
+
+所有协议和认证绑定均须由用户明确配置。每次修改后重启宿主。仅在受控测试环境中使用合成凭据和本机服务。
 
 登记表示信任插件以本机用户权限执行；它不是沙箱。SDK V1 只开放 protocol/auth/assert/importer/reporter，不包含既有 scriptEngine/storage 试验入口。
 加载器在执行前检查静态清单、API/宿主范围和冲突；不兼容或缺清单会在 plugins list 给出诊断。setup 必须同步，失败会撤销本次贡献，避免半注册；无法回滚插件任意外部副作用。

@@ -1,4 +1,5 @@
 import { readFile, mkdir } from "node:fs/promises";
+import { ProtocolReleaseSchema } from "@apicc/core";
 import { randomUUID } from "node:crypto";
 import { Agent, fetch as controlFetch } from "undici";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
@@ -56,6 +57,10 @@ export async function bootstrapAgent(deployment: AgentDeployment, signal: AbortS
   const data = createAgentDataClient({ baseUrl: deployment.baseUrl, token, fetch: fetcher, config: () => config });
   supervisor = new AgentSupervisor({ dataDirectory: deployment.dataDirectory, ledgerCompaction: initialLedgerCompaction(deployment), serverId: deployment.baseUrl, agentId: deployment.agentId, sessionId, runtimeCompatibilityId: compatibility, identity, config, configVersion: "0", transport,
     loadInputs: (task, signal) => data.inputs(task, signal),
+    loadProtocols: async (task,signal) => {
+      const response = await data.request(`runner/jobs/${task.jobId}/protocols?executionId=${task.executionId}`, "GET", undefined, {}, signal);
+      return ProtocolReleaseSchema.array().max(128).parse(await response.json());
+    },
     loadMaterials: (task, signal) => createAgentMaterialsClient({ baseUrl: deployment.baseUrl, token, fetch: fetcher, timeoutMs: config.transferTimeoutMs }).loadAssigned(task.jobId, task.executionId, signal),
     onSettled: hooks.onSettled,
   });

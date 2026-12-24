@@ -326,5 +326,9 @@ export function createStressAccumulator(input: StressMetricPlan, runId: string, 
         rps: activityOnly.has(b.startOffsetMs) ? { availability: "unavailable" as const, reason: "not-collected" as const } : measuredRate(b.observations.requests.eligibleCompleted, endOffsetMs - b.startOffsetMs), ...publicCounts(b.observations), latency: metric(b.requestLatency), sources: [...b.sources.values()].map((s) => ({ phase: s.phase, stageId: s.stageId, ...publicCounts(s.observations) })) }; }) },
       nodes: [...nodes.values()].map((n) => ({ key: n.key, workflowId: nodeKeys.get(n.key)?.workflowId ?? null, nodeId: nodeKeys.get(n.key)?.nodeId ?? null, other: n.key === "other", visits: n.visits, passed: n.passed, failed: n.failed, aborted: n.aborted, skipped: n.skipped, requests: { ...n.observations.requests }, requestLatency: metric(n.requestLatency), nodeLatency: metric(n.nodeLatency) })), load: structuredClone(context.load), statistics: summarizeStressHistogramStatistics(liveHistograms), lifecycle: structuredClone(context.lifecycle), completeness };
   };
-  return { observe, snapshot, merge, finish, readProgress: () => ({ requests: { ...observation.requests }, incompleteReasons: [...reasons] }) };
+  return { observe, snapshot, merge, finish, readProgress: () => ({
+    requests: { ...observation.requests }, incompleteReasons: [...reasons],
+    ...(scenarios && { scenarios: scenarios.map(({ started, passed, failed, aborted }, index) =>
+      ({ index, started, passed, failed, aborted })) }),
+  }) };
 }

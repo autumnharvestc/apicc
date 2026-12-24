@@ -1,4 +1,4 @@
-import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, scopedRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apicc/core";
+import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, validateWorkflowRunOptions, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, scopedRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apicc/core";
 import { TaskTargetSchema, ExecutionProfileSchema, type TaskTarget, type ExecutionProfile, type ServerProjectScope } from "../contract/index.js";
 import { executionCapabilities } from "./capabilities.js";
 import { ProjectAssetsSchema, type ProjectAssets, type ScriptRequirement } from "../contract/index.js";
@@ -123,11 +123,16 @@ export function prepareExecution(input: PrepareExecutionInput): PreparedExecutio
       ? workflowScriptRequirements(snapshot, value.workflowId, environmentId)
       : value.requests.flatMap(selection => collectionScriptRequirements(snapshot, selection.collectionId, { environmentId, caseSelection: selection })));
   } else {
-    workflowPlan = compileWorkflowPlan(snapshot, target.workflowId, { environmentId }); selections = workflowPlanRequests(snapshot, workflowPlan);
+    workflowPlan = compileWorkflowPlan(snapshot, target.workflowId, { environmentId, allowDraft:target.allowDraft });
+    validateWorkflowRunOptions(workflowPlan.workflows.find(workflow=>workflow.id===target.workflowId)!,target);
+    selections = workflowPlanRequests(snapshot, workflowPlan);
     scriptRequirements = workflowScriptRequirements(snapshot, target.workflowId, environmentId);
   }
   const requests = selectCredentialRequests(snapshot, selections);
-  const requiredCapabilities = [...new Set([`task:${target.kind}`, ...(target.kind === "stress" ? ["stress:local-workers-v1"] : []), ...requests.map(({ request }) => `protocol:${request.protocol}`), ...(scriptRequirements.length ? ["script:trusted-core"] : [])])].sort();
+  const requiredCapabilities = [...new Set([`task:${target.kind}`, ...(target.kind === "stress" ? ["stress:local-workers-v1"] : []),
+    ...requests.map(({ request }) => `protocol:${request.protocol}`),
+    ...(requests.some(({request})=>request.protocol==="http" && request.enterprise) ? ["protocol:apicc-rpc-v1"] : []),
+    ...(scriptRequirements.length ? ["script:trusted-core"] : [])])].sort();
   const available = executionCapabilities(profile);
   for (const capability of [...requiredCapabilities, ...(input.requiredCapabilities ?? [])]) if (!available.includes(capability)) throw new Error(`Execution profile ${profile} lacks ${capability}${scriptRequirements.length ? `: ${scriptRequirements[0]!.scriptId}` : ""}`);
   const scriptTimeoutMs = input.scriptTimeoutMs ?? 3000; const maximum = input.maxScriptTimeoutMs ?? 10000;
