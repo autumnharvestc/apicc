@@ -147,6 +147,8 @@ export const rules = [
     store('onlineAssets'), panel('onlineAssetDrafts'), execution('projectFiles'), java('execution/ProjectAssetsApi')),
   rule('自动化授权与远程 MCP 会话', /(?:\/server\/automation\/\w+\.java$|\/mcp\/remote(?:Main)?\.ts$|\/views\/AutomationView\.vue$)/,
     java('automation/AutomationGrant'), admin('views/AutomationView'), 'packages/cli/tests/automation-remote.test.ts'),
+  rule('执行代理发现和当前项目的负载', /\/execution\/agent\/(?:AgentController|ProjectExecutionView)\.java$/,
+    java('execution/ExecutionAgentLoad'), java('execution/AgentManagementApi'), 'packages/cli/tests/automation-discovery.test.ts'),
   rule('平台 SDK 协议与独立制品', /^packages\/cli\/(?:platform-sdk\/|src\/platform\/|scripts\/pack-platform\.mjs$)/,
     'packages/cli/tests/platform-sdk.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),
   rule('同步契约', /syncContract|sync-input-boundary|generate-java-sync|\/sync\/(?:contract|SyncRuntimeClient|SyncChecks)/i,

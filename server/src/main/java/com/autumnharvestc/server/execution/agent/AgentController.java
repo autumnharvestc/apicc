@@ -18,7 +18,12 @@ public class AgentController {
     private final ExecutionConfigService configs;
     private final ProjectExecutionView projectView;
     public AgentController(AgentService agents,ExecutionConfigService configs,ProjectExecutionView projectView){this.agents=agents;this.configs=configs;this.projectView=projectView;}
-    @GetMapping("/workspaces/{ws}/projects/{project}/execution-agents") public Map<String,Object> executionAgents(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller,@PathVariable String ws,@PathVariable String project){return projectView.read(caller,ws,project);}
+    @GetMapping("/workspaces/{ws}/projects/{project}/execution-agents")
+    public Map<String,Object> executionAgents(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller,
+            @PathVariable String ws,@PathVariable String project,
+            @RequestParam(defaultValue="false") boolean includeProjectLoad) {
+        return projectView.read(caller,ws,project,includeProjectLoad);
+    }
     private Map<String,Object> view(AgentRepo.Agent agent){return Map.of("id",String.valueOf(agent.id()),"name",agent.name(),"acceptingJobs",agent.acceptingJobs(),"revoked",agent.revoked());}
     @GetMapping("/agents") public List<Map<String,Object>> list(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller){return agents.list(caller).stream().map(this::view).toList();}
     @GetMapping("/agents/workspace-directory") public List<Map<String,Object>> workspaceDirectory(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller){return agents.workspaceDirectory(caller);}
