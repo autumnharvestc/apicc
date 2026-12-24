@@ -5,6 +5,7 @@ import { posix } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { rules } from './rules.mjs';
+import { sdkImporterReview } from './importer.mjs';
 export { rules };
 export const pendingGap = count => '快速核查未执行 ' + count + ' 个文件，详见 pending';
 const fileLimit = 40, javaLimit = 12;
@@ -67,6 +68,9 @@ const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/doc
 
 export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
   const present = new Set(files);
+  const importerTests = [sdk+'/tests/contracts.test.ts',cli+'/tests/cli-package.test.ts'];
+  const importer = allAffected && !quick && base && importerTests.every(f=>present.has(f)) &&
+    sdkImporterReview({root,base,changes,content});
   const tests = {};
   const quickPriority = new Set();
   const hosts = new Map();
@@ -90,6 +94,11 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
       else gaps.push('测试已删除或改名，需核对替代覆盖 ' + file);
     }
     let hit = isTest(file);
+    if (importer && (file === importer.lock || file === importer.manifest)) {
+      for (const test of importerTests)
+        add(test,'SDK 新增已锁定的 semver@'+importer.version+' 直接依赖 ← '+file);
+      hit=true;
+    }
     if (/\/(?:vitest\.config\.[cm]?ts|tests\/setup-memory-temp-roots\.ts)$/.test(file)) {
       for (const test of files) if (owner(test) === scope && isTest(test)) {
         add(test, '包级测试配置 ← ' + file);
@@ -170,9 +179,10 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     if (workspace.length && workspace.every(f => Object.hasOwn(tests, f))) blocked.push('禁止自动运行全工作区测试');
   }
   const infra = changes.filter(f => deployment.has(f) || (infrastructure.test(f) && !skipped.includes(f))).sort();
-  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f)) &&
-    infra.every(f => present.has(f) && /^[a-f0-9]{64}$/.test(content[f]))
-    ? hash(JSON.stringify([base, infra.map(f => [f, content[f]])])) : undefined;
+  const reviewSet = importer ? [...infra,importer.manifest] : infra;
+  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f) || f===importer?.lock) &&
+    reviewSet.every(f => present.has(f) && /^[a-f0-9]{64}$/.test(content[f]))
+    ? hash(JSON.stringify([base, reviewSet.map(f => [f, content[f]])])) : undefined;
   const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
   if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 -AllAffected -Explain');
   if (!reviewed) for (const file of infra) blocked.push('基础设施变更需单独评估 ' + file);

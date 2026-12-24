@@ -169,6 +169,41 @@ test('CI161: failing test batches retain failure, later independent batches run,
   }
 });
 
+test('review an existing pinned runtime package in a new SDK importer without trusting new resolutions', t => {
+  const root = sandbox(t);
+  const git = (...args) => execFileSync('git', args, { cwd:root, windowsHide:true, encoding:'utf8' }).trim();
+  const manifest='packages/plugin-sdk/package.json', lock='pnpm-lock.yaml';
+  const header='lockfileVersion: \'9.0\'\nimporters:\n  packages/plugin-sdk:\n';
+  const tail='    devDependencies:\n      vitest:\n        specifier: 4.1.11\n        version: 4.1.11\n\npackages:\n  semver@7.8.5:\n    resolution: {integrity: sha512-fixture}\n\nsnapshots:\n  semver@7.8.5: {}\n';
+  const extra='    dependencies:\n      semver:\n        specifier: 7.8.5\n        version: 7.8.5\n';
+  mkdirSync(join(root,'packages/plugin-sdk'),{recursive:true});
+  writeFileSync(join(root,lock),header+tail);
+  const primary={name:'@apicc/plugin-sdk',version:'0.1.0'};
+  writeFileSync(join(root,manifest),JSON.stringify(primary));
+  git('init','--quiet');git('add','.');
+  git('-c','user.name=fixture','-c','user.email=fixture@example.test','commit','-qm','base');
+  const base=git('rev-parse','HEAD');
+  const controls=['packages/plugin-sdk/tests/contracts.test.ts','packages/cli/tests/cli-package.test.ts',
+    'packages/cli/tests/create-plugin.test.ts','packages/cli/tests/platform-artifact.test.ts','packages/cli/tests/main.test.ts'];
+  for(const path of controls){mkdirSync(join(root,path,'..'),{recursive:true});writeFileSync(join(root,path),'');}
+  const check=(text=header+extra+tail,version='7.8.5',reviewedInfrastructure,fields={})=>{
+    const json=JSON.stringify({...primary,dependencies:{semver:version},...fields});
+    writeFileSync(join(root,manifest),json);writeFileSync(join(root,lock),text);
+    return plan({root,base,changes:[lock,manifest],files:[manifest,lock,...controls],allAffected:true,
+      content:{[lock]:hash(text),[manifest]:hash(json)},reviewedInfrastructure});
+  };
+  const first=check();
+  assert.ok(first.blocked.length>0 && first.reviewDigest);
+  const approved=check(undefined,undefined,first.reviewDigest);
+  assert.deepEqual([approved.gaps,approved.blocked],[[],[]]);
+  assert.ok(commands(approved).some(line=>line.includes('cli-package.test.ts')));
+  assert.ok(commands(approved).some(line=>line.includes('contracts.test.ts')));
+  assert.ok(check(undefined,undefined,first.reviewDigest,{description:'changed'}).blocked.length);
+  assert.ok(!check(header+extra+tail.replace('fixture','changed')).reviewDigest);
+  assert.ok(!check(header+extra+tail,'^7.8.5').reviewDigest);
+  assert.ok(!check(header+extra.replaceAll('7.8.5','7.9.0')+tail,'7.9.0').reviewDigest);
+});
+
 test('CI161: deployment review binds to the baseline, exact files and bytes and cannot unblock other infrastructure', () => {
   const changes = ['server/pom.xml','deploy/.env.example','deploy/docker-compose.yml','deploy/k8s/secret.yaml',
     'deploy/k8s/README.md','server/src/main/resources/application.yml'];
