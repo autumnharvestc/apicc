@@ -12,10 +12,30 @@ export type Location={kind:"local"}|{kind:"agent";agentId:string};
 export type Page<T>={items:T[];nextCursor?:string;revision?:string;diagnostics?:unknown[]};
 export type PageArgs={limit?:number;cursor?:string};
 export type Project={projectId:string;projectRef:ProjectRef;groupId:string;workspaceId:string;name:string};
-export type Asset={name:string;kind:string;id:string;assetRef:string;targetRef?:TargetRef;method?:string;path?:string;directory?:string[]};
-export type Target={targetRef:TargetRef;environmentId?:string;location:Location};
+export type Asset={name:string;kind:string;id:string;assetRef:string;targetRef?:TargetRef;method?:string;path?:string;directory?:string[];
+  apiId?:string;collectionId?:string;folderIds?:string[];apiName?:string;tags?:string[];status?:string};
+export type Proposal={proposalId:string;status:string;revision:string;currentRevision:string;changes:unknown[]};
+export type WorkflowInputs=Record<string,unknown>;
+export type PlanOptions={inputs?:WorkflowInputs;maxConcurrency?:number;timeoutMs?:number;datasetId?:string};
+export type PlanPreview={
+  projectRef:ProjectRef;kind:"workflow"|"suite";location:Location;environmentId:string|null;
+  requiresApproval:boolean;approval?:string;revision:string;nodes:number;items:unknown[];
+  plannedExecutions?:number;outerRows?:number;failFast?:boolean;
+  entries?:ReadonlyArray<{id:string;rows:readonly number[];plannedExecutions:number}>;
+  maxConcurrency?:number;timeoutMs?:number;inputNames?:string[];
+};
+export type Target={options?:PlanOptions;draftApproval?:string;expectedRevision?:string;targetRef:TargetRef;environmentId?:string;location:Location};
 export type Prepared={ticketId:string;expiresAt:string;environmentId?:string|null;definitionRevision:string;location:Location};
-export type Run={runId:string;reportId?:string;state:"unknown"|"queued"|"preparing"|"running"|"ended";reportState?:string;location?:Location};
+export type Run={runId:string;jobId?:string;runRef?:string;reportId?:string;state:"unknown"|"queued"|"preparing"|"running"|"ended";reportState?:string;location?:Location};
+export type CollectionScope={scopeRef:string;recursive:boolean;environmentId?:string;location:Location};
+export type CollectionPreview={projectRef:ProjectRef;status:"prepared"|"preview";ticketId?:string;binding:string;
+  revision:string;environmentId?:string|null;location:Location;items:{targetRef:TargetRef;name:string;apiName?:string}[]};
+export type StressSelection={planRef:string;version?:string;mode:"trial"|"formal";environmentId?:string;workerCount?:number;
+  timeoutMs?:number;location:{kind:"local"}|{kind:"agent";agentId:string;peerAgentIds?:string[]}};
+export type StressPreview={runId:string;previewId:string;confirmation:string;[field:string]:unknown};
+export type RestoreApproval={version:string;objectRef?:string;revision:string;confirmation:string};
+export type VersionQuery={version?:string;actor?:string;source?:string;objectRef?:string;from?:string;to?:string;offset?:number;limit?:number};
+export type OffsetPage<T>={items:T[];total:number;nextOffset?:number};
 export type ReportSection="summary"|"rows"|"nodes"|"failures"|"evidence";
 export type Filter=PageArgs&{kind?:string;method?:string;tag?:string;path?:string;status?:string;directory?:string;executable?:true;name?:string};
 export interface Request {name:string;arguments:Record<string,unknown>; projectRef?:ProjectRef; signal?:AbortSignal}
@@ -25,6 +45,17 @@ export class PlatformError extends Error {
   constructor(readonly code:string,message:string,readonly safeToRetry=false,readonly receipt?:Receipt){super(message);this.name="PlatformError";}
 }
 function object(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==="object"&&!Array.isArray(value);}
+// CLI and MCP retain the short job ID for older consumers. Use the same
+// project-bound reference as list/get/reconcile, including after reconnect.
+function accepted(run:Run):Run {
+  if(!run.runId||!run.state) invalid();
+  if(run.runRef===undefined) return run;
+  const reference=typeof run.runRef==="string" &&
+    /^report:([1-9]\d{0,18})\.([1-9]\d{0,18})\.([1-9]\d{0,18})\.[A-Za-z0-9_-]{43}$/.exec(run.runRef);
+  if(!reference || reference[1]!==run.runId ||
+    (run.location?.kind==="agent" && run.location.agentId!==reference[3])) invalid();
+  return {...run,jobId:run.runId,runId:run.runRef};
+}
 function invalid():never{throw new PlatformError("invalid_receipt","Invalid platform receipt or protocol version");}
 function requireRef(value:string){
   if(!/^project:[A-Za-z0-9_-]{43}$/.test(value))throw new PlatformError("invalid_project","Select a project from this source.");
@@ -62,20 +93,26 @@ export function createPlatform(transport:Transport) {
       return Object.freeze({
         projectRef,
         list:async(filter:Filter={},signal?:AbortSignal)=>page(await call<Page<Asset>>("list-assets",{...filter},signal)),
-        asset:(assetRef:string,signal?:AbortSignal)=>call("get-asset",{assetRef},signal),
+        asset:(assetRef:string,signal?:AbortSignal)=>call<{revision:string;data?:unknown;asset?:Asset}&Record<string,unknown>>("get-asset",{assetRef},signal),
         agents:async(filter:PageArgs={},signal?:AbortSignal)=>page(await call<Page<{id:string;name:string;status:string;executable:boolean}>>("list-assets",{...filter,kind:"agents"},signal)),
+        previewPlan:(kind:"suite"|"workflow",{targetRef,location,environmentId,options}:Target,signal?:AbortSignal)=>
+          call<PlanPreview>(kind+"-preview",{...options,targetRef,location,environmentId},signal),
         prepare:async(input:Target,signal?:AbortSignal)=>{
           const prepared=await call<Prepared>("prepare-run",{...input},signal);
+          if("state" in prepared && prepared.state==="approval-required")
+            throw new PlatformError("draft_approval_required","Review the draft with previewPlan and send its approval.");
           if(!prepared.ticketId||!prepared.expiresAt||!prepared.definitionRevision) invalid();
           return prepared;
         },
         discard:(ticketId:string,signal?:AbortSignal)=>call("discard-run",{ticketId},signal),
         start:async(ticketId:string,intentId:string,signal?:AbortSignal)=>{
-          const run=await call<Run>("start-run",{ticketId,intentId},signal);
-          if(!run.runId||!run.state) invalid();
-          return run;
+          return accepted(await call<Run>("start-run",{ticketId,intentId},signal));
         },
-        runs:async(filter:PageArgs={},signal?:AbortSignal)=>page(await call<Page<Run>>("list-runs",{...filter},signal)),
+        /** CLI child processes have no shared memory. Supply the reviewed input again at start. */
+        startWithInputs:async(ticketId:string,intentId:string,inputs:WorkflowInputs,signal?:AbortSignal)=>{
+          return accepted(await call<Run>("start-run",{ticketId,intentId,inputs},signal));
+        },
+        runs:async(filter:PageArgs&{name?:string;kind?:string;actor?:string;state?:string;verdict?:string;location?:string;agent?:string;from?:string;to?:string}={} ,signal?:AbortSignal)=>page(await call<Page<Run>>("list-runs",{...filter},signal)),
         get, reconcile:(intentId:string,signal?:AbortSignal)=>get("intent:"+intentId,signal),
         cancel:(runId:string,signal?:AbortSignal)=>call("cancel-run",{runId},signal),
         async wait(runId:string,opts:{signal?:AbortSignal;timeoutMs?:number;intervalMs?:number}={}){
@@ -88,7 +125,7 @@ export function createPlatform(transport:Transport) {
           try {
             for(;;){
               const run=await get(runId,signal);
-              if(run.state==="ended"||run.state==="unknown")return run;
+              if(run.state==="unknown"||(run.state==="ended"&&run.reportState!=="pending"))return run;
               const left=deadline-Date.now();
               if(left<=0)break;
               await pause(Math.min(left,Math.max(opts.intervalMs??500,100)),undefined,{signal});
@@ -100,8 +137,42 @@ export function createPlatform(transport:Transport) {
           call<Page<Record<string,unknown>>&{state:string;reportId:string}>("get-report",{...filter,runId,section},signal),
         preview:(revision:string,edits:readonly Record<string,unknown>[],signal?:AbortSignal)=>
           call<{proposalId:string;confirmation:string;changes:unknown[]}>("changes-preview",{revision,edits},signal),
-        apply:(proposalId:string,confirmation:string,signal?:AbortSignal)=>call("changes-apply",{proposalId,confirmation},signal),
-        proposal:(proposalId:string,signal?:AbortSignal)=>call("changes-get",{proposalId},signal),
+        apply:(proposalId:string,confirmation:string,signal?:AbortSignal)=>call<Proposal>("changes-apply",{proposalId,confirmation},signal),
+        proposal:(proposalId:string,signal?:AbortSignal)=>call<Proposal>("changes-get",{proposalId},signal),
+        collection:Object.freeze({
+          preview:(scope:CollectionScope,signal?:AbortSignal)=>call<CollectionPreview>("collection-preview",{...scope},signal),
+          async prepareItem(plan:CollectionPreview,index:number,signal?:AbortSignal){
+            if(plan.projectRef!==projectRef)throw new PlatformError("conflicting_project","Select a preview owned by this project.");
+            const item=plan.items[index];
+            if(!Number.isInteger(index)||!item||!plan.revision)throw new PlatformError("invalid_argument","Select a case from the fixed preview.");
+            return call<Prepared>("prepare-run",{targetRef:item.targetRef,location:plan.location,expectedRevision:plan.revision,
+              ...(plan.environmentId?{environmentId:plan.environmentId}:{})},signal);
+          },
+          execute:(ticketId:string,binding:string,intentId:string,signal?:AbortSignal)=>call("collection-execute",{ticketId,binding,intentId},signal),
+          status:(ticketId:string,signal?:AbortSignal)=>call("collection-status",{ticketId},signal),
+          discard:(ticketId:string,signal?:AbortSignal)=>call("collection-discard",{ticketId},signal),
+          stop:(ticketId:string,signal?:AbortSignal)=>call("collection-stop",{ticketId},signal),
+          failures:(runIds:string[],location:Location,environmentId?:string,signal?:AbortSignal)=>
+            call<CollectionPreview|{status:"empty";skipped:string[]}>("rerun-preview",{runIds,location,environmentId},signal),
+        }),
+        versions:Object.freeze({
+          list:(filter:VersionQuery={},signal?:AbortSignal)=>call<OffsetPage<{version:string;source:string;createdAt:string;checkpoint?:string}>>("revisions-list",{...filter},signal),
+          diff:(version:string,toVersion?:string,signal?:AbortSignal)=>call("revisions-diff",{version,toVersion},signal),
+          pin:(version:string,name:string,note?:string,signal?:AbortSignal)=>call("revisions-pin",{version,name,note},signal),
+          unpin:(version:string,name:string,signal?:AbortSignal)=>call("revisions-unpin",{version,name},signal),
+          preview:(version:string,objectRef?:string,signal?:AbortSignal)=>call<{approval:RestoreApproval;items:unknown[]}>("revisions-preview",{version,objectRef},signal),
+          restore:(approval:RestoreApproval,signal?:AbortSignal)=>call("revisions-restore",{...approval},signal),
+        }),
+        stress:Object.freeze({
+          plans:(filter:{limit?:number;offset?:number;name?:string}={},signal?:AbortSignal)=>call<OffsetPage<{planRef:string;version:string;name:string}>>("stress-plans-list",{...filter},signal),
+          plan:(planRef:string,version?:string,signal?:AbortSignal)=>call("stress-plan-get",{planRef,version},signal),
+          preview:(spec:StressSelection,signal?:AbortSignal)=>call<StressPreview>("stress-preview",{...spec},signal),
+          approve:(previewId:string,confirmation:string,signal?:AbortSignal)=>call<{runId:string;approvalId:string}>("stress-approve",{previewId,confirmation},signal),
+          start:(approvalId:string,signal?:AbortSignal)=>call("stress-start",{approvalId},signal),
+          status:(runId:string,signal?:AbortSignal)=>call("stress-status",{runId},signal),
+          stop:(runId:string,signal?:AbortSignal)=>call("stress-stop",{runId},signal),
+          compare:(runId:string,baselineId:string,signal?:AbortSignal)=>call("stress-compare",{runId,baselineId},signal),
+        }),
         operation:call,
       });
     }
@@ -113,6 +184,7 @@ export type ProjectClient=ReturnType<Platform["project"]>;
 /** Supply an already authenticated stdio or Streamable HTTP session. The caller owns its lifetime. */
 export function mcpTransport(client:{callTool(args:{name:string;arguments:Record<string,unknown>},schema?:undefined,options?:{signal?:AbortSignal}):Promise<unknown>}):Transport{
   return async r=>{
+    if(r.name==="start-run"&&"inputs" in r.arguments)throw new PlatformError("invalid_argument","MCP uses the prepared input. Use start with the original ticket.");
     const result=await client.callTool({name:r.name,arguments:{...r.arguments,...(r.projectRef?{projectRef:r.projectRef}:{})}},undefined,{signal:r.signal});
     if(!object(result)||!object(result.structuredContent)) invalid();
     const body=result.structuredContent;
@@ -129,7 +201,7 @@ export function mcpTransport(client:{callTool(args:{name:string;arguments:Record
   };
 }
 
-export type CliOptions={cli:string;node?:string;timeoutMs?:number;allowWrite?:boolean;allowStress?:boolean}
+export type CliOptions={cli:string;node?:string;timeoutMs?:number;allowWrite?:boolean;allowRun?:boolean;allowAi?:boolean;allowStress?:boolean}
   &({workspace:string;onlineProfile?:never}|{workspace?:never;onlineProfile:string});
 function value(v:unknown){
   if(typeof v!=="string"||v.startsWith("-")||!v)throw new PlatformError("invalid_argument","Missing or invalid argument");
@@ -138,7 +210,7 @@ function value(v:unknown){
 export function cliTransport(options:CliOptions):Transport{
   if(!isAbsolute(options.cli)||options.node&&!isAbsolute(options.node)||Boolean(options.workspace)===Boolean(options.onlineProfile)) throw new TypeError("Explicit CLI path and one source required");
   const scope=options.workspace?["--workspace",options.workspace]:["--online-profile",options.onlineProfile!];
-  const {cli,node,allowWrite,allowStress,timeoutMs}=options;
+  const {cli,node,allowWrite,allowRun,allowAi,allowStress,timeoutMs}=options;
   return async r=>{
     const a=r.arguments;
     const args=[cli,"--output","json",...scope,...(r.projectRef?["--project",r.projectRef]:[])];
@@ -148,7 +220,15 @@ export function cliTransport(options:CliOptions):Transport{
         if(a[key]!==true) args.push(value(String(a[key])));
       }
     };
+    if(!allowRun&&["start-run","cancel-run","discard-run"].includes(r.name))
+      throw new PlatformError("run_disabled","Enable allowRun explicitly for this transport.");
     let tmp:string|undefined;
+    async function privateInput(flag:string,payload:unknown){
+      tmp=await mkdtemp(join(tmpdir(),"apicc-invocation-"));
+      const path=join(tmp,"input.json");
+      await writeFile(path,JSON.stringify(payload),{flag:"wx",mode:0o600});
+      args.push(flag,path);
+    }
     try {
       switch(r.name){
         case "list-assets": args.push(r.projectRef?"assets":"projects","list");flags(["kind","method","name","tag","path","status","directory","executable","limit","cursor"]);break;
@@ -157,21 +237,33 @@ export function cliTransport(options:CliOptions):Transport{
           if(!object(a.location))invalid();
           args.push("runs","prepare","--target",value(a.targetRef),"--location",value(a.location.kind));
           if(a.location.kind==="agent")args.push("--agent",value(a.location.agentId));
+          if(a.expectedRevision!==undefined)args.push("--revision",value(a.expectedRevision));
           if(a.environmentId!==undefined)args.push("--env",value(a.environmentId));
+          if(a.draftApproval!==undefined)args.push("--approve-draft",value(a.draftApproval));
+          if(a.options!==undefined){
+            if(!object(a.options)||Object.keys(a.options).some(k=>!["inputs","maxConcurrency","timeoutMs","datasetId"].includes(k)))invalid();
+            const {inputs,maxConcurrency,timeoutMs,datasetId}=a.options;
+            if(inputs!==undefined)await privateInput("--inputs-file",inputs);
+            if(maxConcurrency!==undefined)args.push("--concurrency",value(String(maxConcurrency)));
+            if(timeoutMs!==undefined)args.push("--timeout-ms",value(String(timeoutMs)));
+            if(datasetId!==undefined)args.push("--dataset",value(datasetId));
+          }
           break;
         }
         case "discard-run":args.push("runs","discard","--ticket",value(a.ticketId));break;
-        case "start-run":args.push("runs","start","--ticket",value(a.ticketId),"--intent",value(a.intentId));break;
-        case "list-runs":args.push("runs","list");flags(["limit","cursor"]);break;
+        case "start-run":
+          args.push("runs","start","--ticket",value(a.ticketId),"--intent",value(a.intentId));
+          if(a.inputs!==undefined)await privateInput("--inputs-file",a.inputs);
+          break;
+        case "list-runs":args.push("runs","list");flags(["limit","cursor","name","kind","actor","state","verdict","location","agent","from","to"]);break;
         case "get-run":case "cancel-run":args.push("runs",r.name==="get-run"?"get":"cancel",value(a.runId));break;
         case "get-report":args.push("reports","get",value(a.runId));flags(["section","cursor","limit"]);break;
         default:{
-          tmp=await mkdtemp(join(tmpdir(),"apicc-invocation-"));
-          const path=join(tmp,"input.json");
-          await writeFile(path,JSON.stringify(a),{flag:"wx",mode:0o600});
-          args.push("operations","call",value(r.name),"--input-file",path);
-          args.push("--access",["read",...(allowWrite?["write"]:[]),...(allowStress?["stress"]:[])].join(","));
-          if(allowWrite||allowStress)args.push("--confirm");
+          args.push("operations","call",value(r.name));
+          await privateInput("--input-file",a);
+          args.push("--access",["read",...(allowWrite?["write"]:[]),...(allowRun?["run"]:[]),...(allowStress?["stress"]:[])].join(","));
+          if(allowWrite||allowStress||allowAi||allowRun)args.push("--confirm");
+          if(allowAi)args.push("--allow-ai");
           if(allowStress)args.push("--allow-stress");
         }
       }

@@ -18,6 +18,9 @@ it("packs an independently typed platform client for a clean Node application wi
     if(process.platform==="win32")execFileSync("cmd.exe",["/d","/c","npm",...args],opts);
     else execFileSync("npm",args,opts);
     const root=join(cwd,"node_modules/@apicc/platform-sdk");
+    expect(readFileSync(join(root,"negative-suite.js"),"utf8")).not.toMatch(/@apicc\/(?:cli|execution|core)|\.\.\//);
+    expect(execFileSync(process.execPath,["--input-type=module","-e",
+      'import {regression} from "@apicc/platform-sdk/negative-suite";console.log(typeof regression);'],opts).trim()).toBe("function");
     expect(readFileSync(join(root,"index.d.ts"),"utf8")).not.toMatch(/@apicc\/|\.\.\//);
     expect(execFileSync(process.execPath,["--input-type=module","-e",
       'import {schemaVersion,createPlatform} from "@apicc/platform-sdk";console.log(schemaVersion,typeof createPlatform);'],opts).trim()).toBe("1 function");

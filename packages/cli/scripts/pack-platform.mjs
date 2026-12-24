@@ -9,7 +9,7 @@ const root=fileURLToPath(new URL("../",import.meta.url));
 const work=await mkdtemp(join(tmpdir(),"apicc-sdk-build-"));
 try {
   await mkdir(output,{recursive:true});
-  const build=spawnSync(process.execPath,[join(root,"node_modules/typescript/bin/tsc"),"--declaration","--target","es2023","--module","nodenext","--strict","--skipLibCheck","--types","node","--outDir",work,join(root,"src/platform/index.ts")],{cwd:root,stdio:"inherit",windowsHide:true});
+  const build=spawnSync(process.execPath,[join(root,"node_modules/typescript/bin/tsc"),"--declaration","--target","es2023","--module","nodenext","--strict","--skipLibCheck","--types","node","--outDir",work,join(root,"src/platform/index.ts"),join(root,"src/platform/negative-suite.ts")],{cwd:root,stdio:"inherit",windowsHide:true});
   if(build.status!==0) throw new Error("SDK compilation failed");
   for(const name of ["package.json","README.md"]) await copyFile(join(root,"platform-sdk",name),join(work,name));
   await copyFile(join(root,"../../LICENSE"),join(work,"LICENSE"));

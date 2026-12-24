@@ -4,8 +4,8 @@
   "description": "Typed project-scoped apicc automation client for Node.js",
   "license": "MIT",
   "type": "module",
-  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" }, "./negative-suite": { "types": "./negative-suite.d.ts", "default": "./negative-suite.js" } },
   "types": "./index.d.ts",
-  "files": ["index.js", "index.d.ts", "README.md", "LICENSE"],
+  "files": ["index.js", "index.d.ts", "negative-suite.js", "negative-suite.d.ts", "README.md", "LICENSE"],
   "engines": { "node": ">=22.19.0" }
 }
