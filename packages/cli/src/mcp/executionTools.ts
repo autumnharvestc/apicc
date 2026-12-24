@@ -1,4 +1,5 @@
-import { scopeErrors, selectedProject, resolveProject } from "../automation/scope.js";
+import {outputSchema} from "../automation/toolResult.js";
+import { scopeErrors, selectedProject, resolveProject,projectReference } from "../automation/scope.js";
 import { selectTarget } from "../automation/catalog.js";
 import { z } from "zod";
 import { DebugInvocationSchema } from "@apicc/core/schema";
@@ -82,7 +83,7 @@ function safeError(error: unknown, stage: ExecutionStage): string {
 export function registerExecutionTools(server: McpServer, getSource: () => Promise<McpSource>, getHost: () => Promise<McpExecutionHost>, maxBytes: number, remote = false): void {
   const publicId = (id: string) => /^[A-Za-z0-9_.-]{1,128}$/.test(id) ? id : "见已选对象";
   const result = (source: McpSource | undefined, data: object, message: string, isError = false) => {
-    const value = { content: [{ type: "text" as const, text: message }], structuredContent: { source: source?.identity ?? null, data }, ...(isError ? { isError: true } : {}) };
+    const value = { content: [{ type: "text" as const, text: message }], structuredContent: { schemaVersion:1, source: source?.identity ?? null, data }, ...(isError ? { isError: true } : {}) };
     boundedJson(value, maxBytes); return value;
   };
   const invoke = async (stage: ExecutionStage, action: (host: McpExecutionHost) => Promise<{ data: object; text: string }>) => {
@@ -94,7 +95,7 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
       catch { return result(undefined, {}, "操作结果超过输出预算；请查询原运行，请勿重新提交。", true); }
     }
   };
-  server.registerTool("prepare-run", { title: "准备保存的执行目标", description: "只准备当前来源的保存 case/suite/workflow，不发送业务请求；权限、档位与额度由操作人启动配置固定。", inputSchema: prepareSchema, annotations: { readOnlyHint: false } }, async (input, extra) => invoke("prepare", async host => {
+  server.registerTool("prepare-run", { title: "准备保存的执行目标", description: "只准备当前来源的保存 case/suite/workflow，不发送业务请求；权限、档位与额度由操作人启动配置固定。", inputSchema: prepareSchema, outputSchema, annotations: { readOnlyHint: false } }, async (input, extra) => invoke("prepare", async host => {
     const source = await getSource();
     if(remote && input.location.kind!=="agent") throw new Error("project-scope-mismatch");
     const project = await selectedProject(source,input,extra.signal);
@@ -106,15 +107,22 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     const targetId = target.kind === "debug" ? target.invocation.case.caseId
       : target.kind === "suite" ? target.suiteId : target.workflowId;
     const location = summary.location.kind === "local" ? "本机" : "代理 " + publicId(summary.location.agentId);
-    return { data: summary, text: `执行准备完成。项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
+    return { data: {...summary,projectRef:projectReference(source,project),targetRef:input.targetRef}, text: `执行准备完成。${summary.destination ? "目标地址 "+summary.destination+"。" : ""}项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
   }));
-  server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
+  server.registerTool("discard-run",{title:"放弃准备",description:"只释放未启动的票据与材料。",inputSchema:z.object({...scopeFields,ticketId:z.string().uuid()}).strict(),outputSchema},
+    async(input,extra)=>invoke("prepare",async host=>{
+      const ref=await resolveProject(await getSource(),input,extra.signal,true);
+      if(!host.discard) throw new Error("mcp-ticket-unavailable");
+      await host.discard(input.ticketId,ref.projectId,extra.signal);
+      return {data:{ticketId:input.ticketId,state:"discarded"},text:"已放弃准备，未发出业务请求。"};
+    }));
+  server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, outputSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
     const ref=await resolveProject(await getSource(),input,extra.signal,true);
     const handle = await host.start({...input,projectId:ref.projectId}, extra.signal);
     const locations = { local: "本地", agent: "代理" }, states = { preparing: "准备中", running: "运行中", queued: "排队中", ended: "已结束" };
     return { data: handle, text: `票据 ${input.ticketId} 已接纳运行 ${handle.runId}。位置 ${locations[handle.location.kind]}，状态 ${states[handle.state]}。业务请求可能已发出并改变数据。接纳不保证业务完成或成功。用 get-run/get-report 读取原运行，勿换 intentId 重发。` };
   }));
-  server.registerTool("cancel-run", { title: "取消精确拥有的运行", description: "只取消本宿主已知的精确运行；本地等待实际收束，在线按当前成员权限提出取消。", inputSchema: cancelSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("cancel", async host => {
+  server.registerTool("cancel-run", { title: "取消精确拥有的运行", description: "只取消本宿主已知的精确运行；本地等待实际收束，在线按当前成员权限提出取消。", inputSchema: cancelSchema, outputSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("cancel", async host => {
     const ref=await resolveProject(await getSource(),input,extra.signal,true);
     await host.cancel(input.runId, extra.signal,ref.projectId);
     return { data: { runId: input.runId }, text: `运行 ${input.runId} 的取消请求已处理。已发送的业务请求无法撤回。远端请求被接纳不代表已终止，请查询原运行状态。` };

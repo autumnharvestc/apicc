@@ -1,3 +1,4 @@
+import {outputSchema,textDetail} from "../automation/toolResult.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { contractAiView, prepareAiContext, redactAiText, renderContractMarkdown } from "@apicc/core";
@@ -54,11 +55,11 @@ export function registerSourceTools(server: McpServer, getSource: () => Promise<
       detail = `${failure.executionFact === "not-started" ? "执行未开始" : "执行结果不确定"}：${failure.reasonCode}。没有可用原生报告或完整请求事实；不会重新提交。`;
     }
     const summary = error ? String(data.error) : `${noun}读取${count === undefined ? "完成" : `：本页 ${count} 项`}；${pageComplete ? "本选择无下一页" : "仍有下一页"}。${detail}${sourceComplete ? "" : "来源有不可读或不可归属记录，详见来源级计数。"}默认省略脚本、正文、数据行及秘密；安全证据不等同完整请求事实。`;
-    const result = { ...text(summary), structuredContent: { source: source?.identity ?? null, revision: payload.revision, data, completeness, limitations: payload.limitations ?? omitted }, ...(error ? { isError: true } : {}) };
+    const result = { ...text(error ? summary : [summary,textDetail(data)].filter(Boolean).join("\n")), structuredContent: { schemaVersion:1, source: source?.identity ?? null, revision: payload.revision, data, completeness, limitations: payload.limitations ?? omitted }, ...(error ? { isError: true } : {}) };
     boundedJson(result, maxBytes); return result;
   };
   const tool = (name: string, description: string, inputSchema: z.ZodRawShape, handler: (args: any, source: McpSource, signal: AbortSignal) => Promise<unknown>, structured = true) => {
-    server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: true } }, async (args, extra) => {
+    server.registerTool(name, { description, inputSchema, ...(structured ? {outputSchema} : {}), annotations: { readOnlyHint: true } }, async (args, extra) => {
       let source: McpSource | undefined;
       let revision = "unknown";
       try {

@@ -24,7 +24,10 @@ it.each(["local","agent"] as const)("online %s prepares from discovery alone and
       expect(result.isError).toBeFalsy();
       return (result.structuredContent as {data:{items:Array<Record<string,string>>}}).data.items;
     };
+    const tools=(await client.listTools()).tools;
+    expect(tools.find(t=>t.name==="list-assets")?.outputSchema?.type).toBe("object");
     const [{projectRef}] = await page({});
+    expect(JSON.stringify((await call("list-assets",{})).content)).toContain(projectRef);
     expect(projectRef).toMatch(/^project:/);
     const assets = await page({projectRef,kind:"case",method:"GET",path:"/orders"});
     expect(assets).toHaveLength(1);
@@ -37,7 +40,7 @@ it.each(["local","agent"] as const)("online %s prepares from discovery alone and
     const input={projectRef,location,targetRef,environmentId:env.id};
     const result = await call("prepare-run",input);
     expect(result.isError,JSON.stringify(result.content)).toBeFalsy();
-    expect(result.structuredContent).toMatchObject({data:{environmentId:oid(10),targetKind:"debug"}});
+    expect(result.structuredContent).toMatchObject({data:{environmentId:oid(10),targetKind:"debug",environmentSource:"outer"}});
     const target=f.input.target;
     if(target.kind!=="debug") throw Error("fixture");
     const same=await call("prepare-run",{...input,target});
@@ -47,6 +50,9 @@ it.each(["local","agent"] as const)("online %s prepares from discovery alone and
       const denied = await call("prepare-run",{...input,...wrong});
       expect(denied.isError).toBe(true);
     }
+    const ticketId=(result.structuredContent as {data:{ticketId:string}}).data.ticketId;
+    expect((await call("discard-run",{projectRef,ticketId})).isError).toBeFalsy();
+    expect((await call("start-run",{projectRef,ticketId,intentId:"discarded"})).isError).toBe(true);
     expect(f.counts.submissions).toBe(0);
   } finally { await client.close(); await server.close(); await f.close(); }
 });

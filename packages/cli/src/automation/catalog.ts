@@ -1,4 +1,4 @@
-import { redactAiText, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
+import { getEffectiveCaseRequest,resolveExecutionEnvironment,redactAiText, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
 import type { DeepReadonly } from "@apicc/core/assets/context";
 import type { McpPrepareInput, McpSavedTarget } from "../mcp/execution.js";
 import type { McpProjectRead, McpSource } from "../mcp/source.js";
@@ -96,6 +96,35 @@ export function selectTarget(source:McpSource, project:McpProjectRead, ref?:stri
   if (saved.kind==="suite" && target.kind==="suite" && target.suiteId===saved.suiteId) return target;
   if (saved.kind==="workflow" && target.kind==="workflow" && target.workflowId===saved.workflowId) return target;
   throw new Error("target-unavailable");
+}
+
+/** A preview shows the declared origin only. Never include URL credentials or resolved personal variables. */
+export function selectionFacts(project:McpProjectRead,input:McpPrepareInput) {
+  const target=input.target;
+  const outer=input.environmentId;
+  const inner=target.kind==="debug"?target.invocation.environmentId:undefined;
+  const environmentSource=outer!==undefined?(inner!==undefined?"both":"outer"):(inner!==undefined?"inner":"none");
+  if(target.kind!=="debug") return {environmentSource};
+  const locator=target.invocation.case;
+  for(const {api} of apis(project)){
+    if(api.contract.id!==locator.apiId) continue;
+    const saved=api.cases.find(row=>row.id===locator.caseId && row.scope===locator.scope);
+    if(!saved) break;
+    const request=getEffectiveCaseRequest(api,saved);
+    const resolved=resolveExecutionEnvironment(project.snapshot.project,locator.collectionId,outer??inner);
+    const address=request.baseUrl||resolved.baseUrl;
+    let destination="unresolved";
+    if(address && !address.includes("{{")){
+      try { const url=new URL(address);
+        if(["http:","https:","ws:","wss:"].includes(url.protocol)) destination=url.origin;
+      } catch { /* leave unresolved for runtime templates */ }
+    }
+    return {environmentSource,destination,requestSelection:saved.requestOverride?"case-override":"definition",
+      originSource:request.baseUrl?"request":"environment",protocol:request.protocol,method:"method" in request?request.method:undefined,
+      dataDriver:saved.dataDriver?"kind" in saved.dataDriver?"dataset":"file":"none",
+      setupCount:saved.preOperations.length,teardownCount:saved.postOperations.length,assertions:saved.assertions.length};
+  }
+  return {environmentSource};
 }
 
 // Normalize once at the authority boundary, before any snapshot, material or execution session.

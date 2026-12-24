@@ -188,6 +188,16 @@ export function prepareReports(options: ReportOptions) {
   };
 }
 
+export function exportRetainedReport(directory:string,projectRef:string,reportId:string,
+  sections:import("./mcp/reportSections.js").RetainedReport){
+  assertCustomDirectory(directory);
+  mkdirSync(directory,{recursive:true,mode:0o700});
+  assertCustomDirectory(directory);
+  const file=join(resolve(directory),"summary-"+randomUUID()+".json");
+  writeExclusive(file,JSON.stringify({format:"retained-v1",projectRef,reportId,sections})+"\n");
+  return {projectRef,reportId,file,format:"retained-v1",fullReport:false};
+}
+
 /** The caller has resolved and authorised the original report in its project. No execution or archive lookup here. */
 export async function exportStoredReport(report: Report, options: {
   registry: PluginRegistry; runsDir: string; reporters: string; log: Log;

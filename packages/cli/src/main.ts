@@ -678,11 +678,20 @@ async function runCliCommand(
   const { Command, Option } = await import("commander");
   const program = new Command();
   if (machine) program.exitOverride().configureOutput({ writeOut: log, writeErr: () => {} });
-  program.addHelpText("after", "\n在子命令前加 --output json 获取版本化机器结果。");
+  program.addHelpText("after", "\n在子命令前加 --output json 获取版本化机器结果。\n项目操作可用 --workspace <目录> 或 --online-profile <名称>，先执行 projects list，再用 --project <引用> 指定项目。");
   const hostVersion: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
   let pluginHost: UserPluginHost | undefined;
   const getPluginHost = () => pluginHost ??= createUserPluginHost({ hostVersion, registry, homeDir: deps.pluginsHomeDir,
     enabled: (program.opts() as { plugins?: boolean }).plugins !== false && deps.loadPlugins !== false });
+  if(argv[0]==="doctor" || argv[0]?.startsWith("--")) {
+    const {isAutomation,runAutomation}=await import("./automation/cli.js");
+    if(isAutomation(argv)){
+      const enabled=!argv.includes("--no-plugins") && deps.loadPlugins!==false;
+      const automationPlugins=createUserPluginHost({hostVersion,registry,homeDir:deps.pluginsHomeDir,enabled});
+      return runAutomation(argv,{registry,log,deps:{...deps,secretInput:deps.secretInput??readSecretFromStdin},machine,
+        pluginSnapshot:()=>automationPlugins.snapshot()});
+    }
+  }
   program.name("apicc").description("apicc 命令行——接口定义与测试驱动开发").version(hostVersion);
   registerTestingCommands(program, { registry, log, machine, workspaceRoot: () => findWorkspaceRoot(process.cwd()), credentialOptions: credentialHostOptions(deps) });
   const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, machine, root: () => findWorkspaceRoot(process.cwd()) ?? undefined, credentials: credentialHostOptions(deps),
@@ -1862,7 +1871,7 @@ async function runCliCommand(
           lockProjectScope(source,opts.project);
           await listProjects(source,new AbortController().signal);
         }
-        server = createScopedMcpServer(source, { ...credentialHostOptions(deps), allowRun: opts.allowRun, allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,
+        server = createScopedMcpServer(source, { ...credentialHostOptions(deps), allowRun: opts.allowRun, allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,pluginSnapshot:()=>getPluginHost().snapshot(),
         maxOutputBytes: opts.maxOutputBytes, localProfile: opts.localProfile,
         privateRoot,
         limits: { localRetentionMs:opts.localRetentionMs,ticketTtlMs: opts.ticketTtlMs, maxTickets: opts.maxTickets, activeLocalRuns: opts.activeLocalRuns,

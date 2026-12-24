@@ -1,5 +1,5 @@
 import { cancelRecoveredAgent } from "./onlineSource.js";
-import { checkedInput } from "../automation/catalog.js";
+import { checkedInput, selectionFacts } from "../automation/catalog.js";
 import type { ProjectSnapshot, DebugInvocation, NetworkSelection } from "@apicc/core";
 import type { ExecutionLocation, MemberRunInput, MemberPreparationSummary, PreparedMemberRun } from "@apicc/execution/client";
 import { ExecutionHttpError, isFullOnlineJob } from "@apicc/execution/client";
@@ -42,6 +42,9 @@ export interface McpPreparedSummary {
   runId: string;
   location: ExecutionLocation;
   targetKind: McpSavedTarget["kind"];
+  environmentSource?:string;
+  destination?:string;
+  requestSelection?:string;
   environmentId: string | null;
   definitionRevision: string;
   expiresAt: string;
@@ -78,6 +81,7 @@ export interface McpExecutionHost {
   prepare(input: McpPrepareInput, signal: AbortSignal): Promise<McpPreparedSummary>;
   start(input: { ticketId: string; intentId: string; projectId?: string }, signal: AbortSignal): Promise<McpRunHandle>;
   cancel(runId: string, signal: AbortSignal, projectId?: string): Promise<void>;
+  discard?(ticketId:string,projectId:string,signal:AbortSignal):Promise<void>;
   close(): Promise<void>;
 }
 export interface McpExecutionHostOptions extends Pick<CredentialHostOptions, "secretStore" | "credentialPrivateRoot" | "networkPrivateRoot"> {
@@ -166,7 +170,9 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         if (input.location.kind === "agent") throw new Error("local-source-agent-not-supported");
         const project = await options.source.readProject(input.projectId, signal);
         assertOpen(); signal.throwIfAborted();
+        const original=input;
         input = checkedInput(project, input);
+        const facts=selectionFacts(project,original);
         const prepared = await localHost.prepare(project.snapshot, input.target, input.environmentId, options.limits ?? {}, {
           signal, workspaceRoot: capability.root, scope: { workspaceId: project.workspaceId, groupId: project.groupId, projectId: project.snapshot.project.id },
           runConfig: { ...input.runConfig, scriptTimeoutMs: localConfig!.policy.scriptTimeoutMs,
@@ -176,7 +182,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         assertOpen(); signal.throwIfAborted();
         const ticketId = randomUUID();
         const summary: McpPreparedSummary = Object.freeze({ ticketId, runId: randomUUID(), location: Object.freeze({ kind: "local" }),
-          targetKind: input.target.kind, environmentId: prepared.environmentId ?? null, executionProfile: prepared.profile,
+          ...facts,targetKind: input.target.kind, environmentId: prepared.environmentId ?? null, executionProfile: prepared.profile,
           ...(!options.localHost ? defaultLocalHost.metadata(prepared) : {}),
           budgets: { jobTimeoutMs: deadline!.jobTimeoutMs }, deadlineAt: deadline!.deadlineAt,
           limitations: ["local-default-policy", "job-deadline-includes-prepare-and-ticket-wait", "cancel-grace-is-not-hard-termination"],
@@ -188,7 +194,9 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         } catch (error) { await localHost.discard?.(prepared); throw error; }
       }
       const project = await options.source.readProject(input.projectId, signal);
+      const original=input;
       input = checkedInput(project, input);
+      const facts=selectionFacts(project,original);
       const prepared = await capability.member.prepare({
         context: capability.contextFor(input.projectId), runId: randomUUID(), location: input.location,
         target: input.target, expectedVersion: project.binding.kind === "online" ? project.binding.projectVersion : "",
@@ -196,7 +204,7 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
         materials: { projectId: input.projectId, credentials: [], attachments: [] }, localOnlyRefIds: [],
       }, signal);
       const ticketId = randomUUID();
-      const summary: McpPreparedSummary = Object.freeze({ ...prepared.summary, ticketId, definitionRevision: project.snapshot.definitionRevision,
+      const summary: McpPreparedSummary = Object.freeze({ ...prepared.summary, ...facts, ticketId, definitionRevision: project.snapshot.definitionRevision,
         expiresAt: new Date(Date.now() + tickets.ttlMs).toISOString() });
       tickets.add(ticketId, { kind: "online", preferenceKey: project.preferenceKey, prepared, summary, projectId: input.projectId, contractProjectId: project.snapshot.project.id, createdAt: new Date().toISOString(), discard: () => capability.member.discardPrepared(prepared) });
       return summary;
@@ -279,13 +287,14 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       }
       const context = capability.contextFor(ticket.projectId);
       const summary = ticket.prepared.summary;
+      if (summary.targetKind!==ticket.summary.targetKind) throw new Error("mcp-receipt-binding-mismatch");
       const receipt: McpIntentReceipt = {
         formatVersion: 1, ticketId: input.ticketId, intentId: input.intentId, sourceKind: "online",
         serverIdentity: options.source.identity.serverIdentity!, memberId: options.source.identity.memberIdentity!, profileGeneration: capability.generation,
         workspaceId: context.scope.workspaceId, groupId: context.scope.groupId, projectId: context.scope.projectId,
         contractProjectId: ticket.contractProjectId, location: summary.location, snapshotId: summary.snapshotId,
         manifestHash: summary.manifestHash, definitionRevision: ticket.summary.definitionRevision, assetVersion: summary.assetVersion,
-        targetKind: summary.targetKind, environmentId: summary.environmentId, scriptPlanDigest: summary.scriptPlanDigest,
+        targetKind: ticket.summary.targetKind, environmentId: summary.environmentId, scriptPlanDigest: summary.scriptPlanDigest,
         materialVersions: summary.materialVersions, policyVersion: summary.policyVersion, executionProfile: summary.executionProfile,
         budgets: summary.budgets, state: "submitting", createdAt: ticket.createdAt, updatedAt: new Date().toISOString(),
       };
@@ -338,6 +347,12 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       if (ticket) { ticket.pendingIntent = input.intentId; ticket.pending = operation; }
       try { return await operation; }
       finally { if (ticket) { ticket.pending = undefined; ticket.pendingIntent = undefined; } }
+    },
+    async discard(id,projectId,signal) {
+      assertOpen(); signal.throwIfAborted();
+      const ticket=tickets.get(id);
+      if(!ticket || ticket.projectId!==projectId || ticket.pending || ticket.attempted) throw new Error("mcp-ticket-unavailable");
+      await tickets.expire(id);
     },
     async cancel(runId, signal, projectId) {
       assertOpen();

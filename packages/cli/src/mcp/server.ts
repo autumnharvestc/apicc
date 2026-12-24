@@ -16,6 +16,8 @@ import { createOutputSanitizer } from "../output.js";
 import { assertWorkspaceUsable, listApiLocations, loadWorkspace, locateApi } from "../workspace.js";
 import { boundedJson } from "./pagination.js";
 import { createMcpSource, type McpSource } from "./source.js";
+import {closeOperations} from "../automation/registry.js";
+import { registerOperations } from "../automation/mcp.js";
 import {listProjects} from "../automation/scope.js";
 import { registerSourceTools } from "./sourceTools.js";
 import { createMcpExecutionHost, type McpExecutionHostOptions } from "./execution.js";
@@ -26,6 +28,8 @@ import { join } from "node:path";
 
 export interface McpServerOptions extends CredentialHostOptions {
   remote?: boolean;
+  remoteTools?:readonly string[];
+  pluginSnapshot?:()=>Promise<import("@apicc/core").PluginRuntimeSnapshotV1>;
   allowWrite?: boolean;
   allowStress?: boolean;
   allowRun?: boolean;
@@ -48,6 +52,7 @@ export function createScopedMcpServer(source: McpSource, options: McpServerOptio
   const server = new McpServer({ name: "apicc", version });
   installToolResultBudget(server, maxBytes);
   registerSourceTools(server, async () => source, maxBytes,!options.remote);
+  registerOperations(server,source,options,maxBytes);
   if (host) {
     registerExecutionTools(server, async () => source, async () => host, maxBytes,options.remote);
     const capability = executionCapabilityFor(source);
@@ -55,7 +60,9 @@ export function createScopedMcpServer(source: McpSource, options: McpServerOptio
   }
   const close = server.close.bind(server);
   let closing: Promise<void> | undefined;
-  server.close = () => closing ??= (async () => { try { await host?.close(); } finally { try { await close(); } finally { await source.close(); } } })();
+  server.close = () => closing ??= (async () => { try { await host?.close(); } finally {
+    try { await closeOperations(source); } finally { try { await close(); } finally { await source.close(); } }
+  } })();
   return server;
 }
 

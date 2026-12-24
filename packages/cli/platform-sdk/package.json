@@ -1,0 +1,11 @@
+{
+  "name": "@apicc/platform-sdk",
+  "version": "0.1.0",
+  "description": "Typed project-scoped apicc automation client for Node.js",
+  "license": "MIT",
+  "type": "module",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "types": "./index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.19.0" }
+}
