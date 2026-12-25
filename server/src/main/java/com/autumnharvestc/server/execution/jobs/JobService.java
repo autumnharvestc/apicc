@@ -145,13 +145,18 @@ public class JobService implements AssignedMaterialAuthorizer {
         if(!job.intentHash().equals(repo.digest(request)))throw error(CONFLICT,"intent_conflict","同一提交意图的固定内容已变化");
         return view(job,caller);
     }
-    public List<Map<String,Object>> list(UserAccount caller, String ws, String project, Integer requestedLimit, String beforeJobId) {
+    public List<Map<String,Object>> list(UserAccount caller, String ws, String project, Integer requestedLimit, String beforeJobId, boolean includeSubmittedAt) {
         agents.requireCapability(caller, ws, project, Capability.HISTORY_READ);
         var paging = properties.getJobs();
         int limit = requestedLimit == null ? Math.min(paging.getDefaultPageSize(), paging.getMaxPageSize()) : requestedLimit;
         if (limit < 1 || limit > paging.getMaxPageSize()) bad("任务分页大小必须在 1 至配置上限之间");
         Long before = beforeJobId == null ? null : id(beforeJobId);
-        return repo.statuses(id(project), limit, before).stream().map(status->view(status,caller)).toList();
+        return repo.statuses(id(project), limit, before).stream().map(status -> {
+            var result = view(status,caller);
+            // Older clients use a strict job schema. Expose the server submission time only when requested.
+            if (includeSubmittedAt) result.put("submittedAt", status.createdAt().toInstant().toString());
+            return result;
+        }).toList();
     }
     public Map<String,Object> cancel(UserAccount caller,String job){
         var j=repo.require(id(job),false);

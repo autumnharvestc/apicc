@@ -12,6 +12,14 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('无头制品与插件示例', /^(?:packages\/(?:cli\/package|plugin-sdk\/(?:package|tsconfig))\.json|examples\/plugin-sdk-v1\/)/,
+    'packages/plugin-sdk/tests/contracts.test.ts','packages/cli/tests/cli-package.test.ts','packages/cli/tests/create-plugin.test.ts','packages/cli/tests/platform-artifact.test.ts'),
+  rule('临时 Mock 子进程与停止', /^packages\/cli\/src\/automation\/mock(?:Host|Worker)?\.ts$/,
+    'packages/cli/tests/automation-mock.test.ts'),
+  rule('团队通知和已读回执', /\/notifications\/NotificationController\.java$/,
+    java('execution/ScheduleNotifications'),java('execution/ScheduleNotificationPolling'),'packages/cli/tests/automation-team.test.ts'),
+  rule('受管协议定义与执行权限', /\/execution\/protocols\/\w+\.java$/,
+    java('execution/ProtocolMarketApi'),java('execution/RunnerControl')),
   rule('同步检查子进程及继承其夹具的应用和调度', /^server\/src\/test\/resources\/sync-check-process\.mjs$/,
     ...['Apply','CandidateDetail','Candidates','CheckCancellation','CheckDatabaseClock','CheckOwnershipBoundary',
       'Checks','OperationReceipts','Retention','ReviewBoundaries','Rollback','ScheduleLifecycle','ScheduleOccurrences',
@@ -147,6 +155,8 @@ export const rules = [
     store('onlineAssets'), panel('onlineAssetDrafts'), execution('projectFiles'), java('execution/ProjectAssetsApi')),
   rule('自动化授权与远程 MCP 会话', /(?:\/server\/automation\/\w+\.java$|\/mcp\/remote(?:Main)?\.ts$|\/views\/AutomationView\.vue$)/,
     java('automation/AutomationGrant'), admin('views/AutomationView'), 'packages/cli/tests/automation-remote.test.ts'),
+  rule('示例使用安装后的 SDK 连接独立 CLI', /^packages\/cli\/(?:examples\/stdio-project\.mjs|scripts\/pack-platform\.mjs)$/,
+    'packages/cli/tests/cli-package.test.ts', 'packages/cli/tests/mcp-server.test.ts'),
   rule('执行代理发现和当前项目的负载', /\/execution\/agent\/(?:AgentController|ProjectExecutionView)\.java$/,
     java('execution/ExecutionAgentLoad'), java('execution/AgentManagementApi'), 'packages/cli/tests/automation-discovery.test.ts'),
   rule('平台 SDK 协议与独立制品', /^packages\/cli\/(?:platform-sdk\/|src\/platform\/|scripts\/pack-platform\.mjs$)/,

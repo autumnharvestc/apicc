@@ -37,8 +37,9 @@ public class JobController {
     @GetMapping("/workspaces/{ws}/projects/{project}/jobs")
     public List<Map<String,Object>> list(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
         @PathVariable String ws,@PathVariable String project,
-        @RequestParam(required=false) Integer limit,@RequestParam(required=false) String beforeJobId){
-        return jobs.list(caller,ws,project,limit,beforeJobId);
+        @RequestParam(required=false) Integer limit,@RequestParam(required=false) String beforeJobId,
+        @RequestParam(defaultValue="false") boolean includeSubmittedAt){
+        return jobs.list(caller,ws,project,limit,beforeJobId,includeSubmittedAt);
     }
     @GetMapping("/jobs/{job}") public Map<String,Object> detail(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,@PathVariable String job){return jobs.detail(caller,job);}
     @GetMapping("/workspaces/{ws}/projects/{project}/jobs/by-intent")

@@ -79,6 +79,24 @@ class RunnerControlTest extends StressJobsFixture {
             .andExpect(jsonPath("$.progress.completeness.load.reasons[0]").value(reason))
             .andExpect(jsonPath("$.stressTrial").doesNotExist());
     }
+    @Test void keepsBoundedScenarioCountersAndRejectsRegressions() throws Exception {
+        var f=configured();
+        String job=claimStress(f,"scenario-progress");
+        var a=Map.of("index",0,"started",2,"passed",1,"failed",0,"aborted",0);
+        var b=Map.of("index",1,"started",1,"passed",0,"failed",0,"aborted",0);
+        var invalid=stressProgress(job,1,4);
+        invalid.put("scenarios",List.of(b,a));
+        send(f,invalid).andExpect(status().isBadRequest());
+        var sample=stressProgress(job,1,4);
+        sample.put("scenarios",List.of(a,b));
+        send(f,sample).andExpect(status().isOk());
+        member(f,get("/api/v1/jobs/"+job),Map.of()).andExpect(status().isOk())
+            .andExpect(jsonPath("$.progress.scenarios[0].passed").value(1));
+        var regression=stressProgress(job,2,5);
+        regression.put("scenarios",List.of(Map.of("index",0,"started",1,"passed",1,"failed",0,"aborted",0),
+            Map.of("index",1,"started",2,"passed",0,"failed",0,"aborted",0)));
+        send(f,regression).andExpect(status().isConflict());
+    }
     @Test void persistsCumulativeStressProgressAsStatusMetadata()throws Exception {
         var f=configured();String job=claimStress(f,"stress-progress");
         send(f,stressProgress(job,1,4)).andExpect(status().isOk());

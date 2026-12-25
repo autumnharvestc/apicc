@@ -21,6 +21,7 @@ public class ScheduleOccurrenceService {
         var link=submission.apply(context);
         if(link==null||!repo.matchingJob(row,link,context.intentId()))throw new IllegalStateException("Scheduled submission must persist the matching job/execution identity in this transaction");
         var committedAt=time.now();if(!submissionFence(claim,control.read(),repo.row(row.id(),true),committedAt)){status.setRollbackOnly();return Optional.empty();}
+        automation.submitted(row.scope().schedule(),Long.parseLong(link.jobId()));
         repo.link(row,link,committedAt);return Optional.of(link);
     });}catch(OccurrenceRejected rejected){transaction.executeWithoutResult(status->recordOccurrenceRejection(rejected));return Optional.empty();}}
     private boolean submissionFence(Claim claim,ScheduleControlService.View authority,ScheduleOccurrenceRepo.Row row,Instant now){
@@ -39,6 +40,7 @@ public class ScheduleOccurrenceService {
     }
     @org.springframework.beans.factory.annotation.Autowired private org.springframework.transaction.support.TransactionTemplate transaction;
     @org.springframework.beans.factory.annotation.Autowired private ScheduleGrantService grants;
+    @org.springframework.beans.factory.annotation.Autowired private com.autumnharvestc.server.automation.AutomationScheduleGuard automation;
     @org.springframework.beans.factory.annotation.Autowired private ScheduleService schedules;
     @org.springframework.beans.factory.annotation.Autowired private SchedulePolicyService policy;
     public Optional<Claim> claim(String ownerId,String occurrenceId){requireNoAmbientTransaction();try{return transaction.execute(status->{
@@ -89,6 +91,7 @@ public class ScheduleOccurrenceService {
             var selected=late&&plan.policies().misfire().equals("catch-up-one")?due.candidates().getLast():due.candidates().getFirst();
             var selectedAt=Instant.parse(selected.plannedAtUtc());
             if(plan.lastAdmittedPlannedAtUtc()!=null)calculator.requireInterval(Instant.parse(plan.lastAdmittedPlannedAtUtc()),selectedAt,minInterval);
+            automation.trigger(scope.schedule(),Long.parseLong(plan.subjectUserId()),scope.workspace(),scope.project());
             var subject=grants.requireSubject(Long.parseLong(plan.subjectUserId()),scope.workspace(),scope.project());
             var sealed=schedules.sealMaterials(subject,scope.workspace(),scope.project(),plan.execution());
             if(due.calendarNotices().stream().anyMatch(notice->notice.code().equals("dst-gap-skipped")&&!Instant.parse(notice.boundaryUtc()).isAfter(selectedAt)))repo.missed(plan,from.plusMillis(1),selectedAt,now,"dst-gap-skipped");
@@ -117,7 +120,12 @@ public class ScheduleOccurrenceService {
         final ScheduleDtos.View plan;final Instant at;final String code;final String generation;
         AdmissionRejected(ScheduleDtos.View plan,Instant at,String code,String generation){this.plan=plan;this.at=at;this.code=code;this.generation=generation;}
     }
-    private void requireLatestSubject(ScheduleOccurrenceRepo.Row row,String generation){try{grants.requireSubject(row.subject(),row.scope().workspace(),row.scope().project());}catch(com.autumnharvestc.server.core.ApiException error){throw new OccurrenceRejected(row,generation,error.getCode());}}
+    private void requireLatestSubject(ScheduleOccurrenceRepo.Row row,String generation){
+        try{
+            automation.trigger(row.scope().schedule(),row.subject(),row.scope().workspace(),row.scope().project());
+            grants.requireSubject(row.subject(),row.scope().workspace(),row.scope().project());
+        }catch(com.autumnharvestc.server.core.ApiException error){throw new OccurrenceRejected(row,generation,error.getCode());}
+    }
     private void recordOccurrenceRejection(OccurrenceRejected failure){
         var authority=control.lock();var scope=failure.row.scope();repo.lockProject(scope);repo.lockSchedule(scope);var found=repo.find(failure.row.id(),true);if(found.isEmpty())return;var row=found.orElseThrow();
         if(!"embedded".equals(authority.mode())||!authority.generation().equals(failure.generation)||!row.equals(failure.row)||!repo.currentBarrier(row))return;

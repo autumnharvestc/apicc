@@ -44,6 +44,24 @@ class SharedMockApiTest extends SharedMockFixture {
         JsonNode records(HttpClient http,ObjectMapper json)throws Exception{return json.readTree(http.send(HttpRequest.newBuilder(URI.create(info.path("info").asText())).GET().build(),HttpResponse.BodyHandlers.ofString()).body());}
         @Override public void close()throws Exception {process.getOutputStream().close();if(!process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS)){process.destroy();if(!process.waitFor(2,java.util.concurrent.TimeUnit.SECONDS))process.destroyForcibly().waitFor();}}
     }
+    @Test void automationTrialEvaluatesOneEnabledCopyAndNeverDispatchesDisabledOrAbsoluteTargets()throws Exception {
+        var f=fixture();var publication=mock(f);String id=publication.path("id").asText();
+        String path=f.url()+"/automation/publications/"+id+"/trial";
+        var args=json.createObjectNode().put("expectedRevision",publication.get("revision").asLong())
+                .put("method","GET").put("path","/items/item-7?q=A&q=B");
+        args.putObject("headers").put("X-Business","present");
+        int before=node.records(http,json).path("calls").size();
+        var result=body(request(f.owner().token(),post(path),args).andExpect(status().isOk()));
+        assertThat(result.path("status").asInt()).isEqualTo(200);
+        assertThat(result.path("publicationId").asText()).isEqualTo(id);
+        assertThat(result.toString()).doesNotContain("item-7","body","headers");
+        request(f.owner().token(),post(path),args.deepCopy().put("path","https://business.invalid/path"))
+                .andExpect(status().isBadRequest());
+        request(f.owner().token(),patch(collaboration(f)+"/publications/"+id),
+                Map.of("expectedRevision",publication.get("revision").asLong(),"enabled",false)).andExpect(status().isOk());
+        request(f.owner().token(),post(path),args).andExpect(status().isForbidden());
+        assertThat(node.records(http,json).path("calls").size()).isEqualTo(before+1);
+    }
     @Test void sameSavedRulesProduceTwoRealHttpResponsesAndNoControlHeadersReachNode()throws Exception {
         var f=fixture();var publication=mock(f);var grant=grant(f,publication);int before=node.records(http,json).path("calls").size();
         var local=http.send(HttpRequest.newBuilder(URI.create(node.info.path("local").asText()+"/items/item-7?q=A&q=B")).header("X-Business","present").GET().build(),HttpResponse.BodyHandlers.ofString());

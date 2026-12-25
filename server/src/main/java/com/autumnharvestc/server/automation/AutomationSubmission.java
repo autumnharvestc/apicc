@@ -44,6 +44,7 @@ public class AutomationSubmission extends RequestBodyAdviceAdapter implements Re
                     || !body.path("attachmentPaths").isEmpty())) deny(grant);
             return input;
         }
+        if (method.getContainingClass()!=JobController.class) return input;
         if (path.endsWith("/stress-batches")) {
             for (var part:body) check(principal,part,true);
         } else check(principal,body,false);

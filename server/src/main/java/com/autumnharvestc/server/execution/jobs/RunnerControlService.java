@@ -38,7 +38,7 @@ public class RunnerControlService {
         opaque(value.sessionId());hash(value.coreBuildId());hash(value.scriptApiId());opaque(value.nodeVersion());opaque(value.v8Version());opaque(value.runtimeCompatibilityId());
         String script="ef00a81f74f7fc3bf22ad4ba46d4c0f27182e03283cdafd65f2f1628d6e99f85";
         if(!value.nodeVersion().equals("22.19.0")||!value.v8Version().equals("12.4.254.21-node.29")||!value.scriptApiId().equals(script)||!value.runtimeCompatibilityId().equals("node-"+value.nodeVersion()+"-v8-"+value.v8Version()+"-script-"+script))throw error(CONFLICT,"runtime_unsupported","运行时组合未经兼容验证");
-        var allowed=Set.of("task:debug","task:suite","task:workflow","task:stress","stress:local-workers-v1","protocol:http","protocol:soap","protocol:websocket","script:trusted-core");
+        var allowed=Set.of("task:debug","task:suite","task:workflow","task:stress","stress:local-workers-v1","protocol:apicc-rpc-v1","protocol:http","protocol:soap","protocol:websocket","script:trusted-core");
         if(value.capabilities()==null||value.capabilities().isEmpty()||!allowed.containsAll(value.capabilities())||new HashSet<>(value.capabilities()).size()!=value.capabilities().size())bad("运行能力声明无效");
         var state=value.configuration();if(state==null)bad("配置应用状态必填");version(state.configVersion());version(state.appliedConfigVersion());
         if(state.pendingFields()==null||state.restartRequiredFields()==null||!Set.of("applied","pending","restart-required").contains(state.status())||version(state.appliedConfigVersion())>version(state.configVersion())||!com.autumnharvestc.server.execution.ExecutionProperties.defaultAgent().keySet().containsAll(state.pendingFields())||!state.pendingFields().containsAll(state.restartRequiredFields())||new HashSet<>(state.pendingFields()).size()!=state.pendingFields().size()||new HashSet<>(state.restartRequiredFields()).size()!=state.restartRequiredFields().size())bad("配置应用状态无效");
@@ -182,6 +182,7 @@ public class RunnerControlService {
                     boolean invalid=m.path("sequence").longValue()<=j.sequence()||!m.path("runId").equals(previous.path("runId"))||m.path("atMs").doubleValue()<previous.path("atMs").doubleValue();
                     for(String field:List.of("startedIterations","completedIterations","droppedIterations"))invalid|=m.path(field).longValue()<previous.path(field).longValue();
                     for(String field:List.of("started","completed","eligibleCompleted","failed"))invalid|=m.path("requests").path(field).longValue()<previous.path("requests").path(field).longValue();
+                    if(previous.has("scenarios"))invalid|=scenariosRegressed(previous.path("scenarios"),m.path("scenarios"));
                     if(invalid)throw error(CONFLICT,"progress_conflict","压测累计进度身份、序列或计数倒退");
                 }
                 repo.progress(j,m.get("sequence").longValue(),m);
@@ -247,7 +248,7 @@ public class RunnerControlService {
         switch(m.get("kind").asText()){
             case "accepted"->{}
             case "stress-progress"->{
-                allowed.addAll(Set.of("sequence","observedAt","runId","state","phase","stageId","atMs","activeVus","startedIterations","completedIterations","droppedIterations","requests","completeness"));
+                allowed.addAll(Set.of("sequence","observedAt","runId","state","phase","stageId","atMs","activeVus","startedIterations","completedIterations","droppedIterations","requests","completeness","scenarios"));
                 validateStressProgress(m);
             }
             case "start-request"->{allowed.addAll(Set.of("inputsDigest","policyVersion","scriptPlanDigest","scriptGrantVersion","scriptRequirements","executionProfile","runtimeCompatibilityId","credentialVersions"));for(String key:List.of("inputsDigest","policyVersion","scriptPlanDigest","executionProfile","runtimeCompatibilityId"))string(m,key);hash(m.get("inputsDigest").asText());hash(m.get("scriptPlanDigest").asText());version(m.get("policyVersion").asText());opaque(m.get("runtimeCompatibilityId").asText());String profile=m.get("executionProfile").asText();if(!Set.of("no-script","trusted-core-script").contains(profile)||!m.path("scriptRequirements").isArray()||!m.path("credentialVersions").isObject())bad("准备清单字段无效");if(profile.equals("trusted-core-script")){string(m,"scriptGrantVersion");version(m.get("scriptGrantVersion").asText());}if(m.has("scriptGrantVersion")){string(m,"scriptGrantVersion");version(m.get("scriptGrantVersion").asText());}if(profile.equals("no-script")&&!m.get("scriptRequirements").isEmpty())bad("无脚本档位不能携带脚本");for(var requirement:m.get("scriptRequirements"))repo.decode(requirement,ScriptGrantService.PreparedScriptRequirement.class);m.get("credentialVersions").fields().forEachRemaining(e->{opaque(e.getKey());if(!e.getValue().isTextual())bad("凭据版本必须是字符串");opaque(e.getValue().asText());});}
@@ -269,6 +270,7 @@ public class RunnerControlService {
         var r=m.path("requests");if(!r.isObject())bad("压测请求计数必填");stressFields(r,Set.of("started","completed","eligibleCompleted","failed"));
         for(String key:List.of("started","completed","eligibleCompleted","failed"))integer(r,key,0);
         if(m.path("completedIterations").longValue()>m.path("startedIterations").longValue()||r.path("completed").longValue()>r.path("started").longValue()||r.path("eligibleCompleted").longValue()>r.path("completed").longValue()||r.path("failed").longValue()>r.path("eligibleCompleted").longValue())bad("压测累计计数不守恒");
+        if(m.has("scenarios"))validateScenarios(m);
         var complete=m.path("completeness");if(!complete.isObject())bad("压测完整性必填");stressFields(complete,Set.of("execution","metrics","load"));
         var reasons=Set.of("cancelled","drain-timeout","warmup-drain-timeout","setup-failed","vu-setup-failed","teardown-failed","vu-teardown-failed","worker-missing","worker-failed","worker-incompatible","snapshot-missing","snapshot-duplicate","snapshot-invalid","metrics-budget-exhausted","histogram-overflow","timeline-unaligned","phase-window-missing","dropped","no-data","policy-limited","resource-saturated","auto-stop","data-exhausted","execution-failed");
         for(String key:List.of("execution","metrics","load")){
@@ -276,6 +278,34 @@ public class RunnerControlService {
             if(!part.path("complete").isBoolean()||!part.path("reasons").isArray()||part.path("reasons").size()>32||part.path("complete").booleanValue()==!part.path("reasons").isEmpty())bad("压测完整性状态无效");
             for(var reason:part.path("reasons"))if(!reason.isTextual()||!reasons.contains(reason.asText()))bad("压测完整性原因无效");
         }
+    }
+    private static void validateScenarios(JsonNode message) {
+        var rows = message.path("scenarios");
+        if (!rows.isArray() || rows.isEmpty() || rows.size() > 16) bad("压测场景数量无效");
+        long started = 0, completed = 0;
+        var fields = Set.of("index", "started", "passed", "failed", "aborted");
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            stressFields(row, fields);
+            for (String field : fields) integer(row, field, 0);
+            long settled = row.get("passed").longValue() + row.get("failed").longValue();
+            long issued = row.get("started").longValue();
+            if (row.get("index").longValue() != i || settled + row.get("aborted").longValue() > issued)
+                bad("压测场景顺序或计数无效");
+            started += issued;
+            completed += settled;
+        }
+        if (started != message.get("startedIterations").longValue() || completed != message.get("completedIterations").longValue())
+            bad("压测场景与总迭代数不符");
+    }
+    private static boolean scenariosRegressed(JsonNode previous, JsonNode current) {
+        if (previous.size() != current.size()) return true;
+        for (int i = 0; i < previous.size(); i++) {
+            for (String field : List.of("started", "passed", "failed", "aborted")) {
+                if (previous.get(i).get(field).longValue() > current.get(i).get(field).longValue()) return true;
+            }
+        }
+        return false;
     }
     private static void stressFields(JsonNode value,Set<String> allowed){value.fieldNames().forEachRemaining(key->{if(!allowed.contains(key))bad("压测进度包含未知字段");});}
     private static void integer(JsonNode m,String key,long minimum){var v=m.path(key);if(!v.isIntegralNumber()||!v.canConvertToLong()||v.longValue()<minimum||v.longValue()>9007199254740991L)bad(key+" 必须为有效安全整数");}

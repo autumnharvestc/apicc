@@ -45,6 +45,22 @@ public class NotificationEventService {
         var now=time.now();long event=repo.create(ws,project,Long.parseLong((String)body.get("scheduleId")),(String)body.get("sourceId"),Long.parseLong((String)body.get("sourceVersion")),(String)body.get("eventKind"),(String)body.get("reasonCode"),n.path("inApp").asBoolean(),now);
         body.put("id",String.valueOf(event));body.put("createdAtUtc",now.toString());body.put("notificationState",n.path("channelIds").isEmpty()?"in-app":"pending");try{String encoded=json.writeValueAsString(body);repo.body(event,encoded);var selectedChannels=new ArrayList<String>();n.path("channelIds").forEach(c->selectedChannels.add(c.asText()));outbox.enqueue(event,ws,project,encoded,selectedChannels,now);}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new IllegalStateException("Cannot encode safe event");}
     }
+    public NotificationDtos.Page projectList(UserAccount caller,String ws,String project,Integer requested,String before){
+        grants.requireHistory(caller,ws,project);
+        long workspace=id(ws);
+        observe(workspace);
+        int limit=limit(requested);
+        var rows=repo.memberPage(workspace,java.util.List.of(id(project)),limit+1,before==null?null:id(before));
+        var items=rows.stream().limit(limit).map(row->project(row,caller.id())).toList();
+        return new NotificationDtos.Page(items,rows.size()>limit?items.getLast().id():null);
+    }
+    public Map<String,Object> projectRead(UserAccount caller,String ws,String project,String event){
+        grants.requireHistory(caller,ws,project);
+        var row=repo.readable(id(ws),id(event));
+        if(row.isEmpty()||!project.equals(String.valueOf(row.get().get("project"))))
+            throw error(org.springframework.http.HttpStatus.NOT_FOUND,"notification_not_found","通知不存在");
+        return read(caller,ws,event);
+    }
     public NotificationDtos.Page list(UserAccount caller,String ws,Integer requested,String before){
         long workspace=id(ws);guard.requireMember(workspace,caller);observe(workspace);
         if(access.resolve(caller.id(),workspace,null).effectiveRole().isEmpty())throw error(org.springframework.http.HttpStatus.FORBIDDEN,"forbidden","当前账号不是有效工作区成员");

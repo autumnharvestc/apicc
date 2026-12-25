@@ -39,6 +39,38 @@ public class AutomationAccess {
             Map.entry("changes-get","write"),Map.entry("changes-discard","write"),Map.entry("changes-reconcile","write"),
             Map.entry("changes-materials","write"),
             Map.entry("changes-dataset","write"),Map.entry("changes-environment","write"),
+            Map.entry("revisions-list","read"),Map.entry("revisions-diff","read"),
+            Map.entry("revisions-preview","read"),Map.entry("revisions-pin","write"),
+            Map.entry("revisions-unpin","write"),Map.entry("revisions-restore","write"),
+            Map.entry("sync-sources","read"),Map.entry("sync-history","read"),
+            Map.entry("sync-policy","read"),Map.entry("sync-schedule-get","read"),
+            Map.entry("sync-configure","write"),Map.entry("sync-disable","write"),
+            Map.entry("sync-check","external"),Map.entry("sync-preview","read"),
+            Map.entry("sync-apply","write"),Map.entry("sync-rollback-preview","read"),
+            Map.entry("sync-rollback","write"),Map.entry("sync-schedule","external"),
+            Map.entry("ai-preview","read"),Map.entry("publications-list","read"),
+            Map.entry("publication-get","read"),Map.entry("publication-preview","publish"),
+            Map.entry("publication-discard","publish"),Map.entry("publication-confirm","publish"),
+            Map.entry("publication-status","read"),Map.entry("publication-grants","read"),
+            Map.entry("publication-member","publish"),Map.entry("publication-external","external"),
+            Map.entry("publication-revoke","revoke"),Map.entry("mock-state","publish"),
+            Map.entry("mock-trial","read"),
+            Map.entry("collection-preview","read"),Map.entry("rerun-preview","read"),
+            Map.entry("ai-offer","read"),Map.entry("ai-review","read"),
+            Map.entry("ai-discard","write"),Map.entry("ai-adopt","write"),
+            Map.entry("schedules-list","read"),Map.entry("schedule-get","read"),
+            Map.entry("schedule-options","read"),Map.entry("schedule-preview","read"),
+            Map.entry("schedule-save","schedule"),Map.entry("schedule-update","schedule"),
+            Map.entry("schedule-history","read"),Map.entry("notification-history","read"),
+            Map.entry("notifications-list","read"),Map.entry("notification-read","write"),
+            Map.entry("sync-status","read"),
+            Map.entry("history-list","read"),Map.entry("suite-preview","read"),
+            Map.entry("workflow-preview","read"),
+            Map.entry("team-access","read"),Map.entry("team-members","read"),Map.entry("team-job","read"),
+            Map.entry("materials-list","read"),Map.entry("materials-preview","write"),Map.entry("materials-bind","write"),
+            Map.entry("documents-read","read"),Map.entry("documents-export","read"),Map.entry("documents-preview","write"),
+            Map.entry("import-preview","write"),Map.entry("import-apply","write"),Map.entry("import-discard","write"),
+            Map.entry("export-project","read"),Map.entry("artifact-read","read"),Map.entry("artifact-revoke","write"),
             Map.entry("stress-plans-list","read"),Map.entry("stress-plan-get","read"),
             Map.entry("stress-preview","stress"),Map.entry("stress-approve","stress"),Map.entry("stress-start","stress"),
             Map.entry("stress-status","read"),Map.entry("stress-stop","cancel"),Map.entry("stress-compare","read"));
@@ -82,16 +114,27 @@ public class AutomationAccess {
         if (!view.accountEnabled() || !view.member() || view.effectiveRole().isEmpty()) return Set.of();
         var result = new HashSet<>(Set.of("read"));
         if (view.effectiveRole().get()!=Role.VIEWER) result.add("write");
-        if (view.capabilities().contains(Capability.TASK_EXECUTE)) result.addAll(Set.of("run","stress","cancel"));
-        if (view.capabilities().contains(Capability.PUBLICATION_MANAGE)) result.addAll(Set.of("publish","revoke"));
+        if (view.capabilities().contains(Capability.TASK_EXECUTE)) result.addAll(Set.of("run","stress","cancel","schedule"));
+        if (view.capabilities().contains(Capability.PUBLICATION_MANAGE)) result.addAll(Set.of("publish","revoke","external"));
+        if (view.capabilities().contains(Capability.SYNC_CHECK)) result.add("external");
         return result;
     }
     static Set<String> tools(Set<String> requested, Set<String> actions, ProjectAccessView view) {
         var enabled=new TreeSet<String>();
         for (String tool:requested) {
             if (!TOOLS.containsKey(tool) || !actions.contains(TOOLS.get(tool))) continue;
-            if (Set.of("list-runs","get-run","get-report","stress-status","stress-compare").contains(tool)
+            if (Set.of("list-runs","history-list","get-run","get-report","stress-status","stress-compare","team-job","schedule-history",
+                    "rerun-preview","notification-history","notification-read","notifications-list").contains(tool)
                     && !view.capabilities().contains(Capability.HISTORY_READ)) continue;
+            if(tool.startsWith("materials-") && !view.capabilities().contains(Capability.MATERIAL_READ)) continue;
+            if(Set.of("materials-preview","materials-bind").contains(tool)
+                    && !view.capabilities().contains(Capability.ATTACHMENT_MANAGE)) continue;
+            if (tool.equals("publication-external")&&!view.capabilities().contains(Capability.PUBLICATION_MANAGE)) continue;
+            if (tool.equals("mock-state")&&!view.capabilities().contains(Capability.MOCK_MANAGE)) continue;
+            if (Set.of("sync-configure","sync-disable","sync-schedule").contains(tool)
+                    && !view.capabilities().contains(Capability.SYNC_MANAGE)) continue;
+            if (tool.equals("sync-check")&&!view.capabilities().contains(Capability.SYNC_CHECK)) continue;
+            if (Set.of("sync-apply","sync-rollback").contains(tool)&&!view.capabilities().contains(Capability.SYNC_APPLY)) continue;
             enabled.add(tool);
         }
         return enabled;
@@ -169,17 +212,33 @@ public class AutomationAccess {
         String tool=g.remote() ? activeTool(g,request.getHeader(CALL)) : null;
         if (tool!=null && !p.tools().contains(tool)) throw forbidden();
         if (get && path.equals(base+"assets") && p.actions().contains("read")) return;
+        if (get && path.equals(base+"access") && p.actions().contains("read")) return;
+        if (get && path.equals(base+"protocols") && (g.remote()
+                ? permits(p,tool,"prepare-run","start-run") : p.actions().contains("read"))) return;
+        if (path.startsWith(base) && AutomationTeamRoutes.allows(method,path.substring(base.length()),
+                tool==null?p.tools():Set.of(tool))) return;
+        if (get && path.equals(base+"automation/members") && permits(p,tool,"team-members")) return;
+        // Runs only consult the project's fixed mapping and current credential versions.
+        // The material controllers still enforce the member's project permissions.
+        if (get && path.equals(base+"attachment-bindings") && permits(p,tool,"prepare-run","start-run")) return;
+        if (get && (path.equals(base+"credentials") || path.equals(base+"attachments")) && permits(p,tool,"start-run")) return;
+        if (get && path.matches(base+"automation/jobs/[1-9][0-9]{0,18}") && permits(p,tool,"team-job")) return;
+        if (get && Set.of(base+"credentials",base+"attachments",base+"attachment-bindings",base+"attachment-uses").contains(path)
+                && permits(p,tool,"materials-list","materials-preview","materials-bind","changes-materials",
+                        "changes-preview","changes-apply")) return;
+        if ("PUT".equals(method) && path.equals(base+"attachment-bindings") && permits(p,tool,"materials-bind")) return;
         if (get && g.sourceProject()!=null && path.equals("/api/v1/workspaces/"+g.ws()+"/projects/"+g.sourceProject()+"/assets")
                 && permits(p,tool,"list-assets","get-asset","changes-preview","changes-apply","changes-reconcile")) return;
-        if ("PUT".equals(method) && path.equals(base+"assets") && permits(p,tool,"changes-apply")) return;
+        if ("PUT".equals(method) && path.equals(base+"assets") && permits(p,tool,"changes-apply","import-apply")) return;
         if (get && path.equals(base+"execution-agents") &&
-                permits(p,tool,"list-assets","prepare-run","stress-preview","stress-approve","stress-start")) return;
+                permits(p,tool,"capabilities","list-assets","prepare-run","stress-preview","stress-approve","stress-start","collection-preview","rerun-preview",
+                        "changes-materials","changes-preview","changes-apply")) return;
         if (post && path.equals(base+"execution-snapshots") && permits(p,tool,"prepare-run","stress-preview","stress-approve","stress-start")) return;
         var material=MATERIALS.matcher(path);
         if (post && material.matches() && permits(p,tool,"prepare-run","stress-preview","stress-approve","stress-start") &&
                 matches("SELECT COUNT(*) FROM execution_snapshots WHERE workspace_id=? AND project_id=? AND id=? AND created_by=?",
                         g.ws(),g.project(),material.group(1),g.member())) return;
-        if (get && path.equals(base+"jobs") && permits(p,tool,"list-runs")) return;
+        if (get && path.equals(base+"jobs") && permits(p,tool,"list-runs","history-list","rerun-preview")) return;
         if (post && path.equals(base+"stress-batches") && permits(p,tool,"stress-start")) return;
         if (post && (path.equals(base+"jobs") || path.equals(base+"jobs/by-intent/verify"))
                 && permits(p,tool,"start-run","stress-start")) return;
@@ -189,9 +248,13 @@ public class AutomationAccess {
         var job=JOB.matcher(path);
         if (job.matches() && matches("SELECT COUNT(*) FROM execution_jobs WHERE workspace_id=? AND project_id=? AND id=?",
                 g.ws(),g.project(),job.group(1))) {
-            if (get && job.group(2)==null && permits(p,tool,"get-run","get-report","start-run","cancel-run",
+            // A case-only suggestion does not require history. Check the member again for each report read.
+            if (get && (job.group(2)==null || "/report".equals(job.group(2)))
+                    && permits(p,tool,"ai-preview","ai-offer","ai-review")
+                    && access.resolve(g.member(),g.ws(),g.project()).capabilities().contains(Capability.HISTORY_READ)) return;
+            if (get && job.group(2)==null && permits(p,tool,"get-run","get-report","start-run","cancel-run","rerun-preview",
                     "stress-start","stress-status","stress-compare","stress-stop")) return;
-            if (get && "/report".equals(job.group(2)) && permits(p,tool,"get-report","stress-compare","stress-status")) return;
+            if (get && "/report".equals(job.group(2)) && permits(p,tool,"get-report","stress-compare","stress-status","stress-stop","rerun-preview")) return;
             if (get && "/stress-batch".equals(job.group(2)) && permits(p,tool,"stress-status","stress-stop","stress-compare")) return;
             if (post && "/cancel".equals(job.group(2)) && permits(p,tool,"cancel-run","stress-stop")) return;
         }

@@ -121,6 +121,17 @@ public class GrantService {
         }
         return true;
     }
+    /** Check an authenticated, recipient-specific link without exposing its grant or other recipients. */
+    public boolean activeMemberLink(long ws,long project,long publication,long grantId) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            var policy=policies.publicationSnapshot(ws,project);
+            storage.lockScope(ws,project);artifacts.lockProject(ws,project);
+            var grant=grants.find(grantId,true);
+            return grant!=null && grant.workspace()==ws && grant.project()==project && grant.publication()==publication &&
+                grant.audience().equals("members") && grant.purpose().equals("view") && grant.state().equals("active") &&
+                inactive(grant,artifacts.head(publication,true),policy)==null;
+        }));
+    }
     public CommandResult create(UserAccount actor,String workspace,String project,String publication,JsonNode request) {
         return tx.execute(status->{
             long ws=EntityIds.parse(workspace),pid=EntityIds.parse(project),publicationId=EntityIds.parse(publication);

@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
 import static com.autumnharvestc.server.automation.AutomationAccess.*;
+import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
 
 /** Only digests, stable references and decisions are retained. No tool input, response body or credential is recorded. */
@@ -15,6 +16,15 @@ class AutomationCalls {
     AutomationCalls(AutomationAccess auth) { this.auth=auth; }
     record Input(String tool,String digest,String objectId,String agentId,List<String> peerAgentIds) {}
     record Result(String state,String jobId) {}
+
+    // Proposal recovery still requires write permission. It can only inspect project assets
+    // and private receipts, so a pending write must not consume its read capacity.
+    private static String quotaOperation(String tool) {
+        return switch (tool) {
+            case "changes-get", "changes-list", "changes-reconcile" -> "read";
+            default -> TOOLS.get(tool);
+        };
+    }
 
     List<Map<String,String>> pending(long ws,long project) {
         return auth.db.query("""
@@ -61,9 +71,16 @@ class AutomationCalls {
             }
             agent=String.join(",",resources);
         }
+        // An expired or discarded gateway preparation has no bound agent. It must not
+        // open an approval the administrator cannot use or reserve execution capacity.
+        if (agent.isEmpty() && Set.of("start-run","discard-run","stress-approve","stress-start").contains(input.tool())) {
+            auth.event(grant,grant.member(),null,input.tool(),input.objectId(),"denied");
+            throw new ApiException(CONFLICT,"automation_ticket_unavailable","本会话的准备票据已不可用");
+        }
         boolean risky = !"read".equals(action) && !Set.of("prepare-run","discard-run","changes-preview","changes-list",
                 "changes-get","changes-materials","changes-dataset","changes-environment","changes-reconcile",
-                "stress-preview","stress-approve").contains(input.tool());
+                "materials-preview","documents-preview","import-preview","stress-preview","stress-approve",
+                "publication-preview","publication-discard").contains(input.tool());
         var now=OffsetDateTime.now(ZoneOffset.UTC);
         String id=UUID.randomUUID().toString();
         if (risky) {
@@ -87,7 +104,7 @@ class AutomationCalls {
                     WHERE c.grant_id=? AND c.operation=? AND r.agent_id=? AND
                     ((r.job_id IS NULL AND c.state IN ('allowed','unknown') AND c.expires_at>CURRENT_TIMESTAMP) OR
                      (r.job_id IS NOT NULL AND (j.state IN ('queued','preparing','running') OR j.execution_released=FALSE)))
-                    """,Integer.class,grant.id(),action,resource);
+                    """,Integer.class,grant.id(),quotaOperation(input.tool()),resource);
             if (active!=null && active>=grant.concurrency()) {
                 auth.event(grant,grant.member(),null,input.tool(),input.objectId(),"denied");
                 throw new ApiException(TOO_MANY_REQUESTS,"automation_quota","该主体在本项目、代理和动作上的并发额度已用完");
@@ -107,7 +124,7 @@ class AutomationCalls {
         auth.db.update("""
                 INSERT INTO automation_calls(id,grant_id,tool,operation,object_id,agent_id,input_digest,state,expires_at)
                 VALUES(?,?,?,?,?,?,?,?,?)
-                """,id,grant.id(),input.tool(),TOOLS.get(input.tool()),input.objectId(),agent,input.digest(),state,expires);
+                """,id,grant.id(),input.tool(),quotaOperation(input.tool()),input.objectId(),agent,input.digest(),state,expires);
     }
 
     Map<String,String> finish(Principal principal,String call,Result result) {

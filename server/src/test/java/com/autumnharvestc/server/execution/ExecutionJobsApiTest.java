@@ -503,6 +503,10 @@ class ExecutionJobsApiTest extends StressJobsFixture {
     }
     @Test void historyListUsesConfiguredBoundAndCursor()throws Exception{
         var f=fixture();for(int i=0;i<4;i++)seed(f,"ended");var page=body(member(f,get(f.url()+"/jobs"),Map.of()).andExpect(status().isOk()));assertThat(page).hasSize(2);
+        assertThat(page.get(0).has("submittedAt")).isFalse();
+        var timed=body(member(f,get(f.url()+"/jobs").param("includeSubmittedAt","true"),Map.of()).andExpect(status().isOk()));
+        assertThat(timed.get(0).get("jobId")).isEqualTo(page.get(0).get("jobId"));
+        assertThat(java.time.Instant.parse(timed.get(0).path("submittedAt").asText())).isNotNull();
         var next=body(member(f,get(f.url()+"/jobs").param("beforeJobId",page.get(1).get("jobId").asText()).param("limit","3"),Map.of()).andExpect(status().isOk()));assertThat(next).hasSize(2);assertThat(next.get(0).get("jobId")).isNotEqualTo(page.get(0).get("jobId"));member(f,get(f.url()+"/jobs").param("limit","4"),Map.of()).andExpect(status().isBadRequest());
     }
     @Test void submitRejectsInvalidPublicCoreInputStructuresBeforePersistence()throws Exception{

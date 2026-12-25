@@ -25,6 +25,7 @@ public class AgentAuthFilter extends OncePerRequestFilter {
         if(path.equals("/api/v1/runner/enroll")&&method.equals("POST")){chain.doFilter(request,response);return;}
         boolean control=method.equals("POST")&&java.util.Set.of("/api/v1/runner/poll","/api/v1/runner/heartbeat","/api/v1/runner/messages","/api/v1/runner/runtime").contains(path);
         boolean data=(method.equals("GET")&&path.matches("/api/v1/runner/jobs/[1-9][0-9]*/inputs"))
+            ||(method.equals("GET")&&path.matches("/api/v1/runner/jobs/[1-9][0-9]*/protocols"))
             ||(method.equals("POST")&&path.matches("/api/v1/runner/jobs/[1-9][0-9]*/materials"))
             ||(method.equals("PUT")&&path.matches("/api/v1/runner/jobs/[1-9][0-9]*/report"));
         if(!control&&!data){reject(response,401,"unauthorized","未知代理入口或方法");return;}

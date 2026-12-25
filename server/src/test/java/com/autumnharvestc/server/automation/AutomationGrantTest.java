@@ -1,6 +1,7 @@
 package com.autumnharvestc.server.automation;
 
 import com.autumnharvestc.server.core.Role;
+import com.autumnharvestc.server.core.ApiException;
 import com.autumnharvestc.server.store.MembershipRepo;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
@@ -17,6 +19,7 @@ import java.time.Instant;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -29,6 +32,7 @@ class AutomationGrantTest {
     @Autowired ObjectMapper json;
     @Autowired MembershipRepo members;
     @Autowired JdbcTemplate db;
+    @Autowired AutomationAccess access;
     String owner, member, memberId, ws, pid, other, base, control;
     final String api = "/api/v1/";
     final String gateway = "synthetic-test-gateway-service-authorization-local";
@@ -127,6 +131,44 @@ class AutomationGrantTest {
         return Map.of("tool",tool, "digest", digest, "objectId", "ticket:synthetic", "agentId", "5");
     }
 
+    @Test void unknownWriteDoesNotBlockAuthorizedProposalChecksOrOpenAdditionalWrites() throws Exception {
+        String calls=api+"automation/calls", header="X-Apicc-Gateway";
+        var tools=List.of("changes-apply","changes-preview","changes-get","changes-list","changes-reconcile","list-assets");
+        String token="Bearer "+read(send(control,config("remote-machine",List.of("read","write"),tools)),owner)
+                .path("token").asText();
+        var mutation=call("changes-apply","a".repeat(64));
+        var pending=read(send(calls,mutation).header(header,gateway),token);
+        assertThat(pending.path("state").asText()).isEqualTo("pending");
+        read(send(control+"/approvals/"+pending.path("id").asText(),Map.of("allow",true)),owner);
+        var allowed=read(send(calls,mutation).header(header,gateway),token);
+        String prior=allowed.path("id").asText();
+        read(send(calls+"/"+prior+"/finish",Map.of("state","unknown")).header(header,gateway),token);
+
+        for(String tool:List.of("changes-get","changes-list","changes-reconcile")) {
+            var checked=read(send(calls,call(tool,"b".repeat(64))).header(header,gateway),token);
+            String lease=checked.path("id").asText();
+            assertThat(checked.path("state").asText()).isEqualTo("allowed");
+            read(get(base+"/assets").header(header,gateway).header("X-Apicc-Call",lease),token);
+            mvc.perform(get(api+"workspaces/"+ws+"/projects/"+other+"/assets").header(header,gateway)
+                    .header("X-Apicc-Call",lease).header("Authorization",token)).andExpect(status().isForbidden());
+            mvc.perform(put(base+"/assets").header(header,gateway).header("X-Apicc-Call",lease)
+                    .header("Authorization",token).contentType("application/json").content("{}")).andExpect(status().isForbidden());
+            mvc.perform(send(calls,call("list-assets","c".repeat(64))).header(header,gateway).header("Authorization",token))
+                    .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("automation_quota"));
+            read(send(calls+"/"+lease+"/finish",Map.of("state","ok")).header(header,gateway),token);
+        }
+        mvc.perform(send(calls,call("changes-preview","d".repeat(64))).header(header,gateway).header("Authorization",token))
+                .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("automation_quota"));
+        var replay=read(send(calls,mutation).header(header,gateway),token);
+        assertThat(replay.path("state").asText()).isEqualTo("pending");
+        read(send(control+"/approvals/"+replay.path("id").asText(),Map.of("allow",true)),owner);
+        mvc.perform(send(calls,mutation).header(header,gateway).header("Authorization",token))
+                .andExpect(status().isTooManyRequests());
+        members.updateRole(Long.parseLong(ws),Long.parseLong(memberId),Role.VIEWER);
+        mvc.perform(send(calls,call("changes-reconcile","b".repeat(64))).header(header,gateway).header("Authorization",token))
+                .andExpect(status().isForbidden());
+    }
+
     @Test void copySourceIsExplicitAndReadOnlyForEveryAuthorizedCall() throws Exception {
         var grant = new HashMap<>(config("remote-machine",List.of("read","write"),
                 List.of("changes-preview","changes-apply","list-assets")));
@@ -159,6 +201,18 @@ class AutomationGrantTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test void remoteCapabilitiesDiscoverProjectAgentsWithoutExecutionPermission() throws Exception {
+        String token = "Bearer "+read(send(control,config("remote-machine",List.of("read"),
+                List.of("capabilities"))),owner).get("token").asText();
+        String header="X-Apicc-Gateway";
+        var lease=read(send(api+"automation/calls",call("capabilities","d".repeat(64))).header(header,gateway),token);
+        var callId=lease.path("id").asText();
+        assertThat(read(get(base+"/execution-agents").header(header,gateway).header("X-Apicc-Call",callId),token)
+                .path("agents").isArray()).isTrue();
+        mvc.perform(send(base+"/execution-snapshots",Map.of("expectedVersion","1")).header("Authorization",token)
+                .header(header,gateway).header("X-Apicc-Call",callId)).andExpect(status().isForbidden());
+    }
+
     @Test void delegatedRunCannotRequestStressOrFreeRequestsAndCanDiscoverProjectAgents() throws Exception {
         JsonNode created = read(send(control,config("cli",List.of("read","run"),
                 List.of("list-assets","prepare-run","start-run"))),owner);
@@ -171,6 +225,32 @@ class AutomationGrantTest {
         mvc.perform(send(base+"/stress-batches",List.of()).header("Authorization",token)).andExpect(status().isForbidden());
         assertThat(read(get(control),owner).toString()).contains("denied");
     }
+    @Test void unavailablePreparedHandleIsDeniedBeforeOpeningAnApprovalOrAllocatingCapacity() throws Exception {
+        var created = read(send(control,config("remote-member",List.of("read","run","stress"),
+                List.of("list-assets","prepare-run","start-run","discard-run","stress-approve","stress-start"))),owner);
+        String token = "Bearer "+created.get("token").asText();
+        for (String tool : List.of("start-run", "discard-run", "stress-approve", "stress-start")) {
+            var input = new HashMap<>(call(tool,"b".repeat(64)));
+            input.put("agentId","");
+            var response = mvc.perform(send(api+"automation/calls",input).header("X-Apicc-Gateway",gateway)
+                    .header("Authorization",token)).andExpect(status().isConflict()).andReturn().getResponse();
+            assertThat(response.getContentAsString()).contains("automation_ticket_unavailable");
+        }
+        var view = read(get(control),owner);
+        assertThat(view.path("approvals").isArray()).isTrue();
+        assertThat(view.path("approvals").size()).isZero();
+        assertThat(view.toString()).contains("denied");
+        String grantId=created.get("id").asText();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM automation_calls WHERE grant_id=?",Long.class,grantId)).isZero();
+        assertThat(db.queryForObject("""
+                SELECT COUNT(*) FROM automation_resources r
+                  JOIN automation_calls c ON c.id=r.call_id WHERE c.grant_id=?
+                """,Long.class,grantId)).isZero();
+        var valid=read(send(api+"automation/calls",call("start-run","b".repeat(64)))
+                .header("X-Apicc-Gateway",gateway),token);
+        assertThat(valid.path("state").asText()).isEqualTo("pending");
+    }
+
     @Test void approvalsAreBoundToTheFullActionAndQuotaSpansGatewaySessions() throws Exception {
         JsonNode created = read(send(control, config("remote-member",List.of("read","run","cancel"),
                 List.of("list-assets","prepare-run","start-run","cancel-run"))), owner);
@@ -189,9 +269,23 @@ class AutomationGrantTest {
                 .path("state").asText()).isEqualTo("pending");
         var accepted = read(send(calls, start).header(gatewayHeader, gateway), token);
         assertThat(accepted.path("state").asText()).isEqualTo("allowed");
+        // Enterprise protocol authorization is rechecked after the prepared task's start gate opens.
+        assertThat(read(get(base+"/protocols").header(gatewayHeader,gateway)
+                .header("X-Apicc-Call",accepted.path("id").asText()),token).path("items").isArray()).isTrue();
+        for (String metadata : List.of("attachment-bindings","credentials","attachments")) {
+            read(get(base+"/"+metadata).header(gatewayHeader,gateway)
+                    .header("X-Apicc-Call",accepted.path("id").asText()),token);
+        }
+        mvc.perform(get(base+"/attachment-uses").header(gatewayHeader,gateway)
+                .header("X-Apicc-Call",accepted.path("id").asText()).header("Authorization",token))
+                .andExpect(status().isForbidden());
         var readCall = call("list-assets", "c".repeat(64));
         var first = read(send(calls, readCall).header(gatewayHeader, gateway), token);
         String lease = first.get("id").asText();
+        mvc.perform(get(base+"/protocols").header(gatewayHeader,gateway).header("X-Apicc-Call",lease)
+                .header("Authorization",token)).andExpect(status().isForbidden());
+        mvc.perform(get(base+"/attachment-bindings").header(gatewayHeader,gateway).header("X-Apicc-Call",lease)
+                .header("Authorization",token)).andExpect(status().isForbidden());
         read(get(base+"/assets").header(gatewayHeader,gateway).header("X-Apicc-Call",lease),token);
         mvc.perform(send(calls, readCall).header(gatewayHeader, gateway).header("Authorization",token))
                 .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("automation_quota"));
@@ -235,5 +329,90 @@ class AutomationGrantTest {
         mvc.perform(send(calls,competing).header(header,gateway).header("Authorization",token)).andExpect(status().isTooManyRequests());
         db.update("UPDATE execution_jobs SET execution_released=TRUE WHERE id=?",job);
         assertThat(read(send(calls,competing).header(header,gateway),token).get("state").asText()).isEqualTo("allowed");
+    }
+
+    @Test void syncAndPublicationDelegationsAreSeparateFromAssetWriteAndExternalDelivery() throws Exception {
+        String policy="Bearer "+read(send(control,config("cli",List.of("read"),
+                List.of("revisions-list","sync-policy","sync-history","publications-list","ai-preview",
+                        "history-list","suite-preview","workflow-preview"))),owner).get("token").asText();
+        read(get(base+"/jobs"),policy);
+        read(get(base+"/sync/policy"),policy);
+        read(get(base+"/sync/history"),policy);
+        mvc.perform(send(base+"/sync/sources/probe/checks",Map.of()).header("Authorization",policy))
+                .andExpect(status().isForbidden());
+        mvc.perform(send(base+"/collaboration/publications/10/grants",Map.of("audience","external")).header("Authorization",policy))
+                .andExpect(status().isForbidden());
+        mvc.perform(send(control,config("cli",List.of("read","write"),List.of("publication-external")))
+                .header("Authorization",owner)).andExpect(status().isBadRequest());
+        var check=read(send(control,config("cli",List.of("read","external"),List.of("sync-check"))),owner);
+        mvc.perform(send(base+"/collaboration/publications/10/grants",Map.of("audience","external"))
+                .header("Authorization","Bearer "+check.get("token").asText())).andExpect(status().isForbidden());
+    }
+    @Test void remoteAssistantReadsOneProjectReportOnlyWhileHistoryIsAllowed() throws Exception {
+        var tools=List.of("ai-preview","ai-offer","ai-review");
+        var grant=read(send(control,config("remote-machine",List.of("read"),tools)),owner);
+        String plain=grant.get("token").asText(), token="Bearer "+plain;
+        String calls=api+"automation/calls", header="X-Apicc-Gateway";
+        for (String project:List.of(pid,other)) {
+            db.update("""
+                INSERT INTO execution_jobs(execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,
+                    intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,state)
+                VALUES(?,?,?,?,4,1,'synthetic','a','{}','{}','{}','b','ended')
+                """,project.equals(pid)?301:302,ws,project,memberId);
+        }
+        String own=api+"jobs/"+db.queryForObject("SELECT id FROM execution_jobs WHERE execution_id=301",Long.class);
+        String foreign=api+"jobs/"+db.queryForObject("SELECT id FROM execution_jobs WHERE execution_id=302",Long.class);
+        for (String tool:tools) {
+            var lease=read(send(calls,call(tool,"a".repeat(64))).header(header,gateway),token).get("id").asText();
+            java.util.function.Consumer<String> fetch=path->{
+                var request=new MockHttpServletRequest("GET",path);
+                request.addHeader(header,gateway);
+                request.addHeader("X-Apicc-Call",lease);
+                access.authenticate(plain,request);
+                assertThat(request.getAttribute(AutomationAccess.ATTR)).isNotNull();
+            };
+            fetch.accept(own);
+            fetch.accept(own+"/report");
+            for(String path:List.of(foreign,foreign+"/report",base+"/jobs",own+"/stress-batch"))
+                assertThatThrownBy(()->fetch.accept(path)).isInstanceOf(ApiException.class);
+            db.update("INSERT INTO access_member_capabilities VALUES(?,?,?,?,?)",ws,pid,memberId,"history.read","deny");
+            assertThatThrownBy(()->fetch.accept(own)).isInstanceOf(ApiException.class);
+            assertThatThrownBy(()->fetch.accept(own+"/report")).isInstanceOf(ApiException.class);
+            fetch.accept(base+"/assets");
+            db.update("DELETE FROM access_member_capabilities WHERE workspace_id=? AND user_id=?",ws,memberId);
+            read(send(calls+"/"+lease+"/finish",Map.of("state","ok")).header(header,gateway),token);
+        }
+    }
+    @Test void projectMembershipAndJobOriginAreCheckedAgainAfterChanges() throws Exception {
+        var grant=read(send(control,config("cli",List.of("read"),
+                List.of("team-access","team-members","team-job","materials-list"))),owner);
+        String token="Bearer "+grant.get("token").asText();
+        assertThat(read(get(base+"/access"),token).get("effectiveRole").asText()).isEqualTo("EDITOR");
+        var directory=read(get(control+"/members").param("name","author"),token);
+        assertThat(directory.get("items")).hasSize(1);
+        assertThat(directory.at("/items/0/memberId").asText()).isEqualTo(memberId);
+        assertThat(directory.toString()).doesNotContain("password","token","email");
+        db.update("""
+            INSERT INTO execution_jobs(execution_id,workspace_id,project_id,submitted_by,agent_id,snapshot_id,
+              intent_id,intent_hash,submission_json,task_json,inputs_json,inputs_digest,state)
+              VALUES(202,?,?,?,4,1,'synthetic','a','{}','{}','{}','b','running')
+            """,ws,pid,memberId);
+        long job=Objects.requireNonNull(db.queryForObject("SELECT id FROM execution_jobs WHERE execution_id=202",Long.class));
+        db.update("INSERT INTO automation_jobs(job_id,grant_id) VALUES(?,?)",job,grant.get("id").asText());
+        JsonNode origin=read(get(control+"/jobs/"+job),token);
+        assertThat(origin.get("subjectId").asText()).isEqualTo("automation:"+grant.get("id").asText());
+        assertThat(origin.get("agentId").asText()).isEqualTo("4");
+        assertThat(origin.get("state").asText()).isEqualTo("running");
+        // The schedule can later be taken over by a member. The submitted job retains its original delegation.
+        db.update("UPDATE execution_jobs SET schedule_id=301,schedule_revision=1,schedule_occurrence_id=401 WHERE id=?",job);
+        JsonNode scheduled=read(get(control+"/jobs/"+job),token);
+        assertThat(scheduled.get("source").asText()).isEqualTo("schedule");
+        assertThat(scheduled.get("subjectId").asText()).isEqualTo("automation:"+grant.get("id").asText());
+        assertThat(scheduled.get("delegatorId").asText()).isNotBlank();
+        mvc.perform(get(api+"workspaces/"+ws+"/projects/"+other+"/automation/jobs/"+job)
+                .header("Authorization",owner)).andExpect(status().isForbidden());
+        members.delete(Long.parseLong(ws),Long.parseLong(memberId));
+        assertThat(read(get(control+"/members").param("name","author"),owner).get("items")).isEmpty();
+        mvc.perform(get(control+"/jobs/"+job).header("Authorization",token)).andExpect(status().isUnauthorized());
     }
 }

@@ -20,6 +20,49 @@ public class SharedMockGateway {
     private static final java.util.concurrent.ScheduledThreadPoolExecutor DEADLINES=new java.util.concurrent.ScheduledThreadPoolExecutor(1,Thread.ofPlatform().daemon().name("apicc-mock-deadline").factory());
     static{DEADLINES.setRemoveOnCancelPolicy(true);}
     public SharedMockGateway(CollaborationRuntimeClient runtime,ObjectMapper json,MockLimiter limits,com.autumnharvestc.server.collaboration.audit.MockLogs logs){this.runtime=runtime;this.json=json;this.limits=limits;this.logs=logs;}
+    /** Authenticated control-plane trial. Only the published plan and synthetic caller data reach the evaluator. */
+    public ObjectNode trial(long workspace,long project,
+            com.autumnharvestc.server.collaboration.artifacts.RemainingViews.MockPublication copy,
+            PolicyReadView policy,String method,String target,java.util.Map<String,String> headers,String body)throws Exception {
+        if(method==null || !java.util.Set.of("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS").contains(method)
+                || target==null || target.length()>2048 || !target.matches("/(?!/)[^\\s#\\\\]*"))throw invalidTarget();
+        for(String segment:target.split("[?]",2)[0].split("/",-1)){
+            String dots=segment.replaceAll("(?i)%2e",".");
+            if(dots.equals(".")||dots.equals("..")||segment.matches("(?i).*(%2f|%5c).*"))throw invalidTarget();
+        }
+        long id=Long.parseLong(copy.id());
+        try(var lease=limits.acquire(id,project,policy)){
+            long start=System.nanoTime();
+            var payload=json.createObjectNode();payload.set("plan",copy.plan());payload.set("policy",policy(policy));
+            var input=payload.putObject("input").put("method",method).put("target",target);
+            var fields=input.putObject("headers");var bytes=input.putArray("body");
+            if(headers!=null){
+                if(headers.size()>32)throw requestSize();
+                for(var entry:headers.entrySet()){
+                    String key=entry.getKey().toLowerCase(java.util.Locale.ROOT),value=entry.getValue();
+                    if(!key.matches("[a-z0-9_-]{1,64}") || key.matches(".*(authorization|cookie|token|secret|key|password).*")
+                            || key.startsWith("x-apicc-") || strings(policy,EXTRA_SENSITIVE_HEADERS).stream().anyMatch(key::equalsIgnoreCase)
+                            || value==null || value.length()>256 || value.contains("\r") || value.contains("\n"))throw invalidTarget();
+                    fields.put(key,value);
+                }
+            }
+            if(body!=null){
+                if(body.length()>8192)throw requestSize();
+                for(byte value:body.getBytes(java.nio.charset.StandardCharsets.UTF_8))bytes.add(Byte.toUnsignedInt(value));
+            }
+            if(json.writeValueAsBytes(input).length>number(policy,MAX_MOCK_REQUEST_BYTES))throw requestSize();
+            var result=runtime.call("respond-mock",payload,System.currentTimeMillis()+number(policy,MOCK_CALL_TIMEOUT_MS),
+                    Math.toIntExact(number(policy,RPC_MAX_MESSAGE_BYTES)));
+            int status=result.path("status").asInt();
+            String route=result.path("routeTemplate").asText(null),rule=result.path("ruleId").asText(null),
+                    reason=result.path("reason").asText(null);
+            logs.record(workspace,project,id,new com.autumnharvestc.server.collaboration.audit.MockLogEntry(
+                    copy.id(),copy.version(),java.time.Instant.now().toString(),method,route,rule,status,
+                    (System.nanoTime()-start)/1_000_000,reason,java.util.UUID.randomUUID().toString(),null));
+            return json.createObjectNode().put("publicationId",copy.id()).put("status",status).put("ruleId",rule)
+                    .put("routeTemplate",route).put("responseBytes",result.path("body").size()).put("reason",reason);
+        }
+    }
     public void serve(HttpExchange exchange,String id,GrantService.Admission admission)throws Exception {
         long started=System.nanoTime();
         com.fasterxml.jackson.databind.JsonNode matched=null;int observedStatus=0;String observedReason="CANCELLED";

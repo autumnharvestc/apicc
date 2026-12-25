@@ -12,6 +12,7 @@ import static com.autumnharvestc.server.execution.agent.AgentRepo.*;
 public class ScheduleService {
     @org.springframework.beans.factory.annotation.Autowired private ScheduleControlService control;
     @org.springframework.beans.factory.annotation.Autowired private com.autumnharvestc.server.execution.notifications.NotificationChannelService notificationChannels;
+    @org.springframework.beans.factory.annotation.Autowired private com.autumnharvestc.server.automation.AutomationScheduleGuard automation;
     private final ScheduleRepo repo;private final AgentService agents;private final ExecutionSnapshotService snapshots;private final ScheduleGrantService grants;
     private final SchedulePreparationService preparation;private final SchedulePolicyService policies;private final SchedulerProperties properties;private final ScheduleRuleCalculator calculator;private final ScheduleTimeSource time;private final com.autumnharvestc.server.execution.agent.AgentRepo audit;private final ScheduleMaterialService materials;
     public ScheduleService(ScheduleRepo repo,AgentService agents,ExecutionSnapshotService snapshots,ScheduleGrantService grants,SchedulePreparationService preparation,SchedulePolicyService policies,SchedulerProperties properties,ScheduleRuleCalculator calculator,ScheduleTimeSource time,com.autumnharvestc.server.execution.agent.AgentRepo audit,ScheduleMaterialService materials){this.repo=repo;this.agents=agents;this.snapshots=snapshots;this.grants=grants;this.preparation=preparation;this.policies=policies;this.properties=properties;this.calculator=calculator;this.time=time;this.audit=audit;this.materials=materials;}
@@ -26,6 +27,7 @@ public class ScheduleService {
         validateMaterials(save.execution(),ws,project);
         materials.seal(caller,id(ws),id(project),save.execution());
         long schedule=repo.create(id(ws),id(project),caller.id(),save,snapshot.assets().version(),snapshot.assets().manifestHash());
+        automation.created(schedule,save.notifications().channelIds());
         audit.audit(caller.id(),"schedule.create","schedule",schedule,1L);
         return repo.require(id(ws),id(project),schedule,false);
     }
@@ -46,6 +48,7 @@ public class ScheduleService {
         if((input.execution()!=null)!=refreshed)throw error(org.springframework.http.HttpStatus.BAD_REQUEST,"validation_failed","刷新执行准备必须同时提供 execution 与 refreshExecution=true");
         if(reauthorized)agents.requireProject(caller,ws,project,true);
         var save=new ScheduleDtos.Save(input.name()==null?old.name():input.name(),input.rule()==null?old.rule():input.rule(),input.policies()==null?old.policies():input.policies(),input.execution()==null?old.execution():input.execution(),input.notifications()==null?old.notifications():input.notifications());
+        automation.changed(id(schedule),reauthorized,save.notifications().channelIds());
         boolean revised=reauthorized||refreshed||!save.rule().equals(old.rule())||!save.policies().equals(old.policies());
         boolean enabled=input.enabled()==null?old.enabled():input.enabled();long subject=reauthorized?caller.id():id(old.subjectUserId());
         // Revocation keeps old choices; it must not require restoring an unavailable

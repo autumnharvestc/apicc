@@ -9,6 +9,17 @@ import org.springframework.web.bind.annotation.*;
 public class NotificationController {
     private final NotificationEventService events;
     private final NotificationChannelService channels;
+    @GetMapping("/projects/{project}/notifications")
+    public NotificationDtos.Page project(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
+            @PathVariable String ws,@PathVariable String project,@RequestParam(required=false) Integer limit,
+            @RequestParam(required=false) String beforeId){
+        return events.projectList(caller,ws,project,limit,beforeId);
+    }
+    @PostMapping("/projects/{project}/notifications/{event}/read")
+    public java.util.Map<String,Object> mark(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount caller,
+            @PathVariable String ws,@PathVariable String project,@PathVariable String event){
+        return events.projectRead(caller,ws,project,event);
+    }
     public NotificationController(NotificationEventService events,NotificationChannelService channels){this.events=events;this.channels=channels;}
     @GetMapping("/notifications") public NotificationDtos.Page list(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller,@PathVariable String ws,@RequestParam(required=false)Integer limit,@RequestParam(required=false)String beforeId){return events.list(caller,ws,limit,beforeId);}
     @GetMapping("/projects/{project}/schedules/{schedule}/notification-history") public NotificationDtos.HistoryPage history(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount caller,@PathVariable String ws,@PathVariable String project,@PathVariable String schedule,@RequestParam(required=false)Integer limit,@RequestParam(required=false)String beforeId,@RequestParam(required=false)String sourceBeforeId){return events.history(caller,ws,project,schedule,limit,beforeId,sourceBeforeId);}
