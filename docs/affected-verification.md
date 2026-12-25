@@ -1,5 +1,7 @@
 # 变更影响分析与增量验证
 
+本页描述现行脚本。[开发效能与验证协作指引](development-efficiency.md)和[分批实施计划](archives/2026-12-development-efficiency/implementation-plan.md)记录后续设计。当前 `-AllAffected` 仍忽略既有成功快照。
+
 日常入口为 `scripts/test-affected.ps1`。无 PowerShell 时可用 `node scripts/test-affected.mjs`，例如 `--base origin/main --explain`。从仓库根目录运行，先准备好工作区依赖、Java 和 Maven。脚本不会替你切换分支、提交或推送。
 
 ## 一批改动怎样验证
