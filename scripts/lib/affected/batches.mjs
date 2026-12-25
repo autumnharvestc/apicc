@@ -40,6 +40,44 @@ export function orderChecks(checks,plan) {
   return [...checks].sort((a,b)=>priority(a)-priority(b));
 }
 
+async function confirmExit(result,lease) {
+  const neverStarted=result.error&&result.started===false;
+  const exited=!result.signal&&Number.isInteger(result.status)&&result.status>=0&&result.status<128;
+  if(!neverStarted&&!exited) return false;
+  if(lease.dirty?.()===false) return true;
+  try {await lease.update({starting:false,child:null});}
+  catch(cleanup) {
+    if(!result.error) throw cleanup;
+    throw new AggregateError([result.error,cleanup],result.error.message+' / '+cleanup.message);
+  }
+  return true;
+}
+
+export async function runChild(launch,lease) {
+  await lease.update({starting:true});
+  let proc;
+  try {proc=launch();} catch(error) {
+    await confirmExit({error,started:false},lease);
+    throw error;
+  }
+  // Register listeners before any fallible bookkeeping. Even when recording
+  // the PID fails the child owns the working directory until it closes.
+  let error;
+  const closed=new Promise(resolve=>{
+    proc.once('error',cause=>{error??=cause;});
+    proc.once('close',(status,signal)=>resolve({status,signal}));
+  });
+  if(proc.pid) {
+    try {await lease.update({child:proc.pid,starting:false});}
+    catch(cause) {error??=cause;}
+  }
+  const exit=await closed;
+  const result=error ? {...exit,error,started:!!proc.pid} : exit;
+  // Record the observed exit even if interpreting the process output later fails.
+  await confirmExit(result,lease);
+  return result;
+}
+
 // Keep the main thread free for lease heartbeats. Cancellation does not
 // detach a live command: it drains that command and suppresses successors.
 export async function supervisedChecks(steps,execute,lease) {
@@ -47,13 +85,7 @@ export async function supervisedChecks(steps,execute,lease) {
   for(const step of steps) {
     if(lease.cancelled()) break;
     const result=await execute(step);
-    if(result.error&&result.started===false) {
-      lease.update({starting:false,child:null});
-      return true;
-    }
-    if(result.signal||result.status===null||result.status<0||result.status>=128) return true;
-    lease.update({starting:false,child:null});
-    if(result.error) return true;
+    if(!await confirmExit(result,lease)||result.error) return true;
     if(result.status!==0) {
       failed=true;
       if(!isTestBatch(step)||result.status!==1) break;

@@ -1,13 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync,rmdirSync,openSync,closeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import * as scheduler from '../lib/affected/batches.mjs';
 import {jobs} from '../lib/affected/plan.mjs';
 import {fixture} from './affected-fixture.mjs';
 import {spawn} from 'node:child_process';
+
+// The checkouts and synthetic host are shared until the last runner exits.
+// A blocked waiter can finish before the owner has reported its original error.
+async function collectReports(runners) {
+  const results=await Promise.allSettled(runners);
+  const errors=results.filter(r=>r.status==='rejected').map(r=>r.reason);
+  if(errors.length) throw new AggregateError(errors,errors.map(e=>e.message).join('\n'));
+  return results.map(r=>r.value);
+}
 
 test('registered resources and original limits control admission; a verification with no work needs no machine slot',()=>{
   const heavy=(files,all=false)=>scheduler.heavy({tests:Object.fromEntries(files.map(f=>[f,[]])),allAffected:all,
@@ -42,6 +51,82 @@ test('explicit replacement, ordered waiting, cleanup quarantine and timeout neve
   await winner.close({quarantine:true});
   await assert.rejects(request('worktree1',{timeout:50}),/隔离|超时/);
 });
+test('a child registration waits for the queue reader to release its ticket',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-ticket-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+  const id=randomUUID(),path=join(dir,id+'.ticket'),gate=join(dir,'gate');
+  const lease=await scheduler.acquire({dir,id,tree:'test',heavy:true});
+  try {
+    await lease.update({starting:true});
+    // Model another queue reader. Windows rejects replacement of this open file.
+    mkdirSync(gate);
+    const fd=openSync(path,'r');
+    let update;
+    try {
+      update=lease.update({starting:false,child:process.pid});
+      assert.equal(JSON.parse(readFileSync(path,'utf8')).starting,true);
+    } finally {
+      closeSync(fd);
+      rmdirSync(gate);
+    }
+    await update;
+    const ticket=JSON.parse(readFileSync(path,'utf8'));
+    assert.equal(ticket.child,process.pid);
+    assert.equal(ticket.sequence,lease.info.sequence);
+    await lease.update({child:null});
+  } finally {await lease.close();}
+});
+
+test('a registration failure drains the live child and fails the batch before the next launch',async()=>{
+  let count=0,closed=false,drained,result;
+  let starting=false;
+  const lease={cancelled:()=>false,dirty:()=>starting,update:async patch=>{
+    if(patch.child) throw Error('registration failed');
+    if(!patch.starting) assert.equal(closed,true);
+    starting=patch.starting;
+  }};
+  const start=()=>{
+    count++;
+    const child=spawn(process.execPath,['-e','process.stdin.resume()'],{windowsHide:true});
+    drained=new Promise(done=>child.once('close',()=>{closed=true;done();}));
+    child.stdin.end();
+    return child;
+  };
+  const step={tool:'node',args:['--test']};
+  try {
+    const failed=await scheduler.supervisedChecks([step,step],async()=>{
+      result=await scheduler.runChild(start,lease);
+      assert.equal(closed,true);
+      return result;
+    },lease);
+    assert.equal(failed,true);
+    assert.equal(count,1);
+    assert.equal(starting,false);
+    assert.equal(result.status,0);
+    assert.match(result.error.message,/registration failed/);
+  } finally {await drained;}
+});
+
+test('runner teardown waits for the owner and retains both the owner and waiter failures',async()=>{
+  let rejectOwner;
+  const owner=new Promise((_,reject)=>{rejectOwner=reject;});
+  const result=collectReports([owner,Promise.reject(Error('blocked waiter'))]);
+  const checked=assert.rejects(result,error=>error instanceof AggregateError&&
+    error.errors.length===2&&/owner failed/.test(error.message)&&/blocked waiter/.test(error.message));
+  await new Promise(resolve=>setImmediate(resolve));
+  rejectOwner(Error('owner failed'));
+  await checked;
+});
+
+test('a cleanup failure does not replace the PID registration error',async()=>{
+  const lease={update:async patch=>{
+    if(patch.child) throw Error('PID registration');
+    if(!patch.starting) throw Error('ticket cleanup');
+  }};
+  await assert.rejects(scheduler.runChild(()=>spawn(process.execPath,['-e','void 0'],{windowsHide:true}),lease),
+    error=>error instanceof AggregateError&&/PID registration.*ticket cleanup/.test(error.message));
+});
+
 test('stable risk ordering keeps identical batches and preserves producer order',()=>{
   const files=['packages/plugin-sdk/tests/a.test.ts','apps/desktop/tests/main/online/execution.test.ts'];
   const p={tests:Object.fromEntries(files.map(f=>[f,[]])),changes:files,modules:['packages/plugin-sdk','apps/desktop']};
@@ -67,9 +152,9 @@ test('two wrappers and a direct runner in two worktrees and another clone serial
     let out='',err='';
     child.stdout.on('data',v=>out+=v);child.stderr.on('data',v=>err+=v);
     child.on('error',no);
-    child.on('close',status=>{if(status!==0) no(Error(err.slice(-1200)));else ok(JSON.parse(out));});
-  });
-  const reports=await Promise.all([run(root,true),run(two,false),run(three,true)]);
+    child.on('close',status=>{if(status!==0) no(Error(err.slice(-1200)));else ok(out);});
+  }).then(JSON.parse);
+  const reports=await collectReports([run(root,true),run(two,false),run(three,true)]);
   const spans=readFileSync(events,'utf8').trim().split('\n').map(row=>row.split(',').map(Number)).sort((a,b)=>a[0]-b[0]);
   assert.equal(spans.length,3);
   assert.ok(spans[1][0]>=spans[0][1]&&spans[2][0]>=spans[1][1]);
@@ -86,9 +171,9 @@ test('ordinary callers with identical extras join a successful in-flight check b
     let out='',err='';
     proc.stdout.on('data',v=>out+=v);proc.stderr.on('data',v=>err+=v);
     proc.on('error',reject);
-    proc.on('close',status=>status===0?resolve(JSON.parse(out)):reject(Error(err)));
-  });
-  const pair=await Promise.all([start(),start()]);
+    proc.on('close',status=>status===0?resolve(out):reject(Error(err)));
+  }).then(JSON.parse);
+  const pair=await collectReports([start(),start()]);
   assert.deepEqual(pair.map(r=>r.status).sort(),['joined','passed']);
   assert.equal(count(),1);
   const joined=pair.find(r=>r.status==='joined');

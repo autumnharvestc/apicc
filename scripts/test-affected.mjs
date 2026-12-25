@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
-import { heavy, acquire, supervisedChecks } from './lib/affected/batches.mjs';
+import { heavy, acquire, runChild, supervisedChecks } from './lib/affected/batches.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
@@ -31,24 +31,11 @@ function run(tool,args,capture=false,env={},cwd=root,lease) {
   if (shell && args.some(a => !/^[a-z0-9_.,/=:.-]+$/i.test(a))) throw Error('命令参数不安全');
   const start=lease ? spawn : spawnSync;
   if(tool==='pnpm' && !capture) args=['--config.verify-deps-before-run=false',...args];
-  lease?.update({starting:true});
-  let proc;
-  try { proc=start(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
+  const launch=()=>start(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
     cwd, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
     env: { ...(cwd===root?process.env:withoutGit), ...env, APICC_AFFECTED_RUN:process.env.APICC_AFFECTED_RUN, APICC_AFFECTED_HEAD:process.env.APICC_AFFECTED_HEAD, NODE_TEST_CONTEXT:undefined, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
-  }); } catch(error) {
-    lease?.update({starting:false,child:null});
-    throw error;
-  }
-  if(!lease) return proc;
-  return new Promise(resolve=>{
-    if(proc.pid) lease.update({child:proc.pid,starting:false});
-    proc.once('error',error=>resolve({error,status:null,started:!!proc.pid}));
-    proc.once('close',(status,signal)=>{
-      if(!signal && status!==null && status>=0 && status<128) lease.update({starting:false,child:null});
-      resolve({status,signal});
-    });
   });
+  return lease ? runChild(launch,lease) : launch();
 }
 const historyPath = join(home, 'history.json');
 function importEvidence(current, stored) {
@@ -294,16 +281,17 @@ async function execute(state,lease) {
       const record=observation(cwd,step,runtime,index,start,result);
       record.input=decision.input;
       record.epoch=epoch;
+      const succeeded=result.status===0&&!result.signal&&!result.error;
       if(tag) record.imageId=imageId;
-      if(result.status===0 && step.tool==='docker' && step.args[0]==='build') {
+      if(succeeded && step.tool==='docker' && step.args[0]==='build') {
         imageId=builtImage(runtime,imageFor(step.args[step.args.indexOf('-t')+1]));
         record.imageId=imageId;
       }
-      if(result.status===0 && step.tool==='mvn' && step.args.at(-1)==='package') {
+      if(succeeded && step.tool==='mvn' && step.args.at(-1)==='package') {
         jar=product(jarFolder,'jar');
         record.jarDigest=jar.hash;
       }
-      if(result.status===0 && row.output && isolated) {
+      if(succeeded && row.output && isolated) {
         const folder=join(cwd,row.output);
         try {
           record.product=product(folder);
@@ -314,7 +302,7 @@ async function execute(state,lease) {
         }
       }
       actual.set(index,record);
-      record.portable=!!isolated && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
+      record.portable=succeeded && !record.problems.length && !!isolated && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
       r.results.push(record);
       for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
       save(output,r);

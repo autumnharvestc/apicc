@@ -72,11 +72,14 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     write(file,ticket);
   });
   let timer,closed=false,fault=false,lastLog=0,info;
-  const update=patch=>{
+  // All replacements, including heartbeat and PID writes, share the readers'
+  // gate. Windows cannot replace a ticket while a queue scan has it open.
+  const updateLocked=patch=>{
     const latest=read(file);
     if(latest.id!==id||latest.sequence!==ticket.sequence||closed) throw blocked('执行权已变化');
-    Object.assign(ticket,patch,{heartbeat:Date.now()});
-    write(file,ticket);
+    const next={...ticket,...patch,heartbeat:Date.now()};
+    write(file,next);
+    Object.assign(ticket,next);
   };
   const cancelled=()=>{
     if(fault) throw blocked('心跳写入失败，停止派发');
@@ -84,11 +87,18 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     try {const stop=read(fileForStop(dir,id));if(info)info.obsoleteAt=stop.at;return 'superseded';} catch(e){if(e.code!=='ENOENT') throw e;}
     return null;
   };
+  const update=patch=>guard(dir,()=>{
+    if(patch.starting) {
+      const state=cancelled();
+      if(state) throw blocked('派发已取消或替代',state);
+    }
+    updateLocked(patch);
+  });
   async function close({quarantine=false}={}) {
     if(closed) return;
     clearInterval(timer);
     await guard(dir,()=>{
-      update({state:quarantine?'quarantine':'finished'});
+      updateLocked({state:quarantine?'quarantine':'finished'});
       if(!quarantine) unlinkSync(file);
       try {unlinkSync(fileForStop(dir,id));} catch(e) {if(e.code!=='ENOENT') throw e;}
       closed=true;
@@ -98,19 +108,21 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     return guard(dir,()=>{
       const state=cancelled();
       if(state) throw blocked('交付已取消或替代',state);
-      update({state:'publishing'});
+      updateLocked({state:'publishing'});
       return fn();
     });
   }
   try {
-    timer=setInterval(()=>{try {update({});}catch{fault=true;}},5000);
+    timer=setInterval(()=>{
+      void guard(dir,()=>{if(!closed)updateLocked({});}).catch(()=>{fault=true;});
+    },5000);
     timer.unref();
     for(;;) {
       const waiting=await guard(dir,()=>{
         const cancel=cancelled();
         if(cancel) throw blocked(cancel==='superseded'?'请求已被替代':'已取消等待',cancel);
         const prior=tickets(dir).find(t=>t.sequence<ticket.sequence&&conflicts(ticket,t));
-        if(!prior) update({state:'running',acquiredAt:Date.now(),waitMs:performance.now()-start});
+        if(!prior) updateLocked({state:'running',acquiredAt:Date.now(),waitMs:performance.now()-start});
         return prior;
       });
       if(!waiting) break;
