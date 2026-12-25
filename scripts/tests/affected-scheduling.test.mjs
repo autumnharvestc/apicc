@@ -163,3 +163,11 @@ test('a queued replacement stops its predecessor without stealing a different ch
   await active.close();
   await (await winner).close();
 });
+
+test('a rejected artifact before starting a process does not orphan the host lease',async()=>{
+  const {supervisedChecks}=await import('../lib/affected/batches.mjs');
+  let patch={};
+  const lease={cancelled:()=>false,update:v=>Object.assign(patch,v)};
+  await assert.rejects(supervisedChecks([{}],async()=>{throw Error('artifact');},lease),/artifact/);
+  assert.ok(!patch.starting&&!patch.child);
+});

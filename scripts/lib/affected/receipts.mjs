@@ -1,3 +1,4 @@
+import {decide,product} from './proof-plan.mjs';
 import {tools} from './tools.mjs';
 import {existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, lstatSync} from 'node:fs';
 import {dirname, join} from 'node:path';
@@ -32,16 +33,39 @@ function sealed(home,id) {
   } catch { /* An absent or damaged receipt can never supply evidence. */ }
 }
 
-export function readReport(home,id) {
+export function artifactDir(home,id,index) {
+  if (!validId(id) || !Number.isSafeInteger(index) || index<0) throw Error('无效制品标识');
+  return join(home,'proofs','v1',id,'outputs',String(index));
+}
+
+function filesPresent(home,id,result) {
+  if (!result.product) return true;
+  try {return digest(product(artifactDir(home,id,result.index),result.product.kind))===digest(result.product);}
+  catch {return false;}
+}
+export function validLink(home,link,results,checkBytes=true) {
+  return results.some(r=>r.index===link.sourceIndex && r.commandId===link.commandId && r.endedAt===link.endedAt &&
+    r.input===link.input && r.portable && digest(r.product??null)===digest(link.product??null) &&
+    (!checkBytes||filesPresent(home,link.run,r)));
+}
+// A missing output defeats the producer, not the original observation of a
+// consumer. That observation is usable only after an identical rebuild.
+function resolveProof(home,id,verifyProducts,seen,cache) {
+  if(cache.has(id)) return cache.get(id);
+  if(seen.has(id)||seen.size>128) return;
+  const path=new Set(seen).add(id);
   const report=sealed(home,id);
-  if(!report?.reusedChecks?.length) return report;
+  if(!report) return;
+  if(verifyProducts && !report.results.every(item=>filesPresent(home,id,item))) return;
   for(const link of report.reusedChecks) {
-    const source=link.run!==id && sealed(home,link.run);
-    if(!source || !source.isolated || source.quick || source.reusedChecks.length || !complete(source) ||
-       !source.results.some(result=>result.commandId===link.commandId && result.endedAt===link.endedAt)) return;
+    const source=link.run!==id && resolveProof(home,link.run,false,path,cache);
+    if(!source || !source.isolated || source.quick || !complete(source) ||
+       !validLink(home,link,source.results,verifyProducts)) return;
   }
+  cache.set(id,report);
   return report;
 }
+export const readReport=(home,id,verifyProducts=true)=>resolveProof(home,id,verifyProducts,new Set(),new Map());
 
 export function members(step) {
   if (step.args[0]==='--test') return step.args.slice(1);
@@ -78,18 +102,40 @@ export function complete(report) {
     (report.status==='covered' && report.coverageComplete===true && report.passed===false && report.reusedChecks.length>0)) &&
     !report.blocked.length && !report.gaps.length && !Object.keys(report.pending).length && !reconcile(report).length;
 }
-export function sameCandidate(current,candidate,original) {
-  const a=candidate.identity,b=original?.candidate;
-  return b && ['worktree','repository','base','commit','branch','inputs','runtime'].every(k=>a[k]===b[k]) &&
-    (a.head===b.head ? a.index===b.index || original.clean : candidate.clean && ancestor(current.root,b.head,a.head));
+// Look through an already checked reference, always recording the original execution.
+// No partial proof, guessed input or fallback to an older success after a failure.
+export function originalRuns(home,prior) {
+  const previous=prior && readReport(home,prior.id,false);
+  if(!previous || !complete(previous) || previous.quick) return [];
+  return [previous,...previous.sources.map(id=>readReport(home,id,false))].filter(r=>r?.isolated&&complete(r));
 }
-export function reuseWhole(home,current,frozen,report,previous) {
+export function candidatesFor(current,frozen,report,sources) {
   if (!report.allAffected || report.quick || report.fresh || report.blocked.length ||
-      report.gaps.length || frozen.restrictions.length || !previous?.passed) return [];
-  const source=readReport(home,previous.source??previous.id);
-  if (!source || source.quick || !complete(source) || !source.isolated || source.reusedChecks.length ||
-      !sameCandidate(current,frozen,source) || source.planKey!==report.planKey) return [];
-  return source.results.map(({index,commandId,endedAt})=>({index,commandId,run:source.id,endedAt}));
+      report.gaps.length || frozen.restrictions.length || report.ciFailures.length) return [];
+  const rows=[];
+  const trusted=new Set();
+  for(const source of sources) {
+    const a=source.candidate,b=frozen.identity;
+    if(!source.isolated || source.quick || !complete(source) || !a || a.base!==b.base ||
+       a.branch!==b.branch || a.repository!==b.repository || a.commit!==b.commit || a.worktree!==b.worktree ||
+       a.runtime!==b.runtime || !ancestor(current.root,a.head,b.head) ||
+       (a.head!==b.head && !frozen.clean) || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
+    for(const r of source.results) {
+      if(!success(r)||!r.input||!r.portable) continue;
+      if(!filesPresent(frozen.store,source.id,r)) continue;
+      if(!trusted.has(r.input)) rows.push({...r,run:source.id});
+      trusted.add(r.input);
+    }
+  }
+  return rows;
+}
+export function lookup(row,step,observed,available) {
+  const command=commandId(step);
+  const same=available.filter(r=>r.commandId===command);
+  const {state,key,reason,match}=decide(row,observed,same);
+  const decision={index:row.index,commandId:command,state,input:key,reason};
+  if(match) Object.assign(decision,{run:match.run,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
+  return decision;
 }
 
 export function evidenceEpoch(home,head,base) {

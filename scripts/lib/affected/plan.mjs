@@ -250,7 +250,14 @@ export function jobs(p) {
     step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }
   function testBatch(pkg, tests) {
-    if (pkg === 'scripts') step('node', '--test', ...tests);
+    if (pkg === 'scripts') {
+      if(p.orderVersion!==2) step('node','--test',...tests);
+      else {
+        for(const group of [tests.filter(f=>f.endsWith('/requirements.test.mjs')), tests.filter(f=>!f.endsWith('/requirements.test.mjs'))]) {
+          if(group.length) step('node','--test',...group);
+        }
+      }
+    }
     else if (pkg === 'server') {
       const classes = tests.map(t => t.slice('server/src/test/java/'.length, -5).replaceAll('/', '.'));
       step('mvn', ...mvn, '-Dtest=' + classes.join(','), '-Dsurefire.failIfNoSpecifiedTests=true', 'test');
@@ -274,7 +281,7 @@ export function jobs(p) {
     for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
     for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
-  return p.orderVersion===1 ? orderChecks(result,p) : result;
+  return [1,2].includes(p.orderVersion) ? orderChecks(result,p) : result;
 }
 
 // Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.

@@ -15,7 +15,11 @@ export default class AffectedReporter {
     const id = createHash('sha256').update(test).digest('hex');
     const out = join(this.root, 'local/affected/observations');
     mkdirSync(out, {recursive:true});
+    const states=[...module.children.allTests()].map(test=>test.result().state);
+    const counts={passed:states.filter(s=>s==='passed').length,failed:states.filter(s=>s==='failed').length,
+      skipped:states.filter(s=>s==='skipped'||s==='pending').length};
     writeFileSync(join(out, id + '.result.json'), JSON.stringify({
+      counts,node:process.version,
       version:1, head:process.env.APICC_AFFECTED_HEAD, run:process.env.APICC_AFFECTED_RUN, test, status:module.state(),
     }));
   }

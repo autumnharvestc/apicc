@@ -46,7 +46,6 @@ export async function supervisedChecks(steps,execute,lease) {
   let failed=false;
   for(const step of steps) {
     if(lease.cancelled()) break;
-    lease.update({starting:true});
     const result=await execute(step);
     if(result.error&&result.started===false) {
       lease.update({starting:false,child:null});

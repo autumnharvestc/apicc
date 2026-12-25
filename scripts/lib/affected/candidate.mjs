@@ -3,6 +3,7 @@ import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, r
   realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
+import {installed,placeInstalled} from './installed.mjs';
 import {hash,withoutGit} from './git.mjs';
 
 export const digest = data => hash(JSON.stringify(data));
@@ -56,21 +57,40 @@ export function nodeLibraries(root) {
 export function candidate(current, checks) {
   const {entries,restrictions}=manifest(current);
   const nodeOnly=checks.length>0 && checks.every(s=>s.tool==='node'&&s.args[0]==='--test' &&
-    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery|-scheduling)?|requirements|ci-stage)\.test\.mjs$/.test(f)));
-  let libs=[];
+    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery|-scheduling|-proofs)?|requirements|ci-stage)\.test\.mjs$/.test(f)));
+  let libs=[],packages;
+  const scoped=new Set();
+  const packageOnly=checks.length>0 && checks.every(s=>{
+    if(s.tool==='pnpm'&&s.args[0]==='-C'&&['build','typecheck','typecheck:vue','build:electron',
+        'check:java-input-schema','check:java-sync-schema'].includes(s.args[2])) {
+      scoped.add(s.args[1]);return true;
+    }
+    if(s.tool!=='node') return false;
+    if(s.args[0]==='apps/collaboration-runtime/scripts/generate-java-boundary.mjs')return true;
+    if(s.args[0]!=='scripts/lib/affected/vitest.mjs'||s.args.slice(2).some(t=>
+        !/^packages\/(?:plugin-sdk\/tests\/contracts|core\/tests\/(?:domain\/(?:envChain|executionSelection|model)|request\/address|protocol\/schema|assert\/schemaValue))\.test\.ts$/.test(t)))return false;
+    scoped.add(s.args[1]);
+    return true;
+  });
   if (nodeOnly) {
     try { libs=nodeLibraries(current.root); }
     catch { restrictions.push('不能确认安装依赖'); }
+  } else if (packageOnly) {
+    try { packages=installed(current.root,scoped); }
+    catch(e) {restrictions.push('安装目录无法独立冻结，按原树验证');}
   } else if (checks.length) restrictions.push('当前命令没有独立输入快照');
+  if (process.env.APICC_MCP_STDIO_EVIDENCE || process.env.APICC_WRITE_COLLAB_FIXTURES)
+    restrictions.push('外部写入模式必须实跑');
   if (process.env.NODE_PATH || process.env.NODE_OPTIONS) restrictions.push('Node 进程有外部加载配置');
   const inputs=digest(Object.entries(entries).filter(([f])=>!f.startsWith('docs/archives/')));
-  const dependency=digest(libs.map(({pkg,entries})=>[pkg,entries]));
-  const runtime=digest([current.environment,regular(realpathSync.native(process.execPath)),dependency,
+  const dependency=digest(packages??libs.map(({pkg,entries})=>[pkg,entries]));
+  const runtime=digest([current.environment,process.versions.v8,process.platform,process.arch,regular(realpathSync.native(process.execPath)),dependency,
     ['PATH','TEMP','TMP','LANG','TZ','CI','APICC_TEST_PWSH'].map(k=>process.env[k])]);
   const identity={inputs,runtime,dependency,repository:current.repository, worktree:hash(current.root),
     head:current.head,tree:current.tree,index:current.index,branch:current.branch,base:current.base,
     ref:current.ref,commit:current.commit, inventory:digest(entries)};
-  return {entries,libs,restrictions,identity};
+  const mandatory=restrictions.some(r=>r!=='当前命令没有独立输入快照');
+  return {entries,libs,packages,restrictions,identity,mandatory};
 }
 export function deposit(source, target, entries) {
   for (const [file,[x,h]] of Object.entries(entries)) {
@@ -87,6 +107,7 @@ export function isolate(current, frozen) {
   const close=()=>rmSync(cwd,{recursive:true,force:true,maxRetries:4});
   try {
     deposit(current.root,cwd,frozen.entries);
+    if(frozen.packages) placeInstalled(current.root,cwd,frozen.packages);
     for (const {pkg,source,entries} of frozen.libs) deposit(source,join(cwd,pkg),entries);
     // Provide the exact file list used by scripts that inspect their own checkout.
     const git=(...args)=>execFileSync('git',args,{cwd,env:withoutGit,windowsHide:true,stdio:'pipe'});

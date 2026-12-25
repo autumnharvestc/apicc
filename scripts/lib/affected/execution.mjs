@@ -1,10 +1,16 @@
-import {readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {hash} from './git.mjs';
 import {checkJavaReports} from './plan.mjs';
 import {members,commandId} from './receipts.mjs';
 
 export function runtimeStep(root,home,id,step,index) {
+  if (step.tool==='docker' && step.args[0]==='build') {
+    mkdirSync(join(home,'runs'),{recursive:true});
+    const iid=join(home,'runs',id+'-'+index+'.iid');
+    return {...step,iid,args:['build','--iidfile',iid,...step.args.slice(1)]};
+  }
   if (step.args[0]!=='--test') return step;
   const out=join(home,'runs',id+'-'+index+'.ndjson');
   const reporter=pathToFileURL(join(root,'scripts/lib/affected/node-reporter.mjs')).href;
@@ -22,6 +28,16 @@ export function observation(root,step,runtime,index,start,result) {
       const rows=counts.filter(c=>c.file===f);
       if(rows.length!==1 || !(rows[0].passed>0) || rows[0].failed || rows[0].cancelled)
         problems.push('没有本轮成功且实际执行的 Node 测试 '+f);
+    }
+  }
+  if (step.args[0]==='scripts/lib/affected/vitest.mjs') {
+    for(const f of files) {
+      try {
+        const info=JSON.parse(readFileSync(join(root,'local/affected/observations',hash(f)+'.result.json'),'utf8'));
+        if(info.run!==process.env.APICC_AFFECTED_RUN||info.head!==process.env.APICC_AFFECTED_HEAD||info.test!==f||
+          info.status!=='passed'||!(info.counts?.passed>0)||info.counts.failed) throw Error('incomplete');
+        counts.push({file:f,...info.counts,node:info.node});
+      }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}
     }
   }
   if (result.status===0 && step.tool==='mvn') {
