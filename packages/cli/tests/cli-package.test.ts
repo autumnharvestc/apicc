@@ -3,10 +3,84 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import { localCaseExecutionFixture } from "./mcp-execution.fixture.js";
 import { expect, it } from "vitest";
 
-it("Q01-6 installs the four real tarballs offline and starts the CLI outside the checkout", async () => {
+type Snapshot = { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> };
+type Lockfile = {
+  importers: Record<string, { dependencies: Record<string, { specifier: string; version: string }> }>;
+  snapshots: Record<string, Snapshot>;
+  packages: Record<string, { resolution: { integrity?: string } }>;
+};
+
+// A frozen workspace install caches only the locked tarballs, not every version
+// allowed by a published range. Keep the consumer outside the checkout and pin
+// each runtime edge separately, including different versions below two parents.
+function pinRuntime(lock: Lockfile, roots: string[]) {
+  const overrides: Record<string, string> = {};
+  const visited = new Set<string>();
+  function pin(parent: string, name: string, ref: string) {
+    const key = name + "@" + ref;
+    const snapshot = lock.snapshots[key];
+    if (!snapshot) throw new Error(`No locked runtime dependency for ${parent} > ${key}`);
+    // A peer suffix identifies the snapshot to walk, not the tarball version.
+    const version = ref.split("(")[0];
+    const selector = parent + ">" + name;
+    if (overrides[selector] && overrides[selector] !== version) throw new Error(`Conflicting lock entries for ${selector}`);
+    overrides[selector] = version;
+    if (visited.has(key)) return;
+    visited.add(key);
+    for (const [child, childRef] of Object.entries({ ...snapshot.dependencies, ...snapshot.optionalDependencies })) {
+      pin(name + "@" + version, child, childRef);
+    }
+  }
+  for (const root of roots) {
+    for (const [name, { version }] of Object.entries(lock.importers["packages/" + root].dependencies)) {
+      if (!version.startsWith("link:")) pin("@apicc/" + root, name, version);
+    }
+  }
+  return overrides;
+}
+
+it("keeps parent-specific transitive and optional versions, including peer-qualified snapshots", () => {
+  const lock: Lockfile = {
+    importers: { "packages/cli": { dependencies: { a: { specifier: "^1.0.0", version: "1.0.0(b@2.0.0)" } } } },
+    snapshots: {
+      "a@1.0.0(b@2.0.0)": { dependencies: { b: "2.0.0", shared: "1.0.0" } },
+      "b@2.0.0": { optionalDependencies: { shared: "2.0.0" } },
+      "shared@1.0.0": {}, "shared@2.0.0": {},
+    },
+    packages: {},
+  };
+  expect(pinRuntime(lock, ["cli"])).toEqual({
+    "@apicc/cli>a": "1.0.0", "a@1.0.0>b": "2.0.0",
+    "a@1.0.0>shared": "1.0.0", "b@2.0.0>shared": "2.0.0",
+  });
+  delete lock.snapshots["shared@2.0.0"];
+  expect(() => pinRuntime(lock, ["cli"])).toThrow("b@2.0.0 > shared@2.0.0");
+});
+
+// pnpm writes its failure code to stdout. execFileSync's default message loses it.
+// Report the failing phase and public registry tarball, never arbitrary child output.
+function installFailure(cause: unknown) {
+  const failure = cause as { stdout?: string; stderr?: string; status?: number; code?: string };
+  const output = `${failure.stdout ?? ""}\n${failure.stderr ?? ""}`;
+  const code = output.match(/\bERR_PNPM_[A-Z0-9_]+\b/)?.[0] ?? failure.code ?? "install failed";
+  const archive = output.match(/https:\/\/registry\.npmjs\.org\/(?:@[\w.-]+\/)?[\w.-]+\/-\/([\w.-]+\.tgz)\b/)?.[1];
+  return new Error(`pnpm install --offline (exit ${failure.status ?? "unknown"}): ${code}${archive ? " " + archive : ""}`);
+}
+
+it("identifies an offline tarball error without logging registry credentials or raw diagnostics", () => {
+  const error = installFailure({
+    status: 1,
+    stdout: "[ERR_PNPM_NO_OFFLINE_TARBALL] https://registry.npmjs.org/@example/order/-/order-1.0.0.tgz?private=secret",
+    stderr: "https://member:private@registry.invalid",
+  });
+  expect(error.message).toBe("pnpm install --offline (exit 1): ERR_PNPM_NO_OFFLINE_TARBALL order-1.0.0.tgz");
+});
+
+it("Q01-6 installs the five real tarballs offline and starts the CLI outside the checkout", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "apicc-cli-install-"));
   const run = (file: string, args: string[]) => execFileSync(file, args, { cwd, windowsHide: true, encoding: "utf8",
     maxBuffer: 4 * 1024 * 1024, timeout: 90000 });
@@ -17,8 +91,10 @@ it("Q01-6 installs the four real tarballs offline and starts the CLI outside the
     return run("pnpm", args);
   };
   try {
+    const lock: Lockfile = parse(readFileSync(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8"));
+    const roots = ["plugin-sdk", "core", "execution", "cli"];
     const dependencies: Record<string,string> = {};
-    for (const name of ["plugin-sdk","core","execution","cli"]) {
+    for (const name of roots) {
       const source = fileURLToPath(new URL("../../" + name + "/", import.meta.url));
       const info = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
       const output = pnpm(["-C", source, "pack", "--pack-destination", cwd]);
@@ -28,6 +104,14 @@ it("Q01-6 installs the four real tarballs offline and starts the CLI outside the
       expect(entries).toContain("package/dist/" + (name === "cli" ? "main.js" : name === "execution" ? "client/index.js" : "index.js"));
       if (name === "cli") expect(entries).toContain("package/dist/automation/stressRun.js");
       expect(entries.some(path => /^package\/(?:src|tests|node_modules)\//.test(path))).toBe(false);
+      const packed = JSON.parse(run("tar", ["-xOf", file, "package/package.json"]));
+      // The test's install overrides must not mask a broken published manifest.
+      for (const [dep, { specifier, version }] of Object.entries(lock.importers["packages/" + name].dependencies)) {
+        const expected = version.startsWith("link:")
+          ? JSON.parse(readFileSync(join(source, version.slice(5), "package.json"), "utf8")).version
+          : specifier;
+        expect(packed.dependencies[dep], info.name + " > " + dep).toBe(expected);
+      }
       dependencies[info.name] = "file:./" + file;
     }
     const sdkArchive = run(process.execPath, [fileURLToPath(new URL("../scripts/pack-platform.mjs", import.meta.url)), cwd]).trim();
@@ -35,8 +119,19 @@ it("Q01-6 installs the four real tarballs offline and starts the CLI outside the
     dependencies["@modelcontextprotocol/sdk"] = JSON.parse(readFileSync(
       fileURLToPath(new URL("../node_modules/@modelcontextprotocol/sdk/package.json", import.meta.url)), "utf8")).version;
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ type: "module", private: true, dependencies }));
-    writeFileSync(join(cwd, "pnpm-workspace.yaml"), "overrides: " + JSON.stringify(dependencies) + "\n");
-    pnpm(["install", "--offline", "--ignore-scripts", "--no-frozen-lockfile"]);
+    const overrides = { ...dependencies, ...pinRuntime(lock, roots) };
+    writeFileSync(join(cwd, "pnpm-workspace.yaml"), "overrides: " + JSON.stringify(overrides) + "\n");
+    try {
+      pnpm(["install", "--offline", "--ignore-scripts", "--no-frozen-lockfile"]);
+    } catch (error) {
+      throw installFailure(error);
+    }
+    const installed: Lockfile = parse(readFileSync(join(cwd, "pnpm-lock.yaml"), "utf8"));
+    for (const [key, entry] of Object.entries(installed.packages)) {
+      if (key.startsWith("@apicc/")) continue;
+      expect(lock.packages[key]?.resolution.integrity, key).toBeTruthy();
+      expect(entry.resolution.integrity, key).toBe(lock.packages[key].resolution.integrity);
+    }
     const bin = join(cwd, "node_modules", "@apicc", "cli", "dist", "bin.js");
     const stdout = execFileSync(process.execPath, [bin, "--no-plugins", "--help"], { cwd, encoding: "utf8", windowsHide: true,
       env: { ...process.env, HOME: cwd, USERPROFILE: cwd, NODE_PATH: "" }, timeout: 30000 });
