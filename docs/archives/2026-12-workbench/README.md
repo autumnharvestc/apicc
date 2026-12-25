@@ -4,7 +4,7 @@
 
 | 专题 | 可追溯的变更 | 状态 |
 | --- | --- | --- |
-| [CI164 后的 SDK、CLI 与 MCP](ci164-automation/README.md) · [覆盖反查](ci164-automation/coverage.md) · [项目隔离和命令示例](ci164-automation/project-scope.md) · [需求](ci164-automation/requirements.md) · [进度](ci164-automation/evidence.md) | 2026-12-25，基线 `0863db7d` | 七批方案实施中。47 组、413 个编号、659 条路径，含三个优先级和独立验收 |
+| [CI164 后的 SDK、CLI 与 MCP](ci164-automation/README.md) · [覆盖反查](ci164-automation/coverage.md) · [项目隔离和命令示例](ci164-automation/project-scope.md) · [需求](ci164-automation/requirements.md) · [进度](ci164-automation/evidence.md) | 2026-12-25，基线 `0863db7d` | 七批实施和逐项验收完成。47 组、413 个编号、659 条路径，未关闭 0 条。[验收范围与限制](ci164-automation/progress.md#交付复核) |
 | [CI163 后五批计划](ci163-collaboration/README.md) · [协作分工](ci163-collaboration/collaboration.md) · [需求](ci163-collaboration/requirements.md) · [进度](ci163-collaboration/evidence.md) | 2026-12-22，基线 `2b341a22` | 2026-12-24 已分批实现并复核 39 组，191 项、295 条路径。[实施与验证](ci163-collaboration/progress.md)。另有[四组后续评估](../../backlog.md#ci163-collaboration-low) |
 | [管理台、企业身份与 AI 反查](ci160-governance-ai/follow-up/README.md) · [五批范围](ci160-governance-ai/follow-up/requirements.md) · [逐入口进度](ci160-governance-ai/follow-up/evidence.md) | 2026-12-21，基线 `0dcfdcc4` | 五批待办与[三项低优先级需求](../../backlog.md#governance-ai-low)分别追踪。原六批的结项只覆盖当时清单 |
 | [CI160 后管理台、统一身份与 AI](ci160-governance-ai/README.md) · [需求](ci160-governance-ai/requirements.md) · [进度](ci160-governance-ai/evidence.md) | 2026-12-19，基线 `4e8f9390` | 2026-12-20 完成六批本地实施，68 项、108 条适用路径。含契约练习、实机证据与增量验证边界 |

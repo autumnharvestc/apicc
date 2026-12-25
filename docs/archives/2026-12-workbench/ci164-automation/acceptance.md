@@ -1,6 +1,6 @@
 # 自动化接入如何验收
 
-2026-12-25 · 基线 0863db7d · 本页为后续验收任务，尚未执行。见[七批安排](README.md)、[初审结果](observations.md)、[项目作用域](project-scope.md)和[逐项进度](evidence.md)。
+2026-12-25 · 基线 0863db7d · 本页保留立项时的验收标准。实际轮次、失败与复验见[集成验收](cross-check.md)和[分模式进度](evidence.md)。相关说明见[七批安排](README.md)、[初审结果](observations.md)、[项目作用域](project-scope.md)和[交付复核](progress.md#交付复核)。
 
 ## 先建立互相独立的对照
 
