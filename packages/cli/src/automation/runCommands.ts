@@ -1,36 +1,70 @@
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
+import {readFileSync,statSync} from "node:fs";
+import {approvedPlan,configuredTarget,planOptions} from "./plans.js";
 import {setTimeout as sleep} from "node:timers/promises";
 import type {Command} from "commander";
 import type {RunCliDeps} from "../main.js";
 import {CliInputError,type CliMachineOutput,type CliResult} from "../machineOutput.js";
 import type {McpProjectRead,McpSource,McpRun,McpReport} from "../mcp/source.js";
-import {createMcpExecutionHost,type McpExecutionHost,type McpPrepareInput} from "../mcp/execution.js";
+import {createMcpExecutionHost,type McpExecutionHost,type McpExecutionLimits,type McpPrepareInput} from "../mcp/execution.js";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
-import {catalog,resolveTarget} from "./catalog.js";
+import {preparationIssue} from "../mcp/executionMaterials.js";
+import {ordinaryVerdict} from "../mcp/ownedRuns.js";
+import {historyFor} from "../mcp/retainedRuns.js";
+import {catalog} from "./catalog.js";
 import {projectReference} from "./scope.js";
 import {reservations,fixedBinding} from "./reservations.js";
 
 const codeOf:Record<CliResult["status"],number>={succeeded:0,accepted:0,failed:1,rejected:2,report_failed:3,cancelled:4,timeout:5,unknown:6};
-function conclusion(selected:McpReport):CliResult["status"] {
+function resultStatus(verdict?:string):CliResult["status"] {
+  if(verdict==="cancelled"||verdict==="aborted")return "cancelled";
+  return verdict==="passed"?"succeeded":verdict==="failed"?"failed":"unknown";
+}
+export function conclusion(selected:McpReport,verdict?:string):CliResult["status"] {
+  if(verdict==="cancelled"||verdict==="aborted")return "cancelled";
   if(selected.failure) return selected.failure.reasonCode.includes("cancel")?"cancelled":selected.failure.executionFact==="not-started"?"failed":"unknown";
   const summary=selected.retained?.summary.items[0];
   if(summary) {
+    // Older debug summaries kept only counters. A recorded abort still takes precedence.
+    if(summary.kind==="debug" && (summary.verdict==="aborted" ||
+      selected.retained?.failures?.items.some(row=>row.failureKind==="aborted"))) return "cancelled";
     if(summary.verdict==="failed"||summary.status==="failed"||Number(summary.failed)>0) return "failed";
     if(summary.verdict==="aborted"||Number(summary.aborted)>0) return "cancelled";
     if(summary.verdict==="passed"||summary.status==="passed"||Number(summary.passed)>0) return "succeeded";
   }
-  const report=selected.report;
-  if(!report) return "unknown";
-  if("cases" in report) {
-    const verdict=report.workflow?.verdict??report.suite?.verdict;
-    if(verdict) return verdict==="passed"?"succeeded":verdict==="aborted"?"cancelled":verdict==="failed"?"failed":"unknown";
-    return report.moduleStopped?"cancelled":report.failed?"failed":report.passed?"succeeded":"unknown";
-  }
-  if("run" in report) return report.run.failed?"failed":report.run.passed?"succeeded":"unknown";
-  return "unknown";
+  return resultStatus(selected.report?ordinaryVerdict(selected.report):undefined);
 }
 
-interface RunOptions {location:string;agent?:string;env?:string;target:string;intent?:string}
+function inputsAt(path?:string){
+  if(!path)return;
+  const s=statSync(path);
+  if(!s.isFile()||s.size>1024*1024)throw Error("input-budget");
+  return planOptions.parse({inputs:JSON.parse(readFileSync(path,"utf8"))}).inputs;
+}
+const inputHash=(inputs:unknown)=>inputs===undefined?undefined:createHash("sha256").update(JSON.stringify(inputs)).digest("hex");
+type RetentionOptions=Pick<McpExecutionLimits,"localRetentionMs"|"terminalLocalRuns"|"terminalLocalBytes"|"journalMaxRecords"|"journalTotalBytes">;
+function retentionOptions(command:Command){
+  const parse=(min:number,max:number)=>(value:string)=>{
+    const number=Number(value);
+    if(!/^\d+$/.test(value)||!Number.isSafeInteger(number)||number<min||number>max)
+      throw new CliInputError("invalid_retention",`本机留存设置应为 ${min}–${max} 之间的整数。`);
+    return number;
+  };
+  return command
+    .option("--local-retention-ms <n>","本机脱敏报告默认保留 7 天，0 关闭，最长 365 天",parse(0,365*86400000))
+    .option("--terminal-local-runs <n>","本机终态报告数量，默认 20，范围 1–100",parse(1,100))
+    .option("--terminal-local-bytes <n>","本机终态报告字节上限，默认 33554432，范围 1048576–134217728",parse(1048576,134217728))
+    .option("--journal-max-records <n>","防重回执数量上限，默认 1000，范围 1–10000",parse(1,10000))
+    .option("--journal-total-bytes <n>","防重回执字节上限，默认 8388608，范围 1048576–134217728",parse(1048576,134217728));
+}
+function retention({localRetentionMs,terminalLocalRuns,terminalLocalBytes,journalMaxRecords,journalTotalBytes}:RetentionOptions):RetentionOptions|undefined {
+  if(localRetentionMs!==undefined||terminalLocalRuns!==undefined||terminalLocalBytes!==undefined||journalMaxRecords!==undefined||journalTotalBytes!==undefined)
+    return {localRetentionMs,terminalLocalRuns,terminalLocalBytes,journalMaxRecords,journalTotalBytes};
+}
+function checkRetention(location:string,limits?:RetentionOptions) {
+  if(location==="agent"&&limits)throw new CliInputError("invalid_retention","本机留存参数只适用于 --location local。");
+}
+interface RunOptions extends RetentionOptions {inputsFile?:string;concurrency?:number;timeoutMs?:number;dataset?:string;approveDraft?:string;revision?:string;location:string;agent?:string;env?:string;target:string;intent?:string}
 export function registerRunCommands(runs:Command,groups:Map<string,Command>,params:{
   project:()=>Promise<McpProjectRead>; source:McpSource; privateRoot:string; deps:RunCliDeps; signal:AbortSignal;
   machine?:CliMachineOutput; output:(value:unknown)=>void; status:(code:number)=>void;
@@ -41,65 +75,94 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
     const c=executionCapabilityFor(source);
     return reservations(privateRoot,JSON.stringify([identity(p),p.snapshot.project.id,c.kind==="online"?c.generation:null]));
   };
-  const withHost=async(fn:(host:McpExecutionHost,p:McpProjectRead)=>Promise<void>)=>{
+  const withHost=async(fn:(host:McpExecutionHost,p:McpProjectRead)=>Promise<void>, limits?:RetentionOptions)=>{
     const p=await project();
-    const host=createMcpExecutionHost({source,privateRoot,secretStore:deps.secretStore,
+    const host=createMcpExecutionHost({source,privateRoot,limits,secretStore:deps.secretStore,
       credentialPrivateRoot:deps.credentialPrivateRoot,networkPrivateRoot:deps.networkPrivateRoot});
     try {await fn(host,p);} finally {await host.close();}
   };
   const finish=(data:Record<string,unknown>,status:CliResult["status"])=>{
-    params.output(data);
+    params.output(machine?data:{...data,status});
     machine?.set({status,data,safeToRetry:false});params.status(codeOf[status]);
   };
   const show=async(p:McpProjectRead,view:McpRun,probe=signal)=>{
     if(view.projectId!==p.projectId) throw new Error("project-scope-mismatch");
     const data={...view,projectRef:identity(p)};
+    if(view.state==="ended"&&view.verdict==="cancelled")return finish(data,"cancelled");
     if(view.state!=="ended") return finish(data,view.state==="unknown"?"unknown":"accepted");
     try {
-      const selected=await source.getReport(view.runId,{},probe,p.projectId);
+      const selected=await source.getReport(view.runId,{},probe,p.projectId,p.groupId);
       if(identity(selected.project)!==identity(p)) throw new Error("project-scope-mismatch");
-      finish({...data,reportId:view.reportId??selected.reportId},conclusion(selected));
-    } catch { probe.throwIfAborted();finish(data,"unknown"); }
+      finish({...data,reportId:view.reportId??selected.reportId},conclusion(selected,view.verdict));
+    } catch(error) {
+      probe.throwIfAborted();
+      const expired=error instanceof Error&&error.message.startsWith("MCP report-expired");
+      finish(data,expired&&view.location?.kind==="local"?resultStatus(view.verdict):"unknown");
+    }
+  };
+  const checkCapacity=(p:McpProjectRead,limits?:RetentionOptions)=>{
+    const usage=historyFor(source,p).usage();
+    if(usage.count>=(limits?.journalMaxRecords??1000)||usage.bytes>=(limits?.journalTotalBytes??8388608))
+      throw new CliInputError("local_receipt_limit","本机防重回执已达上限，未提交。请核对原运行，再按需提高 --journal-max-records 或 --journal-total-bytes。");
   };
   const prepare=async(host:McpExecutionHost,p:McpProjectRead,o:RunOptions,kind?:string)=>{
     if(o.location!=="agent" && o.location!=="local" || Boolean(o.agent)!==(o.location==="agent"))
       throw new CliInputError("invalid_location","本机请用 --location local，代理请同时指定 --location agent 和 --agent。");
-    const target=resolveTarget(source,p,o.target);
-    if(kind && target.kind!==kind) throw new Error("target-unavailable");
+    checkRetention(o.location,retention(o));
+    if(o.revision!==undefined&&o.revision!==p.revision)throw Error("target-unavailable");
+    const inputs=inputsAt(o.inputsFile);
+    const saved=configuredTarget(source,p,o.target,{inputs,maxConcurrency:o.concurrency,timeoutMs:o.timeoutMs,datasetId:o.dataset});
+    if(kind && saved.kind!==kind) throw new Error("target-unavailable");
     let environmentId=o.env;
     if(o.env!==undefined){
       const item=Array.from(catalog(source,p,{kind:"environments"})).find(row=>row.assetRef===o.env||row.id===o.env);
       if(!item) throw new Error("mcp-environment-unavailable");
       environmentId=item.id;
     }
-    const input:McpPrepareInput={projectId:p.projectId,expectedRevision:p.revision,target,environmentId,
-      location:o.agent?{kind:"agent",agentId:o.agent}:{kind:"local"}};
-    const summary=await host.prepare(input,signal);
+    const location:McpPrepareInput["location"]=o.agent?{kind:"agent",agentId:o.agent}:{kind:"local"};
+    const {plan,target}=await approvedPlan(source,p,saved,{location,environmentId},o.approveDraft);
+    if(!target)return {plan};
+    const input:McpPrepareInput={projectId:p.projectId,groupId:p.groupId,expectedRevision:p.revision,target,environmentId,location};
+    const summary=await host.prepare(input,signal).catch(error=>{
+      const problem=preparationIssue(error,location);
+      if(problem)throw new CliInputError(problem.code,problem.message);
+      throw error;
+    });
     const ticketId=store(p).issue({targetRef:o.target,revision:p.revision,location:summary.location,
-      environmentId,expires:Date.parse(summary.expiresAt),binding:fixedBinding(summary)});
-    return {ticketId,summary};
+      environmentId,expires:Date.parse(summary.expiresAt),binding:fixedBinding(summary),
+      plan:{maxConcurrency:o.concurrency,timeoutMs:o.timeoutMs,datasetId:o.dataset,inputHash:inputHash(inputs),draftApproval:o.approveDraft}});
+    return {ticketId,summary,plan};
   };
-  const start=async(host:McpExecutionHost,p:McpProjectRead,ticketId:string,intent:string,existing?:string)=>{
+  const start=async(host:McpExecutionHost,p:McpProjectRead,ticketId:string,intent:string,existing?:string,inputsFile?:string,limits?:RetentionOptions)=>{
     const tickets=store(p),record=tickets.read(ticketId,intent);
     const {cfg}=record;
+    checkRetention(cfg.location.kind,limits);
     const projectRef=identity(p);
     if(record.intent) {
       machine?.started({ticketId,intentId:intent,projectRef});
-      return show(p,await source.getRun("intent:"+intent,signal,p.projectId));
+      return show(p,await source.getRun("intent:"+intent,signal,p.projectId,p.groupId));
     }
+    if(!existing&&cfg.location.kind==="local")checkCapacity(p,limits);
     if(cfg.revision!==p.revision) throw new Error("target-unavailable");
     let live=existing;
     if(!live){
-      const target=resolveTarget(source,p,cfg.targetRef);
-      const summary=await host.prepare({projectId:p.projectId,expectedRevision:cfg.revision,location:cfg.location,
+      const inputs=inputsAt(inputsFile);
+      if(inputHash(inputs)!==cfg.plan?.inputHash)throw new CliInputError("input_changed","请提供预览时核对的同一份输入文件。");
+      const saved=configuredTarget(source,p,cfg.targetRef,{inputs,maxConcurrency:cfg.plan?.maxConcurrency,
+        timeoutMs:cfg.plan?.timeoutMs,datasetId:cfg.plan?.datasetId});
+      const {target}=await approvedPlan(source,p,saved,cfg,cfg.plan?.draftApproval);
+      if(!target)throw Error("confirmation-mismatch");
+      const summary=await host.prepare({projectId:p.projectId,groupId:p.groupId,expectedRevision:cfg.revision,location:cfg.location,
         target,environmentId:cfg.environmentId},signal);
       if(fixedBinding(summary)!==cfg.binding) throw new CliInputError("binding_changed","执行输入或策略已有变化，请重新准备并核对。");
       live=summary.ticketId;
     }
     signal.throwIfAborted();
-    tickets.claim(ticketId,intent,live);
-    machine?.started({ticketId,intentId:intent,projectRef});
-    const run=await host.start({ticketId:live,intentId:intent,projectId:p.projectId},signal);
+    // A failed last check of file or credential versions is still a preflight rejection.
+    const run=await host.start({ticketId:live,intentId:intent,projectId:p.projectId,groupId:p.groupId},signal,()=>{
+      tickets.claim(ticketId,intent,live);
+      machine?.started({ticketId,intentId:intent,projectRef});
+    });
     machine?.started({ticketId,intentId:intent,projectRef,runId:run.runId});
     if(run.location.kind==="agent") return finish({...run,projectRef,ticketId,intentId:intent},
       "accepted");
@@ -109,36 +172,45 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
       for(;;){
         if(!requested && (signal.aborted || tickets.stopped(ticketId))){
           requested=true;
-          await host.cancel(run.runId,new AbortController().signal,p.projectId);
+          await host.cancel(run.runId,new AbortController().signal,p.projectId,p.groupId);
         }
-        const view=await source.getRun(run.runId,requested?new AbortController().signal:signal,p.projectId);
+        const view=await source.getRun(run.runId,requested?new AbortController().signal:signal,p.projectId,p.groupId);
         if(view.state==="ended"||view.state==="unknown")return show(p,view,requested?new AbortController().signal:signal);
         await sleep(150);
       }
     }finally{tickets.detach(ticketId);}
   };
   const targetOptions=(c:Command)=>c.requiredOption("--location <kind>","local 或 agent")
-    .option("--agent <id>","当前项目授权代理").option("--env <ref>","环境引用");
+    .option("--inputs-file <json>","工作流输入或单用例环境文件，仅含 environmentId 的用例输入须在跨进程启动时再次提供")
+    .option("--concurrency <n>","工作流并发上限",Number).option("--timeout-ms <ms>","工作流执行期限",Number)
+    .option("--dataset <id>","本项目套件数据集 ID").option("--approve-draft <digest>","批准预览列出的草稿范围")
+    .option("--revision <revision>","限定已核对的版本").option("--agent <id>","当前项目授权代理").option("--env <ref>","环境引用");
   targetOptions(runs.command("prepare").requiredOption("--target <ref>")).action(opts=>withHost(async(host,p)=>{
-    const {ticketId,summary}=await prepare(host,p,opts);
+    const {ticketId,summary,plan}=await prepare(host,p,opts);
+    if(!summary)return params.output({plan,state:"approval-required",projectRef:identity(p)});
     const {runId:_,...details}=summary;
-    params.output({...details,projectRef:identity(p),targetRef:opts.target,ticketId,state:"prepared"});
+    params.output({...details,plan,projectRef:identity(p),targetRef:opts.target,ticketId,state:"prepared"});
   }));
   runs.command("discard").requiredOption("--ticket <id>").action(async opts=>{
     const p=await project();store(p).discard(opts.ticket);params.output({projectRef:identity(p),state:"discarded",ticketId:opts.ticket});
   });
-  runs.command("start").requiredOption("--ticket <id>").requiredOption("--intent <id>").action(o=>
-    withHost((host,p)=>start(host,p,o.ticket,o.intent)));
+  retentionOptions(runs.command("start")).option("--inputs-file <json>").requiredOption("--ticket <id>").requiredOption("--intent <id>").action(o=>
+    withHost((host,p)=>start(host,p,o.ticket,o.intent,undefined,o.inputsFile,retention(o)),retention(o)));
   for(const [noun,kind] of [["cases","debug"],["workflows","workflow"],["suites","suite"]] as const) {
     for(const action of ["preview","run"]){
       const cmd=targetOptions(groups.get(noun)!.command(action).argument("<targetRef>"));
-      if(action==="run") cmd.option("--intent <id>");
+      if(action==="run") retentionOptions(cmd).option("--intent <id>");
       cmd.action((targetRef,opts)=>withHost(async(host,p)=>{
-        const {summary,ticketId}=await prepare(host,p,{...opts,target:targetRef},kind);
+        if(action==="run"&&opts.location==="local")checkCapacity(p,retention(opts));
+        const {summary,ticketId,plan}=await prepare(host,p,{...opts,target:targetRef},kind);
+        if(!summary){
+          if(action==="run")throw new CliInputError("draft_approval_required","请先预览，核对草稿后使用 --approve-draft。");
+          return params.output({plan,state:"approval-required",projectRef:identity(p)});
+        }
         if(action==="run") return start(host,p,ticketId,opts.intent??randomUUID(),summary.ticketId);
         const {runId:_,...details}=summary;
-        params.output({...details,targetRef,ticketId,projectRef:identity(p),state:"prepared"});
-      }));
+        params.output({...details,plan,targetRef,ticketId,projectRef:identity(p),state:"prepared"});
+      },retention(opts)));
     }
   }
   runs.command("wait").argument("<runId>").option("--timeout-ms <ms>","等待上限",Number,300000).action(async(id,o)=>{
@@ -148,9 +220,9 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
     let view:McpRun|undefined;
     try{
       for(;;){
-        view=await source.getRun(id,probe,p.projectId);
+        view=await source.getRun(id,probe,p.projectId,p.groupId);
         probe.throwIfAborted();
-        if(view.state==="ended"||view.state==="unknown") return await show(p,view,probe);
+        if(view.state==="unknown"||(view.state==="ended"&&view.reportState!=="pending")) return await show(p,view,probe);
         await sleep(1000,undefined,{signal:probe});
       }
     }catch(e){
@@ -159,11 +231,11 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
     }
   });
   runs.command("cancel").argument("<runId>").action(id=>withHost(async(host,p)=>{
-    const view=await source.getRun(id,signal,p.projectId);
+    const view=await source.getRun(id,signal,p.projectId,p.groupId);
     if(view.state==="ended") return params.output({projectRef:identity(p),...view,cancellation:"already-ended"});
     if(view.location?.kind==="local"){
       if(!store(p).cancel(view.runId)) throw new CliInputError("no_live_owner","没有可接收停止请求的本机执行进程。");
-    } else await host.cancel(id,signal,p.projectId);
+    } else await host.cancel(id,signal,p.projectId,p.groupId);
     finish({projectRef:identity(p),...view,cancellation:"requested"},"accepted");
   }));
 }

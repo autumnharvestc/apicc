@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { operations } from "../src/automation/registry.js";
 import { onlineFixture } from "./mcp-online.fixture.js";
 import { executionFixture } from "./mcp-execution.fixture.js";
+import * as materials from "../src/mcp/executionMaterials.js";
 import { createRemoteMcp } from "../src/mcp/remote.js";
 import { startRemoteMcp } from "../src/mcp/remoteMain.js";
 
@@ -33,6 +35,8 @@ async function service(execution?:Awaited<ReturnType<typeof executionFixture>>,i
       const input = JSON.parse(String(init?.body));
       decisions.push(input);
       if (!identity.tools.includes(input.tool)) return Response.json({ code: "automation_forbidden" }, { status: 403 });
+      if (["start-run","discard-run","stress-approve","stress-start"].includes(input.tool) && !input.agentId)
+        return Response.json({code:"automation_ticket_unavailable"},{status:409});
       active = randomUUID();
       return Response.json({ id: active, state: input.tool === "start-run" && !state.approved ? "pending" : "allowed" });
     }
@@ -64,6 +68,31 @@ async function service(execution?:Awaited<ReturnType<typeof executionFixture>>,i
   return { connect, endpoint, identity, state, decisions, requests: f.requests };
 }
 
+it("R02 records successful reads of an unknown result separately from the original write",async()=>{
+  const f=await service();
+  const checks=["changes-get","changes-list","changes-reconcile","publication-status","changes-apply"];
+  f.identity.actions.push("write");
+  f.identity.tools.push(...checks);
+  const {client}=await f.connect();
+  const projects=await client.callTool({name:"list-assets",arguments:{}});
+  const {projectRef}=(projects.structuredContent as {data:{items:Array<{projectRef:string}>}}).data.items[0]!;
+  const proposalId=randomUUID();
+  for(const name of checks) {
+    const op=operations.find(item=>item.name===name)!;
+    const data=name==="changes-list"?{items:[{proposalId,status:"unknown"}]}:
+      name==="publication-status"?{publicationIntentId:proposalId,state:"unknown",publicationId:"1",candidateDigest:"a".repeat(64)}:
+      {proposalId,status:"unknown"};
+    const inspect=vi.spyOn(op,"execute").mockResolvedValue(data);
+    try{
+      const parameters=name==="changes-list"?{}:name==="publication-status"?{kind:"publication",intentId:proposalId}:
+        {proposalId,...(name==="changes-apply"&&{confirmation:"a".repeat(64)})};
+      const result=await client.callTool({name,arguments:{projectRef,...parameters}});
+      expect(result.structuredContent,name).toMatchObject({data});
+      expect(f.decisions.at(-1),name).toMatchObject({state:name==="changes-apply"?"unknown":"ok"});
+    }finally{inspect.mockRestore();}
+  }
+});
+
 it("R01/R02 lists only currently authorized tools, discovers the selected project and queries cases over Streamable HTTP", async () => {
   const f = await service();
   const { client } = await f.connect();
@@ -92,6 +121,13 @@ it("R01-2 keeps sessions separate on close and never reuses a revoked grant", as
   expect(c.transport.sessionId).not.toBe(a.transport.sessionId);
   f.state.revoked = true;
   await expect(b.client.listTools()).rejects.toThrow(/401|Unauthorized|授权/);
+  const denied=await fetch(f.endpoint,{method:"POST",headers:{authorization:"Bearer "+token,
+    "mcp-session-id":c.transport.sessionId!,"content-type":"application/json",accept:"application/json, text/event-stream"},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});
+  expect(denied.status).toBe(401);
+  expect(denied.headers.get("www-authenticate")).toContain("Bearer");
+  expect((await denied.json()).error.message).toContain("重新授权");
+  expect(f.decisions).toHaveLength(0);
 });
 
 it("R03 does not prepare locally or expose unrestricted host tools or send raw inputs to audit", async () => {
@@ -130,6 +166,96 @@ it("D00/R02 adds only the separately granted copy source and invalidates a sessi
   await expect(client.listTools()).rejects.toThrow(/404|重新连接|Session/);
 });
 
+it("B05 treats agent as a history filter without allowing local execution or private results", async () => {
+  const execution = await executionFixture();
+  cleanup.push(execution.close);
+  const f = await service(execution);
+  f.identity.tools.push("list-runs", "history-list");
+  const { client } = await f.connect();
+  for (const name of ["list-runs", "history-list"]) {
+    const list = (location: string) => client.callTool({ name, arguments: { projectId: "3", location } });
+    const result = await list("agent");
+    expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({ data: { items: [] } });
+    if (name === "history-list") {
+      expect(result.structuredContent).toMatchObject({ data: { sources: { localStress: null, privateDebug: null } } });
+    }
+    expect((await list("local")).isError).toBe(true);
+  }
+  expect(execution.counts).toMatchObject({ submissions: 0, business: 0 });
+});
+
+it("reports a discarded remote ticket before approval, even when an agent location is supplied",async()=>{
+  const execution=await executionFixture();
+  cleanup.push(execution.close);
+  const f=await service(execution);
+  f.identity.tools.push("discard-run");
+  const {client}=await f.connect();
+  const prepare=await client.callTool({name:"prepare-run",arguments:{...execution.input}});
+  const {ticketId}=(prepare.structuredContent as {data:{ticketId:string}}).data;
+  const discard=await client.callTool({name:"discard-run",arguments:{ticketId,projectId:execution.input.projectId}});
+  expect(discard.isError,JSON.stringify(discard.content)).toBeFalsy();
+  for(const extra of [{},{location:execution.input.location}]) {
+    const result=await client.callTool({name:"start-run",arguments:{ticketId,intentId:"already-discarded",...extra}});
+    expect(result.structuredContent).toMatchObject({data:{error:"ticket_unavailable"}});
+    expect(JSON.stringify(result.content)).toMatch(/票据.*原意图/);
+    expect(f.decisions.at(-1)).toMatchObject({tool:"start-run",agentId:""});
+  }
+  expect(execution.counts).toMatchObject({submissions:0,business:0});
+});
+
+it.each(["mcp-material-changed","metadata-service-unavailable"])("forgets tickets invalidated during material verification (%s)",async reason=>{
+  const execution=await executionFixture();
+  cleanup.push(execution.close);
+  const f=await service(execution);
+  const {client}=await f.connect();
+  const original=materials.onlineExecutionFiles;
+  const verify=vi.fn().mockRejectedValue(new Error(reason));
+  const selected=vi.spyOn(materials,"onlineExecutionFiles").mockImplementationOnce(async (...args)=>({
+    ...await original(...args),verify,
+  }));
+  try {
+    const prepared=await client.callTool({name:"prepare-run",arguments:{...execution.input}});
+    const {ticketId}=(prepared.structuredContent as {data:{ticketId:string}}).data;
+    const start=()=>client.callTool({name:"start-run",arguments:{ticketId,intentId:"materials"}});
+    f.state.approved=true;
+    expect((await start()).isError).toBe(true);
+    expect(verify).toHaveBeenCalledOnce();
+    f.state.approved=false;
+    expect((await start()).structuredContent).toMatchObject({data:{error:"ticket_unavailable"}});
+    expect(f.decisions.at(-1)).toMatchObject({tool:"start-run",agentId:""});
+    expect(execution.counts).toMatchObject({submissions:0,business:0});
+  } finally { selected.mockRestore(); }
+});
+
+it("does not request an approval for an expired, wrong-kind or foreign ticket",async()=>{
+  const execution=await executionFixture();
+  cleanup.push(execution.close);
+  const f=await service(execution);
+  f.identity.actions.push("stress");
+  f.identity.tools.push("stress-approve","stress-start");
+  const {client}=await f.connect();
+  const other=await f.connect();
+  const prepared=await client.callTool({name:"prepare-run",arguments:{...execution.input}});
+  const {ticketId,expiresAt}=(prepared.structuredContent as {data:{ticketId:string;expiresAt:string}}).data;
+  const args={ticketId,intentId:"one"};
+  const reject=async(c:Client,name:string,input:Record<string,unknown>)=>{
+    const result=await c.callTool({name,arguments:input});
+    expect(result.structuredContent).toMatchObject({data:{error:"ticket_unavailable"}});
+    expect(f.decisions.at(-1)).toMatchObject({tool:name,agentId:""});
+  };
+  await reject(other.client,"start-run",{...args,location:execution.input.location});
+  await reject(client,"stress-approve",{previewId:ticketId});
+  await reject(client,"stress-start",{approvalId:ticketId});
+  const valid=await client.callTool({name:"start-run",arguments:args});
+  expect(valid.structuredContent).toMatchObject({data:{error:"approval_required"}});
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse(expiresAt)+1);
+  try {
+    await reject(client,"start-run",args);
+  } finally { clock.mockRestore(); }
+  expect(execution.counts).toMatchObject({submissions:0,business:0});
+});
+
 it("R03/R02 starts the saved case once under the approved call and recovers the receipt after a new connection",async () => {
   const execution=await executionFixture();
   cleanup.push(execution.close);
@@ -138,7 +264,7 @@ it("R03/R02 starts the saved case once under the approved call and recovers the 
   const {client,transport}=await f.connect();
   const prepare=await client.callTool({name:"prepare-run",arguments:{...execution.input}});
   expect(prepare.isError,JSON.stringify(prepare.content)).toBeFalsy();
-  const {ticketId}=(prepare.structuredContent as {data:{ticketId:string}}).data;
+  const {ticketId,expiresAt}=(prepare.structuredContent as {data:{ticketId:string;expiresAt:string}}).data;
   const args={ticketId,intentId:"remote-test"};
   const pending=await client.callTool({name:"start-run",arguments:args});
   expect(pending.structuredContent).toMatchObject({schemaVersion:1,source:null,data:{error:"approval_required"}});
@@ -149,6 +275,16 @@ it("R03/R02 starts the saved case once under the approved call and recovers the 
   const {runId}=(run.structuredContent as {data:{runId:string}}).data;
   expect(execution.counts).toMatchObject({submissions:1,business:0});
   expect(f.decisions.at(-1)).toMatchObject({state:"ok",jobId:runId});
+  const replay = await client.callTool({name:"start-run",arguments:{...args,intentId:"different-intent"}});
+  expect(replay.isError).toBe(true);
+  expect(execution.counts.submissions).toBe(1);
+  expect(f.decisions.at(-1)).toMatchObject({tool:"start-run",agentId:""});
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse(expiresAt)+1);
+  try {
+    const original=await client.callTool({name:"start-run",arguments:args});
+    expect(original.structuredContent).toMatchObject({data:{runId}});
+    expect(execution.counts.submissions).toBe(1);
+  } finally { clock.mockRestore(); }
   await transport.terminateSession();
   const fresh=await f.connect();
   const record=await fresh.client.callTool({name:"get-run",arguments:{runId}});

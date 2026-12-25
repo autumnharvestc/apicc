@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -288,7 +288,8 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
     api.contract.request.path = "/allocated/{{seat}}";
     api.cases[0]!.dataDriver = { kind: "dataset", datasetId };
     await fileStorage.save(root, state.workspace, { expectedRevision: state.revision, deletions: [] });
-    const dir = join(root, ".apicc", "runs"), planFile = join(root, ".apicc", "allocation-plan.json");
+    const dir = join(root, ".apicc", "runs"), planFile = join(root, ".apicc", "stress-plans", GROUP_ID, PROJECT_ID, "allocation-plan.json");
+    mkdirSync(dirname(planFile), {recursive:true});
     writeFileSync(planFile, JSON.stringify({ formatVersion: 1, target: { kind: "case", collectionId: COLLECTION_ID, apiId: OK_API_ID, caseId: OK_CASE_ID },
       maxVus: 2, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 8 }, dataAllocation: { mode: "global", exhaustion: "stop" } }));
     allocatedPaths.length = 0;
@@ -299,7 +300,8 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
       load: { stopReason: "data-exhausted", dataAllocation: { measurementAssignments: 5, distinctRows: 5 } } });
   }, 30_000);
   it("runs strict saved/raw plans with one or two local workers without multiplying the iteration budget", async () => {
-    const root = await makeWorkspace("plan"), planDir = mkdtempSync(join(tmpdir(), "apicc-plan-input-")), planFile = join(planDir, "stress-plan.json"); tempRoots.push(planDir);
+    const root = await makeWorkspace("plan"), planDir = mkdtempSync(join(tmpdir(), "apicc-plan-output-")), planFile = join(root, ".apicc", "stress-plans", GROUP_ID, PROJECT_ID, "stress-plan.json"); tempRoots.push(planDir);
+    mkdirSync(dirname(planFile), {recursive:true});
     const plan = { formatVersion: 1, target: { kind: "case", collectionId: COLLECTION_ID, apiId: OK_API_ID, caseId: OK_CASE_ID }, maxVus: 2,
       maxRequestConcurrency: 1, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 3 } };
     let baselineFile: string | undefined;

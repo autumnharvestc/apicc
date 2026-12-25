@@ -9,10 +9,14 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { McpLocalExecutionFailure, safeRunFailure } from "./ownedRuns.js";
+import { localUploadFacts } from "./executionMaterials.js";
 
 interface LocalMaterialMetadata {
   readonly materialVersions: Readonly<Record<string, string>>;
   readonly dataDigest: string;
+  readonly dataRows?: number;
+  readonly attachmentCount?: number;
+  readonly attachmentDigest?: string;
   readonly networkRevision: string;
   readonly networkSelection: NetworkSelection;
 }
@@ -75,7 +79,7 @@ async function stageCertificates(fixed: FixedLocalMaterials, directory: string):
 }
 
 /** Fixed local materials never leave this host or replace the Core-owned prepared object. */
-export function createMcpLocalExecutionHost(options: Pick<CredentialHostOptions, "secretStore" | "credentialPrivateRoot" | "networkPrivateRoot"> = {}): McpLocalExecutionHost & { discard(prepared: PreparedExecution): Promise<void>; metadata(prepared: PreparedExecution): LocalMaterialMetadata } {
+export function createMcpLocalExecutionHost(options: Pick<CredentialHostOptions, "secretStore" | "credentialPrivateRoot" | "networkPrivateRoot"> = {}): McpLocalExecutionHost & { discard(prepared: PreparedExecution): Promise<void>; metadata(prepared: PreparedExecution): LocalMaterialMetadata; verify(prepared: PreparedExecution): Promise<void> } {
   const materials = new WeakMap<PreparedExecution, FixedLocalMaterials>();
   const secretStore = createCredentialHostStore(options);
   return {
@@ -129,11 +133,25 @@ export function createMcpLocalExecutionHost(options: Pick<CredentialHostOptions,
         requestSettings: { ...(prepared.target.kind === "debug" ? prepared.target.invocation.settings : {}), ...prepared.requestSettings } });
       try {
       context.signal.throwIfAborted();
-      const metadata: LocalMaterialMetadata = Object.freeze({ materialVersions: Object.freeze(Object.fromEntries(versions)), dataDigest: data.digest,
+      const uploads = await localUploadFacts(prepared,context.workspaceRoot);
+      if (uploads.attachmentCount) await preparedRequestFiles.assertUnchanged();
+      const metadata: LocalMaterialMetadata = Object.freeze({ ...uploads, materialVersions: Object.freeze(Object.fromEntries(versions)), dataDigest: data.digest,
+        ...(prepared.target.kind === "debug" ? {dataRows: prepared.target.invocation.mode==="case" && prepared.target.invocation.rowIndex!==undefined ? 1 : data.sources[0]?.rows.length || 1} : {}),
         networkRevision: loaded.revision, networkSelection: Object.freeze({ ...dependencies.selection }) });
       materials.set(prepared, { data, preparedRequestFiles, workspaceRoot: context.workspaceRoot, scope: { ...context.scope }, networkScope, refs, configuration, certificates, metadata });
       return prepared;
       } catch (error) { await preparedRequestFiles.close(); throw error; }
+    },
+    async verify(prepared) {
+      const fixed = materials.get(prepared);
+      if (!fixed) throw new Error("mcp-local-input-material-unavailable");
+      try {
+        await fixed.preparedRequestFiles.assertUnchanged();
+        for (const ref of fixed.refs) {
+          if (await secretStore.version(fixed.scope,ref)!==fixed.metadata.materialVersions[ref.id])
+            throw new Error("mcp-material-changed");
+        }
+      } catch { throw new Error("mcp-material-changed"); }
     },
     async start(prepared, _runId, signal) {
       const fixed = materials.get(prepared);

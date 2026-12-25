@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ const projectId = randomUUID(), groupId = randomUUID(), collectionId = randomUUI
 const caseId = randomUUID(), workflowId = randomUUID(), suiteId = randomUUID(), envId = randomUUID();
 const project = `groups/${groupId}/projects/${projectId}`, collection = `${project}/collections/${collectionId}`;
 const root = mkdtempSync(join(tmpdir(), "apicc-cli-reports-"));
-const prev = process.cwd(), plan = join(root, ".apicc", "plan.json");
+const prev = process.cwd(), planDir = join(root, ".apicc", "stress-plans", groupId, projectId), plan = join(planDir, "plan.json");
 const received: string[] = [];
 let onRequest: (() => void) | undefined;
 let statusCode = 200;
@@ -58,6 +58,7 @@ beforeAll(async () => {
   };
   const initial = await fileStorage.load(root);
   await fileStorage.save(root, workspace, { expectedRevision: initial.revision, deletions: [] });
+  mkdirSync(planDir, {recursive:true});
   writeFileSync(plan, JSON.stringify({ formatVersion: 1, environmentId: envId, maxVus: 1,
     target: { kind: "case", collectionId, apiId, caseId }, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } }));
   revision = (await fileStorage.load(root)).revision;
@@ -97,6 +98,56 @@ async function runBinary(args: string[]) {
 }
 
 describe("CLI report preflight", () => {
+  it("F02-6 checks compatibility before sending, then uses one explicitly compatible reporter on collection, workflow and suite",async()=>{
+    const registry=createDefaultRegistry();
+    const seen:string[]=[];
+    const format="local.demo/reporter.orders";
+    const base={format,async render(report:import("@apicc/core").RunResult,dir:string) {
+      const file=join(dir,"orders.txt");
+      const kind=report.suite?"suite":report.workflow?"workflow":"collection";
+      seen.push(kind);
+      writeFileSync(file,kind+" "+report.passed+"/"+report.total,{flag:"wx"});
+      return file;
+    }};
+    registry.registerReporter({...base,supports:["collection"]});
+    const rejected=await run("A04-2",["--reporters",format],registry);
+    expect(rejected.code).toBe(1);
+    expect(received).toEqual([]);
+    registry.registerReporter({...base,supports:["collection","workflow","suite"]});
+    for(const id of ["A04-1","A04-2","A04-3"] as const) {
+      const result=await run(id,["--reporters",format],registry);
+      expect(result.code,result.text).toBe(0);
+    }
+    expect(seen).toEqual(["collection","workflow","suite"]);
+    expect(received).toHaveLength(3);
+  });
+  it.each(["A04-4","A04-7"] as const)("F02-8 %s renders compatible stress statistics and recovers from the saved result only",async id=>{
+    const registry=createDefaultRegistry();
+    const format="local.demo/reporter.stress";
+    const flags=["--reporters",format];
+    const versions:(1|2)[]=[id==="A04-4"?2:1];
+    let fail=true;
+    registry.registerReporter({format,async render(){throw Error("wrong renderer");},
+      stress:{versions,evidence:"summary",async render(result,dir){
+        if(fail) throw Error("PRIVATE_BODY");
+        const file=join(dir,"summary.txt");
+        writeFileSync(file,"用例行 "+result.totalRequests,{flag:"wx"});
+        return file;
+      }}});
+    expect((await run(id,flags,registry)).code).toBe(1);
+    expect(received).toEqual([]);
+    versions.push(id==="A04-4"?1:2);
+    const failed=await run(id,flags,registry);
+    expect(received).toHaveLength(1);
+    expect(failed.code).toBe(1);
+    expect(failed.text).not.toContain("PRIVATE_BODY");
+    const report=JSON.parse(readFileSync(join(runsDir,readdirSync(runsDir).find(p=>p.endsWith(".json"))!),"utf8"));
+    fail=false;
+    const result=await exportStoredReport(report,{registry,runsDir,reporters:format,log:()=>{}});
+    expect(result.errors).toEqual([]);
+    expect(readFileSync(result.files[0]!.path,"utf8")).toBe("用例行 1");
+    expect(received).toHaveLength(1);
+  });
   it.each(Object.keys(actions) as (keyof typeof actions)[])("%s rejects an unwritable output before sending", async id => {
     writeFileSync(runsDir, "existing");
     const result = await run(id);

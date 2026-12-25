@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { z } from "zod";
 import {
-  StressPlanSchema, SavedStressPlanSchema, PreparedTestDataSchema, createProjectSnapshot, compileStressPlan, bindPreparedStressExecution,
+  StressPlanSchema, PreparedTestDataSchema, createProjectSnapshot, compileStressPlan, bindPreparedStressExecution,
   createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker,
   type StressPlan, type PluginRegistry, type PreparedTestData, type StressWorkerChannel,
   StressWorkerSpecSchema, type StressWorkerRuntime,
@@ -12,6 +12,7 @@ import {
 } from "@apicc/core";
 import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./credentials.js";
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
+import { checkLegacyOwner, readLegacyStressPlan } from "./legacyScope.js";
 import { localStressClockDomain, processStressWorkerChannel, spawnLocalStressWorker } from "./stressWorkerTransport.js";
 import { localStressClock } from "./nodeStressClock.js";
 import { prepareReports } from "./reporting.js";
@@ -23,12 +24,13 @@ const workerConfigSchema = z.object({ kind: z.literal("plan"), root: z.string(),
   preparedTestData: PreparedTestDataSchema, confirmedTargetOrigins: z.array(z.string()), pluginRuntimeVersion: z.literal(1), pluginRuntimeSnapshot: z.unknown() }).strict();
 const legacyWorkerConfigSchema = StressWorkerSpecSchema.omit({ protocolVersion: true, shardId: true }).extend({ kind: z.literal("legacy"), pluginRuntimeVersion: z.literal(1), pluginRuntimeSnapshot: z.unknown() }).strict();
 export async function prepareCliStressPlan(registry: PluginRegistry, root: string, projectPath: string, plan: StressPlan, credentials: CredentialHostOptions,
-  signal: AbortSignal, expected?: { definitionRevision: string; credentialVersions: Record<string, string>; networkIdentity: string; preparedTestData: PreparedTestData }): Promise<{
+  signal: AbortSignal, expected?: { definitionRevision: string; credentialVersions: Record<string, string>; networkIdentity: string; preparedTestData: PreparedTestData },
+  loaded?: Awaited<ReturnType<typeof loadWorkspace>>): Promise<{
     execution: ReturnType<typeof bindPreparedStressExecution>;
     prepared: Awaited<ReturnType<typeof prepareExecutionRunFromSnapshot>>;
     evidence: ReturnType<typeof createExecutionEvidenceCollector>;
   }> {
-  const state = await loadWorkspace(registry, root); assertWorkspaceUsable(state);
+  const state = loaded ?? await loadWorkspace(registry, root); assertWorkspaceUsable(state);
   const { project, group } = locateProject(state.workspace, projectPath);
   const snapshot = createProjectSnapshot(project), compiled = compileStressPlan(snapshot, plan);
   const prepared = await prepareExecutionRunFromSnapshot(state.workspace, group.id, project, snapshot, compiled.targets.flatMap((target) => [...target.requests]), credentials,
@@ -42,6 +44,7 @@ export async function prepareCliStressPlan(registry: PluginRegistry, root: strin
 export { createPlanGate } from "@apicc/execution/host";
 
 export interface StressPlanCommandDeps {
+  projectSelector?: string;
   machine?: CliMachineOutput;
   hostVersion: string; pluginSnapshot(): Promise<PluginRuntimeSnapshotV1>;
   registry: PluginRegistry; root(): string | undefined; credentials: CredentialHostOptions; log(line: string): void;
@@ -64,15 +67,17 @@ export function registerStressPlanCommands(program: Command, deps: StressPlanCom
     return { clock: localStressClock, metricPlan: execution.compiled.metricPlan, lifecycle: config.plan.lifecycle, evidence,
       host: createPreparedStressHost(execution, { registry, evidence, workspaceRoot: config.root }, { confirmedTargetOrigins: config.confirmedTargetOrigins }) };
   };
-  program.command("run-stress-plan").argument("<projectPath>").requiredOption("--plan <file>")
+  program.command("run-stress-plan").argument("<projectPath>").requiredOption("--plan <file>", "当前项目 .apicc/stress-plans/<groupId>/<projectId> 内的计划文件或本项目桌面计划")
     .option("--shards <n>", "本机 worker 数", Number, 1).option("--shard-timeout <s>", "worker 超时秒数", Number, 300)
     .option("--allow-target <origin>", "本次确认 origin", (value: string, all: string[]) => [...all, value], []).option("--runs-dir <dir>")
-    .option("--reporters <list>", "压测报告格式 json,html，逗号分隔。默认保存 JSON")
+    .option("--reporters <list>", "压测报告格式 json,html 或支持压测 V2 的插件，逗号分隔。默认保存 JSON")
     .option("--html <file>", "自包含离线 HTML 报告").option("--baseline <reportFile>", "显式基线报告文件")
     .action(async (projectPath: string, opts: { plan: string; shards: number; shardTimeout: number; allowTarget: string[]; runsDir?: string; html?: string; baseline?: string; reporters?: string }) => {
       const root = deps.root(); if (!root) throw new Error("未找到 apicc.workspace.yaml");
-      const raw: unknown = JSON.parse(readFileSync(opts.plan, "utf8"));
-      const saved = SavedStressPlanSchema.safeParse(raw), plan = saved.success ? saved.data.plan : StressPlanSchema.parse(raw);
+      const state = await loadWorkspace(deps.registry,root); assertWorkspaceUsable(state);
+      const {group, project}=locateProject(state.workspace, projectPath);
+      const owner=checkLegacyOwner(root,state.workspace,group.id,project.id,deps.projectSelector);
+      const plan=readLegacyStressPlan(root,opts.plan,owner);
       let baseline: ReturnType<typeof parseStressReport> | undefined;
       if (opts.baseline !== undefined) {
         try { baseline = parseStressReport(JSON.parse(readFileSync(opts.baseline, "utf8"))); }
@@ -83,7 +88,7 @@ export function registerStressPlanCommands(program: Command, deps: StressPlanCom
       const confirmedTargetOrigins = opts.allowTarget.map((value) => { const parsed = new URL(value); if (!["http:", "https:"].includes(parsed.protocol) || parsed.origin !== value) throw new Error("Invalid target origin"); return parsed.origin; });
       const controller = new AbortController(), cancel = () => controller.abort(); process.on("SIGINT", cancel); process.on("SIGTERM", cancel);
       try {
-        const { execution, evidence, prepared } = await prepareCliStressPlan(deps.registry, root, projectPath, plan, deps.credentials, controller.signal);
+        const { execution, evidence, prepared } = await prepareCliStressPlan(deps.registry, root, projectPath, plan, deps.credentials, controller.signal,undefined,state);
         if (baseline && baseline.projectId !== execution.compiled.projectId) throw new Error("压测基线报告不属于当前项目或缺少归属");
         const publish = prepareReports({ kind: "stress-plan", registry: deps.registry, root, projectId: execution.compiled.projectId,
           runsDir: opts.runsDir, reporters: opts.reporters ?? (opts.html === undefined ? "json" : "json,html"), html: opts.html });

@@ -81,7 +81,7 @@ const hasField: AssertContributionV1 = {
 };
 
 const textReporter: ReporterContributionV1 = {
-  kind: "reporter", id: manifest.contributions[1].id,
+  kind: "reporter", id: manifest.contributions[1].id, supports: ["collection", "workflow", "suite"],
   async render(report, outDir) {
     const file = resolve(outDir, "${manifest.name}-report.txt");
     const counts = (value: typeof report.rows) =>
@@ -136,8 +136,8 @@ import { plugin } from "../src/index.js";
 
 describe("${name} 契约", () => {
   it("清单一致且断言贡献可执行", () => {
-    expect(plugin.manifest).toEqual(JSON.parse(readFileSync(new URL("../apicc-plugin.json", import.meta.url), "utf8")));
-    const checked = checkPluginContract(plugin, { config: {} });
+    const staticManifest = JSON.parse(readFileSync(new URL("../apicc-plugin.json", import.meta.url), "utf8"));
+    const checked = checkPluginContract(plugin, { config: {}, staticManifest, hostVersion: "0.1.0" });
     expect(checked.problems).toEqual([]);
     const assertion = checked.contributions.find(item => item.kind === "assert");
     if (assertion?.kind !== "assert") throw new Error("示例断言未注册");
@@ -198,7 +198,7 @@ apicc plugins list
 apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters ${id}/reporter.text
 \`\`\`
 
-reporter 的自由格式 ID 目前仅支持 CLI collection/workflow（run/run-workflow）；suite 与桌面选择器仍固定 html/json/junit，F6 压测报告链不扩展。
+本例报告器声明支持集合、工作流和套件。压测报告需另行声明支持的版本、证据范围和回调。
 文本分别展示执行行、可选逻辑结果及请求事实；逻辑恢复通过不会抹掉执行行失败。输入是宿主按本次运行策略投影的 ReportView，不是私密凭据访问入口。
 协议/认证贡献仅在用户 bindings.protocols / bindings.auths 显式绑定现有 kind 后启用，默认保持内置。
 

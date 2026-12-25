@@ -7,7 +7,9 @@ import {agentList} from "./assets.js";
 
 export async function runtimeInfo(){
   const {coreBuildId,scriptApiId,capabilities}=await readBuildIdentity();
-  return {coreBuildId,scriptApiId,capabilities,platform:process.platform,node:process.versions.node,v8:process.versions.v8,
+  return {coreBuildId,scriptApiId,capabilities,installationNode:">=22.19.0",
+    configurationScopes:{runtime:"process",onlineProfile:"user",pluginInstall:"user",modelConnection:"user",assetBinding:"project",
+      privateMaterial:"user-project",agentAssignment:"workspace-project"},platform:process.platform,node:process.versions.node,v8:process.versions.v8,
     compatibleRuntime:CONTROLLED_RUNTIMES.some(item=>item.nodeVersion===process.versions.node
       && item.v8Version===process.versions.v8 && scriptApiId===item.scriptApiId),controlled:CONTROLLED_RUNTIMES};
 }
@@ -22,7 +24,9 @@ export const capabilities:Operation={
     const permissions=ctx.permissions!;
     if(!remote){
       const runtime=await runtimeInfo();
-      locations.push({kind:"local",runtime,plugins:ctx.pluginSnapshot!==undefined,
+      // Built-in entry points know the switch without loading user code during discovery.
+      const plugins=ctx.pluginsEnabled ?? (await ctx.pluginSnapshot?.())?.enabled ?? false;
+      locations.push({kind:"local",runtime,plugins,
         scripts:module==="online"?"project-policy":ctx.localProfile??"no-script",
         run:permissions.run&&runtime.compatibleRuntime});
     }

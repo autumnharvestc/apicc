@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { CliInputError } from "./machineOutput.js";
 import {
   isStressReportV2, renderStressHtml,
-  type PluginRegistry, type ReadableStressReport, type Reporter, type RunResult, type StressComparison,
+  type PluginRegistry, type ReadableStressReport, type HostReporter as Reporter, type RunResult, type StressComparison,
 } from "@apicc/core";
 import { localReportDirectory, localReportId } from "./mcp/reports.js";
 
@@ -85,19 +85,24 @@ function writeExclusive(path: string, value: string, probe = false): void {
   }
 }
 
-function formatsFor(options: ReportOptions): { formats: string[]; renderers: Reporter[] } {
+export function formatsFor(options: Pick<ReportOptions,"kind"|"reporters"|"registry"|"html">): { formats: string[]; renderers: Reporter[] } {
   const formats = options.reporters.split(",").map(format => format.trim());
   const invalid = (reason: string) => new CliInputError("report_format_invalid", reason);
   if (formats.some(format => !format) || new Set(formats).size !== formats.length) throw invalid("报告格式不能为空或重复");
-  if (options.kind === "stress" || options.kind === "stress-plan") {
-    if (formats.some(format => !["json", "html"].includes(format))) throw invalid("压测报告格式仅支持 json,html");
+  const kind=options.kind;
+  const stress=kind==="stress"||kind==="stress-plan";
+  if (stress) {
     if (options.html !== undefined && (!formats.includes("html") || !options.html.trim())) throw invalid("请为 HTML 报告指定有效文件并启用 html 格式");
-    return { formats, renderers: [] };
   }
-  const renderers = formats.filter(format => format !== "json").map(format => {
-    if (options.kind === "suite" && !["html", "junit"].includes(format)) throw invalid("套件报告格式仅支持 html,json,junit");
+  const renderers = formats.filter(format => format !== "json" && !(stress && format==="html")).map(format => {
     const reporter = options.registry.getReporter(format);
     if (!reporter || typeof reporter.render !== "function") throw invalid("未注册报告格式，请检查格式和插件是否已启用");
+    if (stress) {
+      if (!reporter.stress?.versions.includes(kind==="stress"?1:2)||typeof reporter.stress.render!=="function")
+        throw invalid("报告器不支持该压测报告版本");
+    } else if (reporter.supports?!reporter.supports.includes(kind):kind==="suite"&&!["html","junit"].includes(format)) {
+      throw invalid("报告器不支持当前运行类型");
+    }
     return reporter;
   });
   return { formats, renderers };
@@ -110,11 +115,13 @@ function writeJson(file: string, report: Report): void {
   writeExclusive(file, json);
 }
 
-async function renderFile(reporter: Reporter, result: RunResult, directory: string): Promise<string> {
+async function renderFile(reporter: Reporter, result: Report, directory: string): Promise<string> {
   // SDK reporters often use a fixed basename. Give each invocation its own output directory.
   const out = ["html", "junit"].includes(reporter.format) ? directory : join(directory, `plugin-${randomUUID()}`);
   if (out !== directory) mkdirSync(out);
-  const path = await reporter.render(result, out, { alreadyProjected: true });
+  const path = "cases" in result ? await reporter.render(result, out, { alreadyProjected: true })
+    : await reporter.stress!.render(result,out,{alreadyProjected:true});
+  if (lstatSync(path).isSymbolicLink()) throw new Error("报告器返回了链接");
   const file = realpathSync(path);
   const local = relative(realpathSync(out), file);
   if (isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`) || !lstatSync(file).isFile()) throw new Error("报告器未返回有效文件");
@@ -144,7 +151,7 @@ export function prepareReports(options: ReportOptions) {
     json = join(directory, `${name}.json`);
     html = options.html === undefined ? join(directory, `${name}.html`) : resolve(options.html);
     writeExclusive(join(directory, `.${name}.tmp`), "\n", true);
-    if (formats.includes("html") && !renderers.length) writeExclusive(html, "\n", true);
+    if (formats.includes("html") && (options.kind==="stress"||options.kind==="stress-plan")) writeExclusive(html, "\n", true);
   } catch (error) {
     throw new CliInputError("report_destination_invalid", `报告输出预检失败：${failureReason(error, "请检查目录归属、符号链接和写入权限")}`);
   }
@@ -172,12 +179,11 @@ export function prepareReports(options: ReportOptions) {
         }
       } catch (error) { failed("json", error); }
     }
-    if ("cases" in report) {
-      for (const renderer of renderers) {
-        try { record(renderer.format, await renderFile(renderer, report, directory)); }
-        catch (error) { failed(renderer.format, error); }
-      }
-    } else if (formats.includes("html")) {
+    for (const renderer of renderers) {
+      try { record(renderer.format, await renderFile(renderer, report, directory)); }
+      catch (error) { failed(renderer.format, error); }
+    }
+    if (!("cases" in report) && formats.includes("html")) {
       try {
         writeExclusive(html, renderStressHtml(report, comparison));
         record("html", html);

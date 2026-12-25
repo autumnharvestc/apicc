@@ -386,7 +386,7 @@ describe("run-case（opt-in 执行类工具）", () => {
     };
     const hostLogs: string[] = [];
     const mcp = createMcpServer(fixtureRoot, {
-      allowRun: true,
+      allowRun: true, localProfile:"trusted-core-script",
       registry: createDefaultRegistry(),
       secretStore,
       log: (line) => hostLogs.push(line),

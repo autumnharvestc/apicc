@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, opendirSync, openSync, fstatSync, readSync, closeSync, mkdirSync } from "node:fs";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { StressReportSchema, ReadableStressReportSchema, type RunResult, type ReadableStressReport } from "@apicc/core";
+import { redactAiText, StressReportSchema, ReadableStressReportSchema, type RunResult, type ReadableStressReport } from "@apicc/core";
 import { z } from "zod";
 import type { McpReportDiagnostic, McpRun } from "./source.js";
 
@@ -121,12 +121,23 @@ function fileMetadata(path: string) {
   return { size: stat.size, stamp: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` };
 }
 
+/** Historical values come from the verified archive. Never infer a submitter from the reader. */
+export function archivedRun(report:RunResult|ReadableStressReport,reportId:string,projectId:string):McpRun {
+  const base={runId:reportId,reportId,projectId,state:"ended",reportState:"archived",location:{kind:"local" as const},
+    startedAt:report.startedAt,finishedAt:report.finishedAt,definitionRevision:report.definitionRevision};
+  if(!("cases" in report))return {...base,kind:"stress"};
+  const kind=report.kind==="workflow"||report.workflow?"workflow":report.kind==="suite"||report.suite?"suite":"collection";
+  const status=report.workflow?.verdict??report.suite?.verdict;
+  const verdict=status==="passed"||status==="failed"||status==="aborted"?status:
+    report.moduleStopped?"aborted":report.failed?"failed":report.passed?"passed":undefined;
+  return {...base,kind,verdict,name:redactAiText(report.collectionName).slice(0,256),nameSource:"archive"};
+}
+
 function header(file: ArchiveFile, size: number): Header {
   const parsed = parseFile(file.path, size);
   if ("issue" in parsed) return parsed;
   const { owner, report, revision } = parsed;
-  return { owner, revision, view: { runId: file.reportId, projectId: owner, state: "ended", reportState: "archived",
-    startedAt: report.startedAt, finishedAt: report.finishedAt, definitionRevision: report.definitionRevision } };
+  return { owner, revision, view: archivedRun(report,file.reportId,owner) };
 }
 
 /** Rebuild from old originals without mutating the workspace. Reuse only unchanged metadata. */

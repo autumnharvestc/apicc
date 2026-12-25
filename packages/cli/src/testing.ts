@@ -4,8 +4,9 @@ import { createExecutionEvidenceCollector, createProjectSnapshot, prepareTestDat
 import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./credentials.js";
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
 import { createOutputSanitizer } from "./output.js";
-import { prepareReports } from "./reporting.js";
-import type { CliMachineOutput } from "./machineOutput.js";
+import { formatsFor, prepareReports } from "./reporting.js";
+import { CliInputError, type CliMachineOutput } from "./machineOutput.js";
+import { checkLegacyOwner, legacyError } from "./legacyScope.js";
 
 interface TestOptions {
   project: string;
@@ -22,14 +23,19 @@ export function registerTestingCommands(program: Command, host: {
   machine?: CliMachineOutput;
   log: (line: string) => void;
   workspaceRoot: () => string | null;
+  projectSelector?: string;
   credentialOptions: CredentialHostOptions;
 }): void {
   const group = program.command("test").description("当前项目测试套件");
   const load = async (opts: TestOptions) => {
     const root = host.workspaceRoot();
-    if (!root) throw new Error("未找到 apicc.workspace.yaml");
+    if (!root) throw legacyError("未找到 apicc.workspace.yaml");
     const state = await loadWorkspace(host.registry, root); assertWorkspaceUsable(state);
-    return { root, workspace: state.workspace, ...locateProject(state.workspace, opts.project) };
+    let location;
+    try { location=locateProject(state.workspace, opts.project); }
+    catch { throw legacyError("未找到项目，请核对 --project 的完整 UUID 路径。"); }
+    checkLegacyOwner(root,state.workspace,location.group.id,location.project.id,host.projectSelector);
+    return { root, workspace: state.workspace, ...location };
   };
   group.command("list").requiredOption("--project <path>", "项目完整 UUID 路径").action(async (opts: TestOptions) => {
     const { project } = await load(opts);
@@ -39,7 +45,7 @@ export function registerTestingCommands(program: Command, host: {
     group.command(mode).argument("<suiteId>").requiredOption("--project <path>", "项目完整 UUID 路径")
       .option("--env <id>", "本次环境 ID 或唯一名称").option("--dataset <id>", "本次数据集 ID")
       .option("--fail-fast", "本次首错停止").option("--allow-draft", "本次允许 draft 工作流")
-      .option("--reporters <list>", "本次报告格式 html,json,junit").option("--runs-dir <path>", "本次报告目录")
+      .option("--reporters <list>", "本次报告格式 html,json,junit 或声明支持套件的插件").option("--runs-dir <path>", "本次报告目录")
       .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
       .action(async (suiteId: string, opts: TestOptions) => {
         const controller = new AbortController(); const abort = () => controller.abort();
@@ -54,18 +60,18 @@ export function registerTestingCommands(program: Command, host: {
             if (environments.length !== 1) throw new Error("环境不存在或名称有歧义");
             environmentId = environments[0]!.id;
           }
-          const reporters = opts.reporters?.split(",").map((format) => format.trim());
-          if (reporters?.some((format) => !["html", "json", "junit"].includes(format))) throw new Error("报告格式仅支持 html,json,junit");
+          const reporters=opts.reporters===undefined?undefined:formatsFor({
+            registry:host.registry,kind:"suite",reporters:opts.reporters}).formats;
           const overrides: SuiteRunOverrides = { ...(environmentId === undefined ? {} : { environmentId }), ...(opts.dataset === undefined ? {} : { datasetId: opts.dataset }),
             ...(opts.failFast === undefined ? {} : { failFast: opts.failFast }), ...(opts.allowDraft === undefined ? {} : { allowDraft: opts.allowDraft }),
-            ...(reporters === undefined ? {} : { reporters: reporters as ("html" | "json" | "junit")[] }) };
+            ...(reporters === undefined ? {} : { reporters: reporters.filter((r):r is "html"|"json"|"junit"=>["html","json","junit"].includes(r)) }) };
           const snapshot = createProjectSnapshot(project); const plan = resolveSuitePlan(snapshot, suiteId, overrides);
           const data = await prepareTestData(snapshot, plan.selections, { workspaceRoot: root });
           const preview = validateSuiteData(plan, data);
           validateSuiteExecution(snapshot, plan, host.registry);
-          if (mode === "preview") { host.log(JSON.stringify(preview)); return; }
+          if (mode === "preview") { host.log(JSON.stringify({...preview,...(reporters&&{reporters})})); return; }
           const publish = prepareReports({ kind: "suite", registry: host.registry, root, projectId: project.id,
-            runsDir: opts.runsDir, reporters: plan.reporters.length ? plan.reporters.join(",") : "json" });
+            runsDir: opts.runsDir, reporters: opts.reporters??(plan.reporters.length ? plan.reporters.join(",") : "json") });
           const prepared = await prepareExecutionRunFromSnapshot(workspace, group.id, project, snapshot, suiteCaseRequests(snapshot, plan), host.credentialOptions,
             undefined, undefined, { workspaceRoot: root, environmentId: plan.environmentId, preparedTestData: data, signal: controller.signal });
           const output = createOutputSanitizer(prepared.secrets);
@@ -83,7 +89,7 @@ export function registerTestingCommands(program: Command, host: {
         } catch (error) {
           process.exitCode = 1;
           const message = sanitizer.redactText(error instanceof Error ? error.message : "套件执行失败");
-          if (host.machine) host.machine.fail(new Error(message));
+          if (host.machine) host.machine.fail(error instanceof CliInputError ? error : new Error(message));
           else host.log(message);
         } finally {
           if (mode === "run") { process.off("SIGINT", abort); process.off("SIGTERM", abort); }

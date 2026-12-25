@@ -1,6 +1,6 @@
 /** Independent Node client. Its only dependencies are Node built-ins and versioned public operations. */
 import {spawn} from "node:child_process";
-import {isAbsolute,join} from "node:path";
+import {isAbsolute,join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {mkdtemp,rm,writeFile} from "node:fs/promises";
 import {setTimeout as pause} from "node:timers/promises";
@@ -9,11 +9,12 @@ export const schemaVersion=1;
 export type ProjectRef=`project:${string}`;
 export type TargetRef=`target:${string}`;
 export type Location={kind:"local"}|{kind:"agent";agentId:string};
-export type Page<T>={items:T[];nextCursor?:string;revision?:string;diagnostics?:unknown[]};
+export type Page<T>={items:T[];projectRef?:ProjectRef;next?:string;nextCursor?:string;revision?:string;diagnostics?:unknown[]};
 export type PageArgs={limit?:number;cursor?:string};
 export type Project={projectId:string;projectRef:ProjectRef;groupId:string;workspaceId:string;name:string};
 export type Asset={name:string;kind:string;id:string;assetRef:string;targetRef?:TargetRef;method?:string;path?:string;directory?:string[];
-  apiId?:string;collectionId?:string;folderIds?:string[];apiName?:string;tags?:string[];status?:string};
+  apiId?:string;collectionId?:string;folderIds?:string[];scope?:string;
+  locator?:{apiId:string;collectionId:string;folderIds:string[];caseId:string;scope:string};apiName?:string;tags?:string[];status?:string};
 export type Proposal={proposalId:string;status:string;revision:string;currentRevision:string;changes:unknown[]};
 export type WorkflowInputs=Record<string,unknown>;
 export type PlanOptions={inputs?:WorkflowInputs;maxConcurrency?:number;timeoutMs?:number;datasetId?:string};
@@ -25,11 +26,26 @@ export type PlanPreview={
   maxConcurrency?:number;timeoutMs?:number;inputNames?:string[];
 };
 export type Target={options?:PlanOptions;draftApproval?:string;expectedRevision?:string;targetRef:TargetRef;environmentId?:string;location:Location};
-export type Prepared={ticketId:string;expiresAt:string;environmentId?:string|null;definitionRevision:string;location:Location};
-export type Run={runId:string;jobId?:string;runRef?:string;reportId?:string;state:"unknown"|"queued"|"preparing"|"running"|"ended";reportState?:string;location?:Location};
-export type CollectionScope={scopeRef:string;recursive:boolean;environmentId?:string;location:Location};
-export type CollectionPreview={projectRef:ProjectRef;status:"prepared"|"preview";ticketId?:string;binding:string;
-  revision:string;environmentId?:string|null;location:Location;items:{targetRef:TargetRef;name:string;apiName?:string}[]};
+export type Prepared={
+  ticketId:string;expiresAt:string;environmentId?:string|null;definitionRevision:string;location:Location;
+  environmentSource?:"none"|"inner"|"outer"|"both";destination?:string;
+  usesDraft?:boolean;
+  requestSelection?:"case-override"|"definition";dataRows?:number|null;
+};
+export type Run={
+  runId:string;jobId?:string;runRef?:string;reportId?:string;
+  state:"unknown"|"queued"|"preparing"|"running"|"ended";reportState?:string;location?:Location;
+  name?:string;nameSource?:"current-project"|"archive";actor?:string;kind?:string;verdict?:string;
+  startedAt?:string|number;finishedAt?:string|number;submittedAt?:string;retentionUntil?:string;
+  definitionRevision?:string;currentDefinitionRevision?:string;snapshotId?:string;
+  manifestHash?:string;currentManifestHash?:string;
+};
+export type CollectionScope={scopeRef:string;expectedRevision?:string;recursive:boolean;environmentId?:string;location:Location};
+export type CollectionItem={targetRef:TargetRef;name:string;apiName?:string;scope?:string;dataRows?:number|null};
+export type CollectionPreview={projectRef:ProjectRef;status:"prepared"|"preview"|"invalid"|"empty";ticketId?:string;binding?:string;
+  revision:string;environmentId?:string|null;location:Location;items:CollectionItem[];applicable?:number;plannedRows?:number|null;
+  invalidCount?:number;invalid?:(CollectionItem&{reason:string})[];skippedCount?:number;
+  skipped?:(string|(CollectionItem&{reason:string}))[];changed?:string[];requiresConfirmation?:boolean};
 export type StressSelection={planRef:string;version?:string;mode:"trial"|"formal";environmentId?:string;workerCount?:number;
   timeoutMs?:number;location:{kind:"local"}|{kind:"agent";agentId:string;peerAgentIds?:string[]}};
 export type StressPreview={runId:string;previewId:string;confirmation:string;[field:string]:unknown};
@@ -81,7 +97,9 @@ export function createPlatform(transport:Transport) {
     },
     project(projectRef:ProjectRef){
       requireRef(projectRef);
+      let closed=false;
       const call=<T=Record<string,unknown>>(name:string,args:Record<string,unknown>={},signal?:AbortSignal)=>{
+        if(closed) return Promise.reject(new PlatformError("project_closed","The project client is closed. Select the project again."));
         if("projectRef" in args || "projectId" in args)throw new PlatformError("conflicting_project","Project selection is immutable.");
         return request<T>({name,arguments:args,projectRef,signal});
       };
@@ -92,11 +110,17 @@ export function createPlatform(transport:Transport) {
       }
       return Object.freeze({
         projectRef,
+        /** Stop new calls on this handle only. Preserve in-flight receipts and the shared transport. */
+        close(){closed=true;},
         list:async(filter:Filter={},signal?:AbortSignal)=>page(await call<Page<Asset>>("list-assets",{...filter},signal)),
         asset:(assetRef:string,signal?:AbortSignal)=>call<{revision:string;data?:unknown;asset?:Asset}&Record<string,unknown>>("get-asset",{assetRef},signal),
         agents:async(filter:PageArgs={},signal?:AbortSignal)=>page(await call<Page<{id:string;name:string;status:string;executable:boolean}>>("list-assets",{...filter,kind:"agents"},signal)),
-        previewPlan:(kind:"suite"|"workflow",{targetRef,location,environmentId,options}:Target,signal?:AbortSignal)=>
-          call<PlanPreview>(kind+"-preview",{...options,targetRef,location,environmentId},signal),
+        previewPlan:async(kind:"suite"|"workflow",{targetRef,location,environmentId,options,expectedRevision}:Target,signal?:AbortSignal)=>{
+          const plan=await call<PlanPreview>(kind+"-preview",{...options,targetRef,location,environmentId},signal);
+          if(expectedRevision!==undefined&&plan.revision!==expectedRevision)
+            throw new PlatformError("revision_conflict","Project changed. Read the current definition and review again.");
+          return plan;
+        },
         prepare:async(input:Target,signal?:AbortSignal)=>{
           const prepared=await call<Prepared>("prepare-run",{...input},signal);
           if("state" in prepared && prepared.state==="approval-required")
@@ -144,7 +168,8 @@ export function createPlatform(transport:Transport) {
           async prepareItem(plan:CollectionPreview,index:number,signal?:AbortSignal){
             if(plan.projectRef!==projectRef)throw new PlatformError("conflicting_project","Select a preview owned by this project.");
             const item=plan.items[index];
-            if(!Number.isInteger(index)||!item||!plan.revision)throw new PlatformError("invalid_argument","Select a case from the fixed preview.");
+            if((plan.status!=="preview"&&plan.status!=="prepared")||plan.invalidCount||!Number.isInteger(index)||!item||!plan.revision)
+              throw new PlatformError("invalid_argument","Select a case from a valid fixed preview.");
             return call<Prepared>("prepare-run",{targetRef:item.targetRef,location:plan.location,expectedRevision:plan.revision,
               ...(plan.environmentId?{environmentId:plan.environmentId}:{})},signal);
           },
@@ -191,8 +216,12 @@ export function mcpTransport(client:{callTool(args:{name:string;arguments:Record
     if(body.schemaVersion!==schemaVersion)invalid();
     const data=body.data;
     if(result.isError){
-      const message=object(data)&&typeof data.error==="string"?data.error:"Operation failed. Check the original receipt.";
-      throw new PlatformError("tool_error",message,false,{schemaVersion,data});
+      const problem=object(data)?data:{};
+      const shortCode=(v:unknown):v is string=>typeof v==="string"&&/^[a-z][a-z0-9_-]{0,79}$/.test(v);
+      const code=shortCode(problem.code)?problem.code:shortCode(problem.error)?problem.error:"tool_error";
+      const message=typeof problem.message==="string"?problem.message:typeof problem.error==="string"?
+        problem.error:"Operation failed. Check the original receipt.";
+      throw new PlatformError(code,message,false,{schemaVersion,data});
     }
     if(!object(data))invalid();
     const page=object(body.completeness)?body.completeness:undefined;
@@ -209,7 +238,7 @@ function value(v:unknown){
 }
 export function cliTransport(options:CliOptions):Transport{
   if(!isAbsolute(options.cli)||options.node&&!isAbsolute(options.node)||Boolean(options.workspace)===Boolean(options.onlineProfile)) throw new TypeError("Explicit CLI path and one source required");
-  const scope=options.workspace?["--workspace",options.workspace]:["--online-profile",options.onlineProfile!];
+  const scope=options.workspace?["--workspace",resolve(options.workspace)]:["--online-profile",options.onlineProfile!];
   const {cli,node,allowWrite,allowRun,allowAi,allowStress,timeoutMs}=options;
   return async r=>{
     const a=r.arguments;
@@ -220,7 +249,7 @@ export function cliTransport(options:CliOptions):Transport{
         if(a[key]!==true) args.push(value(String(a[key])));
       }
     };
-    if(!allowRun&&["start-run","cancel-run","discard-run"].includes(r.name))
+    if(!allowRun&&["prepare-run","start-run","cancel-run","discard-run"].includes(r.name))
       throw new PlatformError("run_disabled","Enable allowRun explicitly for this transport.");
     let tmp:string|undefined;
     async function privateInput(flag:string,payload:unknown){

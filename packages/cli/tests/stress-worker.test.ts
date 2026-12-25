@@ -326,7 +326,9 @@ describe("run-stress --shards", () => {
     const state = await fileStorage.load(root), workspace = structuredClone(state.workspace);
     workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!.cases[0]!.assertions = [{ id: "field", target: "bodyJson", op: "example.demo/assert.has-field", expected: "missingField" }];
     const initial = await fileStorage.load(workspaceRoot); await fileStorage.save(workspaceRoot, workspace, { expectedRevision: initial.revision, deletions: [] });
-    const planFile = join(isolated, "plan.json"); writeFileSync(planFile, JSON.stringify({ formatVersion: 1, maxVus: 2, target: { kind: "case", collectionId: COLLECTION_ID, apiId: API_ID, caseId: CASE_ID }, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 2 } }));
+    const planDir = join(workspaceRoot, ".apicc", "stress-plans", GROUP_ID, PROJECT_ID);
+    mkdirSync(planDir, {recursive:true});
+    const planFile = join(planDir, "plan.json"); writeFileSync(planFile, JSON.stringify({ formatVersion: 1, maxVus: 2, target: { kind: "case", collectionId: COLLECTION_ID, apiId: API_ID, caseId: CASE_ID }, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 2 } }));
     const previous = process.cwd(); process.chdir(workspaceRoot);
     try {
       const runsDir = join(isolated, kind), logs: string[] = [], before = seenPaths.length;
@@ -424,7 +426,9 @@ describe("run-stress --shards", () => {
       expect(code).toBe(0); expect(redirectHops).toHaveLength(2);
       expect(redirectHops[1]! - redirectHops[0]!).toBeGreaterThanOrEqual(950);
       expect(readLastReport(join(root, ".apicc", "redirect-run"))).toMatchObject({ totalRequests: 1, ok: 1 });
-      const planFile = join(root, '.apicc', 'short-arrival.json'), logs: string[] = [];
+      const planDir = join(root, '.apicc', 'stress-plans', GROUP_ID, PROJECT_ID);
+      mkdirSync(planDir, {recursive:true});
+      const planFile = join(planDir, 'short-arrival.json'), logs: string[] = [];
       writeFileSync(planFile, JSON.stringify({ formatVersion: 1, target: { kind: 'case', collectionId: COLLECTION_ID, apiId: API_ID, caseId: CASE_ID },
         load: { kind: 'constant-arrival', rate: 0.6 }, maxVus: 1, termination: { durationMs: 1000 } }));
       await runCli(['run-stress-plan', `groups/${GROUP_ID}/projects/${PROJECT_ID}`, '--plan', planFile, '--runs-dir', join(root, '.apicc', 'short-arrival-run')], createDefaultRegistry(), line => logs.push(line));

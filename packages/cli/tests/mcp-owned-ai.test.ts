@@ -16,14 +16,29 @@ it("r55_ai_analysis_refuses_the_actual_owned_failure_before_any_ai_fetch_or_busi
     request.body = { kind: "binary", file: { path: driverPath }, contentType: "application/octet-stream" };
   } });
   f.writeDriver("fixed-before-prepare");
-  const adapter = createMcpLocalExecutionHost({ networkPrivateRoot: join(f.privateRoot, "network") }), started = vi.spyOn(adapter, "start");
+  const adapter = createMcpLocalExecutionHost({ networkPrivateRoot: join(f.privateRoot, "network") });
+  // The earlier admission check must reject ordinary changes without creating a run.
+  // Exercise the remaining file race after that check, at the actual adapter boundary.
+  const execute = adapter.start.bind(adapter);
+  const started = vi.spyOn(adapter, "start").mockImplementation((...args) => {
+    f.writeDriver("changed-after-admission-before-read");
+    return execute(...args);
+  });
   const host = createMcpExecutionHost({ source: f.source, privateRoot: f.privateRoot, localHost: adapter });
   let sourceFactory: ReturnType<typeof vi.spyOn> | undefined, aiRequests = 0;
   try {
-    const ticket = await host.prepare(f.input, signal()); f.writeDriver("changed-source-before-business-start");
+    const stale = await host.prepare(f.input, signal());
+    f.writeDriver("changed-before-admission");
+    await expect(host.start({ticketId:stale.ticketId,intentId:"stale-before-accept"},signal())).rejects.toThrow("mcp-material-changed");
+    expect(started).not.toHaveBeenCalled();
+    expect(f.requests).toEqual([]);
+    expect((await f.source.listRuns(f.input.projectId,{},signal())).items).toEqual([]);
+    const ticket = await host.prepare(f.input, signal());
     const run = await host.start({ ticketId: ticket.ticketId, intentId: "ai-owned-known-failure" }, signal());
     expect((await outcome(() => started.mock.results[0]!.value)).error).toBe("FILE_SOURCE_CHANGED");
     expect(await f.source.getReport(run.runId, {}, signal())).toMatchObject({ failure: { executionFact: "not-started", reasonCode: "FILE_SOURCE_CHANGED" } });
+    expect((await f.source.listRuns(f.input.projectId,{},signal())).items)
+      .toMatchObject([{runId:run.runId,state:"ended"}]);
     // Only factory selection is substituted: all authority, paging and report reads stay on this actual source.
     sourceFactory = vi.spyOn(sources, "createMcpSource").mockResolvedValue(f.source);
     const command = new Command();

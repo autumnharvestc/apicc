@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import * as intents from "../src/mcp/intents.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { executionFixture, localCaseExecutionFixture, onlineLocalCaseExecutionFixture, observeActualPreparation, outcome, signal } from "./mcp-execution.fixture.js";
 import { executionCapabilityFor } from "../src/mcp/executionCapabilities.js";
@@ -21,6 +22,107 @@ it("online_local_remaining_same_ticket_returns_owned_run_without_remote_intent_l
   } finally { f.target.release(); await host.close(); await f.close(); }
 });
 
+it("never dispatches a start admitted after host close or leaves a submitting receipt",async()=>{
+  const f=await onlineLocalCaseExecutionFixture();
+  const capability=executionCapabilityFor(f.source);
+  if(capability.kind!=="online") throw Error("online fixture required");
+  const journal=intents.createMcpIntentJournal(f.privateRoot);
+  const realAdmit=journal.admit;
+  let release!:()=>void, entered!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const admitted=new Promise<void>(resolve=>{entered=resolve;});
+  const useJournal=vi.spyOn(intents,"createMcpIntentJournal").mockReturnValueOnce({...journal,async admit(...args){
+    const row=await realAdmit(...args);
+    entered();await gate;
+    return row;
+  }});
+  const start=vi.spyOn(capability.member,"start");
+  const host=createMcpExecutionHost({source:f.source,privateRoot:f.privateRoot});
+  let starting:ReturnType<typeof outcome>|undefined;
+  try {
+    const {ticketId}=await host.prepare(f.input,signal());
+    starting=outcome(()=>host.start({ticketId,intentId:"closed-before-dispatch"},signal()));
+    await admitted;
+    await host.close();
+    release();
+    expect((await starting).error).toBe("mcp-execution-host-closed");
+    expect(start).not.toHaveBeenCalled();
+    expect((await journal.read(ticketId))?.state).toBe("rejected");
+    expect((await f.source.listRuns(f.input.projectId,{},signal())).items).toHaveLength(0);
+    expect(f.target.requests).toHaveLength(0);
+    expect(f.counts.submissions).toBe(0);
+  } finally {
+    release();await starting;useJournal.mockRestore();start.mockRestore();
+    await host.close();await f.close();
+  }
+});
+
+it("close waits for an already released result without stopping the same member twice",async()=>{
+  const f=await onlineLocalCaseExecutionFixture();
+  const capability=executionCapabilityFor(f.source);
+  if(capability.kind!=="online") throw Error("online fixture required");
+  const actual=capability.member.releaseLocalResult.bind(capability.member);
+  let release!:()=>void,entered!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const released=new Promise<void>(resolve=>{entered=resolve;});
+  const pause=vi.spyOn(capability.member,"releaseLocalResult").mockImplementation(async prepared=>{
+    await actual(prepared);entered();await gate;
+  });
+  const stop=vi.spyOn(capability.member,"stopOwnedLocalRun");
+  const host=createMcpExecutionHost({source:f.source,privateRoot:f.privateRoot});
+  try {
+    const {ticketId}=await host.prepare(f.input,signal());
+    const {runId}=await host.start({ticketId,intentId:"released-before-close"},signal());
+    f.target.release();await released;
+    let closed=false;
+    const closing=outcome(async()=>{await host.close();closed=true;});
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    expect(closed).toBe(false);
+    release();
+    expect((await closing).error).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    expect(await f.source.getRun(runId,signal(),f.input.projectId)).toMatchObject({state:"ended",reportState:"archived"});
+    expect(f.target.requests).toHaveLength(1);
+  } finally {
+    release();f.target.release();
+    pause.mockRestore();stop.mockRestore();
+    try {await host.close();} finally {await f.close();}
+  }
+});
+
+it("scope removal during a pending start cannot bypass shutdown of remaining tickets",async()=>{
+  const f=await onlineLocalCaseExecutionFixture();
+  const capability=executionCapabilityFor(f.source);
+  if(capability.kind!=="online") throw Error("online fixture required");
+  const actual=capability.member.start.bind(capability.member);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const start=vi.spyOn(capability.member,"start").mockImplementation(async(...args)=>{
+    const value=await actual(...args);await gate;return value;
+  });
+  const context=vi.spyOn(capability,"contextFor");
+  const discard=vi.spyOn(capability.member,"discardPrepared");
+  const host=createMcpExecutionHost({source:f.source,privateRoot:f.privateRoot});
+  let starting:ReturnType<typeof outcome>|undefined;
+  try {
+    const {ticketId}=await host.prepare(f.input,signal());
+    await host.prepare(f.input,signal());
+    starting=outcome(()=>host.start({ticketId,intentId:"scope-removed"},signal()));
+    await vi.waitFor(()=>expect(f.target.requests).toHaveLength(1));
+    context.mockImplementation(()=>{throw Error("project-scope-mismatch");});
+    await host.close();
+    expect(discard).toHaveBeenCalledOnce();
+    release();
+    expect((await starting).error).toBe("mcp-execution-host-closed");
+    await vi.waitFor(()=>expect(f.target.closedBeforeReply).toContain("/saved-case"));
+    expect(f.counts.submissions).toBe(0);
+  } finally {
+    release();f.target.release();await starting;
+    context.mockRestore();start.mockRestore();discard.mockRestore();
+    try {await host.close();} finally {await f.close();}
+  }
+});
+
 // A real member start can already own Core work before its MCP-facing return is released.
 it("online_local_remaining_close_settles_started_core_while_member_return_is_gated", async () => {
   const f = await onlineLocalCaseExecutionFixture();
@@ -41,8 +143,9 @@ it("online_local_remaining_close_settles_started_core_while_member_return_is_gat
     await arrived;
     await vi.waitFor(() => expect(f.target.requests).toHaveLength(1));
     await host.close();
-    const status = await capability.member.status(capability.contextFor("3"), { kind: "local" }, actualRunId!, signal());
-    expect.soft(status.state).toBe("ended");
+    expect(await f.source.getRun(actualRunId!,signal(),f.input.projectId)).toMatchObject({state:"ended",verdict:"cancelled"});
+    await expect(capability.member.status(capability.contextFor("3"),{kind:"local"},actualRunId!,signal()))
+      .rejects.toThrow("local-run-unavailable-no-backend-handoff");
     const disconnected = await outcome(async () => { await vi.waitFor(() => expect(f.target.closedBeforeReply).toContain("/saved-case")); });
     expect.soft(disconnected.error).toBeNull();
     release();
@@ -171,6 +274,13 @@ it("supported_lifecycle_online_source_local_close_cancels_and_settles_real_membe
   const capability = executionCapabilityFor(f.source);
   if (capability.kind !== "online") throw new Error("online fixture required");
   const cleanup = vi.spyOn(capability.member, "stopOwnedLocalRun");
+  const releaseResult=capability.member.releaseLocalResult.bind(capability.member);
+  let allowRelease!:()=>void;
+  const gate=new Promise<void>(resolve=>{allowRelease=resolve;});
+  const releasing=vi.spyOn(capability.member,"releaseLocalResult").mockImplementation(async prepared=>{
+    await gate;
+    return releaseResult(prepared);
+  });
   const preparation = vi.spyOn(capability.member, "prepare");
   const host = createMcpExecutionHost({ source: f.source, privateRoot: f.privateRoot });
   let runId: string | undefined;
@@ -180,19 +290,32 @@ it("supported_lifecycle_online_source_local_close_cancels_and_settles_real_membe
     const run = await host.start({ ticketId: ticket.ticketId, intentId: "online-source-local-owner-close" }, signal());
     runId = run.runId;
     await vi.waitFor(() => expect(target.requests).toEqual([{ method: "GET", url: "/saved-case" }]));
-    await host.close();
+    let closed=false;
+    const closing=host.close().then(()=>{closed=true;});
+    await vi.waitFor(()=>expect(releasing).toHaveBeenCalledOnce());
+    expect.soft(closed).toBe(false);
+    expect(await capability.member.status(capability.contextFor("3"),{kind:"local"},runId,signal())).toMatchObject({state:"ended"});
+    expect(await capability.member.report(capability.contextFor("3"),{kind:"local"},runId,signal())).toMatchObject({verdict:"cancelled"});
+    allowRelease();
+    await closing;
+    expect(releasing.mock.calls[0]?.[0]).toBe(exactPrepared);
     expect.soft(cleanup.mock.calls).toHaveLength(1);
     expect(cleanup.mock.calls[0]?.[0]).toBe(exactPrepared);
-    const status = await capability.member.status(capability.contextFor("3"), { kind: "local" }, runId, signal());
-    expect.soft(status.state).toBe("ended");
-    if (status.state === "ended") expect(await capability.member.report(capability.contextFor("3"), { kind: "local" }, runId, signal())).toMatchObject({ verdict: "cancelled" });
+    await expect(capability.member.status(capability.contextFor("3"),{kind:"local"},runId,signal()))
+      .rejects.toThrow("local-run-unavailable-no-backend-handoff");
+    expect(await f.source.getRun(runId,signal(),f.input.projectId)).toMatchObject({state:"ended",verdict:"cancelled"});
+    expect(await f.source.getReport(runId,{},signal(),f.input.projectId)).toMatchObject({
+      failure:{reasonCode:"local-run-cancelled",executionFact:"uncertain"},
+    });
     await vi.waitFor(() => expect(target.earlyConnectionCloses()).toBe(1));
     expect(f.counts.submissions).toBe(0);
     expect(target.requests).toHaveLength(1);
   } finally {
-    target.release();
-    if (runId) await capability.member.cancel(capability.contextFor("3"), { kind: "local" }, runId, signal());
-    cleanup.mockRestore(); preparation.mockRestore(); await host.close(); await f.close(); await target.close();
+    allowRelease(); target.release();
+    try { await host.close(); } finally {
+      releasing.mockRestore(); cleanup.mockRestore(); preparation.mockRestore();
+      await f.close(); await target.close();
+    }
   }
 });
 

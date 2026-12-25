@@ -1,24 +1,23 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
-  CollectionRunner,
+  CredentialError,
   createDefaultRegistry,
-  createEventBus,
-  createProjectSnapshot,
-  renderContractMarkdown,
   redactAiText,
   safeAiValue,
   version,
   type PluginRegistry,
 } from "@apicc/core";
-import { prepareExecutionRun, type CredentialHostOptions } from "../credentials.js";
-import { createOutputSanitizer } from "../output.js";
-import { assertWorkspaceUsable, listApiLocations, loadWorkspace, locateApi } from "../workspace.js";
+import { type CredentialHostOptions } from "../credentials.js";
+import {randomUUID} from "node:crypto";
+import {setTimeout as sleep} from "node:timers/promises";
+import {apis,resolveTarget,caseId as savedId} from "../automation/catalog.js";
+
 import { boundedJson } from "./pagination.js";
 import { createMcpSource, type McpSource } from "./source.js";
 import {closeOperations} from "../automation/registry.js";
 import { registerOperations } from "../automation/mcp.js";
-import {listProjects} from "../automation/scope.js";
+import {listProjects,selectedProject,targetReference} from "../automation/scope.js";
 import { registerSourceTools } from "./sourceTools.js";
 import { createMcpExecutionHost, type McpExecutionHostOptions } from "./execution.js";
 import { registerExecutionTools } from "./executionTools.js";
@@ -28,16 +27,22 @@ import { join } from "node:path";
 
 export interface McpServerOptions extends CredentialHostOptions {
   remote?: boolean;
+  syncOrigins?:readonly string[];
+  debugHistoryAppDataDirectory?:string;
   remoteTools?:readonly string[];
+  pluginsEnabled?:boolean;
   pluginSnapshot?:()=>Promise<import("@apicc/core").PluginRuntimeSnapshotV1>;
   allowWrite?: boolean;
   allowStress?: boolean;
+  allowAi?: boolean;
+  aiDeps?:import('../ai/config.js').CliAiConfigDeps;
   allowRun?: boolean;
   registry?: PluginRegistry;
   log?: (line: string) => void;
   maxOutputBytes?: number;
   privateRoot?: string;
   limits?: McpExecutionHostOptions["limits"];
+  onOnlineTicketDiscarded?: McpExecutionHostOptions["onOnlineTicketDiscarded"];
   localHost?: McpExecutionHostOptions["localHost"];
   localProfile?: McpExecutionHostOptions["localProfile"];
 }
@@ -56,7 +61,7 @@ export function createScopedMcpServer(source: McpSource, options: McpServerOptio
   if (host) {
     registerExecutionTools(server, async () => source, async () => host, maxBytes,options.remote);
     const capability = executionCapabilityFor(source);
-    if (capability.kind === "local" && !options.remote) registerLegacyRunCase(server, capability.root, options, maxBytes,source);
+    if (capability.kind === "local" && !options.remote) registerLegacyRunCase(server,maxBytes,async()=>source,async()=>host);
   }
   const close = server.close.bind(server);
   let closing: Promise<void> | undefined;
@@ -68,6 +73,7 @@ export function createScopedMcpServer(source: McpSource, options: McpServerOptio
 
 function executionHost(source: McpSource, options: McpServerOptions) {
   return createMcpExecutionHost({ source, privateRoot: options.privateRoot ?? join(homedir(), ".apicc", "mcp", "execution"),
+    onOnlineTicketDiscarded: options.onOnlineTicketDiscarded,
     limits: options.limits, localHost: options.localHost, localProfile: options.localProfile,
     secretStore: options.secretStore, credentialPrivateRoot: options.credentialPrivateRoot, networkPrivateRoot: options.networkPrivateRoot });
 }
@@ -95,10 +101,6 @@ function errorResult(text: string): { content: Array<{ type: "text"; text: strin
   return { content: [{ type: "text", text }] , isError: true };
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "MCP 操作失败";
-}
-
 export function createMcpServer(root: string, options: McpServerOptions = {}): McpServer {
   const registry = options.registry ?? createDefaultRegistry();
   if (!registry.getStorage()) throw new Error("未注册存储适配器");
@@ -114,7 +116,7 @@ export function createMcpServer(root: string, options: McpServerOptions = {}): M
   registerSourceTools(server, getSource, maxBytes);
   if (allowRun) {
     registerExecutionTools(server, getSource, () => host ??= getSource().then(source => executionHost(source, options)), maxBytes);
-    registerLegacyRunCase(server, root, { ...options, registry }, maxBytes);
+    registerLegacyRunCase(server,maxBytes,getSource,()=>host??=getSource().then(source=>executionHost(source,options)));
   }
   const close = server.close.bind(server);
   let closing: Promise<void> | undefined;
@@ -125,89 +127,63 @@ export function createMcpServer(root: string, options: McpServerOptions = {}): M
   return server;
 }
 
-function registerLegacyRunCase(server: McpServer, root: string, options: McpServerOptions, maxBytes: number, source?: McpSource): void {
-  const registry = options.registry ?? createDefaultRegistry();
-  const credentialOptions = {
-    ...(options.secretStore ? { secretStore: options.secretStore } : {}),
-    ...(options.credentialPrivateRoot ? { credentialPrivateRoot: options.credentialPrivateRoot } : {}),
-  };
-  const API_PATH_DESC = "工作区相对完整 UUID 路径（直接使用 list-apis 返回的 apiPath）";
-    server.registerTool(
-      "run-case",
-      {
-        title: "执行单个接口用例",
-        description: "在完整项目快照和祖先操作上下文中执行接口用例；执行类工具，仅在 --allow-run 时可用。",
-        inputSchema: {
-          apiPath: z.string().min(1).describe(API_PATH_DESC),
-          caseId: z.string().min(1).describe("用例 ID（见 get-api-design 产出的用例表）"),
-        },
-      },
-      async ({ apiPath, caseId },extra) => {
-        let sanitizer = createOutputSanitizer([]);
-        let attempted = false; let executed = false;
-        const boundedError = (message: string) => {
-          const result = errorResult(redactAiText(sanitizer.redactText(message)));
-          try { boundedJson(result, maxBytes); return result; }
-          catch {
-            return errorResult(executed ? "用例已执行；结果超过 MCP 输出预算，未返回完整结果。请勿重试，避免重复业务副作用。"
-              : attempted ? "执行已开始，可能已产生业务副作用；结果超过 MCP 输出预算。请勿重试。"
-                : "本次未开始执行；错误结果超过 MCP 输出预算，请缩小输入选择。");
-          }
-        };
-        try {
-          if (source && !(await listProjects(source,extra.signal)).some(p=>apiPath.startsWith("groups/"+p.groupId+"/projects/"+p.projectId+"/")))
-            return boundedError("项目与当前来源不匹配，请重新选择。");
-          const state = await loadWorkspace(registry, root);
-          assertWorkspaceUsable(state);
-          const location = locateApi(state.workspace, apiPath);
-          const matchingCases = location.api.cases.filter((candidate) => candidate.id === caseId);
-          if (matchingCases.length === 0) return boundedError(`用例不存在: ${caseId}`);
-          const testCase = matchingCases.find((candidate) => candidate.scope === "base");
-          if (!testCase) {
-            const unsupported = matchingCases[0]!;
-            return boundedError(`用例「${unsupported.name}」的 scope（${unsupported.scope}）不适用于 run-case（未选环境，仅 base 适用）`);
-          }
-          const prepared = await prepareExecutionRun(
-            state.workspace,
-            location.group.id,
-            location.project,
-            [location.api],
-            credentialOptions,
-            undefined,
-            undefined,
-            [{
-              collectionId: location.collection.id,
-              apiId: location.api.contract.id,
-              caseId: testCase.id,
-              scope: testCase.scope,
-            }],
-            { workspaceRoot: root },
-          );
-          sanitizer = createOutputSanitizer(prepared.secrets);
-          const runner = new CollectionRunner({
-            registry,
-            bus: createEventBus(),
-            timeouts: { connectTimeoutMs: 10_000, totalTimeoutMs: 30_000 },
-            failFast: true,
-          });
-          attempted = true;
-          const result = await runner.run(prepared.run, location.collection.id, {
-            caseSelection: {
-              apiId: location.api.contract.id,
-              caseId,
-              folderIds: location.folderIds,
-            },
-          });
-          executed = true;
-          const outcome = result.cases[0];
-          if (!outcome) return boundedError(`用例「${testCase.name}」未能产生执行结果`);
-          try {
-            const output = textResult(boundedJson(safeAiValue(sanitizer.redactValue(outcome)), maxBytes));
-            boundedJson(output, maxBytes); return output;
-          } catch { return boundedError("用例已执行；结果超过 MCP 输出预算，无法返回完整结果。请勿重试，避免重复业务副作用。"); }
-        } catch (error) {
-          return boundedError(errorText(error));
+function registerLegacyRunCase(server:McpServer,maxBytes:number,getSource:()=>Promise<McpSource>,
+  getHost:()=>Promise<ReturnType<typeof createMcpExecutionHost>>):void {
+  server.registerTool("run-case",{
+    title:"执行单个接口用例",
+    description:"兼容入口，仅运行当前本地项目的基础用例。环境专属用例请使用 prepare-run 和 start-run。",
+    inputSchema:z.object({apiPath:z.string().min(1),caseId:z.string().min(1)}).strict(),
+  },async({apiPath,caseId},extra)=>{
+    let runId:string|undefined;
+    const error=(reason:string)=>{
+      const fallback=runId?"用例已执行或执行中，结果未能完整返回。请按运行编号查询，勿重试。 "+runId:
+        "本次未开始执行，请核对项目和用例。";
+      try{
+        const result=errorResult(redactAiText(reason));
+        boundedJson(result,maxBytes);
+        return result;
+      }catch{return errorResult(fallback);}
+    };
+    try{
+      const source=await getSource(),signal=extra.signal;
+      const owner=(await listProjects(source,signal)).find(p=>apiPath.startsWith("groups/"+p.groupId+"/projects/"+p.projectId+"/"));
+      if(!owner)return error("项目与当前来源不匹配，请重新选择。");
+      const project=await selectedProject(source,owner,signal);
+      const row=[...apis(project)].find(item=>item.apiPath===apiPath);
+      if(!row)return error("用例不存在");
+      const candidates=row.api.cases.filter(item=>item.id===caseId);
+      if(!candidates.length)return error("用例不存在");
+      const base=candidates.find(item=>item.scope==="base");
+      if(!base)return error("用例「"+candidates[0]!.name+"」的 scope 不适用于 run-case，仅支持 base。");
+      const ref=targetReference(source,project,savedId(row.locator.apiId,base.id,base.scope));
+      const host=await getHost(),projectId=project.projectId;
+      const summary=await host.prepare({projectId,groupId:project.groupId,expectedRevision:project.revision,location:{kind:"local"},
+        target:resolveTarget(source,project,ref)},signal);
+      runId=summary.runId;
+      const run=await host.start({ticketId:summary.ticketId,intentId:randomUUID(),projectId,groupId:project.groupId},signal);
+      runId=run.runId;
+      const cancel=()=>void host.cancel(run.runId,new AbortController().signal,projectId,project.groupId).catch(()=>{});
+      signal.addEventListener("abort",cancel,{once:true});
+      try{
+        if(signal.aborted)cancel();
+        for(;;){
+          const state=await source.getRun(runId,signal,projectId,project.groupId);
+          if(state.state==="ended")break;
+          if(state.state==="unknown")return error("执行结果待核对，请勿重试。运行编号 "+runId);
+          await sleep(50,undefined,{signal});
         }
-      },
-    );
+        const {report,failure}=await source.getReport(runId,{},signal,projectId,project.groupId);
+        if(failure)return error(failure.reasonCode+"，执行错误原文已隐藏 [REDACTED]。请先核对运行编号 "+runId+"，勿重试。");
+        const result=report&&"outcomes" in report?report.outcomes[0]:undefined;
+        if(report&&"outcomes" in report&&report.error)return error((report.failureKind??"执行异常")+"，容器错误原文已隐藏 [REDACTED]。运行编号 "+runId);
+        if(!result)return error("未能取得用例结果，请勿重试。运行编号 "+runId);
+        const output=textResult(boundedJson(safeAiValue({...result,runId}),maxBytes));
+        boundedJson(output,maxBytes);
+        return output;
+      }finally{signal.removeEventListener("abort",cancel);}
+    }catch(problem){
+      if(!runId&&problem instanceof CredentialError)return error(problem.code+": "+problem.refId);
+      return error(runId?"用例已执行或执行中，结果未能完整返回。请勿重试。运行编号 "+runId:"准备失败，请核对执行策略和所需材料。");
+    }
+  });
 }

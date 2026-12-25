@@ -3,25 +3,44 @@
 Node.js 22.19 或以上。使用已安装的 apicc CLI 或已连接、已授权的 MCP 客户端。包含客户端、可执行示例、声明和许可证，运行时不依赖桌面程序。CLI 和控制服务需支持版本 1 的自动化操作。插件作者另装 `@apicc/plugin-sdk`。
 
 ```ts
-import { createPlatform, cliTransport } from "@apicc/platform-sdk";
+import { createPlatform, cliTransport, PlatformError } from "@apicc/platform-sdk";
 
 const client = createPlatform(cliTransport({
   cli: process.env.APICC_CLI_JS!, // 安装目录下的 dist/bin.js 绝对路径
   allowRun: true, // 仅在调用方已启用运行的场景打开
   workspace: process.env.APICC_WORKSPACE!
 }));
-const { items } = await client.projects();
-const match = items.filter(p => p.projectRef === process.env.PROJECT_REF);
-if (match.length !== 1) throw new Error("请先从授权项目列表选择唯一项目");
-const project = client.project(match[0].projectRef);
-const cases = await project.list({ kind: "case", method: "GET", name: "健康检查" });
-const found = cases.items.filter(c => c.targetRef === process.env.CASE_REF);
-if (found.length !== 1 || !found[0].targetRef) throw new Error("请重新查找用例");
-const ticket = await project.prepare({ targetRef: found[0].targetRef, location: {kind:"local"} });
+async function select<T>(
+  read: (cursor?: string) => Promise<{items:T[], nextCursor?:string, revision?:string}>,
+  match: (row:T) => boolean
+) {
+  let cursor: string | undefined;
+  do {
+    const page = await read(cursor);
+    const item = page.items.find(match);
+    if (item) return {item, revision:page.revision};
+    cursor = page.nextCursor;
+  } while (cursor);
+  throw new Error("请核对授权来源与所选引用");
+}
+const owner = await select(cursor => client.projects({cursor}), p => p.projectRef === process.env.PROJECT_REF);
+const project = client.project(owner.item.projectRef);
+const selected = await select(
+  cursor => project.list({ kind:"case", method:"GET", name:"健康检查", cursor }),
+  c => Boolean(c.targetRef) && c.targetRef === process.env.CASE_REF
+);
+const ticket = await project.prepare({
+  targetRef:selected.item.targetRef!, expectedRevision:selected.revision, location:{kind:"local"}
+});
 if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
-  const handle = await project.start(ticket.ticketId, process.env.INTENT_ID);
+  const intent = process.env.INTENT_ID;
+  const handle = await project.start(ticket.ticketId, intent).catch(error => {
+    if (!(error instanceof PlatformError) || error.code !== "failed") throw error;
+    return project.reconcile(intent);
+  });
   const ended = await project.wait(handle.runId);
   if (ended.state === "ended") console.log(await project.report(ended.runId, "summary"));
+  else console.log("请按原意图查询", intent, ended.state);
 } else await project.discard(ticket.ticketId);
 ```
 
@@ -34,6 +53,22 @@ if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
 ## 在独立项目安装
 
 从已安装依赖的源码根目录运行 `node packages/cli/scripts/pack-platform.mjs <输出目录>`，把生成的 tgz 交给调用方。调用方在自己的 Node 工程运行 `npm install ./apicc-platform-sdk-0.1.0.tgz`。SDK 不会自动安装 CLI。cliTransport 需要另行安装配套 CLI，mcpTransport 只需调用方提供已经建立连接的 MCP 客户端。两者的项目和运行方法相同。
+
+## 版本、授权与恢复
+
+| 边界 | 支持条件 | 不匹配时 |
+| --- | --- | --- |
+| 平台 SDK 0.1.0 | Node.js 22.19.0 起，CLI JSON 或 MCP 结构化回执 schemaVersion 1 | 旧版缺少结构化回执会得到 `invalid_receipt` 或 `protocol_version`。升级配套 CLI 或 MCP 宿主，重新列出项目。 |
+| 服务与执行 | 在线通过已连接宿主访问服务，先查询 `capabilities`，再按项目检查代理与运行时 | CLI、服务与代理应使用同一交付版本。旧版只读命令能列资产不代表能执行。切换匹配的运行时并重新预览。 |
+| 插件 | 插件作者另装 `@apicc/plugin-sdk` 0.1.0，插件 API 主版本 1 | 不匹配时停用插件，回到上一份兼容制品并复查绑定。插件包不能代替平台包。 |
+
+CLI 传输在创建时固定工作区绝对路径。默认只读，`allowRun` 同时控制准备、发起、取消和丢弃票据。只开 AI、写入或压测权限不会授予普通运行权限。远程 MCP 的能力以服务的项目授权和逐次审批为准。
+
+`PlatformError.code` 优先采用工具回执的稳定错误码，MCP 只有文字时为 `tool_error`。原工具回执的安全字段保留在 `error.receipt?.data`。收到 `collection-changed` 或 `revision_conflict` 应重新预览。遇到 `report-budget` 可读回执里的首条失败，按 `section="failures"`、`limit=1` 和 `nextCursor` 继续读。超时或通信中断可能没有回执，只用原意图对账。
+
+工作流带输入时，先调用 `project.previewPlan("workflow", target)`，再把同一份输入和所需的草稿批准值交给 `prepare`。CLI 每个调用都是独立进程，要用 `startWithInputs(ticketId, intentId, inputs)` 重新提供原输入。MCP 由原宿主保有输入，使用 `start(ticketId, intentId)`。
+
+批量执行先用 `project.collection.preview({scopeRef, recursive:true, expectedRevision, location, environmentId})`。范围可用当前项目引用或当前项目的模块、目录资产引用。检查 `invalidCount` 和 `invalid`，空清单或无效清单不能执行。仅对核准且有效的条目调用 `project.collection.prepareItem(plan, index)`。远程启动须按项审批。退出或中止后先查已提交项，不重放整批。
 
 ## 增加反例并验证
 

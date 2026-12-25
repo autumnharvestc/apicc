@@ -5,6 +5,11 @@ import { Command } from "commander";
 import { afterEach, expect, it } from "vitest";
 import { openMcpProfile, registerMcpProfileCommands, type McpProfileDeps } from "../src/mcp/profiles.js";
 import { createMcpSource } from "../src/mcp/source.js";
+import { createDefaultRegistry } from "@apicc/core";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createScopedMcpServer } from "../src/mcp/server.js";
+import { runCli } from "../src/main.js";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -222,4 +227,131 @@ it("B06-1 distinguishes local logout from an unconfirmed server logout without e
   await expect(f.run("logout","team")).rejects.toThrow(/本地.*服务端.*未确认/);
   await expect(openMcpProfile("team", f.deps)).rejects.toThrow(/不存在/);
   expect(f.vault.size).toBe(0);
+});
+
+it("B06-4/R01-2 keeps independent read permissions usable after a policy denial, invalidates on identity denial", async () => {
+  const f = service(); await f.login();
+  const fetch = f.deps.mcpFetch!;
+  let revoked = false;
+  f.deps.mcpFetch = async (url, opts) => String(url).endsWith("/external") || revoked
+    ? Response.json({code: "forbidden"}, {status: 403}) : fetch(url, opts);
+  const opened = await openMcpProfile("team", f.deps);
+  const signal = new AbortController().signal;
+  expect((await opened.fetch("https://service.example/api/v1/automation/publications/1/external")).status).toBe(403);
+  expect((await opened.projects(signal)).length).toBe(2);
+  revoked = true;
+  await expect(opened.authenticate(signal)).rejects.toThrow();
+  expect(opened.isInvalid()).toBe(true);
+});
+
+it.each(["discovery", "storage", "abort"])("B06-1/2 revokes the new session on %s failure and preserves the existing profile", async mode => {
+  const f = service();
+  await f.login();
+  const current = (await openMcpProfile("team", f.deps)).profile;
+  const controller = new AbortController();
+  const previousEntry = f.deps.mcpKeyringEntry!;
+  const previousFetch = f.deps.mcpFetch!;
+  const logouts: string[] = [];
+  f.deps.mcpAuthSignal = controller.signal;
+  f.deps.mcpFetch = async (url, init) => {
+    if (String(url).endsWith("/auth/login")) return Response.json({ ...f.session, token: "RENEWED_PRIVATE" });
+    const headers = new Headers(init?.headers);
+    if (String(url).endsWith("/auth/logout")) {
+      expect(init?.signal?.aborted).toBe(false);
+      logouts.push(headers.get("authorization") ?? "");
+    }
+    if (mode === "discovery" && headers.get("authorization") === "Bearer RENEWED_PRIVATE" &&
+      String(url).endsWith("/workspaces")) return new Response(null, { status: 503 });
+    if (headers.get("authorization") === "Bearer RENEWED_PRIVATE") headers.set("authorization", "Bearer SESSION_PRIVATE");
+    return previousFetch(url, { ...init, headers });
+  };
+  f.deps.mcpKeyringEntry = (service, id) => {
+    const entry = previousEntry(service, id);
+    return { ...entry, async setPassword(value) {
+      await entry.setPassword(value);
+      if (mode === "storage") throw new Error("STORE_PRIVATE");
+      if (mode === "abort") controller.abort();
+    } };
+  };
+  await expect(f.login()).rejects.toThrow(/^(?!.*_PRIVATE)/);
+  expect(logouts).toEqual(["Bearer RENEWED_PRIVATE"]);
+  expect(f.vault.size).toBe(1);
+  expect((await openMcpProfile("team", f.deps)).profile.generation).toBe(current.generation);
+});
+
+async function readProjects(deps: McpProfileDeps) {
+  const lines: string[] = [];
+  const previous = process.exitCode;
+  try {
+    await runCli(["--output", "json", "--online-profile", "team", "projects", "list"],
+      createDefaultRegistry(), line => lines.push(line), { ...deps, loadPlugins: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(/PRIVATE/);
+    return JSON.parse(lines[0]!);
+  } finally { process.exitCode = previous; }
+}
+
+it("B07 distinguishes an unsigned profile from a revoked login without replaying credentials", async () => {
+  const f = service();
+  expect((await readProjects(f.deps)).error.code).toBe("login-required");
+  await f.login();
+  f.state.revoked = true;
+  expect((await readProjects(f.deps)).error.code).toBe("session-expired");
+});
+
+it.each([
+  [401, "unauthorized", "session-expired"],
+  [403, "project_forbidden", "forbidden"],
+  [403, "script_mode_denied", "policy-denied"],
+  [404, "project_not_found", "not-found"],
+  [429, "automation_quota", "quota-exceeded"],
+  [503, "unexpected", "service-unavailable"],
+  [0, "network", "offline"]
+] as const)("B07 member reads classify %i %s for CLI and MCP, ignoring upstream detail", async (status, code, expected) => {
+  const f = service();
+  await f.login();
+  const original = f.deps.mcpFetch!;
+  let fail = false;
+  f.deps.mcpFetch = async (url, init) => {
+    if (!fail) return original(url, init);
+    if (!status) throw new TypeError("fetch failed", {cause: new Error("PRIVATE_ADDRESS")});
+    return Response.json({code, message: "PRIVATE_ERROR"}, {status});
+  };
+  const source = await createMcpSource({onlineProfile:"team", ...f.deps});
+  const server = createScopedMcpServer(source);
+  const client = new Client({name:"session-test", version:"1"});
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(a), server.connect(b)]);
+    fail = true;
+    const answer = await client.callTool({name:"list-assets", arguments:{}});
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer)).not.toMatch(/PRIVATE/);
+    expect.soft(answer.structuredContent).toMatchObject({data:{code:expected}});
+    expect((await readProjects(f.deps)).error.code).toBe(expected);
+  } finally { await client.close(); await server.close(); await source.close(); }
+});
+
+it("B07 a response arriving after a profile replacement cannot update the active account", async () => {
+  const f = service();
+  await f.login();
+  const original = f.deps.mcpFetch!;
+  let release!: () => void, ready!: () => void;
+  const requestStarted = new Promise<void>(resolve => { ready = resolve; });
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  let hold = false;
+  f.deps.mcpFetch = async (url, init) => {
+    if (hold && String(url).endsWith("/me")) { hold = false; ready(); await delayed; }
+    return original(url, init);
+  };
+  const old = await openMcpProfile("team",f.deps);
+  hold = true;
+  const active = old.projects(new AbortController().signal);
+  await requestStarted;
+  await f.login();
+  const current = await openMcpProfile("team",f.deps);
+  expect(current.profile.generation).not.toBe(old.profile.generation);
+  release();
+  await expect(active).rejects.toThrow(/changed/);
+  expect(await current.projects(new AbortController().signal)).toHaveLength(2);
 });

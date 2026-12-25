@@ -164,7 +164,7 @@ function workspace(): Workspace {
 }
 
 async function connectMcp(allowRun = false) {
-  const mcp = createMcpServer(root, { allowRun, registry: createDefaultRegistry(), log: () => {} });
+  const mcp = createMcpServer(root, { allowRun, localProfile:"trusted-core-script", registry: createDefaultRegistry(), log: () => {} });
   const client = new Client({ name: "contract-assets-test", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([mcp.connect(serverTransport), client.connect(clientTransport)]);
@@ -424,6 +424,8 @@ describe("contract workspace CLI/MCP consumption", () => {
     expect(partial).toContain('"expiresAt":1800000123000');
     expect(reauthorization).toContain('"status":"reauthorization_required"');
     expect(reauthorization).toContain("重新授权");
+    expect(reauthorization).toContain("apicc oauth authorize");
+    expect(reauthorization).not.toContain("桌面端");
     expect(partial).not.toMatch(/access_token|refresh_token|synthetic-client-secret/i);
     expect(reauthorization).not.toMatch(/access_token|refresh_token|synthetic-client-secret/i);
   });
@@ -779,6 +781,7 @@ describe("contract workspace CLI/MCP consumption", () => {
         ],
         cwd: tmpdir(),
         env: childEnv,
+        timeoutMs: 15000,
       });
       const childResult = await child.result;
       expect(childResult.termination).toBe("exit");
@@ -824,6 +827,7 @@ describe("contract workspace CLI/MCP consumption", () => {
         ],
         cwd: tmpdir(),
         env: childEnv,
+        timeoutMs: 15000,
       });
       const requestResult = await requestChild.result;
       expect(requestResult.termination).toBe("exit");
@@ -844,7 +848,7 @@ describe("contract workspace CLI/MCP consumption", () => {
       rmSync(privateHome, { recursive: true, force: true });
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
-  });
+  }, 40000);
 
   it("manages an override-only credential ref without binding an unselected case", async () => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-override-management-cli-"));

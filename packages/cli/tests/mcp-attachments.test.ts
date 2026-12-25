@@ -251,7 +251,7 @@ describe.sequential("R53 prepared attachments", () => {
     } finally { await cleanup(f, observed, () => host.close()); }
   });
 
-  it("attachment_mcp_changed_before_start_rejects_real_completion_with_zero_target", async () => {
+  it.each(["before-admission","after-verification"])("attachment_mcp_changed_before_start_rejects_real_completion_with_zero_target %s", async when => {
     const f = await localCaseExecutionFixture({ configureProject(project, { driverPath }) {
       const request = project.collections[0]!.apis[0]!.contract.request;
       if (request.protocol === "http") request.body = { kind: "binary", file: { path: driverPath }, contentType: "application/octet-stream" };
@@ -261,9 +261,21 @@ describe.sequential("R53 prepared attachments", () => {
     const host = createMcpExecutionHost({ source: f.source, privateRoot: f.privateRoot, localHost: adapter });
     try {
       const prepared = await outcome(() => host.prepare(f.input, signal())); expect(prepared.error).toBeNull();
-      f.writeDriver("changed before start, not the prepared source bytes"); const ticket = prepared.value!;
-      await host.start({ ticketId: ticket.ticketId, intentId: "attachment-source-changed" }, signal());
-      expect(await failure(() => actual.mock.results[0]!.value)).toMatchObject({ code: "FILE_SOURCE_CHANGED" });
+      const ticket = prepared.value!;
+      const replace = () => f.writeDriver("changed before start, not the prepared source bytes");
+      const start = () => host.start({ ticketId: ticket.ticketId, intentId: "attachment-source-changed" }, signal());
+      if (when === "before-admission") {
+        replace();
+        await expect(start()).rejects.toThrow("mcp-material-changed");
+        expect(actual).not.toHaveBeenCalled();
+        expect((await f.source.listRuns(f.input.projectId, {}, signal())).items).toEqual([]);
+        await assertClosed(observed.handles);
+      } else {
+        const verify = adapter.verify;
+        vi.spyOn(adapter,"verify").mockImplementationOnce(async value => { await verify(value); replace(); });
+        await start();
+        expect(await failure(() => actual.mock.results[0]!.value)).toMatchObject({ code: "FILE_SOURCE_CHANGED" });
+      }
       expect(f.requests).toEqual([]); await host.close(); await assertClosed(observed.handles);
     } finally { await cleanup(f, observed, () => host.close()); }
   });

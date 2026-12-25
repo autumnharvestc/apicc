@@ -63,6 +63,26 @@ it("retains a valid emoji when its complete JSON fits the byte budget", () => {
   expect(Buffer.byteLength(boundedJson({ value: "😀" }, 16))).toBe(16);
 });
 
+it("R01 filters remote submission times without reading a report or private body", async () => {
+  const f = await onlineFixture(); roots.push(f.home);
+  const original = f.deps.mcpFetch!;
+  f.deps.mcpFetch = async (url, init) => {
+    if (String(url).includes("/projects/3/jobs?")) {
+      expect(new URL(String(url)).searchParams.get("includeSubmittedAt")).toBe("true");
+      return Response.json([{ ...f.job, submittedAt: "2026-12-25T08:30:00.000Z" }]);
+    }
+    return original(url, init);
+  };
+  const source = await createMcpSource({ onlineProfile: "online-member", ...f.deps });
+  const signal = new AbortController().signal;
+  try {
+    expect((await source.listRuns("3", { filters: { from: "2026-12-25T08:00:00Z" } }, signal)).items)
+      .toMatchObject([{ submittedAt: "2026-12-25T08:30:00.000Z" }]);
+    expect((await source.listRuns("3", { filters: { to: "2026-12-25T08:00:00Z" } }, signal)).items).toEqual([]);
+    expect(f.requests.some(r => r.url.includes("/jobs/99"))).toBe(false);
+  } finally { await source.close(); }
+});
+
 // Online reads must consume the T6 assets seam; no prepare/snapshot side effect is allowed.
 it("reads the online allowlisted project through the member assets client without creating a snapshot", async () => {
   const f = await onlineFixture(); roots.push(f.home);

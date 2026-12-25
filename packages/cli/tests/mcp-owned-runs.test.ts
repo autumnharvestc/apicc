@@ -2,13 +2,70 @@ import { basename, dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { expect, it, vi } from "vitest";
-import { boundedJson } from "../src/mcp/pagination.js";
+import { boundedJson, createPager } from "../src/mcp/pagination.js";
+import { projectReportPage, retainedReportSchema } from "../src/mcp/reportSections.js";
+import { textDetail } from "../src/automation/toolResult.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createMcpLocalExecutionHost } from "../src/mcp/localExecution.js";
 import { createOwnedLocalRuns, safeRunFailure } from "../src/mcp/ownedRuns.js";
 import { executionCapabilityFor } from "../src/mcp/executionCapabilities.js";
 import { createScopedMcpServer } from "../src/mcp/server.js";
 import { executionFixture, localCaseExecutionFixture, onlineLocalCaseExecutionFixture, outcome, signal } from "./mcp-execution.fixture.js";
+
+it("D02 retains ordered trusted script metadata without console text, script content or arbitrary fields", async () => {
+  const f=await localCaseExecutionFixture({configureProject(project){
+    const module=project.collections[0]!, test=module.apis[0]!.cases[0]!;
+    module.preOperations=[{type:"script",id:"before-module",content:"console.log('synthetic-private-module')"}];
+    test.preOperations=[{type:"script",id:"before-case",content:"console.warn('synthetic-private-case')"}];
+    test.postOperations=[{type:"script",id:"after-case",content:"console.log('synthetic-private-response')"}];
+  }});
+  const host=createMcpExecutionHost({source:f.source,privateRoot:f.privateRoot,localProfile:"trusted-core-script"});
+  try {
+    f.release();
+    const ticket=await host.prepare(f.input,signal());
+    const run=await host.start({ticketId:ticket.ticketId,intentId:"local-reviewed-logging"},signal());
+    await vi.waitFor(async()=>expect((await f.source.getRun(run.runId,signal())).state).toBe("ended"),{timeout:8000});
+    const read=async()=>projectReportPage(await f.source.getReport(run.runId,{},signal(),f.input.projectId),{section:"summary"},createPager());
+    const live=await read();
+    expect(live.items[0]).toMatchObject({scriptEvents:[
+      {source:"pre",scope:"module",code:"script-start"},{source:"pre",scope:"module",level:"log"},
+      {source:"pre",code:"script-start"},{source:"pre",level:"warn"},
+      {source:"post",code:"script-start"},{source:"post",level:"log"},
+    ]});
+    expect(JSON.stringify(live)).not.toMatch(/synthetic-private|console\.log|"message"/);
+    expect(textDetail(live)).toMatch(/模块.*前置/);
+    await host.close();
+    const restored=await read();
+    expect(restored.items[0]).toMatchObject({scriptEvents:live.items[0]!.scriptEvents});
+    expect(JSON.stringify(restored)).not.toMatch(/synthetic-private|console\.log|"message"/);
+    const stored=(await f.source.getReport(run.runId,{},signal(),f.input.projectId)).retained!;
+    expect(retainedReportSchema.safeParse(stored).success).toBe(true);
+    const altered={...stored,summary:{state:"collected",items:[{scriptEvents:[
+      {source:"pre",level:"log",message:"untrusted"},
+    ]}]}};
+    expect(retainedReportSchema.safeParse(altered).success).toBe(false);
+    expect(f.requests).toHaveLength(1);
+  }finally{await host.close();await f.close();}
+},15000);
+
+it("B03 keeps a confirmed debug abort distinct from its failed request counter in live and retained runs", async () => {
+  const f = await localCaseExecutionFixture();
+  const host = createMcpExecutionHost({ source:f.source,privateRoot:f.privateRoot });
+  try {
+    const ticket = await host.prepare(f.input,signal());
+    const run = await host.start({ticketId:ticket.ticketId,intentId:"confirmed-debug-cancel"},signal());
+    await vi.waitFor(() => expect(f.requests).toHaveLength(1));
+    await host.cancel(run.runId,signal());
+    const native = await f.source.getReport(run.runId,{},signal());
+    expect(native.report).toMatchObject({run:{failed:1},outcomes:[{failureKind:"aborted"}]});
+    expect.soft(await f.source.getRun(run.runId,signal())).toMatchObject({state:"ended",verdict:"aborted"});
+    await host.close();
+    expect.soft(await f.source.getRun(run.runId,signal(),f.input.projectId)).toMatchObject({state:"ended",verdict:"aborted"});
+    const retained = await f.source.getReport(run.runId,{},signal(),f.input.projectId);
+    expect(retained.retained?.summary.items[0]).toMatchObject({kind:"debug",verdict:"aborted",failed:1});
+    expect(f.requests).toHaveLength(1);
+  } finally { f.release(); await host.close(); await f.close(); }
+});
 
 it("A03 never downgrades an ended run or replaces the first settlement during delayed release", async () => {
   const f = await localCaseExecutionFixture();
@@ -61,10 +118,22 @@ it.each(["success","failure","cancel"])("A03 keeps online-local %s ended when th
       {failure:{reasonCode:"local-run-cancelled"}} : { report: { mode: "case", exchangeTotal: 1,
       run:{passed:situation==="success"?1:0} } });
     const view = await f.source.getRun(handle.runId, signal());
+    if (situation==="cancel") expect.soft(view.verdict).toBe("cancelled");
     expect.soft(view).toMatchObject({ state: "ended", reportState: situation==="cancel"?"none":"archived", finishedAt: expect.any(String) });
     expect.soft((await f.source.listRuns(f.input.projectId, {}, signal())).items).toEqual([view]);
     expect.soft(await host.start(input, signal())).toMatchObject({ runId: handle.runId, state: "ended" });
     expect(f.target.requests).toHaveLength(1);
+    if(situation==="cancel"){
+      // A confirmed stop may leave the HTTP effect unknown. It must not block the unrelated next run.
+      vi.mocked(capability.member.start).mockRestore();
+      f.target.release();
+      const another=await host.prepare(f.input,signal());
+      const next=await host.start({ticketId:another.ticketId,intentId:"after-confirmed-stop"},signal());
+      await vi.waitFor(async()=>expect(await f.source.getRun(next.runId,signal())).toMatchObject({state:"ended"}));
+      expect(await f.source.getRun(handle.runId,signal())).toMatchObject({state:"ended",verdict:"cancelled"});
+      expect(await f.source.getReport(handle.runId,{},signal())).toMatchObject({failure:{executionFact:"uncertain"}});
+      expect(f.target.requests).toHaveLength(2);
+    }
   } finally { await host.close(); await f.close(); }
 });
 
@@ -104,6 +173,9 @@ it("r55_agent_returned_job_id_is_an_exact_read_alias_and_not_a_second_listed_job
   try {
     const ticket = await host.prepare(f.input, signal()), run = await host.start({ ticketId: ticket.ticketId, intentId: "agent-read-alias" }, signal());
     expect(run.runId).toBe("99");
+    expect(run.runRef).toMatch(/^report:99\./);
+    expect((await host.start({ticketId:ticket.ticketId,intentId:"agent-read-alias"},signal())).runRef).toBe(run.runRef);
+    expect((await f.source.getRun(run.runRef!,signal())).runId).toBe(run.runRef);
     const read = await outcome(() => f.source.getRun(run.runId, signal()));
     expect.soft(read.error).toBeNull(); expect.soft(read.value).toMatchObject({ projectId: f.input.projectId, state: "queued" });
     expect.soft((await outcome(() => f.source.getReport(run.runId, {}, signal()))).error ?? "").toMatch(/report-not-archived/);
@@ -131,7 +203,21 @@ it("r55_known_preinvoke_attachment_failure_is_readable_without_a_fabricated_nati
   const client = new Client({ name: "preinvoke-failure-boundary", version: "1" }), [a, b] = InMemoryTransport.createLinkedPair();
   try {
     await Promise.all([client.connect(a), server.connect(b)]);
-    const ticket = await host.prepare(f.input, signal()); f.writeDriver("changed-file-with-different-length-after-prepare");
+    const stale = await host.prepare(f.input, signal());
+    f.writeDriver("changed-before-admission");
+    await expect(host.start({ ticketId: stale.ticketId, intentId: "stale-before-admission" }, signal())).rejects.toThrow("mcp-material-changed");
+    expect(started).not.toHaveBeenCalled();
+    expect(f.requests).toEqual([]);
+    expect((await f.source.listRuns(f.input.projectId, {}, signal())).items).toEqual([]);
+
+    // A replacement can race the admission check. Keep the real pre-invocation guard and its
+    // readable execution fact even though ordinary stale tickets are rejected before admission.
+    const ticket = await host.prepare(f.input, signal());
+    const verify = adapter.verify;
+    vi.spyOn(adapter,"verify").mockImplementationOnce(async prepared => {
+      await verify(prepared);
+      f.writeDriver("changed-file-with-different-length-after-admission-check");
+    });
     const run = await host.start({ ticketId: ticket.ticketId, intentId: "known-preinvoke" }, signal());
     expect((await outcome(() => started.mock.results[0]!.value)).error).toMatch(/FILE_SOURCE_CHANGED|changed/i);
     const report = await outcome(() => f.source.getReport(run.runId, {}, signal()));
@@ -145,7 +231,7 @@ it("r55_known_preinvoke_attachment_failure_is_readable_without_a_fabricated_nati
     const exposed = await client.callTool({ name: "get-report", arguments: { runId: run.runId } });
     expect.soft(exposed.isError).not.toBe(true);
     expect.soft(exposed.structuredContent).toMatchObject({
-      data: { reportId: run.runId, reportRevision: report.value?.revision, failure: { reasonCode: "FILE_SOURCE_CHANGED", executionFact: "not-started" } },
+      data: { reportId: "result:" + run.runId, reportRevision: report.value?.revision, failure: { reasonCode: "FILE_SOURCE_CHANGED", executionFact: "not-started" } },
       completeness: { complete: false, evidenceComplete: false },
       limitations: expect.arrayContaining(["no-native-report", "request-facts-not-collected", "execution-will-not-be-resubmitted"]),
     });

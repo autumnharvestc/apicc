@@ -192,6 +192,14 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
         throw error;
       } finally { process.off("SIGINT", cancel); process.off("SIGTERM", cancel); deps.aiSignal?.removeEventListener("abort", cancel); }
     });
+  config.command("revoke").argument("<connectionId>").description("仅撤销当前 CLI 个人连接的密钥，不影响桌面配置")
+    .option("--confirm", "确认撤销", false).action(async (connectionId: string, opts) => {
+      if (!opts.confirm) throw new Error("撤销个人 AI 凭据需要 --confirm");
+      const { host } = await personalAiHost(deps);
+      const { document } = await host.snapshot();
+      await host.removeCredential(connectionId, document.revision);
+      deps.log("已撤销此 CLI 个人连接的凭据。模型、用途及预算配置仍保留。");
+    });
   ai.command("reports").argument("<projectPath>").option("--online-profile <id>", "固定在线成员来源")
     .action(async (projectPath: string, opts) => {
     const root = deps.workspaceRoot(); if (!opts.onlineProfile && !root) throw new Error("未找到 apicc.workspace.yaml");

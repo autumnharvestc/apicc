@@ -11,6 +11,8 @@ import {CliInputError} from "../machineOutput.js";
 
 const reference=z.string().min(1).max(512);
 const record=z.object({
+  plan:z.object({inputHash:reference.optional(),maxConcurrency:z.number().int().optional(),timeoutMs:z.number().int().optional(),datasetId:reference.optional(),draftApproval:reference.optional()}).strict().optional(),
+  targets:z.array(z.object({targetRef:reference,binding:reference}).strict()).min(1).max(500).optional(),
   targetRef:reference,location:ExecutionLocationSchema,environmentId:reference.optional(),
   revision:reference,expires:z.number().int(),binding:reference,
 }).strict();
@@ -21,7 +23,7 @@ export function fixedBinding(s:McpPreparedSummary) {
   // to the same business inputs rather than time-based host handles and snapshot IDs.
   return hash([s.targetKind,s.environmentId,s.location,s.definitionRevision,s.assetVersion,
     s.manifestHash,s.executionProfile,s.policyVersion,Object.entries(s.materialVersions??{}).sort(),
-    s.dataDigest,s.networkRevision,s.networkSelection,s.scriptPlanDigest,s.budgets]);
+    s.dataDigest,s.networkRevision,s.networkSelection,s.scriptPlanDigest,s.budgets,...(s.attachmentDigest?[s.attachmentDigest]:[])]);
 }
 export function reservations(root:string,owner:string) {
   const canonical=(name:string)=>process.platform==="win32"?name.toLowerCase():name;
@@ -39,6 +41,7 @@ export function reservations(root:string,owner:string) {
     try {
       db.exec("PRAGMA busy_timeout=4000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, cfg TEXT, expires INTEGER, intent TEXT UNIQUE, cancel INTEGER NOT NULL DEFAULT 0, run TEXT)");
       db.exec("CREATE TABLE IF NOT EXISTS active (id TEXT PRIMARY KEY, pid INTEGER NOT NULL, beat INTEGER NOT NULL)");
+      db.exec("CREATE TABLE IF NOT EXISTS children (id TEXT NOT NULL, ordinal INTEGER NOT NULL, run TEXT NOT NULL, PRIMARY KEY(id,ordinal))");
       const result=action(db);
       db.exec("COMMIT");return result;
     } finally {db.close();}
@@ -86,6 +89,25 @@ export function reservations(root:string,owner:string) {
         db.prepare("UPDATE tickets SET intent=?,run=? WHERE id=?").run(hash(intent),runId,id);
       });
     },
+    child(id:string,ordinal:number,runId:string) {
+      return transaction(db=>{
+        const item=lookup(db,id);
+        if(!item.intent || !item.cfg.targets?.[ordinal]) throw unavailable();
+        if(item.cancel&&runId.startsWith("intent:"))return true;
+        db.prepare("INSERT INTO children VALUES (?,?,?) ON CONFLICT(id,ordinal) DO UPDATE SET run=excluded.run")
+          .run(id,ordinal,runId);
+        return item.cancel;
+      });
+    },
+    batch(id:string) {
+      return transaction(db=>{
+        const state=lookup(db,id);
+        if(!state.cfg.targets) throw unavailable();
+        const rows=db.prepare("SELECT ordinal,run FROM children WHERE id=? ORDER BY ordinal").all(id);
+        const active=!!db.prepare("SELECT id FROM active WHERE id=? AND beat>=?").get(id,Date.now()-10000);
+        return {...state,active,children:rows.map(x=>({index:Number(x.ordinal),runId:String(x.run)}))};
+      });
+    },
     attach(id:string,runId:string) {
       transaction(db=>{
         if(db.prepare("UPDATE tickets SET run=? WHERE id=? AND intent IS NOT NULL").run(runId,id).changes!==1)throw unavailable();
@@ -94,6 +116,13 @@ export function reservations(root:string,owner:string) {
     },
     detach(id:string){
       transaction(db=>db.prepare("DELETE FROM active WHERE id=? AND pid=?").run(id,process.pid));
+    },
+    recordAgentStop(id:string) {
+      transaction(db=>{
+        const {cfg,intent}=lookup(db,id);
+        if(!intent||!cfg.targets||cfg.location.kind!=="agent")throw unavailable();
+        db.prepare("UPDATE tickets SET cancel=1 WHERE id=?").run(id);
+      });
     },
     cancel(runId:string) {
       return transaction(db=>{

@@ -41,45 +41,18 @@ pnpm install
 pnpm -r build
 ```
 
-命令行入口为 `packages/cli/dist/bin.js`（下例以 `apicc` 指代，可自行设置别名）。所有命令均以本地工作区（含 `apicc.workspace.yaml` 的目录）为根。工作区本身是纯文本目录（分组 / 项目 / 集合 / 接口等层级），可手工编写、经 Git 版本化，或在桌面端中创建；层级约定见 `docs/` 下的设计规格。
-
-服务端（团队协作/管理后台）支持 Docker Compose 与 k8s 一键部署（含首个管理员引导），见 [docs/deploy.md](docs/deploy.md)。
+命令行入口为 `packages/cli/dist/bin.js`，安装后也可使用 `apicc`。在源码目录检查本机工具和运行环境。
 
 ```bash
-# 校验工作区结构
-apicc validate my-workspace
-
-# 运行集合（--env 为必填，报告默认输出到工作区根 .apicc/runs）
-apicc run groups/ecommerce/projects/order-service/collections/order-api --env dev
-
-# 运行工作流（DAG 场景）
-apicc run-workflow groups/ecommerce/projects/order-service/workflows/checkout --env dev
-
-# 本地调试一个当前环境下最近有效的用例
-apicc debug groups/ecommerce/projects/order-service/apis/create-order --env dev --case ok --scope dev
-
-# 或执行绑定到该 API 的 ApiRequest JSON 草稿；请求文件相对工作区根
-apicc debug groups/ecommerce/projects/order-service/apis/create-order --root ./my-workspace \
-  --request .apicc/draft-request.json --settings '{"headersTimeoutMs":500}' --no-history
-
-# 查询/配置本机持久调试历史（--no-history 只影响单次运行，不修改此设置）
-apicc debug-history config
-apicc debug-history config --enabled false --days 14 --max-records 500
-
-# 压测接口（--case 与 --concurrency 必填）：本地并发 4、共 100 次迭代（也可用 --duration 按秒数施压）
-# 阈值和 --allow-target 只对本次运行生效；origin 必须与最终请求的 scheme/host/port 精确匹配
-apicc run-stress groups/ecommerce/projects/order-service/apis/create-order --case ok --env dev --concurrency 4 --iterations 100 \
-  --max-error-rate 0.05 --max-assertion-failure-rate 0 --max-p95-ms 500 --min-rps 1 \
-  --connection-mode pooled --allow-target https://api.example.com
-
-# 导出接口设计（Markdown，供 AI 消费）
-apicc export-design groups/ecommerce/projects/order-service/apis/create-order
-
-# 导入外部定义（默认仅预览，--yes 确认写入；--group 必填）
-apicc import order-api.json --group ecommerce
+node packages/cli/dist/bin.js --help
+node packages/cli/dist/bin.js --output json doctor
 ```
 
-各命令完整参数以 `apicc <command> --help` 为准。
+首次使用可按[CLI 快速入门与命令手册](docs/cli-automation.md)在空目录创建独立工作区，导入一个合成订单接口、查找项目与接口并导出设计。已有工作区使用 `--workspace`，在线项目使用 `--online-profile`。先运行 `projects list`，再把返回的 `projectRef` 传入 `--project`。旧命令需要完整 UUID 路径，可从 `apis list` 的 `apiPath` 获取。下文未指定来源的命令沿用本地工作区用法。
+
+将平台接入自己的程序，可查看 [TypeScript 平台 SDK 与独立工程示例](packages/cli/platform-sdk/README.md)。导出业务接口的 TypeScript 客户端使用命令手册中的 `generate-client`。
+
+服务端（团队协作/管理后台）支持 Docker Compose 与 k8s 一键部署（含首个管理员引导），见 [部署说明](docs/deploy.md)。
 
 `debug` 只接受完整 API UUID 路径，并且必须指定 `--request <json-file>` 或成对的 `--case <id> --scope <scope>`；case scope 必须是当前环境下最近有效的版本。`--request` 文件必须位于工作区根目录内且符合该 API 的 `ApiRequest` 结构；CLI 不接受游离自由请求。输出为有界、安全投影 JSON，失败时退出码为 `1`。调试默认追加到本机私有历史，`--no-history` 仅跳过本次追加。
 

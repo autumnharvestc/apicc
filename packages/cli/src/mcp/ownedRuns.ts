@@ -5,6 +5,7 @@ import type { McpExecutionLimits, McpRunHandle } from "./execution.js";
 import type { McpSource, McpRun, McpRunFailure } from "./source.js";
 import { registerOwnedRunReader } from "./executionCapabilities.js";
 import { ownedReport } from "./reports.js";
+import { debugAborted } from "./reportSections.js";
 import { boundedJson } from "./pagination.js";
 import { bindPrivateRoot, localHistory } from "./retainedRuns.js";
 
@@ -26,7 +27,7 @@ export interface OwnedLocalRun {
   ticketId: string; intentId: string; projectId: string; contractProjectId: string;
   handle: McpRunHandle; view: McpRun; protected: boolean; bytes: number;
   terminalOrder?: number;
-  preferenceKey?: string;
+  preferenceKey?: string;groupId?:string;
   payload?: Payload; stop?: () => Promise<void>; settling?: Promise<void>;
 }
 function outputOf(payload: Payload): InvocationOutput | undefined {
@@ -40,6 +41,19 @@ function readableReport(output: InvocationOutput, projectId: string): AiReadable
   if (!report) throw new Error("MCP report-unreadable；报告未采集或归属不明，不会重跑");
   return report;
 }
+/** Only a verified outcome may survive without a readable report. */
+export function ordinaryVerdict(report: AiReadableReport) {
+  if ("cases" in report) {
+    const verdict = report.workflow?.verdict ?? report.suite?.verdict;
+    if (verdict==="passed"||verdict==="failed"||verdict==="aborted") return verdict;
+    return report.moduleStopped ? "aborted" : report.failed ? "failed" : report.passed ? "passed" : undefined;
+  }
+  if ("run" in report) {
+    if (debugAborted(report)) return "aborted";
+    return report.run.failed ? "failed" : report.run.passed ? "passed" : undefined;
+  }
+}
+
 export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimits = {}, privateRoot?: string) {
   bindPrivateRoot(source, privateRoot);
   const records = new Map<string, OwnedLocalRun>(), tickets = new Map<string, OwnedLocalRun>();
@@ -83,8 +97,9 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
       if (!run.payload) throw new Error("MCP report-not-archived；本机运行尚未收束");
       const version = `${source.identity.bindingId}:${id}:${revision}`;
       const output = outputOf(run.payload);
-      if (output) return { reportId: id, revision: version, project, report: readableReport(output, run.contractProjectId) };
-      return { reportId: id, revision: version, project, failure: run.payload as McpRunFailure };
+      const reportId = run.view.reportId ?? id;
+      if (output) return { reportId, revision: version, project, report: readableReport(output, run.contractProjectId) };
+      return { reportId, revision: version, project, failure: run.payload as McpRunFailure };
     },
   });
   const assertUnconsumed = (projectId: string, intentId: string) => {
@@ -105,11 +120,11 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
     ticket: (id: string) => tickets.get(id),
     assertUnconsumed,
     values: () => [...records.values()],
-    begin(ticketId: string, intentId: string, projectId: string, contractProjectId: string, handle: McpRunHandle, definitionRevision: string, preferenceKey?: string): OwnedLocalRun {
-      const key = JSON.stringify([projectId, intentId]);
-      assertUnconsumed(projectId, intentId);
+    begin(ticketId: string, intentId: string, projectId: string, contractProjectId: string, handle: McpRunHandle, definitionRevision: string, preferenceKey?: string, meta?:{targetKey?:string;targetKind:string},groupId?:string): OwnedLocalRun {
+      const key = JSON.stringify([preferenceKey??projectId, intentId]);
+      assertUnconsumed(preferenceKey??projectId, intentId);
       if ([...records.values()].filter(run => run.protected).length >= activeLimit) throw new Error("mcp-local-active-capacity");
-      const view: McpRun = { runId: handle.runId, projectId, state: handle.state, reportState: "pending", startedAt: new Date().toISOString(), definitionRevision };
+      const view: McpRun = { ...(meta&&{kind:meta.targetKind,targetKey:meta.targetKey,actor:source.identity.memberIdentity??"local"}), runId: handle.runId, projectId, state: handle.state, reportState: "pending", startedAt: new Date().toISOString(), definitionRevision };
       // Charge the immutable nonsecret intent receipt plus its fixed-size lifecycle summary reservation.
       const receipt = { bindingId: source.identity.bindingId, ticketId, intentId, projectId, contractProjectId, runId: handle.runId, location: handle.location,
         summary: { ...view, state: "preparing", reportState: "unavailable", finishedAt: view.startedAt } };
@@ -121,7 +136,7 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
         view.location = { kind: "local" };
         localHistory(source, preferenceKey, contractProjectId, limits).begin(view, ticketId, intentId, bytes);
       }
-      const run: OwnedLocalRun = { ticketId, intentId, projectId, contractProjectId, preferenceKey, handle, view, protected: true, bytes: 0 };
+      const run: OwnedLocalRun = { ticketId, intentId, projectId, contractProjectId, groupId,preferenceKey, handle, view, protected: true, bytes: 0 };
       records.set(handle.runId, run); tickets.set(ticketId, run); intents.set(key, run); metadataBytes += bytes; revision++;
       return run;
     },
@@ -136,8 +151,12 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
       const settling = (async () => {
         const payload: Payload = "output" in value || "kind" in value ? value as Payload
           : safeRunFailure(value.reasonCode, value.executionFact === "not-started" ? "not-started" : "uncertain");
-        const uncertain = "executionFact" in payload && payload.executionFact === "uncertain";
+        // Execution facts describe the HTTP effect, not whether this member still owns an active worker.
+        // Only a terminal cancellation confirmed by the owner can release an uncertain result.
+        const stoppedByOwner = !!release && "verdict" in value && value.verdict === "cancelled";
+        const uncertain = !stoppedByOwner && "executionFact" in payload && payload.executionFact === "uncertain";
         run.handle.state = "ended"; run.view.state = "ended"; run.view.finishedAt = new Date().toISOString(); revision++;
+        if (stoppedByOwner || ("reasonCode" in payload && payload.reasonCode === "local-run-cancelled")) run.view.verdict = "cancelled";
         if (!uncertain && release) {
           try { await release(); } catch { run.payload = safeRunFailure(undefined, "uncertain"); run.view.reportState = "none"; revision++; return; }
         }
@@ -150,6 +169,7 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
           try {
             const native = outputOf(payload);
             const report = run.payload && native ? readableReport(native, run.contractProjectId) : undefined;
+            if (report) run.view.verdict = ordinaryVerdict(report);
             const failure = "executionFact" in payload ? payload : undefined;
             localHistory(source, run.preferenceKey, run.contractProjectId, limits).settle(run.view, report, failure);
             if (limits.localRetentionMs === 0) run.view.reportState = "not-retained";

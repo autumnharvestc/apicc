@@ -15,6 +15,50 @@ function writeManifest(home: string, entries: string[]): void {
 }
 
 describe("plugins list 与启动接线", () => {
+  it("逐项说明未绑定和无效的认证贡献，机器结果不暴露配置或执行认证逻辑", async () => {
+    const home = mkdtempSync(join(tmpdir(), "apicc-auth-list-"));
+    try {
+      const source = join(home, "auth-plugin"), id = "example.demo/auth.orders";
+      mkdirSync(source);
+      const manifest = {
+        ...JSON.parse(readFileSync(join(fixturesDir, "sample-plugin", "apicc-plugin.json"), "utf8")),
+        capabilities: ["auth"], contributions: [{ kind: "auth", id }],
+        configSchema: { fields: { marker: { type: "string", required: true } } },
+      };
+      writeFileSync(join(source, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, type: "module" }));
+      writeFileSync(join(source, "apicc-plugin.json"), JSON.stringify(manifest));
+      writeFileSync(join(source, "index.js"), `export default {manifest:${JSON.stringify(manifest)},setup(ctx){
+        ctx.register({kind:"auth",id:"${id}",supports:["bearer"],apply(){throw Error("unexpected auth call")}});
+      }};`);
+      mkdirSync(join(home, ".apicc"));
+      const list = async (auths: Record<string, string>, args: string[]) => {
+        const logs: string[] = [];
+        writeFileSync(join(home, ".apicc", "plugins.json"), JSON.stringify({
+          plugins: [{ source, config: { marker: "test-private-config" } }], bindings: { auths },
+        }));
+        expect(await runCli(args, createDefaultRegistry(), line => logs.push(line), { pluginsHomeDir: home })).toBe(0);
+        expect(logs.join(" ")).not.toMatch(/test-private-config|unexpected auth call/);
+        return logs.join("\n");
+      };
+      const human = await list({}, ["plugins", "list"]);
+      expect(human).toContain(id);
+      expect(human).toMatch(/未绑定.*内置认证/);
+      const machine = ["--output", "json", "plugins", "list"];
+      expect(JSON.parse(await list({}, machine))).toMatchObject({
+        status: "succeeded", data: { authDiagnostics: [{ code: "auth_unbound", contributionId: id, message: expect.stringContaining("未绑定") }] },
+      });
+      expect(JSON.parse(await list({ bearer: id }, ["plugins", "list", "--json"])).authDiagnostics).toEqual([]);
+      expect(JSON.parse(await list({ basic: id }, machine)).data.authDiagnostics).toEqual([
+        expect.objectContaining({ code: "binding_invalid", contributionId: id, target: "basic" }),
+      ]);
+      const missing = await list({ bearer: "example.demo/auth.missing" }, ["plugins", "list"]);
+      expect(missing).toMatch(/绑定无效.*example.demo\/auth.missing/);
+      expect(missing).not.toContain("改用内置");
+      expect(JSON.parse(await list({ unknown: id }, machine)).data.authDiagnostics).toEqual([
+        expect.objectContaining({ code: "binding_invalid" }),
+      ]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  }, 30000);
   it("plugins list --json 保留版本、停用来源与显式绑定，且不公开配置树或运行快照", async () => {
     const home = mkdtempSync(join(tmpdir(), "apicc-cli-plugin-summary-"));
     try {

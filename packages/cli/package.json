@@ -2,6 +2,7 @@
   "name": "@apicc/cli",
   "version": "0.1.0",
   "type": "module",
+  "files": ["dist"],
   "bin": {
     "apicc": "./dist/bin.js"
   },

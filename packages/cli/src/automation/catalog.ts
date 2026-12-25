@@ -1,4 +1,4 @@
-import { getEffectiveCaseRequest,resolveExecutionEnvironment,redactAiText, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
+import { getEffectiveCaseRequest,inspectWorkflowClosure,resolveExecutionEnvironment,redactAiText,WorkflowPlanError, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
 import type { DeepReadonly } from "@apicc/core/assets/context";
 import type { McpPrepareInput, McpSavedTarget } from "../mcp/execution.js";
 import type { McpProjectRead, McpSource } from "../mcp/source.js";
@@ -27,16 +27,33 @@ export interface CatalogFilter {
 }
 export interface CatalogItem {
   assetId:string; assetRef?:string; kind:string; id:string; name:string; targetRef?:string;
+  apiCount?:number;folderIds?:readonly string[];collectionId?:string;
   apiName?:string; apiPath?:string; directory?:string[]; method?:string; path?:string;
   tags?:string[]; status?:string; locator?:AiApiLocator & {caseId:string;scope:string};
 }
-export function matches(row: CatalogItem, query: CatalogFilter) {
+const aliases = new Map([
+  ["cases","case"],["apis","api"],["folder","folders"],["collection","collections"],
+  ["suite","suites"],["environment","environments"],["dataset","datasets"],["workflow","workflows"],
+  ["component","components"],["model","models"],["agent","agents"],
+]);
+export const catalogKind = (kind?:string) => kind && (aliases.get(kind) ?? kind);
+const catalogTags = (tags: readonly string[], inherited: readonly string[] = []) =>
+  [...new Set([...inherited,...tags.map(tag => redactAiText(tag))])];
+export function matches(row: CatalogItem, query: CatalogFilter, executable = Boolean(row.targetRef)) {
   const contains = (s:string | undefined,q:string | undefined) => !q || Boolean(s?.toLowerCase().includes(q.toLowerCase()));
-  return (!query.kind || query.kind===row.kind) && contains(row.name,query.name)
+  return (!query.kind || catalogKind(query.kind)===row.kind) && contains(row.name,query.name)
     && (!query.method || query.method.toUpperCase()===row.method?.toUpperCase())
     && contains(row.path,query.path) && contains(row.directory?.join("/"),query.directory)
     && (!query.tag || row.tags?.includes(query.tag)) && (!query.status || row.status===query.status)
-    && (query.executable===undefined || query.executable===Boolean(row.targetRef));
+    && (query.executable===undefined || query.executable===executable);
+}
+
+export function assetPage<T extends {items:unknown[]}>(page:T,projectRef:string,filter:CatalogFilter) {
+  const filtered = Object.entries(filter).some(([key,value])=>key!=="kind"&&value!==undefined&&value!==false&&value!=="");
+  const next = filtered ? "请放宽筛选条件，或核对项目引用。"
+    : filter.kind==="agents" ? "请在管理台核对该项目的代理分配和权限。"
+    : "请核对项目和资产分类，或先在客户端创建或导入资产。";
+  return {projectRef,...page,...(!page.items.length&&{next})};
 }
 
 export function* catalog(source: McpSource, project: McpProjectRead, filter: CatalogFilter = {}): Generator<CatalogItem> {
@@ -44,29 +61,70 @@ export function* catalog(source: McpSource, project: McpProjectRead, filter: Cat
   const referenced = (row:CatalogItem) => ({...row,assetRef:ref(row.assetId).replace("target:","asset:")});
   for (const {api,apiPath,locator,directory} of apis(project)) {
     const {id,metadata,request} = api.contract;
-    const common = {apiPath,directory,method:"method" in request ? request.method : request.protocol,
-      path:redactAiText(request.path),tags:metadata.tags.map(t=>redactAiText(t)),status:metadata.status};
+    const common = {apiPath,directory,...locator,method:"method" in request ? request.method : request.protocol,
+      path:redactAiText(request.path),tags:catalogTags(metadata.tags),status:metadata.status};
     const summary = {...common,id,assetId:"api:"+id,kind:"api",name:redactAiText(metadata.name)};
     if(matches(summary,filter)) yield referenced(summary);
     for (const saved of api.cases) {
       const assetId=caseId(id,saved.id,saved.scope);
-      const row={...common,id:saved.id,assetId,kind:"case",name:redactAiText(saved.name),
+      const effective=getEffectiveCaseRequest(api,saved);
+      const row={...common,id:saved.id,assetId,kind:"case",scope:saved.scope,name:redactAiText(saved.name),
+        tags:catalogTags(saved.tags??[],common.tags),
+        method:"method" in effective?effective.method:effective.protocol,path:redactAiText(effective.path),
         apiName:summary.name,locator:{...locator,caseId:saved.id,scope:saved.scope},targetRef:ref(assetId)};
       if(matches(row,filter)) yield referenced(row);
     }
   }
+  function* visit(collectionId:string,node:DeepReadonly<ContractFolder>,folderIds:string[],parents:string[]):Generator<CatalogItem> {
+    const name=redactAiText(node.name),directory=[...parents,name];
+    const kind=folderIds.length?"folders":"collections";
+    const row={id:node.id,assetId:kind+":"+node.id,kind,name,collectionId,folderIds,directory,apiCount:node.apis.length};
+    if(matches(row,filter))yield referenced(row);
+    for(const child of node.folders)yield* visit(collectionId,child,[...folderIds,child.id],directory);
+  }
+  if(!filter.kind||filter.kind==="collections"||filter.kind==="folders")
+    for(const root of project.snapshot.project.collections)yield* visit(root.id,root,[],[]);
+  // Only the executable filter needs this check. Core follows nested calls, rejects
+  // recursion and requires draft approval without choosing an execution environment.
+  const workflows = new Map<string,boolean>();
+  function executableWorkflow(id:string) {
+    if (!workflows.has(id)) {
+      try {
+        const closure = inspectWorkflowClosure(project.snapshot.project,id,{},"enablement");
+        for (const child of closure.workflowIds) workflows.set(child,true);
+      } catch (error) {
+        if (!(error instanceof WorkflowPlanError)) throw error;
+        workflows.set(id,false);
+      }
+    }
+    return workflows.get(id)!;
+  }
   for (const kind of ["models","components","workflows","datasets","suites","environments"] as const) {
+    if (filter.kind && catalogKind(filter.kind)!==kind) continue;
     for(const item of project.snapshot.project[kind] ?? []) {
       const assetId=kind+":"+item.id;
       const row={id:item.id,assetId,kind,name:redactAiText(item.name),
+        ...("tags" in item ? {tags:catalogTags(item.tags)} : {}),
+        ...("status" in item ? {status:item.status} : {}),
         ...((kind==="workflows" || kind==="suites") ? {targetRef:ref(assetId)} : {})};
-      if(matches(row,filter)) yield referenced(row);
+      let executable = Boolean(row.targetRef);
+      if (filter.executable!==undefined) {
+        if (kind==="workflows") executable = executableWorkflow(item.id);
+        if ("selection" in item && item.selection.kind==="explicit")
+          executable = item.selection.entries.every(entry=>entry.kind!=="workflow" || executableWorkflow(entry.workflowId));
+      }
+      if(matches(row,filter,executable)) yield referenced(row);
     }
   }
 }
 
+export function* targetCatalog(source: McpSource, project: McpProjectRead) {
+  // Keep draft references available for preview, explicit approval and past runs.
+  for (const row of catalog(source,project)) if (row.targetRef) yield row;
+}
+
 export function resolveTarget(source: McpSource, project: McpProjectRead, ref:string): McpSavedTarget {
-  for(const row of catalog(source,project,{executable:true})) {
+  for(const row of targetCatalog(source,project)) {
     if(row.targetRef!==ref) continue;
     if(row.kind==="suites") return {kind:"suite",suiteId:row.id,allowDraft:false};
     if(row.kind==="workflows") return {kind:"workflow",workflowId:row.id};
@@ -119,7 +177,10 @@ export function selectionFacts(project:McpProjectRead,input:McpPrepareInput) {
         if(["http:","https:","ws:","wss:"].includes(url.protocol)) destination=url.origin;
       } catch { /* leave unresolved for runtime templates */ }
     }
-    return {environmentSource,destination,requestSelection:saved.requestOverride?"case-override":"definition",
+    const driver=saved.dataDriver;
+    const dataRows=target.invocation.rowIndex!==undefined||!driver?1:
+      "kind" in driver?project.snapshot.project.datasets?.find(ds=>ds.id===driver.datasetId)?.rows.length??null:null;
+    return {environmentSource,destination,dataRows,usesDraft:false,requestSelection:saved.requestOverride?"case-override":"definition",
       originSource:request.baseUrl?"request":"environment",protocol:request.protocol,method:"method" in request?request.method:undefined,
       dataDriver:saved.dataDriver?"kind" in saved.dataDriver?"dataset":"file":"none",
       setupCount:saved.preOperations.length,teardownCount:saved.postOperations.length,assertions:saved.assertions.length};

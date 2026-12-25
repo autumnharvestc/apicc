@@ -1,8 +1,16 @@
+import { preparationIssue } from "../src/mcp/executionMaterials.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { expect, it } from "vitest";
 import { createScopedMcpServer } from "../src/mcp/server.js";
 import { executionFixture } from "./mcp-execution.fixture.js";
+
+it("recognizes only the exact credential version conflict across shared request and network bindings",()=>{
+  const conflict=preparationIssue(new Error("CREDENTIAL_VERSION_CONFLICT"),{kind:"local"});
+  expect(conflict).toMatchObject({code:"credential_unavailable"});
+  expect(conflict?.message).toMatch(/凭据版本已变化.*未启动/);
+  expect(preparationIssue(new Error("CREDENTIAL_VERSION_CONFLICT private"),{kind:"local"})).toBeUndefined();
+});
 
 // Final I9: actual member.prepare HTTP denials occur before ticket publication;
 // they must not receive the accepted-start/response-loss recovery instructions.
@@ -18,6 +26,8 @@ it.each([
     const result = await client.callTool({ name: "prepare-run", arguments: { ...f.input } });
     const text = JSON.stringify(result.content);
     expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({data:{code}});
+    if(code==="forbidden") expect(text).toContain("forbidden");
     expect.soft(text).toMatch(reason); expect.soft(text).toMatch(/准备未完成|准备.*拒绝/); expect.soft(text).toMatch(/未启动|执行未开始/);
     expect.soft(text).toMatch(/重新准备/); expect.soft(text).not.toMatch(/查询.*(?:票据|运行)|结果尚未确认|结果不确定/);
     expect(result.structuredContent).not.toHaveProperty("data.ticketId"); expect(JSON.stringify(result)).not.toContain("SYNTHETIC_PREPARE_PRIVATE_RESPONSE");

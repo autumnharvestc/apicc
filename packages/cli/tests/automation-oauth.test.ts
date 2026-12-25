@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDefaultRegistry, createOAuthProfileHost, fileStorage, type Workspace, type SecretStore } from "@apicc/core";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { runCli } from "../src/main.js";
 import { oid } from "./mcp-online.fixture.js";
 
@@ -130,4 +130,22 @@ it("B06-6 refuses a denied browser grant without a token request or credential w
   await expect(f.run("oauth", "authorize", path(3), "orders", "--env", oid(5))).rejects.toThrow(/拒绝/);
   expect(f.calls()).toBe(0);
   expect(f.data.size).toBe(0);
+});
+
+it("B06-7 reports an expired OAuth credential in list and status until it is refreshed",async()=>{
+  const f=await fixture();
+  await f.profile(3,5);
+  const args=[path(3),"orders","--env",oid(5)];
+  expect(await f.run("oauth","authorize",...args)).toBe(0);
+  const now=Date.now();
+  const clock=vi.spyOn(Date,"now").mockReturnValue(now+3601_000);
+  try{
+    for(const command of [["status",...args],["list",path(3),"--env",oid(5)]]){
+      expect(await f.run("oauth",...command)).toBe(0);
+      expect(JSON.parse(f.logs.at(-1)!)).toMatchObject({profileId:"orders",status:"expired"});
+    }
+    expect(await f.run("oauth","refresh",...args)).toBe(0);
+    expect(await f.run("oauth","status",...args)).toBe(0);
+    expect(JSON.parse(f.logs.at(-1)!)).toMatchObject({status:"connected"});
+  }finally{clock.mockRestore();}
 });

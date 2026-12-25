@@ -1,6 +1,9 @@
+import {describeRuns,filterRuns,runTargetKey,verdict} from "../automation/runQuery.js";
 import { ProjectExecutionAgentsSchema } from "@apicc/execution/contract";
+import {teamClients} from "../automation/teamClients.js";
 import type { McpSource, McpProjectRead, McpRun } from "./source.js";
 import { openMcpProfile, type McpProfileDeps } from "./profiles.js";
+import { protocolHome } from "../protocolHome.js";
 import { createMemberExecutionClient, createMemberExecutionRequest, FullOnlineJobSchema, isFullOnlineJob, type OnlineJob } from "@apicc/execution/client";
 import { aiPersonalProjectKey, createProjectSnapshot, assertAiReportOwnership, type AiReadableReport } from "@apicc/core";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,6 +15,13 @@ import { registerExecutionCapability } from "./executionCapabilities.js";
 import { bindPrivateRoot, localRun, localRunList, privateRootFor } from "./retainedRuns.js";
 import { assertMcpIntentId, createMcpIntentJournal } from "./intents.js";
 
+// Older services ignore the query and return the original strict member view.
+const agentStatus=ProjectExecutionAgentsSchema.extend({
+  agents:z.array(ProjectExecutionAgentsSchema.shape.agents.element.extend({
+    projectLoad:z.object({active:z.number().int().nonnegative(),queued:z.number().int().nonnegative()}).strict().optional(),
+  })),
+});
+export type ProjectAgentStatus=z.infer<typeof agentStatus>;
 const cancellation = new WeakMap<McpSource, (id: string, signal: AbortSignal, projectId?: string) => Promise<void>>();
 export async function cancelRecoveredAgent(source: McpSource, id: string, signal: AbortSignal, projectId?: string) {
   const action = cancellation.get(source);
@@ -21,7 +31,7 @@ export async function cancelRecoveredAgent(source: McpSource, id: string, signal
 
 export async function createOnlineSource(profileId: string, deps: McpProfileDeps & { privateRoot?: string }): Promise<McpSource> {
   const opened = await openMcpProfile(profileId, deps);
-  const member = createMemberExecutionClient({ session: opened.session, fetch: opened.fetch });
+  const member = createMemberExecutionClient({ session: opened.session, fetch: opened.fetch,protocolHomeDir:protocolHome(deps,opened.profile.subjectId) });
   let closed = false;
   const authenticate = async (signal: AbortSignal) => {
     if (closed) throw new Error("MCP source closed；请重新连接");
@@ -52,13 +62,15 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
   const runView = (job: OnlineJob, projectId: string): McpRun => {
     const runId = stableId(projectId, job.jobId, job.executionId, job.agentId);
     return { runId, projectId, state: job.state, ...(isFullOnlineJob(job)
-      ? { reportState: job.reportState, reportId: runId, location: { kind: "agent" as const, agentId: job.agentId } }
+      ? { snapshotId:job.task.snapshotId,manifestHash:job.task.manifestHash,kind:job.task.target.kind,targetKey:runTargetKey(job.task.target),actor:job.task.submittedByUserId,
+            verdict:job.state==="ended"&&job.cancelState==="confirmed"?"cancelled":verdict(job.summary),reportState: job.reportState, reportId: runId, location: { kind: "agent" as const, agentId: job.agentId } }
       : { view: job.view }) };
   };
   const localCandidate = async (id: string, signal: AbortSignal, projectId?: string) => {
     if (id.startsWith("report:") || /^[1-9]\d*$/.test(id)) return;
     const project = await source.readProject(selectedId(projectId), signal);
-    return localRun(source, project, id, signal);
+    const local=localRun(source, project, id, signal);
+    return local && {...local,run:describeRuns(source,project,[local.run])[0]!};
   };
   const resolve = async (runId: string, signal: AbortSignal, projectId?: string) => {
     await authenticate(signal);
@@ -91,11 +103,12 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
       return captureAiPolicy(opened.session.captureExecution(context),context.scope,opened.fetch);
     },
     identity: Object.freeze({ kind: "online", bindingId, serverIdentity, memberIdentity: opened.subjectId }),
-    async agents(projectId,signal) {
+    async agents(projectId,signal,options) {
       await authenticate(signal);
       const context=contextFor(projectId);
       const request=createMemberExecutionRequest(opened.session.captureExecution(context),opened.fetch,signal);
-      return request("GET",`workspaces/${context.scope.workspaceId}/projects/${projectId}/execution-agents`,undefined,ProjectExecutionAgentsSchema);
+      const suffix=options?.includeProjectLoad?"?includeProjectLoad=true":"";
+      return request("GET",`workspaces/${context.scope.workspaceId}/projects/${projectId}/execution-agents`+suffix,undefined,agentStatus);
     },
     async projects(signal) {
       if (closed) throw new Error("MCP source closed；请重新连接");
@@ -105,15 +118,19 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
       await authenticate(signal);
       const context = contextFor(projectId); const scope = context.scope;
       const view = await member.assets(context, signal);
-      if (!view.project) throw new Error("MCP online assets unreadable；请检查项目格式，读取不会创建快照");
+      if (!view.project) {
+        const {version,format,contractProjectId,files}=view.assets;
+        const initial=version==="0" && format===null && contractProjectId===null && files.length===0;
+        throw new Error(initial?"project-uninitialized":"project-definition-unreadable");
+      }
       const snapshot = createProjectSnapshot(view.project);
-      return { snapshot, revision: `${view.assets.version}:${snapshot.definitionRevision}`, preferenceKey: aiPersonalProjectKey({ kind: "online", serverUrl: opened.profile.server, memberId: opened.subjectId, ...scope }), ...scope,
+      return { snapshot, manifestHash:view.assets.manifestHash, revision: `${view.assets.version}:${snapshot.definitionRevision}`, preferenceKey: aiPersonalProjectKey({ kind: "online", serverUrl: opened.profile.server, memberId: opened.subjectId, ...scope }), ...scope,
         binding: { kind: "online", bindingId, serverIdentity, memberIdentity: opened.subjectId, workspaceId: scope.workspaceId, groupId: scope.groupId, serverProjectId: scope.projectId, projectVersion: view.assets.version, projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, editRevision: 0 } };
     },
     async listRuns(projectId, page, signal) {
       const limit = pageLimit(page); const project = await source.readProject(projectId, signal); const context = contextFor(projectId);
-      const owned = localRunList(source, project);
-      const key = createHash("sha256").update(JSON.stringify([project.preferenceKey, project.revision, owned, limit])).digest("hex");
+      const owned = await filterRuns(source,project,localRunList(source, project),page.filters,signal);
+      const key = createHash("sha256").update(JSON.stringify([project.preferenceKey, project.revision, owned, limit,page.filters])).digest("hex");
       const cursor = page.cursor ? cursors.get(page.cursor) : undefined;
       if (page.cursor && (!cursor || cursor.key !== key)) throw new Error("MCP cursor 已失效；请重新从首页读取");
       const result: { items: McpRun[]; nextCursor?: string } = { items: [] };
@@ -129,16 +146,23 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
       }
       const remaining = limit - result.items.length;
       const request = createMemberExecutionRequest(opened.session.captureExecution(context), opened.fetch, signal);
-      const jobs = await request("GET", `workspaces/${context.scope.workspaceId}/projects/${projectId}/jobs?limit=${remaining}${cursor?.before ? `&beforeJobId=${cursor.before}` : ""}`, undefined, z.array(FullOnlineJobSchema).max(remaining));
+      const listItem=FullOnlineJobSchema.extend({submittedAt:z.string().datetime().optional()});
+      const jobs = await request("GET", `workspaces/${context.scope.workspaceId}/projects/${projectId}/jobs?includeSubmittedAt=true&limit=${remaining}${cursor?.before ? `&beforeJobId=${cursor.before}` : ""}`, undefined, z.array(listItem).max(remaining));
       if (jobs.some(job => job.task.scope.workspaceId !== context.scope.workspaceId || job.task.scope.groupId !== context.scope.groupId || job.task.scope.projectId !== context.scope.projectId)) throw new Error("MCP online-job-scope-mismatch");
-      result.items.push(...jobs.map(job => runView(job, projectId)));
+      result.items.push(...await filterRuns(source,project,jobs.map(({submittedAt,...job}) =>
+        ({...runView(job, projectId),...(submittedAt && {submittedAt})})),page.filters,signal));
       if (jobs.length === remaining) next({ phase: "remote", before: jobs.at(-1)!.jobId });
       return result;
     },
     async getRun(runId, signal, projectId) {
       const local = await localCandidate(runId, signal, projectId);
       if (local) return local.run;
-      const { job, reference } = await resolve(runId, signal, projectId); return runView(job, reference.projectId);
+      const { job, reference } = await resolve(runId, signal, projectId);
+      const row=runView(job, reference.projectId);
+      if (!isFullOnlineJob(job)) return row;
+      const project=await source.readProject(reference.projectId,signal);
+      if(job.task.contractProjectId!==project.snapshot.project.id)throw Error("project-scope-mismatch");
+      return describeRuns(source,project,[row])[0]!;
     },
     async getReport(runId, _selection, signal, projectId) {
       const local = await localCandidate(runId, signal, projectId);
@@ -148,9 +172,16 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
       const result = await member.report(context, { kind: "agent", agentId: reference.agentId }, reference.jobId, signal);
       if (!isFullOnlineJob(job)) throw new Error("MCP report-binding-unavailable；请刷新后重新读取报告，不会重跑");
       const output = result.output;
-      if (!output || output.kind === "stress-failure") throw new Error("MCP report-unreadable：没有可读的归档报告；不会重跑");
       const project = await source.readProject(reference.projectId, signal);
       if (job.task.contractProjectId !== project.snapshot.project.id) throw new Error("MCP report-project-scope-mismatch");
+      // Acknowledged stops can be archived before a runner has assembled its
+      // native report. Return only the bound execution fact, never made-up rows.
+      if (job.state === "ended" && job.cancelState === "confirmed" && "verdict" in result && result.verdict === "cancelled"
+          && (!output || (output.kind === "workflow" && !output.result.report))) {
+        const failure = { reasonCode: "agent-run-cancelled", executionFact: result.executionFact ?? "uncertain" as const };
+        return { reportId: ref, revision: createHash("sha256").update(JSON.stringify([ref, failure])).digest("hex"), failure, project };
+      }
+      if (!output || output.kind === "stress-failure") throw new Error("MCP report-unreadable：没有可读的归档报告；不会重跑");
       let report: AiReadableReport | undefined;
       if (output.kind === "debug") {
         assertAiReportOwnership(output.result, project.snapshot.project.id); report = output.result;
@@ -173,10 +204,13 @@ export async function createOnlineSource(profileId: string, deps: McpProfileDeps
   });
   registerExecutionCapability(source, { kind: "online", generation: opened.profile.generation, authenticate, isInvalid: () => closed || opened.isInvalid(), contextFor, member,
     get copySourceProjectId() { return opened.copySourceProjectId; },
+    team(id){return teamClients(opened,contextFor(id));},
     projectRequest(id, signal) { return createMemberExecutionRequest(opened.session.captureExecution(contextFor(id)),opened.fetch,signal); },
     rememberAgentJob(projectId, job) {
       if (!aliases.has(job.jobId) && aliases.size >= 1000) aliases.delete(aliases.keys().next().value!);
-      aliases.set(job.jobId, runView(job, projectId).runId);
+      const runRef = runView(job, projectId).runId;
+      aliases.set(job.jobId, runRef);
+      return runRef;
     } });
   return source;
 }

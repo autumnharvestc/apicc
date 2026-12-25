@@ -4,13 +4,14 @@ import type { McpSource, McpRun, McpReport, McpProjectRead } from "./source.js";
 interface OnlineCapability {
   kind: "online";
   readonly copySourceProjectId?: string;
+  team?(projectId:string): ReturnType<typeof import("../automation/teamClients.js").teamClients>;
   generation: string;
   projectRequest?(projectId:string, signal:AbortSignal):ReturnType<typeof import("@apicc/execution/client").createMemberExecutionRequest>;
   authenticate(signal: AbortSignal): Promise<void>;
   isInvalid(): boolean;
   contextFor(projectId: string): MemberExecutionContext;
   member: MemberExecutionClient;
-  rememberAgentJob(projectId: string, job: OnlineJob): void;
+  rememberAgentJob(projectId: string, job: OnlineJob): string;
 }
 interface LocalCapability {
   kind: "local";

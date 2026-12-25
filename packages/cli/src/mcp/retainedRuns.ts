@@ -23,6 +23,8 @@ export function bindPrivateRoot(source: McpSource, root?: string) {
 export const privateRootFor = (source: McpSource) => roots.get(source);
 
 const schema = z.object({
+  verdict:z.enum(["passed","failed","aborted","cancelled"]).nullish(),
+  taskKind:z.enum(["debug","workflow","suite"]).nullish(),targetKey:z.string().regex(/^[a-f0-9]{64}$/).nullish(),
   id: z.string().uuid(), started: z.string().datetime(), finished: z.string().datetime().nullable(),
   revision: z.string().min(1).max(256), expires: z.number().int().positive().nullable(),
   archive: z.enum(["unknown", "expired", "not-retained", "archived", "none"]),
@@ -33,10 +35,10 @@ const failureSchema = z.object({
     "job-timeout", "local-preparation-failed", "local-execution-failed", "local-run-cancelled"]),
   executionFact: z.enum(["not-started", "uncertain"]),
 }).strict();
-const columns = "id,started,finished,revision,expires,archive";
+const columns = "id,started,finished,revision,expires,archive,taskKind,targetKey,verdict";
 const view = (entry: unknown, projectId: string): McpRun => {
   const row = schema.parse(entry);
-  return { runId: row.id, reportId: "result:" + row.id, projectId, location: { kind: "local" },
+  return { verdict:row.verdict??undefined,kind:row.taskKind??undefined,targetKey:row.targetKey??undefined,runId: row.id, reportId: "result:" + row.id, projectId, location: { kind: "local" },
     state: row.finished ? "ended" : "unknown", reportState: row.archive, startedAt: row.started, definitionRevision: row.revision,
     ...(row.finished && { finishedAt: row.finished }), ...(row.expires && { retentionUntil: new Date(row.expires).toISOString() }) };
 };
@@ -78,6 +80,10 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
       if (create) db.exec("CREATE TABLE IF NOT EXISTS runs (" +
         "scope TEXT NOT NULL,id TEXT PRIMARY KEY,intent TEXT UNIQUE,ticket TEXT UNIQUE,started TEXT,finished TEXT," +
         "revision TEXT,archive TEXT,expires INTEGER,bytes INTEGER,receiptBytes INTEGER,payload TEXT,sequence INTEGER) STRICT");
+      const fields=db.prepare("PRAGMA table_info(runs)").all();
+      if(!fields.some(x=>x.name==="taskKind"))db.exec("ALTER TABLE runs ADD COLUMN taskKind TEXT");
+      if(!fields.some(x=>x.name==="verdict"))db.exec("ALTER TABLE runs ADD COLUMN verdict TEXT");
+      if(!fields.some(x=>x.name==="targetKey"))db.exec("ALTER TABLE runs ADD COLUMN targetKey TEXT");
       if (db.prepare("SELECT 1 FROM runs WHERE scope<>? LIMIT 1").get(scope)) throw new Error();
       db.prepare("UPDATE runs SET archive='expired',payload=NULL,bytes=0 WHERE expires<=? AND payload IS NOT NULL").run(Date.now());
       const value = action(db);
@@ -88,16 +94,23 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
       throw new Error("mcp-result-storage-unavailable");
     } finally { db?.close(); }
   };
+  const usage = (db:DatabaseSync) => {
+    const row = db.prepare("SELECT count(*) AS count,coalesce(sum(receiptBytes),0) AS bytes FROM runs").get()!;
+    return {count:Number(row.count),bytes:Number(row.bytes)};
+  };
   return {
+    // Early CLI diagnostics, before claiming its own confirmation ticket.
+    // begin still checks the exact charge atomically against concurrent writers.
+    usage: () => transact(false, usage) ?? {count:0,bytes:0},
     begin(run: McpRun, ticket: string, intent: string, receiptBytes: number) {
       transact(true, db => {
         const prior = db.prepare("SELECT id FROM runs WHERE intent=?").get(digest(intent));
         if (prior) throw new Error("mcp-local-intent-consumed；原运行 " + z.string().uuid().parse(prior.id) + "，不会重新提交");
-        const usage = db.prepare("SELECT count(*) AS count,coalesce(sum(receiptBytes),0) AS bytes FROM runs").get()!;
-        if (Number(usage.count) >= (limits.journalMaxRecords ?? 1000)
-          || Number(usage.bytes) + receiptBytes > (limits.journalTotalBytes ?? 8 * 1024 * 1024)) throw new Error("mcp-local-intent-metadata-capacity");
-        db.prepare("INSERT INTO runs(scope,id,intent,ticket,started,revision,archive,bytes,receiptBytes) VALUES (?,?,?,?,?,?,'unknown',0,?)")
-          .run(scope, run.runId, digest(intent), ticket, run.startedAt!, run.definitionRevision!, receiptBytes);
+        const current = usage(db);
+        if (current.count >= (limits.journalMaxRecords ?? 1000)
+          || current.bytes + receiptBytes > (limits.journalTotalBytes ?? 8 * 1024 * 1024)) throw new Error("mcp-local-intent-metadata-capacity");
+        db.prepare("INSERT INTO runs(scope,id,intent,ticket,started,revision,archive,bytes,receiptBytes,taskKind,targetKey) VALUES (?,?,?,?,?,?,'unknown',0,?,?,?)")
+          .run(scope, run.runId, digest(intent), ticket, run.startedAt!, run.definitionRevision!, receiptBytes,run.kind??null,run.targetKey??null);
       });
     },
     settle(run: McpRun, report?: AiReadableReport, failure?: McpRunFailure) {
@@ -113,9 +126,9 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
         } catch { archive = "expired"; }
       }
       transact(true, db => {
-        const update = db.prepare("UPDATE runs SET finished=?,archive=?,expires=?,payload=?,bytes=?," +
+        const update = db.prepare("UPDATE runs SET finished=?,archive=?,expires=?,payload=?,bytes=?,verdict=?," +
           "sequence=(SELECT coalesce(max(sequence),0)+1 FROM runs) WHERE id=? AND finished IS NULL");
-        if (update.run(run.finishedAt!, archive, expires, payload, payload ? Buffer.byteLength(payload) : 0, run.runId).changes !== 1) throw new Error();
+        if (update.run(run.finishedAt!, archive, expires, payload, payload ? Buffer.byteLength(payload) : 0, schema.shape.verdict.parse(run.verdict)??null, run.runId).changes !== 1) throw new Error();
         const entries = db.prepare("SELECT id,bytes FROM runs WHERE payload IS NOT NULL ORDER BY sequence DESC").all();
         let bytes = 0;
         for (const [index, entry] of entries.entries()) {
@@ -128,7 +141,7 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
     },
     list(project: McpProjectRead): McpRun[] {
       return transact(false, db => db.prepare("SELECT " + columns + " FROM runs ORDER BY rowid DESC LIMIT 10000")
-        .all().map(row => view(row, project.projectId))) ?? [];
+        .all().map(row => ({...view(row, project.projectId),actor:source.identity.memberIdentity??"local"}))) ?? [];
     },
     lookup(project: McpProjectRead, ref: string) {
       const byIntent = ref.startsWith("intent:");
@@ -136,7 +149,7 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
       if (!byIntent && !z.string().uuid().safeParse(id).success) return undefined;
       const run = transact(false, db => {
         const row = db.prepare("SELECT " + columns + " FROM runs WHERE " + (byIntent ? "intent" : "id") + "=?").get(id);
-        return row && view(row, project.projectId);
+        return row && { ...view(row, project.projectId), actor: source.identity.memberIdentity ?? "local" };
       });
       if (!run) return undefined;
       return {

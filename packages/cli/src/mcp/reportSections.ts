@@ -1,5 +1,5 @@
 import { assertAiReportOwnership, reportingUnits, safeAiValue, type AiReadableReport, type CaseOutcome,
-  type DebugOutcome, type EvidencePreview, type SafeExecutionEvidence } from "@apicc/core";
+  type DebugOutcome, type DebugResult, type EvidencePreview, type SafeExecutionEvidence } from "@apicc/core";
 import { pageLimit, type createPager } from "./pagination.js";
 import { z } from "zod";
 import type { McpPage, McpReport } from "./source.js";
@@ -14,10 +14,21 @@ const sections = ["summary", "failures", "rows", "nodes", "evidence"] as const;
 const safeString = z.union([z.string().uuid(), z.enum(["debug", "suite", "workflow", "collection", "stress",
   "passed", "failed", "aborted", "skipped", "omitted", "collected", "not-collected", "responded", "entered",
   "prepared", "headers-received", "node-start", "node-end", "node-failure", "recovered", "transport", "assertion",
-  "config", "script", "http", "extraction", "incomplete", "no-data"])]);
+  "config", "status", "not-retained", "sensitive-selector", "source-omitted", "script", "http", "extraction", "incomplete", "no-data"])]);
 const keyName = z.string().regex(/^[A-Za-z]{1,36}$/);
 const safeScalar = z.union([z.boolean(), z.number(), safeString]);
-const retainedItem = z.record(keyName, z.union([safeScalar, z.record(keyName, safeScalar)]));
+// Console text can contain arbitrary business values. Keep only typed provenance
+// from the execution console, in its original order, in both live and saved views.
+const scriptEvent = z.object({
+  source: z.enum(["pre", "post", "script"]), scope: z.enum(["module", "folder"]).optional(),
+  level: z.enum(["log", "debug", "info", "warn", "error"]),
+  code: z.enum(["script-start", "script-failed", "too-large", "unavailable"]).optional(),
+  at: z.string().max(32).datetime().optional(), rowIndex: z.number().int().nonnegative().optional(),
+  truncated: z.boolean().optional(),
+});
+const scriptEvents = z.array(scriptEvent.strict()).max(100);
+const retainedItem = z.record(keyName, z.union([safeScalar, z.record(keyName, safeScalar), scriptEvents]))
+  .refine(row => Object.entries(row).every(([key,value]) => Array.isArray(value) === (key === "scriptEvents")));
 export const retainedReportSchema = z.record(z.enum(sections), z.object({
   state: z.enum(["collected", "not-collected", "omitted"]), items: z.array(retainedItem).max(1000),
 }).strict());
@@ -44,8 +55,17 @@ function assertionFailure(evidence: SafeExecutionEvidence) {
   const hidden = failed.selector.omitted || failed.selector.truncated
     || /cookie|password|secret|credential|token|authorization|api[-_]?key|密码|密钥|凭据|令牌/i.test(failed.selector.text);
   const preview = (item?: EvidencePreview) => !item || item.omitted || hidden ? undefined : String(safeAiValue(item.text)).slice(0, 256);
-  return { expected: preview(failed.expected), actual: preview(failed.actual),
-    assertionState: hidden || failed.expected?.omitted || failed.actual?.omitted ? "omitted" : "collected",
+  let statusOnly=false;
+  if(!hidden)try{statusOnly=JSON.parse(failed.selector.text)?.target==="status";}catch{/* A partial selector cannot establish a status comparison. */}
+  const missing=failed.expected?.omitted||failed.actual?.omitted;
+  const comparison = (raw?: EvidencePreview) => {
+    const value = preview(raw);
+    return statusOnly && value && !raw?.truncated && /^[1-5]\d{2}$/.test(value) ? Number(value) : value;
+  };
+  return { expected: comparison(failed.expected), actual: comparison(failed.actual),
+    ...(statusOnly&&{assertionTarget:"status"}),
+    ...(hidden?{omissionReason:"sensitive-selector"}:missing?{omissionReason:"source-omitted"}:{}),
+    assertionState: hidden || missing ? "omitted" : "collected",
     assertionTruncated: !!(failed.expected?.truncated || failed.actual?.truncated) };
 }
 
@@ -79,12 +99,34 @@ function* entries(items: readonly object[], keys: string): Generator<Item> {
   for (const [index, item] of items.entries()) yield { index, ...fields(item, keys) };
 }
 
+/** A cancelled exchange contributes to run.failed. Preserve the explicit outcome as well. */
+export function debugAborted(report: DebugResult) {
+  return report.failureKind === "aborted" || report.outcomes.some(row => row.failureKind === "aborted");
+}
+
+function scriptMetadata(report: DebugResult) {
+  const events: z.infer<typeof scriptEvent>[] = [];
+  let omitted = report.consoleOmitted ?? 0;
+  for (const entry of report.console ?? []) {
+    if (entry.source !== "pre" && entry.source !== "post" && entry.source !== "script") continue;
+    const event = scriptEvent.safeParse(entry);
+    if (event.success && events.length < 100) events.push(event.data);
+    else omitted++;
+  }
+  return {
+    ...(events.length && { scriptEvents: events, scriptMessages: "not-retained" }),
+    ...(omitted && { consoleOmitted: omitted }),
+    ...(report.consoleStatus === "failed" && { consoleFailed: true }),
+  };
+}
+
 function sectionOf(report: AiReadableReport, section: ReportSection, owner: string): Section {
   assertAiReportOwnership(report, owner);
   const available = (items: Iterable<Item>, partial = false): Section => ({ items, state: partial ? "omitted" : "collected" });
   const absent: Section = { state: "not-collected", items: [] };
   if ("outcomes" in report && "sourceProjectRevision" in report) {
-    if (section === "summary") return available([{ kind: "debug", ...fields(report.run, "total passed failed skipped"),
+    if (section === "summary") return available([{ kind: "debug", ...(debugAborted(report) && {verdict:"aborted"}),
+      ...fields(report.run, "total passed failed skipped"), ...scriptMetadata(report),
       ...fields(report, "startedAt finishedAt exchangeTotal omittedExchangeCount failureCode") }]);
     if (section === "nodes") return absent;
     if (section === "evidence" && report.exchanges.length) return available(report.exchanges.map((item, index) => ({
@@ -138,6 +180,16 @@ function retainScalars(item: Item) {
     if (typeof field === "number" || typeof field === "boolean") data[key] = field;
     else if (typeof field === "string" && safeString.safeParse(field).success) data[key] = field;
   }
+  if(item.assertionState==="collected"){
+    // The private store may keep HTTP status numbers, never arbitrary assertion text or selector values.
+    const status=(v:unknown)=>(typeof v==="number"||typeof v==="string")&&/^[1-5]\d{2}$/.test(String(v))?Number(v):undefined;
+    const expected=status(item.expected),actual=status(item.actual);
+    if(item.assertionTarget==="status"&&!item.assertionTruncated&&expected!==undefined&&actual!==undefined){
+      data.expected=expected;data.actual=actual;
+    }else{
+      data.assertionState="omitted";data.omissionReason="not-retained";
+    }
+  }
   return data;
 }
 
@@ -149,6 +201,7 @@ export function retainReport(report: AiReadableReport, owner: string): RetainedR
     for (const item of input.items) {
       if (output.items.length >= 1000) { output.state = "omitted"; break; }
       const row: RetainedReport[ReportSection]["items"][number] = retainScalars(item);
+      if (section === "summary" && item.scriptEvents) row.scriptEvents = scriptEvents.parse(item.scriptEvents);
       for (const key of ["iterations", "requests", "httpExchanges", "evidence"]) {
         if (item[key] && typeof item[key] === "object") {
           const nested = retainScalars(item[key] as Item);
@@ -170,6 +223,8 @@ export function projectReportPage(selected: McpReport, page: McpPage & { section
   const content: Section = selected.report ? sectionOf(selected.report, page.section, project.snapshot.project.id)
     : selected.retained ? selected.retained[page.section]
     : { items: [{ ...selected.failure }], state: "not-collected" };
-  return { reportId, reportRevision, section: page.section, state: content.state, ...pager.page(content.items, page, key),
+  const rows=pager.page(content.items, page, key);
+  return { reportId, reportRevision, section: page.section, state: content.state, ...rows,
+    ...(page.section==="failures"&&rows.items.length&&{rerun:{operation:"rerun-preview",runIds:[reportId],requiresConfirmation:true}}),
     omitted: selected.retained ? [...omitted, "private-text", "assertion-values"] : omitted };
 }

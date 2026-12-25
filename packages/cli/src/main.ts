@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceOutputBoundary } from "@apicc/core";
 import { homedir, platform } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { checkLegacyOwner, legacyEnvironment, legacyError, legacyExecution, readLegacyRequest } from "./legacyScope.js";
 import { fileURLToPath } from "node:url";
 import { generatePluginPackage } from "./create-plugin.js";
 import { createPrivateStressWorkerFactory, createWorkerEvidenceFinalizer } from "./stressWorkerTransport.js";
@@ -11,6 +12,7 @@ import { registerAiCommands } from "./ai/commands.js";
 import type { CliAiConfigDeps } from "./ai/config.js";
 import type { McpProfileDeps } from "./mcp/profiles.js";
 import { registerMcpProfileCommands } from "./mcp/profiles.js";
+import { registerProtocolMarket } from "./protocolMarket.js";
 export { resolveAiConfig } from "./ai/config.js";
 import { localStressClockDomain, spawnLocalStressWorker } from "./stressWorkerTransport.js";
 import { localStressClock } from "./nodeStressClock.js";
@@ -289,6 +291,7 @@ export interface RunCliDeps extends CliAiConfigDeps, McpProfileDeps {
   networkPrivateRoot?: string;
   /** Debug history host-root override; tests must point this at a controlled temporary directory. */
   debugHistoryAppDataDirectory?: string;
+  debugBinding?:{workspaceId:string;groupId:string;projectId:string;revision:string};
   /** CLI 凭据保存注入：默认仅从 stdin 读取，永不接受 argv 明文。 */
   secretInput?: () => Promise<string>;
 }
@@ -302,7 +305,7 @@ export function formatOAuthActionFailure(action: "acquire" | "refresh", result: 
     ...(result.expiresAt === undefined ? {} : { expiresAt: result.expiresAt }),
   };
   const guidance = result.status === "reauthorization_required"
-    ? "刷新链不可继续，请在桌面端重新授权；不要盲目重试。"
+    ? "刷新链不可继续。授权码配置请运行 apicc oauth authorize 重新授权。"
     : result.status === "partial_success"
       ? "部分操作已生效，请检查 OAuth profile 状态后再继续。"
       : "操作失败。";
@@ -340,18 +343,6 @@ function cliAppDataDirectory(): string {
   if (platform() === "win32") return process.env.APPDATA || join(homedir(), "AppData", "Roaming");
   if (platform() === "darwin") return join(homedir(), "Library", "Application Support");
   return process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-}
-
-function resolveWorkspaceFile(root: string, inputPath: string): string {
-  if (!inputPath || isAbsolute(inputPath)) throw new Error("--request 文件必须使用工作区根内的相对路径");
-  const candidate = resolve(root, inputPath);
-  const canonicalRoot = realpathSync(root);
-  const canonicalFile = realpathSync(candidate);
-  const rel = relative(canonicalRoot, canonicalFile);
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new Error("--request 文件必须位于工作区根目录内");
-  }
-  return canonicalFile;
 }
 
 function parseJsonOption(input: string, label: string): unknown {
@@ -485,6 +476,7 @@ async function resolveStressTarget(
   credentialOptions: CredentialHostOptions = {},
   expected?: { definitionRevision: string; credentialVersions: Readonly<Record<string, string>>; networkIdentity?: string; preparedTestData?: PreparedTestData },
   signal?: AbortSignal,
+  projectSelector?: string,
 ): Promise<{
   apiPath: string;
   apiId: string;
@@ -514,7 +506,8 @@ async function resolveStressTarget(
 }> {
   const location = await locateApiTarget(registry, root, apiPath);
   const { api, group, project, collection, workspace } = location;
-  const env = envName === undefined ? undefined : project.environments.find((candidate) => candidate.name === envName);
+  checkLegacyOwner(root,workspace,group.id,project.id,projectSelector);
+  const env = envName === undefined ? undefined : legacyEnvironment(project.environments,envName);
   if (envName !== undefined && !env) throw new Error(`未找到环境: ${envName}`);
   const preflightEnvironment = resolveExecutionEnvironment(project, collection.id, env?.id);
   const preflightCase = selectEffectiveCases(api.cases, preflightEnvironment.chain, caseId)[0];
@@ -649,6 +642,31 @@ function ownedStressProtocols(registry: PluginRegistry, defaultClient: NonNullab
   };
 }
 
+function authBindingDiagnostics(summary: import("@apicc/core").PluginLoadResult | undefined, registry: PluginRegistry) {
+  const diagnostics: { code: "auth_unbound" | "binding_invalid"; target?: string; contributionId?: string; message: string }[] = [];
+  if (!summary) return diagnostics;
+  if (summary.problems.some(problem => problem.stage === "bindings")) {
+    diagnostics.push({ code: "binding_invalid", message: "绑定无效，请检查用户插件清单中的 bindings。修正前无法使用认证。" });
+    return diagnostics;
+  }
+  const configured = new Set<string>();
+  for (const [target, contributionId] of Object.entries(summary.bindings.auths)) {
+    configured.add(contributionId);
+    // Resolve the selected adapter only. Listing must not invoke apply or request credentials.
+    try { if (registry.getAuth(target)) continue; } catch { /* Missing contribution or unsupported kind. */ }
+    diagnostics.push({ code: "binding_invalid", target, contributionId,
+      message: `绑定无效，${target} 指向的 ${contributionId} 未加载或不支持此认证类型。请修正 bindings.auths。` });
+  }
+  for (const plugin of summary.loaded) {
+    for (const contributionId of plugin.contributionIds) {
+      if (!contributionId.startsWith(plugin.pluginId + "/auth.") || configured.has(contributionId)) continue;
+      diagnostics.push({ code: "auth_unbound", contributionId,
+        message: `未绑定 ${contributionId}。未配置的认证类型沿用内置认证。要启用扩展，请在 bindings.auths 中指定类型和贡献 ID。` });
+    }
+  }
+  return diagnostics;
+}
+
 export async function runCli(
   argv: string[],
   registry: PluginRegistry,
@@ -683,18 +701,22 @@ async function runCliCommand(
   let pluginHost: UserPluginHost | undefined;
   const getPluginHost = () => pluginHost ??= createUserPluginHost({ hostVersion, registry, homeDir: deps.pluginsHomeDir,
     enabled: (program.opts() as { plugins?: boolean }).plugins !== false && deps.loadPlugins !== false });
-  if(argv[0]==="doctor" || argv[0]?.startsWith("--")) {
+  const legacy=legacyExecution(argv);
+  const executionRoot=()=>legacy?.root??findWorkspaceRoot(process.cwd());
+  if(legacy)argv=legacy.args;
+  if(!legacy&&(argv[0]==="doctor" || argv[0]?.startsWith("--"))) {
     const {isAutomation,runAutomation}=await import("./automation/cli.js");
     if(isAutomation(argv)){
       const enabled=!argv.includes("--no-plugins") && deps.loadPlugins!==false;
       const automationPlugins=createUserPluginHost({hostVersion,registry,homeDir:deps.pluginsHomeDir,enabled});
       return runAutomation(argv,{registry,log,deps:{...deps,secretInput:deps.secretInput??readSecretFromStdin},machine,
-        pluginSnapshot:()=>automationPlugins.snapshot()});
+        debug:(args,binding)=>runCliCommand(["debug",...args],registry,log,{...deps,loadPlugins:enabled,debugBinding:binding},machine),
+        pluginsEnabled:enabled,pluginSnapshot:()=>automationPlugins.snapshot()});
     }
   }
   program.name("apicc").description("apicc 命令行——接口定义与测试驱动开发").version(hostVersion);
-  registerTestingCommands(program, { registry, log, machine, workspaceRoot: () => findWorkspaceRoot(process.cwd()), credentialOptions: credentialHostOptions(deps) });
-  const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, machine, root: () => findWorkspaceRoot(process.cwd()) ?? undefined, credentials: credentialHostOptions(deps),
+  registerTestingCommands(program, { registry, log, machine, workspaceRoot: executionRoot, projectSelector:legacy?.project, credentialOptions: credentialHostOptions(deps) });
+  const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, machine, root: () => executionRoot() ?? undefined, projectSelector:legacy?.project, credentials: credentialHostOptions(deps),
     workerArgs: (identity) => [cliEntryPath(), "stress-plan-worker", "--run-id", identity.runId, "--worker-id", identity.workerId], spawnWorker: deps.spawnLocalStressWorker,
     prepareLegacy: async (configuration, signal, workerRegistry) => {
       const registry = workerRegistry;
@@ -708,7 +730,7 @@ async function runCliCommand(
           const protocols = target.createProtocols(config.connectionMode);
           try {
           const session = createStressCaseVuSession({ run: target.prepared.run, fixedRun: true, collectionId: target.collection.id, apiId: target.apiId, caseId: config.caseId,
-            environmentId: config.envName ? target.project.environments.find((env) => env.name === config.envName)?.id : undefined }, {
+            environmentId: config.envName ? legacyEnvironment(target.project.environments,config.envName)?.id : undefined }, {
             ...protocols, workspaceRoot: config.workspaceRoot, resolveAuth: (type) => registry.getAuth(type), resolveAssert: (op) => registry.getAssert(op),
             scriptEngine: registry.getScriptEngine("javascript")!,
           }, { workerId: Number(vuId), concurrency: config.concurrency, maxRps: config.maxRps, confirmedTargetOrigins: config.confirmedTargetOrigins, initialInputs, host, evidence });
@@ -725,7 +747,8 @@ async function runCliCommand(
   let pluginLoad: import("@apicc/core").PluginLoadResult | undefined;
   let pluginsDisabled = false;
   program.option("--no-plugins", "跳过用户级插件加载（逃生开关）");
-  program.hook("preAction", async () => {
+  program.hook("preAction", async (_program, action) => {
+    if(action.parent?.name()==="market") return;
     const enabled = (program.opts() as { plugins?: boolean }).plugins !== false && deps.loadPlugins !== false;
     pluginsDisabled = !enabled;
     if (argv[0] === "stress-plan-worker" || argv[0] === "stress-worker") return;
@@ -850,7 +873,8 @@ async function runCliCommand(
   const publicOAuthStatus = (summary: OAuthProfileSummary) => ({
     profileId: summary.profile.profileId,
     flow: summary.profile.flow,
-    status: summary.status,
+    status: summary.status === "connected" && summary.expiresAt !== undefined && summary.expiresAt <= Date.now()
+      ? "expired" : summary.status,
     ...(summary.expiresAt === undefined ? {} : { expiresAt: summary.expiresAt }),
     ...(summary.grantedScope === undefined ? {} : { grantedScope: summary.grantedScope }),
     ...(summary.errorCode === undefined ? {} : { errorCode: summary.errorCode }),
@@ -954,15 +978,16 @@ async function runCliCommand(
     .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
     .action(async (collectionPath: string, opts: { env: string; reporters: string; runsDir?: string; failFast: boolean; evidence: "none" | "failures" | "all" }) => {
       if (!["none", "failures", "all"].includes(opts.evidence)) throw new Error("证据模式仅支持 none,failures,all");
-      const root = findWorkspaceRoot(process.cwd());
+      const root = executionRoot();
       if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const location = locateCollection(state.workspace, collectionPath);
+      checkLegacyOwner(root,state.workspace,location.group.id,location.project.id,legacy?.project);
       const { collection, project } = location;
-      const publish = prepareReports({ kind: "collection", registry, root, projectId: project.id, runsDir: opts.runsDir, reporters: opts.reporters });
-      const env = project.environments.find((candidate) => candidate.name === opts.env);
+      const env = legacyEnvironment(project.environments,opts.env);
       if (!env) throw new Error(`未找到环境: ${opts.env}`);
+      const publish = prepareReports({ kind: "collection", registry, root, projectId: project.id, runsDir: opts.runsDir, reporters: opts.reporters });
 
       const executableAssets = apiAssetsWithExecutableCases(project, apiAssetsInCollection(collection), env);
       const credentialSelections: ExecutionCredentialSelection[] = executableAssets.flatMap((asset) =>
@@ -1042,14 +1067,15 @@ async function runCliCommand(
     .option("--evidence <mode>", "证据正文 none,failures,all", "failures")
     .action(async (workflowPath: string, opts: { inputs?: string; concurrency?: number; timeoutMs?: number; env?: string; forceDraft: boolean; reporters: string; runsDir?: string; evidence: "none" | "failures" | "all" }) => {
       if (!["none", "failures", "all"].includes(opts.evidence)) throw new Error("证据模式仅支持 none,failures,all");
-      const root = findWorkspaceRoot(process.cwd());
+      const root = executionRoot();
       if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const location = locateWorkflow(state.workspace, workflowPath);
+      checkLegacyOwner(root,state.workspace,location.group.id,location.project.id,legacy?.project);
       const { workflow, project } = location;
       // env 解析：未指定则不启用环境（执行器侧为空快照）；指定但未命中显式报错。
-      const env = opts.env ? project.environments.find((e) => e.name === opts.env) : undefined;
+      const env = opts.env ? legacyEnvironment(project.environments,opts.env) : undefined;
       if (opts.env && !env) throw new Error(`未找到环境: ${opts.env}`);
       // 状态门：草稿默认拒绝，--force-draft 放行（生命周期与启用校验跳过，仅剩结构校验）。
       if (workflow.status === "draft" && !opts.forceDraft) {
@@ -1149,14 +1175,19 @@ async function runCliCommand(
       if (hasRequest === hasCaseInput) throw new Error("debug 必须且只能指定 --request <json-file> 或 --case <id> --scope <scope>");
       if (!hasRequest && (!opts.case || !opts.scope)) throw new Error("--case 与 --scope 必须同时提供");
 
-      const workspaceRoot = opts.root === undefined ? findWorkspaceRoot(process.cwd()) : resolve(opts.root);
+      const workspaceRoot = opts.root === undefined ? executionRoot() : resolve(opts.root);
       if (!workspaceRoot) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行或指定 --root");
       if (!existsSync(join(workspaceRoot, "apicc.workspace.yaml"))) throw new Error(`未找到 apicc.workspace.yaml: ${workspaceRoot}`);
       const root = realpathSync(workspaceRoot);
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const location = locateApi(state.workspace, apiPath);
-      const env = opts.env === undefined ? undefined : location.project.environments.find((candidate) => candidate.name === opts.env);
+      const owner=checkLegacyOwner(root,state.workspace,location.group.id,location.project.id,legacy?.project);
+      const lock=deps.debugBinding;
+      if(lock&&(lock.workspaceId!==state.workspace.id||lock.groupId!==location.group.id||
+        lock.projectId!==location.project.id||createProjectSnapshot(location.project).definitionRevision!==lock.revision))
+        throw Error("project-scope-mismatch");
+      const env = opts.env === undefined ? undefined : legacyEnvironment(location.project.environments,opts.env);
       if (opts.env !== undefined && !env) throw new Error(`未找到环境: ${opts.env}`);
       const locator = {
         workspaceId: state.workspace.id,
@@ -1178,7 +1209,7 @@ async function runCliCommand(
         ? {
           ...commonInvocation,
           mode: "request",
-          request: ApiRequestSchema.parse(JSON.parse(readFileSync(resolveWorkspaceFile(root, opts.request!), "utf8")) as unknown),
+          request: ApiRequestSchema.parse(JSON.parse(readLegacyRequest(root, opts.request!,owner)) as unknown),
           parameters: {},
           fields: [],
         }
@@ -1310,7 +1341,7 @@ async function runCliCommand(
     .option("--allow-target <origin>", "本次运行确认的 HTTP(S) origin（可重复）", collectOption, [])
     .option("--shards <n>", "分片数（必须 <= concurrency；>1 走多 shard 协调）", Number, 1)
     .option("--shard-timeout <s>", "单 shard 超时秒数", Number, 300)
-    .option("--reporters <list>", "压测报告格式 json,html，逗号分隔", "json")
+    .option("--reporters <list>", "压测报告格式 json,html 或支持压测 V1 的插件，逗号分隔", "json")
     .option("--runs-dir <dir>", "报告输出目录")
     .action(async (apiPath: string, opts: {
       case: string; env?: string; concurrency: number; iterations?: number; duration?: number; maxRps?: number;
@@ -1339,10 +1370,10 @@ async function runCliCommand(
       if (opts.shards > opts.concurrency) {
         throw new Error(`shards 不能大于 concurrency（${opts.concurrency}）`);
       }
-      const root = findWorkspaceRoot(process.cwd());
+      const root = executionRoot();
       if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
       // 定位/env/resolver 与 stress-worker 共享 helper（不复制）；校验通过才落协调或进程内执行。
-      const targetInfo = await resolveStressTarget(registry, root, apiPath, opts.case, opts.env, credentialHostOptions(deps));
+      const targetInfo = await resolveStressTarget(registry, root, apiPath, opts.case, opts.env, credentialHostOptions(deps),undefined,undefined,legacy?.project);
       const { apiId, createRunner } = targetInfo;
       const sanitizer = createOutputSanitizer(targetInfo.prepared.secrets);
       const log = (line: string): void => hostLog(sanitizer.redactText(line));
@@ -1839,6 +1870,7 @@ async function runCliCommand(
     .option("--project <ref>", "限制为该来源下唯一的项目引用")
     .option("--local-retention-ms <n>", "本机脱敏报告保留时间，0 表示不留存", Number)
     .option("--allow-write", "开放项目资产变更工具",false)
+    .option("--allow-ai","开放 AI 模型调用，仍需核对预览和预算",false)
     .option("--allow-stress", "开放压测操作，执行仍需明确授权",false)
     .option("--max-output-bytes <n>", "单次输出预算，默认 131072，范围 4096–1048576 bytes", Number)
     .option("--allow-run", "注册 prepare-run/start-run/cancel-run；本地兼容 run-case（默认只读）", false)
@@ -1851,7 +1883,7 @@ async function runCliCommand(
     .option("--journal-receipt-bytes <n>", "单项防重元数据上限，默认16384，范围4096–1048576 bytes", Number)
     .option("--journal-max-records <n>", "防重元数据数量（本机内存/在线私有journal），默认1000，范围1–10000", Number)
     .option("--journal-total-bytes <n>", "防重元数据总量，默认8388608，范围1048576–134217728 bytes", Number)
-    .action(async (opts: { workspace?: string; onlineProfile?: string; project?: string; localRetentionMs?:number;allowWrite:boolean;allowStress:boolean;allowRun: boolean; maxOutputBytes?: number;
+    .action(async (opts: { workspace?: string; onlineProfile?: string; project?: string; localRetentionMs?:number;allowWrite:boolean;allowAi:boolean;allowStress:boolean;allowRun: boolean; maxOutputBytes?: number;
       localProfile: "no-script" | "trusted-core-script"; ticketTtlMs?: number; maxTickets?: number;
       activeLocalRuns?: number; terminalLocalRuns?: number; terminalLocalBytes?: number;
       journalReceiptBytes?: number; journalMaxRecords?: number; journalTotalBytes?: number }) => {
@@ -1871,7 +1903,7 @@ async function runCliCommand(
           lockProjectScope(source,opts.project);
           await listProjects(source,new AbortController().signal);
         }
-        server = createScopedMcpServer(source, { ...credentialHostOptions(deps), allowRun: opts.allowRun, allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,pluginSnapshot:()=>getPluginHost().snapshot(),
+        server = createScopedMcpServer(source, { ...credentialHostOptions(deps),debugHistoryAppDataDirectory:deps.debugHistoryAppDataDirectory, syncOrigins:(process.env.APICC_SYNC_ORIGINS??"").split(",").map(origin=>origin.trim()).filter(Boolean),allowRun: opts.allowRun, allowAi:opts.allowAi,aiDeps:deps,allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,pluginsEnabled:!pluginsDisabled,pluginSnapshot:()=>getPluginHost().snapshot(),
         maxOutputBytes: opts.maxOutputBytes, localProfile: opts.localProfile,
         privateRoot,
         limits: { localRetentionMs:opts.localRetentionMs,ticketTtlMs: opts.ticketTtlMs, maxTickets: opts.maxTickets, activeLocalRuns: opts.activeLocalRuns,
@@ -1904,6 +1936,7 @@ async function runCliCommand(
     await runRemoteMcp();
   });
   registerMcpProfileCommands(program, deps, log);
+  registerProtocolMarket(program, deps, log, machine, writeDocumentAtomically);
 
   // Import: preview by default; project creation and explicit single-module merge share the Core plan.
   program
@@ -2008,7 +2041,7 @@ async function runCliCommand(
         log(`计划：新增项目 1`);
       }
       for (const diagnostic of diagnostics) {
-        log(`[${diagnostic.severity === "error" ? "错误" : "警告"}${diagnostic.lossy ? " · 有损" : ""}] ${diagnostic.code}: ${diagnostic.message}`);
+        log(`[${diagnostic.severity === "error" ? "错误" : "警告"}${diagnostic.lossy ? " · 有损" : ""}] ${diagnostic.code}: ${diagnostic.message}${diagnostic.path ? " · " + diagnostic.path : ""}`);
       }
       if (!opts.yes) {
         log("预览未写入工作区；确认写入请加 --yes。若计划包含有损诊断，还须单独加 --allow-lossy。");
@@ -2037,7 +2070,13 @@ async function runCliCommand(
     .description("列出用户级清单加载的插件与失败项")
     .option("--json", "输出结构化加载摘要（不含配置值）")
     .action(async (opts: { json?: boolean }) => {
-      if (opts.json) { log(JSON.stringify({ enabled: !pluginsDisabled, hostVersion, ...pluginLoad })); return; }
+      const authDiagnostics = authBindingDiagnostics(pluginLoad, registry);
+      if (opts.json || machine) {
+        const data = { enabled: !pluginsDisabled, hostVersion, ...pluginLoad, authDiagnostics };
+        if (machine) machine.set({ status: "succeeded", data });
+        else log(JSON.stringify(data));
+        return;
+      }
       if (pluginsDisabled) log("插件加载已关闭（--no-plugins 或注入关闭）");
       const loaded = pluginLoad?.loaded ?? [];
       const problems = pluginLoad?.problems ?? [];
@@ -2057,6 +2096,7 @@ async function runCliCommand(
       for (const pr of problems) log(`[加载失败] ${pr.pluginId ?? pr.file}: ${pr.message} · 阶段 ${pr.stage ?? "未知"} · 代码 ${pr.code ?? "未知"}${pr.actual === undefined ? "" : ` · 实际 ${pr.actual}`}${pr.required === undefined ? "" : ` · 要求 ${pr.required}`} · 检查清单、版本和配置后重启`);
       for (const p of pluginLoad?.disabled ?? []) log(`[已停用] ${p.source}`);
       for (const kind of ["protocols", "auths"] as const) for (const [target, id] of Object.entries(pluginLoad?.bindings[kind] ?? {})) log(`[显式绑定] ${kind === "protocols" ? "协议" : "认证"} ${target} → ${id}`);
+      for (const item of authDiagnostics) log(`[认证] ${item.message}`);
       log("修改插件清单后需重启；本次摘要不触发热加载。");
     });
 
@@ -2076,6 +2116,8 @@ async function runCliCommand(
   try {
     await program.parseAsync(argv, { from: "user" });
   } catch (e) {
+    if(legacy && e instanceof Error && /^(未找到(?:接口|工作流|项目|集合| apicc\.workspace\.yaml)|接口或资产路径必须)/.test(e.message))
+      throw legacyError(e.message.split(/[:：]/)[0]!+"。");
     if (!(e as { handled?: boolean }).handled) throw e;
   }
   return process.exitCode ?? 0;

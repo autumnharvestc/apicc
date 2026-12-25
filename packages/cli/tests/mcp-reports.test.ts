@@ -1,3 +1,4 @@
+import {textDetail} from "../src/automation/toolResult.js";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,15 @@ it.each(['status','report403'])('F7f real MCP %s after minimum status has no fab
     }else{
       const error=await source.getReport(page.items[0]!.runId,{},signal).then(()=>null,cause=>cause);
       expect.soft(error).toMatchObject({status:403,code:'forbidden'});expect(f.requests.filter(request=>request.url.endsWith('/report'))).toHaveLength(1);
+      const server=createScopedMcpServer(source), client=new Client({name:"report-access",version:"1"});
+      const [a,b]=InMemoryTransport.createLinkedPair();
+      try {
+        await Promise.all([client.connect(a),server.connect(b)]);
+        const result=await client.callTool({name:"get-report",arguments:{projectId:"3",runId:page.items[0]!.runId}});
+        expect(result.isError).toBe(true);
+        expect(JSON.stringify(result.content)).toContain("MCP forbidden");
+        expect(JSON.stringify(result.content)).toContain("权限");
+      } finally {await client.close();await server.close();}
     }
     expect(f.requests.filter(request=>!request.url.endsWith('/auth/login')).every(request=>request.method==='GET')).toBe(true);
   }finally{await source.close();}
@@ -198,7 +208,7 @@ it("final M4 SDK context-budget offers smaller selection without asking for logi
   const reportId = f.save("large-safe-report.json", { total: 90, failed: 90, cases: Array.from({ length: 90 }, (_, index) => ({
     apiId: `api-${index}`, apiName: "report API", caseId: `case-${index}`, caseName: "saved case", passed: false, durationMs: 1, assertions: [], error: "observed bounded failure ".repeat(90),
   })) });
-  const server = createScopedMcpServer(f.source, { maxOutputBytes: 1024 * 1024 });
+  const server = createScopedMcpServer(f.source, { maxOutputBytes: 4096 });
   const client = new Client({ name: "final-context-budget", version: "1" }), [a, b] = InMemoryTransport.createLinkedPair();
   try {
     const selected = await f.source.getReport(reportId, {}, new AbortController().signal);
@@ -208,6 +218,23 @@ it("final M4 SDK context-budget offers smaller selection without asking for logi
     const result = await client.callTool({ name: "get-report", arguments: { runId: reportId } });
     const text = JSON.stringify(result.content);
     expect(result.isError).toBe(true); expect.soft(text).toMatch(/缩小选择|分页/); expect.soft(text).not.toMatch(/重新登录/);
+    expect(text).toMatch(/已有报告.*未重新执行/);
+    const page = (result.structuredContent as { data: { nextCursor: string } }).data;
+    expect(page).toMatchObject({ section: "failures", items: [{ index: 0 }], nextCursor: expect.any(String) });
+    expect(text).toContain("首个失败");
+    expect(text).toContain(page.nextCursor);
+    const next = await client.callTool({ name: "get-report", arguments: { runId: reportId, section: "failures", limit: 1, cursor: page.nextCursor } });
+    expect(next.isError).not.toBe(true);
+    expect(next.structuredContent).toMatchObject({ data: { items: [{ index: 1 }] } });
+    const oversized = await client.callTool({ name: "get-report", arguments: { runId: reportId, section:"rows", limit: 40 } });
+    expect(oversized.isError).toBe(true);
+    expect(oversized.structuredContent).toMatchObject({data:{section:"failures",items:[{index:0}],nextCursor:expect.any(String)}});
+    expect(Buffer.byteLength(JSON.stringify(oversized))).toBeLessThanOrEqual(4096);
+    const projects = await client.callTool({name:"list-assets",arguments:{}});
+    const {projectRef}=(projects.structuredContent as {data:{items:Array<{projectRef:string}>}}).data.items[0]!;
+    const empty=await client.callTool({name:"list-assets",arguments:{projectRef,kind:"case",name:"absent-synthetic-fixture"}});
+    expect(empty.structuredContent).toMatchObject({data:{projectRef,items:[],next:expect.stringContaining("筛选")}});
+    expect(JSON.stringify(empty.content)).toContain("筛选");
     expect(readFileSync(join(f.directory, "large-safe-report.json"), "utf8")).toContain("observed bounded failure");
   } finally { await client.close(); await server.close(); }
 });
@@ -306,6 +333,24 @@ it.each(["none", "pending", "expired"])("refuses an online report in %s archive 
     expect(f.requests.some(request => request.url.endsWith("/jobs/99/report"))).toBe(false);
   } finally { await source.close(); }
 });
+it.each(["not-started","started","uncertain"] as const)("retains confirmed cancellation without manufacturing a native report (%s)",async fact=>{
+  const f=await onlineFixture();roots.push(f.home);
+  const source=await createMcpSource({onlineProfile:"online-member",...f.deps});
+  const signal=new AbortController().signal;
+  try {
+    f.job.cancelState="confirmed";
+    Object.assign(f.report,{verdict:"cancelled",output:undefined,executionFact:fact,reasonCode:"PRIVATE-DETAIL"});
+    const row=(await source.listRuns("3",{},signal)).items[0]!;
+    const result=await source.getReport(row.runId,{},signal,"3");
+    expect(result.failure).toEqual({reasonCode:"agent-run-cancelled",executionFact:fact});
+    expect(result.report).toBeUndefined();
+    expect(result.reportId).toBe(row.runId);
+    expect(f.requests.filter(r=>r.url.endsWith("/report"))).toHaveLength(1);
+    f.report.executionId="101";
+    await expect(source.getReport(row.runId,{},signal,"3")).rejects.toThrow();
+  } finally {await source.close();}
+});
+
 // T6 already protects execution identity and an HTTP 200 empty body; retain those inherited boundaries.
 it.each(["execution", "empty", "gone"])("refuses an online report with inherited %s failure", async kind => {
   const f = await onlineFixture(); roots.push(f.home); const source = await createMcpSource({ onlineProfile: "online-member", ...f.deps }); const signal = new AbortController().signal;
@@ -349,4 +394,10 @@ it("rejects an online native report whose archived execution definition is unown
     const page = await source.listRuns("3", {}, signal); f.report.output.result.executionIdentity.definitionRevision = "different-definition";
     await expect(source.getReport(page.items[0]!.runId, {}, signal)).rejects.toThrow(/report.*unowned|归属/);
   } finally { await source.close(); }
+});
+it("only prints safe numeric status evidence alongside the assertion code",()=>{
+  const text=textDetail({items:[{assertion:{code:"ASSERTION_FAILED"},evidence:{assertionTarget:"status",expected:409,actual:200}},
+    {assertion:{code:"PRIVATE_CODE"},evidence:{assertionTarget:"body",expected:403,actual:"PRIVATE_VALUE"}}]});
+  expect(text).toMatch(/ASSERTION_FAILED.*预期 409.*实际 200/);
+  expect(text).not.toMatch(/PRIVATE|403/);
 });

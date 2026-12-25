@@ -18,6 +18,10 @@ it("SDK keeps the original source and checks schema versions, preparation, wait 
     const [project]=(await api.projects()).items;
     expect(project.projectRef).toMatch(/^project:/);
     const selected=api.project(project.projectRef);
+    const stable="report:99.100.5."+"d".repeat(43);
+    const agent=createPlatform(async()=>({schemaVersion:1,data:{runId:"99",runRef:stable,state:"queued"}})).project(project.projectRef);
+    expect(await agent.start("ticket","intent")).toMatchObject({runId:stable,jobId:"99"});
+    expect(await agent.startWithInputs("ticket","intent",{})).toMatchObject({runId:stable,jobId:"99"});
     const rejected=createPlatform(async()=>({schemaVersion:1,data:{status:"conflict"},status:"rejected"}));
     await expect(rejected.project(project.projectRef).apply("a","b")).rejects.toMatchObject({code:"rejected",receipt:{data:{status:"conflict"}}});
     const [asset]=(await selected.list({kind:"case"})).items;
@@ -26,6 +30,7 @@ it("SDK keeps the original source and checks schema versions, preparation, wait 
     const started=await selected.start(prepared.ticketId,"sdk-one");
     const finished=await selected.wait(started.runId,{timeoutMs:10000});
     expect(finished.state).toBe("ended");
+    expect((await selected.report(finished.runId)).reportId).toBe(finished.reportId);
     expect((await selected.report(finished.runId)).items[0]).toMatchObject({passed:1,failed:0});
     expect(f.requests).toEqual([{method:"GET",url:"/saved-case"}]);
     for (const version of [undefined,2]) {

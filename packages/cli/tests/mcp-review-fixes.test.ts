@@ -121,6 +121,7 @@ describe.sequential("T8 review important fixes", () => {
       const result = await client.callTool({ name: "prepare-run", arguments: { ...f.input } });
       expect(result.isError).toBe(true);
       const text = JSON.stringify(result.content), serialized = JSON.stringify(result);
+      expect(result.structuredContent).toMatchObject({data:{code:"credential_unavailable"}});
       expect.soft(text).toMatch(/缺.*凭据|凭据.*缺|缺.*材料|CREDENTIAL_MISSING/);
       expect.soft(text).toMatch(/准备未完成|准备未能完成|准备.*拒绝/);
       expect.soft(text).toMatch(/操作人|凭据管理|补齐|配置.*凭据/);

@@ -1,5 +1,6 @@
+import {approvedPlan,configuredTarget,planOptions} from "../automation/plans.js";
 import {outputSchema} from "../automation/toolResult.js";
-import { scopeErrors, selectedProject, resolveProject,projectReference } from "../automation/scope.js";
+import { scopeFailure, selectedProject, resolveProject,projectReference } from "../automation/scope.js";
 import { selectTarget } from "../automation/catalog.js";
 import { z } from "zod";
 import { DebugInvocationSchema } from "@apicc/core/schema";
@@ -10,11 +11,13 @@ import { CredentialError, HttpFileError, NetworkProfileError } from "@apicc/core
 import type { McpSource } from "./source.js";
 import { boundedJson } from "./pagination.js";
 import { ExecutionHttpError } from "@apicc/execution/client";
+import { preparationIssue } from "./executionMaterials.js";
 
 // Reuse the saved-target contracts, but never expose free requests, stress or operator permissions.
 const prepareSchema = z.object({
   projectId: z.string().min(1).max(512).optional(), projectRef:z.string().min(1).max(128).optional(),
-  targetRef:z.string().min(1).max(128).optional(), location: ExecutionLocationSchema,
+  draftApproval:z.string().regex(/^[0-9a-f]{64}$/).optional(),options:planOptions.optional(),
+  expectedRevision:z.string().min(1).max(512).optional(),targetRef:z.string().min(1).max(128).optional(), location: ExecutionLocationSchema,
   target: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("debug"), invocation: DebugInvocationSchema.options[1] }).strict(),
     TaskTargetSchema.options[2],
@@ -28,6 +31,8 @@ const startSchema = z.object({ ...scopeFields, ticketId: z.string().uuid(), inte
 const cancelSchema = z.object({ ...scopeFields, runId: z.string().min(1).max(519) }).strict();
 
 const safeReasons = new Map<string, string>([
+  ["draft-approval-required","请先执行 workflow-preview 或 suite-preview，核对草稿并提交 draftApproval。"],
+  ["confirmation-mismatch","预览或草稿批准不匹配，请重新核对。"],
   ["intent_conflict", "意图与原固定输入冲突；不得换票据重发，请查询原运行。"],
   ["mcp-ticket-capacity", "未使用票据已满；请使用或等待原票据到期。"],
   ["mcp-ticket-expired", "票据已到期，执行未开始；请重新检查保存的输入。"],
@@ -71,7 +76,7 @@ function safeError(error: unknown, stage: ExecutionStage): string {
     return `${authorityReasons.get(error.code) ?? "固定输入材料缺失、不可读或无效"}；准备未完成，不会自动启动或重试。`;
   }
   if (error instanceof Error) {
-    const scope = scopeErrors.get(error.message);
+    const scope = scopeFailure(error.message)?.message;
     if (scope) return scope + (stage === "prepare" ? "执行未开始，未返回执行票据。" : "");
     const known = safeReasons.get(error.message); if (known) return known;
     if (error.name === "ZodError") return "工具参数不符合保存目标和运行配置约束；请检查选择。";
@@ -86,12 +91,32 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     const value = { content: [{ type: "text" as const, text: message }], structuredContent: { schemaVersion:1, source: source?.identity ?? null, data }, ...(isError ? { isError: true } : {}) };
     boundedJson(value, maxBytes); return value;
   };
-  const invoke = async (stage: ExecutionStage, action: (host: McpExecutionHost) => Promise<{ data: object; text: string }>) => {
+  const invoke = async (stage: ExecutionStage, action: (host: McpExecutionHost) => Promise<{ data: object; text: string; discardOnOverflow?:()=>Promise<void>|undefined }>,
+    location?: Parameters<typeof preparationIssue>[1]) => {
     let source: McpSource | undefined;
-    try { source = await getSource(); const value = await action(await getHost()); return result(source, value.data, value.text); }
+    try {
+      source = await getSource();
+      const value = await action(await getHost());
+      try { return result(source, value.data, value.text); }
+      catch (error) {
+        if (!(error instanceof Error && error.message.startsWith("MCP 输出超过预算"))) throw error;
+        if (value.discardOnOverflow) {
+          await value.discardOnOverflow();
+          const message = "准备结果超过预算，执行未开始，未返回票据。请缩小选择后重新准备。";
+          return result(source, {code:"prepare-budget",error:message}, message, true);
+        }
+        const message = "操作回执超过预算，请用 get-run 查询原运行或原 intentId，勿重新提交。";
+        return result(source, {code:"execution-outcome-uncertain",error:message}, message, true);
+      }
+    }
     catch (error) {
-      const message = safeError(error, stage);
-      try { return result(source, { error: message }, message, true); }
+      const issue = location && preparationIssue(error,location);
+      const message = issue?.message ?? safeError(error, stage);
+      const uncertain = error instanceof McpExecutionOutcomeUncertainError;
+      const detail = uncertain ? message+" 使用 get-run 查询 runId=intent:<原 intentId>。" : message;
+      const code = uncertain ? "execution-outcome-uncertain" : issue?.code ??
+        (error instanceof Error ? scopeFailure(error.message)?.code : undefined);
+      try { return result(source, { error: detail, ...(code && {code}) }, detail, true); }
       catch { return result(undefined, {}, "操作结果超过输出预算；请查询原运行，请勿重新提交。", true); }
     }
   };
@@ -99,32 +124,40 @@ export function registerExecutionTools(server: McpServer, getSource: () => Promi
     const source = await getSource();
     if(remote && input.location.kind!=="agent") throw new Error("project-scope-mismatch");
     const project = await selectedProject(source,input,extra.signal);
-    const target = selectTarget(source,project,input.targetRef,input.target);
-    const summary = await host.prepare({projectId:project.projectId,expectedRevision:project.revision,target,
+    if(input.expectedRevision!==undefined&&input.expectedRevision!==project.revision)throw Error("mcp-ticket-definition-changed");
+    if(input.options&&(!input.targetRef||input.target))throw Error("target-unavailable");
+    const base=input.options?configuredTarget(source,project,input.targetRef!,input.options):
+      selectTarget(source,project,input.targetRef,input.target);
+    const {target,plan}=await approvedPlan(source,project,base,input,input.draftApproval);
+    if(!target)throw Error("draft-approval-required");
+    const summary = await host.prepare({projectId:project.projectId,groupId:project.groupId,expectedRevision:project.revision,target,
       location:input.location,environmentId:input.environmentId,runConfig:input.runConfig}, extra.signal);
     const targets = { debug: "保存用例调试", suite: "测试套件", workflow: "工作流" };
     const profiles = { "no-script": "无脚本", "trusted-core-script": "受信脚本" };
     const targetId = target.kind === "debug" ? target.invocation.case.caseId
       : target.kind === "suite" ? target.suiteId : target.workflowId;
     const location = summary.location.kind === "local" ? "本机" : "代理 " + publicId(summary.location.agentId);
-    return { data: {...summary,projectRef:projectReference(source,project),targetRef:input.targetRef}, text: `执行准备完成。${summary.destination ? "目标地址 "+summary.destination+"。" : ""}项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
-  }));
+    const selection = summary.targetKind === "debug"
+      ? "已保存"+(summary.requestSelection==="case-override"?"用例覆盖":"接口定义")+"，数据行 "+(summary.dataRows??"待解析")+"，不使用调试草稿。" : "";
+    return { discardOnOverflow:()=>host.discard?.(summary.ticketId,project.projectId,new AbortController().signal,project.groupId),
+      data: {...summary,plan,projectRef:projectReference(source,project),targetRef:input.targetRef}, text: `执行准备完成。${selection}${summary.destination ? "目标地址 "+summary.destination+"。" : ""}项目 ${publicId(project.projectId)}，目标 ${targets[summary.targetKind]} ${publicId(targetId)}，位置 ${location}，环境 ${summary.environmentId ? publicId(summary.environmentId) : "默认"}，附件路径 ${summary.attachmentCount ?? 0} 条，凭据 ${Object.keys(summary.materialVersions ?? {}).length} 项，档位 ${summary.executionProfile ? profiles[summary.executionProfile] : "服务端固定"}。票据 ${summary.ticketId}，运行 ${summary.runId}，到期 ${summary.expiresAt}。${summary.deadlineAt ? `总期限 ${summary.deadlineAt}（含准备与票据等待）。` : ""}尚未发送业务请求。确认目标和位置后使用 start-run，启动可能改变业务数据。` };
+  },input.location));
   server.registerTool("discard-run",{title:"放弃准备",description:"只释放未启动的票据与材料。",inputSchema:z.object({...scopeFields,ticketId:z.string().uuid()}).strict(),outputSchema},
     async(input,extra)=>invoke("prepare",async host=>{
       const ref=await resolveProject(await getSource(),input,extra.signal,true);
       if(!host.discard) throw new Error("mcp-ticket-unavailable");
-      await host.discard(input.ticketId,ref.projectId,extra.signal);
+      await host.discard(input.ticketId,ref.projectId,extra.signal,ref.groupId);
       return {data:{ticketId:input.ticketId,state:"discarded"},text:"已放弃准备，未发出业务请求。"};
     }));
   server.registerTool("start-run", { title: "启动已准备的保存目标", description: "消费原票据与稳定 intentId；重复同一调用查询原运行，不重发业务。返回接纳句柄而非成功结论。", inputSchema: startSchema, outputSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("start", async host => {
     const ref=await resolveProject(await getSource(),input,extra.signal,true);
-    const handle = await host.start({...input,projectId:ref.projectId}, extra.signal);
+    const handle = await host.start({...input,projectId:ref.projectId,groupId:ref.groupId}, extra.signal);
     const locations = { local: "本地", agent: "代理" }, states = { preparing: "准备中", running: "运行中", queued: "排队中", ended: "已结束" };
     return { data: handle, text: `票据 ${input.ticketId} 已接纳运行 ${handle.runId}。位置 ${locations[handle.location.kind]}，状态 ${states[handle.state]}。业务请求可能已发出并改变数据。接纳不保证业务完成或成功。用 get-run/get-report 读取原运行，勿换 intentId 重发。` };
   }));
   server.registerTool("cancel-run", { title: "取消精确拥有的运行", description: "只取消本宿主已知的精确运行；本地等待实际收束，在线按当前成员权限提出取消。", inputSchema: cancelSchema, outputSchema, annotations: { readOnlyHint: false, destructiveHint: true } }, async (input, extra) => invoke("cancel", async host => {
     const ref=await resolveProject(await getSource(),input,extra.signal,true);
-    await host.cancel(input.runId, extra.signal,ref.projectId);
+    await host.cancel(input.runId, extra.signal,ref.projectId,ref.groupId);
     return { data: { runId: input.runId }, text: `运行 ${input.runId} 的取消请求已处理。已发送的业务请求无法撤回。远端请求被接纳不代表已终止，请查询原运行状态。` };
   }));
 }

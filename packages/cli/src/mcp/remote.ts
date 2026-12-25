@@ -29,8 +29,22 @@ const callSchema = z.object({ id: z.string().uuid(), state: z.enum(["pending", "
 const doneSchema = z.object({ id: z.string().uuid(), state: z.enum(["ok","denied","unknown","recovered"]) });
 const agentKey=z.string().regex(/^[1-9][0-9]{0,18}$/);
 const locationSchema = z.object({ kind: z.literal("agent"), agentId:agentKey, peerAgentIds:z.array(agentKey).max(7).optional() }).strict();
-type Lease = { id?: string };
-type Prepared = { agentId:string; peerAgentIds?:string[]; objectId:string; lease:Lease };
+type Lease = { id?: string; submitted?: boolean };
+type Prepared = {
+  kind:"run"|"preview"|"approval"; expiresAt:number; startDigest?:string;
+  agentId:string; peerAgentIds?:string[]; objectId:string; lease:Lease;
+};
+
+function validPreparation(record:Prepared|undefined, action:string, requestDigest:string) {
+  if (!record) return;
+  if (record.startDigest) {
+    // After dispatch the original intent can still be reconciled, even past the unused ticket deadline.
+    return action==="start-run" && record.startDigest===requestDigest ? record : undefined;
+  }
+  if (!(record.expiresAt>Date.now())) return;
+  const kind=action==="stress-approve" ? "preview" : action==="stress-start" ? "approval" : "run";
+  return record.kind===kind ? record : undefined;
+}
 const reserved = new Set(["run-case", "list-apis", "get-api-design"]);
 type Session = {
   authority: string; lastSeen: number; transport: StreamableHTTPServerTransport;
@@ -47,7 +61,8 @@ function reject(res: ServerResponse, status: number, message: string) {
   res.end(JSON.stringify({ jsonrpc:"2.0", id:null, error:{code: -32000, message} }));
 }
 function safeReference(args: Record<string,unknown>, project: string) {
-  for (const key of ["targetRef","assetRef","ticketId","proposalId","runId","planId","planRef","reportId","previewId","approvalId"]) {
+  for (const key of ["targetRef","assetRef","ticketId","proposalId","runId","planId","planRef","reportId","previewId","approvalId",
+    "grantId","publicationId","scheduleId","notificationId","jobId","candidateId"]) {
     const value = args[key];
     if (typeof value !== "string") continue;
     if (/^(?:(?:asset|target|project|report|run|proposal):[A-Za-z0-9_-]{32,128}|[0-9a-f-]{36}|[1-9][0-9]{0,18})$/.test(value))
@@ -78,8 +93,11 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
     if (!String(url).startsWith(server+"/api/v1/")) throw new Error("unexpected-control-origin");
     const headers = new Headers(init?.headers);
     headers.set("X-Apicc-Gateway",options.gateway);
-    const call = activeCall.getStore()?.id;
-    if (call) headers.set("X-Apicc-Call",call);
+    const lease = activeCall.getStore();
+    if (lease?.id) {
+      headers.set("X-Apicc-Call",lease.id);
+      if (init?.method==="POST" && /\/projects\/\d+\/(jobs|stress-batches)$/.test(new URL(String(url)).pathname)) lease.submitted=true;
+    }
     return (options.fetch ?? fetch)(url,{...init,headers,cache:"no-store",redirect:"error"});
   };
   const control = (token:string, signal?:AbortSignal) => createMemberExecutionRequest({
@@ -99,13 +117,15 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
       mcpRemoteSession:{profile,token:()=>token}});
     if (!grant.copySource) lockProjectScope(source,grant.project.projectId);
     const permissions = {remote:true,privateRoot,remoteTools:grant.tools,allowRun:grant.actions.includes("run") || grant.actions.includes("cancel"),
-      allowWrite:grant.actions.some(action=>["write","publish","revoke","external"].includes(action)),
+      allowWrite:grant.actions.some(action=>["write","publish","revoke","external","schedule"].includes(action)),
       allowStress:grant.actions.includes("stress") || grant.tools.includes("stress-stop")};
-    const scoped=createScopedMcpServer(source,permissions);
+    const prepared = new Map<string,Prepared>();
+    const scoped=createScopedMcpServer(source,{...permissions,
+      onOnlineTicketDiscarded:ticketId=>{prepared.delete(ticketId);},
+    });
     const inner=new Client({name:"apicc-remote",version});
     const [left,right]=InMemoryTransport.createLinkedPair();
     const outer=new Server({name:"apicc-remote",version},{capabilities:{tools:{}}});
-    const prepared = new Map<string,Prepared>();
     const id=randomUUID();
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>id,enableJsonResponse:true});
     let closed=false;
@@ -132,14 +152,23 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
       });
       outer.setRequestHandler(CallToolRequestSchema, async (request,extra) => {
         const {name,arguments:args={}}=request.params;
+        const historyQuery = name === "list-runs" || name === "history-list";
         const location=locationSchema.safeParse(args.location);
         const handle=name==="start-run" || name==="discard-run" ? args.ticketId :
           name==="stress-approve" ? args.previewId : name==="stress-start" ? args.approvalId : undefined;
-        const prior=typeof handle==="string" ? prepared.get(handle) : undefined;
-        const agentId=location.success ? location.data.agentId : prior?.agentId;
-        const peerAgentIds=location.success ? location.data.peerAgentIds : prior?.peerAgentIds;
+        const requestDigest=digest(JSON.stringify([name,grant.subjectId,grant.project.projectId,args]));
+        const prior=typeof handle==="string" ? validPreparation(prepared.get(handle),name,requestDigest) : undefined;
+        const preparedAction=["start-run","discard-run","stress-approve","stress-start"].includes(name);
+        // Only an existing, session-bound preparation can identify the approved agents.
+        // A caller-supplied location on a follow-up must never allocate a fresh approval.
+        const selection=preparedAction ? prior : location.success ? location.data : undefined;
+        const agentId=selection?.agentId;
+        const peerAgentIds=selection?.peerAgentIds;
+        const unavailable=()=>name.startsWith("stress-")
+          ? failure("ticket_unavailable","本会话的压测预览或批准已不可用。如曾尝试启动，请核对原运行，勿重复提交。")
+          : failure("ticket_unavailable","本会话的准备票据已不可用。如曾尝试启动，请按原意图查询运行，勿重复提交。");
         const objectId=prior?.objectId ?? safeReference(args,grant.project.projectId);
-        const input={ tool:name, digest:digest(JSON.stringify([name,grant.subjectId,grant.project.projectId,args])),
+        const input={ tool:name, digest:requestDigest,
           objectId,agentId:agentId ?? "",...(peerAgentIds?.length?{peerAgentIds}:{}) };
         let callId:string|undefined;
         const finish=async (state:"ok"|"denied"|"unknown"|"recovered",jobId?:string) => {
@@ -149,14 +178,20 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
         };
         try {
           const decision=await control(token,extra.signal)("POST","automation/calls",input,callSchema);
+          if (decision.state==="pending" && preparedAction && !prior) return unavailable();
           if (decision.state==="pending") return failure("approval_required","本次操作尚未执行。请项目管理员在自动化接入中核对并批准，再按原参数调用。确认编号 "+decision.id,decision.id);
           callId=decision.id;
-          if (!available.some(tool=>tool.name===name) || !(await grants()).has(name)) {
+          const tool=available.find(candidate=>candidate.name===name);
+          if (!tool || !(await grants()).has(name)) {
             await finish("denied");
             return failure("tool_forbidden","当前身份无权调用该工具。");
           }
-          if ((name==="prepare-run" || name==="stress-preview" || args.location!==undefined) && !location.success ||
-              ["start-run","discard-run","stress-approve","stress-start"].includes(name) && !prior) {
+          if (preparedAction && (!prior || typeof handle!=="string" || validPreparation(prepared.get(handle),name,requestDigest)!==prior)) {
+            await finish("denied");
+            return unavailable();
+          }
+          if (historyQuery ? args.location !== undefined && args.location !== "agent" :
+              (name==="prepare-run" || name==="stress-preview" || args.location!==undefined) && !location.success) {
             await finish("denied");
             return failure("agent_required","远程执行仅支持项目授权代理，请先选择代理并准备保存的目标。");
           }
@@ -168,20 +203,35 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
             return failure("ticket_busy","原票据正在处理，请先核验原操作。");
           }
           lease.id=callId;
-          const result=await activeCall.run(lease,()=>inner.callTool({name,arguments:args},undefined,
-            {signal:extra.signal,timeout:240000})).finally(()=>{delete lease.id;});
+          lease.submitted=false;
+          const result=await activeCall.run(lease,()=>inner.callTool({name,arguments:historyQuery ? {...args, location: "agent"} : args},undefined,
+            {signal:extra.signal,timeout:240000})).finally(()=>{
+              if (prior && lease.submitted) {
+                if (name==="start-run") prior.startDigest=requestDigest;
+                if (name==="stress-start" && typeof handle==="string") prepared.delete(handle);
+              }
+              delete lease.id;
+            });
           const data=(result.structuredContent as {data?:Record<string,unknown>}|undefined)?.data;
           const ticket=name==="prepare-run" ? data?.ticketId : name==="stress-preview" ? data?.previewId :
             name==="stress-approve" ? data?.approvalId : undefined;
           if (!result.isError && typeof ticket==="string" && agentId) {
             if (prepared.size>=1024) prepared.delete(prepared.keys().next().value!);
-            prepared.set(ticket,{agentId,peerAgentIds,objectId,lease});
+            const kind=name==="prepare-run" ? "run" : name==="stress-preview" ? "preview" : "approval";
+            prepared.set(ticket,{agentId,peerAgentIds,objectId,lease,kind,expiresAt:Date.parse(String(data?.expiresAt))});
           }
-          if (!result.isError && name==="discard-run" && typeof handle==="string") prepared.delete(handle);
+          if (typeof handle==="string" && !result.isError && ["stress-approve","stress-start"].includes(name))
+            prepared.delete(handle);
           const start=name==="start-run" || name==="stress-start";
           const first=name==="stress-start"&&Array.isArray(data?.shards)?data.shards[0]?.jobId:data?.runId;
           const jobId=start && typeof first==="string" && /^[1-9][0-9]{0,18}$/.test(first) ? first : undefined;
-          const unknown=data?.status==="unknown"||data?.state==="unknown"||data?.error==="receipt_too_large"||result.isError&&start;
+          // A rejected or already consumed ticket never sent a job. Do not hold capacity for it.
+          // A successful lookup can report an unresolved write or job. The lookup itself
+          // has finished and must release its read slot even while the original stays open.
+          const lookup=tool.annotations?.readOnlyHint===true ||
+            ["changes-get","changes-list","changes-reconcile"].includes(name);
+          const unknown=!lookup && (data?.status==="unknown"||data?.state==="unknown"||data?.error==="receipt_too_large"||
+            result.isError&&start&&lease.submitted);
           await finish(unknown?"unknown":result.isError?"denied":data?.bindingStatus?"recovered":"ok",jobId);
           return result;
         } catch (error) {
@@ -189,6 +239,8 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
             await finish("unknown").catch(()=>{});
             return failure("outcome_unknown","操作结果或审计回执尚未确认，请核对原操作，勿重复提交。",callId);
           }
+          if (error instanceof ExecutionHttpError && error.status===409 && error.code==="automation_ticket_unavailable")
+            return unavailable();
           if (error instanceof ExecutionHttpError && error.status===429)
             return failure("automation_quota","当前主体在本项目、代理和动作上的并发额度已用完，请等待原任务结束。");
           return failure("tool_forbidden","当前授权无法调用该工具，请检查项目、身份与权限。");
@@ -252,7 +304,8 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
   return {
     handle(req:IncomingMessage,res:ServerResponse) {
       void route(req,res).catch(error=>{
-        if (error instanceof ExecutionHttpError && [401,403].includes(error.status)) return reject(res,error.status,"授权已过期或被撤销");
+        if (error instanceof ExecutionHttpError && [401,403].includes(error.status))
+          return reject(res,error.status,"授权已过期或被撤销，请联系项目管理员重新授权后连接。");
         reject(res,503,"暂时无法验证远程授权，请稍后重试");
       });
     },

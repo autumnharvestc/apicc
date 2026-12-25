@@ -1,6 +1,6 @@
 # 项目隔离与命令约定
 
-2026-12-25 · 基线 0863db7d · 已确认的设计约束，命令拼写为拟议示例，CI164 尚不能照抄执行。[专题](README.md) · [范围 I01](requirements.md#i01) · [私有状态 I02](requirements.md#i02) · [跨项目 I03](requirements.md#i03)
+2026-12-25 · 基线 0863db7d · 本页保留立项时的隔离约束和拟议拼写。实际入口请使用[命令行调用说明](../../../cli-automation.md)、[标准输入输出 MCP](../../../mcp.md)及[远程 MCP](../../../remote-automation.md)。[专题](README.md) · [范围 I01](requirements.md#i01) · [私有状态 I02](requirements.md#i02) · [跨项目 I03](requirements.md#i03)
 
 ## 为什么要在命令层解决
 
