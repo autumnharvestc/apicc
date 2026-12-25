@@ -4400,16 +4400,29 @@ describe("App 侧树工作流入口", () => {
     const workspace = wrapper.getComponent(TopBar).props("workspace");
     const list = wrapper.getComponent(WfDesigner).props("wfList") as ReturnType<typeof useWfListStore>;
     const project = list.projectLocator!;
-    const created = await list.create("磁盘更名前",project);
-    await wrapper.get('[data-testid="topbar-home"]').trigger("click");
-    const disk = await fileStorage.load(workspace.root);
-    const owner = disk.workspace.groups.find(g=>g.id===project.groupId)!.projects.find(p=>p.id===project.projectId)!;
-    owner.workflows.find(w=>w.id===created.id)!.name = "磁盘更名后";
-    await fileStorage.save(workspace.root,disk.workspace,{ expectedRevision:disk.revision, deletions:[] });
-    await wrapper.get('[data-testid="home-workspace-more"]').trigger("click");
-    await expectBody("home-refresh-disk").trigger("click");
-    await vi.waitFor(()=>expect(wrapper.find('[data-testid="disk-refresh-success"]').exists()).toBe(true));
-    expect(list.items.find(item=>item.id===created.id)?.name).toBe("磁盘更名后");
+    // wfCreate 完成后还会异步观察磁盘，稳定快照与外部写入共用工作区锁。
+    // 等这次真实观察归还锁，再让第二个写入者读取基线并改名。
+    const observation = vi.spyOn(failingApi, "wsObserve");
+    try {
+      const created = await list.create("磁盘更名前", project);
+      await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+      expect(observation).toHaveBeenCalledExactlyOnceWith({ root: workspace.root, workspaceId: project.workspaceId });
+      const observed = await observation.mock.results[0]!.value;
+      const disk = await fileStorage.load(workspace.root);
+      expect(disk.revision).toBe(observed.revision);
+      const owner = disk.workspace.groups.find(g => g.id === project.groupId)!.projects.find(p => p.id === project.projectId)!;
+      const workflow = owner.workflows.find(w => w.id === created.id)!;
+      expect(workflow.name).toBe("磁盘更名前");
+      workflow.name = "磁盘更名后";
+      await fileStorage.save(workspace.root, disk.workspace, { expectedRevision: disk.revision, deletions: [] });
+      expect(list.items.find(item => item.id === created.id)?.name).toBe("磁盘更名前");
+      await wrapper.get('[data-testid="home-workspace-more"]').trigger("click");
+      await expectBody("home-refresh-disk").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="disk-refresh-success"]').exists()).toBe(true));
+      expect(list.items.find(item => item.id === created.id)?.name).toBe("磁盘更名后");
+    } finally {
+      observation.mockRestore();
+    }
   });
 
   it("设计器列表新建工作流后侧树同步出现（树摘要随 wfList 变更刷新）", async () => {
