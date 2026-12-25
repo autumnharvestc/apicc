@@ -35,14 +35,15 @@ export function observation(root,step,runtime,index,start,result) {
       try {
         const info=JSON.parse(readFileSync(join(root,'local/affected/observations',hash(f)+'.result.json'),'utf8'));
         if(info.run!==process.env.APICC_AFFECTED_RUN||info.head!==process.env.APICC_AFFECTED_HEAD||info.test!==f||
-          info.status!=='passed'||!(info.counts?.passed>0)||info.counts.failed) throw Error('incomplete');
+          !['passed','failed','skipped'].every(k=>Number.isSafeInteger(info.counts?.[k])&&info.counts[k]>=0))throw Error('incomplete');
         counts.push({file:f,...info.counts,node:info.node});
+        if(info.status!=='passed'||!info.counts.passed||info.counts.failed)throw Error('incomplete');
       }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}
     }
   }
   if (result.status===0 && step.tool==='mvn') {
     for (const name of checkJavaReports(root,step.args,start)) problems.push('未找到本轮实际执行的 Surefire 报告 '+name);
   }
-  return {...step,index,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
+  return {...step,index,members:files.length,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
     code:result.status,signal:result.signal,error:result.error?.message,counts,problems};
 }

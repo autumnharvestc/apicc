@@ -1,4 +1,5 @@
-import {trees,exact,epochs,live,change,canBorrow} from './lineage.mjs';
+import {createRequire} from 'node:module';
+import {trees,exact,epochs,live,change,canBorrow,lineage} from './lineage.mjs';
 import {decide,product,restore} from './proof-plan.mjs';
 import {tools} from './tools.mjs';
 import {readdirSync,realpathSync,existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
@@ -199,7 +200,8 @@ export function lookup(row,step,observed,available) {
   const command=commandId(step);
   const same=available.filter(r=>r.commandId===command);
   const {state,key,reason,match}=decide(row,observed,same);
-  const decision={index:row.index,commandId:command,state,input:key,reason};
+  const eligible=!!key && same.some(r=>r.input===key);
+  const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
   if(match) Object.assign(decision,{run:match.run,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
   return decision;
 }
@@ -210,7 +212,7 @@ export function evidenceEpoch(home,head,base) {
 }
 
 // Explicitly called by the person doing a delivery. Never pushes or changes refs.
-export function delivery(root,id,{remote,branch,expected,after=false}) {
+export function delivery(root,id,{remote,branch,expected,after=false,round}) {
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,stdio:'pipe'}).trim();
   const home=join(root,'local/affected'), r=readReport(home,id);
   if(!r || !r.clean || !r.coverageComplete || !complete(r)) throw Error('没有干净候选的完整增量证据');
@@ -232,6 +234,14 @@ export function delivery(root,id,{remote,branch,expected,after=false}) {
        evidenceEpoch(home,now.head,now.base)!==r.evidenceEpoch || !readReport(home,id))
       throw Error('交付复核期间来源已改变');
   },true);
+  if(after && validId(round) && !['0','off','false'].includes(process.env.APICC_METRICS?.toLowerCase())) {
+    // A malformed optional module or an unwritable statistics store must
+    // not change the verified delivery result or its stdout.
+    try {
+      const {emitOnce}=createRequire(import.meta.url)('./metrics-store.mjs');
+      emitOnce(dirname(lineage(home)),{project:r.candidate.repository,round},r);
+    } catch { /* Optional and never retried by the verifier. */ }
+  }
   return {status:after?'delivered':'ready',head:r.head,remote,branch,ci:'unknown',id};
 }
 

@@ -201,6 +201,10 @@ async function execute(state,lease) {
     r.failedChecks=r.results.filter(x=>x.code!==0||x.signal||x.error).map(x=>x.index+1);
     const done=new Set([...r.executed,...r.reusedChecks.map(x=>x.index+1)]);
     r.notRunChecks=checks.flatMap((_,i)=>done.has(i+1)?[]:[i+1]);
+    const memberCounts=r.results.flatMap(result=>result.counts);
+    r.memberCounts={knownFailed:memberCounts.reduce((n,c)=>n+(c.failed??0),0),
+      skipped:memberCounts.reduce((n,c)=>n+(c.skipped??0)+(c.todo??0),0),
+      uncountedFailures:r.results.filter(s=>r.failedChecks.includes(s.index+1)&&(!s.counts.length||s.counts.length!==s.members)).length};
     r.finishedAt=Date.now();
     r.elapsedMs=r.finishedAt-r.startedAt;
     if(next) { r.snapshotKey=digest(next); r.evidenceEpoch=evidenceEpoch(home,r.head,r.base); }
@@ -216,12 +220,14 @@ async function execute(state,lease) {
     };
     const guarded=()=>change(home,db=>{
       finishEpochs(db,r);
-      if(next && r.reusedChecks.some(link=>!activeLink(home,link,db))) throw Error('发布前来源失效');
+      r.confirmedReuse=r.reusedChecks.filter(link=>activeLink(home,link,db)).map(link=>link.index);
+      if(next && r.confirmedReuse.length!==r.reusedChecks.length)throw Error('发布前来源失效');
       return write;
     });
     if(cancel) guarded();
     else await lease.publish(guarded);
     log('命令',checks.length,'实跑',r.executed.length,'沿用',r.reusedChecks.length,'失效或缺证',r.invalidated.length,
+      '已知失败用例',r.memberCounts.knownFailed,'缺计数失败命令',r.memberCounts.uncountedFailures,'已知跳过',r.memberCounts.skipped,
       '失败序号',r.failedChecks.join(',')||'无','未执行序号',r.notRunChecks.join(',')||'无','缺口',r.gaps.length);
     log('结果',status,'报告',output);
     if(options.json) console.log(JSON.stringify(r));

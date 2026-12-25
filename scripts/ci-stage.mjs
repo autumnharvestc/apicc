@@ -36,7 +36,7 @@ const stages = {
     node('--test', 'scripts/tests/f7f-acceptance.test.mjs'),
     node('--test', 'scripts/tests/ci-stage.test.mjs'),
     node('--test', 'scripts/tests/affected.test.mjs'),
-    node('--test', 'scripts/tests/affected-delivery.test.mjs', 'scripts/tests/affected-receipts.test.mjs', 'scripts/tests/affected-scheduling.test.mjs', 'scripts/tests/affected-proofs.test.mjs'),
+    node('--test', 'scripts/tests/affected-delivery.test.mjs', 'scripts/tests/affected-receipts.test.mjs', 'scripts/tests/affected-scheduling.test.mjs', 'scripts/tests/affected-proofs.test.mjs', 'scripts/tests/affected-metrics.test.mjs'),
     node('--test', 'scripts/tests/f7g-acceptance.test.mjs'),
     node('scripts/prepare-git-fixture.mjs'),
     docker('build', '--pull', '-f', 'Dockerfile.agent', '-t', 'apicc-f7b-t11-agent:candidate', '.'),

@@ -58,3 +58,37 @@
 复评采用[验收约定](archives/2026-12-development-efficiency/acceptance.md)。私有记录只留在受控的本机目录。对外归档保留技术结论、适用条件、总体是否达标与后续处置。
 
 统计负担另按[专项设计](archives/2026-12-development-efficiency/design.md#统计的触发频率与故障边界)约束。日常零模型调用、零额外测试或分工、零专门填报，仅在明确的交付结束时按轮次最多自动摘要一次。详细复盘按需，限授权本机输入。统计可关闭，失败不影响验证。
+
+## 本地统计的实际入口
+
+日常开发没有填表环节。增量脚本只记录验证所需的事实。统计不加入启动、预览、心跳、提交或每次复核，不访问 Codex 会话、账户、模型、其他项目或付费接口。以下入口没有合并、推送或启动 CI 的能力。
+
+1. 交付由整合人在获得当次授权后核对。已有集成可直接调用 [delivery](../scripts/lib/affected/receipts.mjs)，调用方在已有的送达核对中提供 `after: true` 和已有的稳定轮次 UUID。命令行采用下方入口。它原本就会查远端 SHA，统计仅消费核对成功的内存结果，不为计数另做远端查询。
+2. 相同仓库与同一轮在共同 Git 目录的 `local/affected/metrics/rounds` 下原子占位。不同工作树、分支、运行号、重试都不能重复占位。没有稳定轮次直接跳过。每轮至多一个只含验证计数、等待、验证时长及 CI 未知状态的小摘要，预留后失败不自动重试。选告知用途的轮次不能拿某次命令或提交号临时顶替。
+3. 进程环境 `APICC_METRICS=off` 可独立关闭可选统计，`0` 和 `false` 同义。关闭时不访问统计输入与输出。写入失败、超限、模块缺失不影响交付结果。验证的原始凭证和必需的失效检查仍然生效。
+4. 仅在明确要求详细复盘时，执行 [本地复盘](../scripts/affected-metrics.mjs)。只读显式指定的 UUID，最多 16 份本轮报告，每份不超过 2 MiB。可另给一份 1 MiB 以内的脱敏输入。拒绝链接、未知字段、外部路径和超限。显式复盘失败单独返回 2，不进入验证与推送链。
+
+```powershell
+# 已获准交付时，核对干净 HEAD 与目标远端。新分支的 expected 值为 new。
+node scripts/affected-delivery.mjs --id $report --remote origin --branch $branch --expected $original
+# 获准并送达后才使用 after。没有稳定轮次则省去 round。
+node scripts/affected-delivery.mjs --id $report --remote origin --branch $branch --expected $original --after --round $round
+# 单独请求复盘时的例子，input 与 run 可以单用
+node scripts/affected-metrics.mjs --detail --run $first --run $last --input $inputId
+```
+
+### 复盘输入
+
+只接收本项目 `local/affected/metrics/input/<UUID>.json` 的一份授权脱敏对象。使用已有字段，缺项留空。标识使用本样本内稳定非负整数，时间统一为同一零点的毫秒。私有字段、会话正文、原用量日志、凭据与任意自由文本均不作为输入。按以下字段选择性提供，详细类型和边界见[读取器](../scripts/lib/affected/metrics-store.mjs)和[合成用例](../scripts/tests/affected-metrics.test.mjs)。
+
+| 字段 | 允许的内容 |
+| --- | --- |
+| tasks、waits、commands | 起止 start、end。任务再带 owner 与 phase，取 review、dev、resource、push、ci、fix、author 或 diagnosis。嵌入修复用原 owner |
+| responses、cumulative | 唯一 id、root、thread、model 代号、effort、at、kind、input、cached、output，选填 reasoning、inherited、reentry。kind 区分 work、compact、coordination、tool、review。累计只含 input、cached、output |
+| skills、tests、coordination | 技能起止、mixed、adjacentUnits。测试起止和 root、selection、condition、assertion、total、code、expectedFailure、cleanup、interrupted。协调用 kind，取 message、spawn、followup、list、wait，消息标 in 或 out 的 direction，启动另标 started |
+| net、commits | 首尾文件变化列表、逐笔变化列表的列表。每条用仓库相对路径 file、add、del，按需附 rename 和 generated。只输出聚合数 |
+| delivery、ci | 推送的 request、local、transfer、remote 时点，recheck 用时与 ci 状态。质量事件列表含 kind、severity、wait、repair，分类分 omitted、executed、reused、pending、type、missing、unknown |
+| windows、cost | 每段为同一重置窗口 window 内的剩余百分点 first、last 及 shared、delayed。外部实付用 currency 与 amount，分别汇报 |
+| load、available、reserve、task、authorized、availableTier、regressed | 容量情景 low、peak、ongoing 或 night。任务类别 mechanical、design、process 或 review，只输出条件建议，不调用账户和模型 |
+
+按同一固定基线和交付范围提供记录。运行记录按开始时点排序，首败时间为验证器观测到失败命令结束的时点，不能倒推具体断言时刻。旧数据未记录资格、重槽或失败用例总数时输出 null。自然观察缺样本不得写成已达标。交叉计量不是净收益，不用统计替代验收。

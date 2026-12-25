@@ -41,7 +41,7 @@
 | EV-02 | 工具 | 已验 | 5db6d367 → B5 专项实机核验 | B4-linux、B5-interrupt、export-check | 入口=运行记录落盘；边界=子进程中途退出；在完成记录、签证和索引发布前分别退出 73，各自均拒绝新旧成功，下次原范围实跑才恢复 | — |
 | EV-03 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=按命令核验；边界=信号、空文件和 Surefire；信号停止，零测试及全跳过均不完整，丢类与过期 XML 被检出 | — |
 | EV-04 | 工具 | 已验 | 5db6d367 → B3 proof-plan、installed 与 receipts | affected-proofs / receipts，隔离实跑 3f6b0404、e7a15570 | 入口=全量覆盖对账；边界=同文件不同调用、漏执行、重复；命令身份及文件双向清点定位缺项，不能签发完整覆盖 | — |
-| EV-05 | 工具 | 部分实现 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=人读摘要；边界=运行摘要；列出实跑、沿用、失败、失效、未执行及来源 | 补列条件跳过和逐成员失败 |
+| EV-05 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=人读摘要；边界=失败命令、失败用例、条件跳过与未执行；终端分别列出已知失败、缺计数、已知跳过和未执行，失败模块仍保留成员计数，Java 缺数单列 | — |
 | EV-06 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=报告兼容；边界=历史 Quick 与新版 covered；旧快速报告仍可按原合同归因，新版引用不写成实跑通过 | — |
 | EV-07 | 工具 | 已验 | 5db6d367 → B4 lineage、receipts、test-affected | affected-proofs 跨树、撤销、回收与合成回放 | 入口=证据保留和清理；边界=私有根回收与独立材料；保留引用、当前结果及诊断，仅显式隔离无引用凭证。删必需副本回退实跑 | — |
 
@@ -201,28 +201,28 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ME-01 | 工具 | 待实施 | — | — | — | B6 尚未交付「任务边界」的整改和验收证据 |
-| ME-02 | 工具 | 待实施 | — | — | — | B6 尚未交付「时间统计」的整改和验收证据 |
-| ME-03 | 工具 | 待实施 | — | — | — | B6 尚未交付「规模统计」的整改和验收证据 |
-| ME-04 | 工具 | 待实施 | — | — | — | B6 尚未交付「模型统计」的整改和验收证据 |
-| ME-05 | 工具 | 待实施 | — | — | — | B6 尚未交付「技能与测试成本」的整改和验收证据 |
-| ME-06 | 工具 | 待实施 | — | — | — | B6 尚未交付「协调成本」的整改和验收证据 |
-| ME-07 | 工具 | 待实施 | — | — | — | B6 尚未交付「上下文成本」的整改和验收证据 |
-| ME-08 | 工具 | 待实施 | — | — | — | B6 尚未交付「验证效率」的整改和验收证据 |
-| ME-09 | 工具 | 待实施 | — | — | — | B6 尚未交付「端到端质量」的整改和验收证据 |
-| ME-10 | 工具 | 待实施 | — | — | — | B6 尚未交付「隐私与权限」的整改和验收证据 |
-| ME-11 | 工具 | 待实施 | — | — | — | B6 尚未交付「首轮失败统计」的整改和验收证据 |
-| ME-12 | 工具 | 待实施 | — | — | — | B6 尚未交付「相同候选重跑统计」的整改和验收证据 |
-| ME-13 | 工具 | 待实施 | — | — | — | B6 尚未交付「推送总耗时」的整改和验收证据 |
+| ME-01 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=任务边界；边界=阶段和嵌入修复；同一 owner 的修复不重算，独立修复分列，空档 4 分钟 | — |
+| ME-02 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=时间统计；边界=重叠与并发；10 分钟自然时长，累计 20 任务分钟，三路 3 分钟，工具等待并集 7 分钟 | — |
+| ME-03 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=规模统计；边界=两笔、改名与首尾变化；净 6 项、逐笔 8 项，生成、迁移、测试、配置、文档和实现互斥 | — |
+| ME-04 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=模型统计；边界=唯一响应与累计差；可比量 32、缓存 80，推理不重复计，重复继承去重，缺字段和累计不一致显式标记 | — |
+| ME-05 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=技能与测试成本；边界=技能与项目共同读取、相同断言；混合读取一次，单独报告进程耗时与成对间隔，过滤更换或空跑不成对 | — |
+| ME-06 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=协调成本；边界=每百万调用数；39 条消息及 5 次其他调用为 44，增加一次到 45 不达目标，零分母未知 | — |
+| ME-07 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=上下文成本；边界=同线程压缩和恢复；联合 7%，协调重合不重复加，8% 不达目标，缺恢复或类型不明保留未知 | — |
+| ME-08 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=验证效率；边界=排队、峰值、沿用与过期；两次过期合计 65 ms，第三轮收敛。资格与确认分离，2 项合格、1 项确认时即使整轮失败也记 50% | — |
+| ME-09 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=端到端质量；边界=CI 和返工；漏选和已执行各一，严重度单列，返工共 1200 ms，不能写 CI 通过 | — |
+| ME-10 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=隐私与权限；边界=输入边界与摘要；拒绝越界、超限、不明字段、损坏的成员信息和私有标记。缺项保持未知 | — |
+| ME-11 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=首轮失败统计；边界=首轮完整验证；2 条失败命令、3 个失败用例、1 条未执行、首败 20 ms。文档与空报告不计首轮 | — |
+| ME-12 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=相同候选重跑统计；边界=同一候选与显式强制；完整候选重复核证多执行 0 条，显式刷新一次另列，临时运行 ID 不掩盖同候选 | — |
+| ME-13 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=推送总耗时；边界=阶段拆分；本地 40 秒，送达 55 秒，传输与确认分列，远端 CI 未知 | — |
 
 ## B6 · CP 容量与模型（P2）
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| CP-01 | 工具 | 待实施 | — | — | — | B6 尚未交付「额度读取」的整改和验收证据 |
-| CP-02 | 工具 | 待实施 | — | — | — | B6 尚未交付「容量预案」的整改和验收证据 |
-| CP-03 | 工具 | 待实施 | — | — | — | B6 尚未交付「外部费用」的整改和验收证据 |
-| CP-04 | 工具 | 待实施 | — | — | — | B6 尚未交付「模型选择」的整改和验收证据 |
+| CP-01 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=额度读取；边界=同窗口与共享读数；两个窗口分别 22 和 10 个百分点，注明共享，不跨重置累计 | — |
+| CP-02 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=容量预案；边界=容量预案；低频维持、偶发比较、持续评估、夜间错峰，未执行采购 | — |
+| CP-03 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=外部费用；边界=第三方费用独立；人民币样本与订阅读数分开，缺实付不推算，无外部调用 | — |
+| CP-04 | 工具 | 已验 | 5db6d367 → B6 metrics、metrics-store 与交付检查 | F5 affected-metrics、affected-delivery 与 B4 实际历史读数 | 入口=模型选择；边界=档位建议；获准且可选的机械工作方可考虑试用，复核与跨进程问题高档，无权限不动，退化恢复 | — |
 
 ## B7 · OB 真实对照（P2）
 

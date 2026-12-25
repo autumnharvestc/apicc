@@ -65,13 +65,13 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     if(replace) {
       const old=queue.find(t=>t.id===replace);
       if(!old||!chain||old.chain!==chain||tree!==old.tree||!['waiting','running'].includes(old.state)) throw blocked('无法确认替代关系');
-      write(fileForStop(dir,old.id),{by:id});
+      write(fileForStop(dir,old.id),{by:id,at:Date.now()});
     }
     ticket.sequence=seq+1;
     write(seqFile,ticket.sequence);
     write(file,ticket);
   });
-  let timer,closed=false,fault=false,lastLog=0;
+  let timer,closed=false,fault=false,lastLog=0,info;
   const update=patch=>{
     const latest=read(file);
     if(latest.id!==id||latest.sequence!==ticket.sequence||closed) throw blocked('执行权已变化');
@@ -81,7 +81,7 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
   const cancelled=()=>{
     if(fault) throw blocked('心跳写入失败，停止派发');
     if(signal?.aborted) return 'cancelled';
-    try {read(fileForStop(dir,id));return 'superseded';} catch(e){if(e.code!=='ENOENT') throw e;}
+    try {const stop=read(fileForStop(dir,id));if(info)info.obsoleteAt=stop.at;return 'superseded';} catch(e){if(e.code!=='ENOENT') throw e;}
     return null;
   };
   async function close({quarantine=false}={}) {
@@ -122,7 +122,7 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
       if(performance.now()-start>=timeout) throw blocked('排队超时','timed-out');
       await sleep(100);
     }
-    const info={id,contended:!!lastLog,sequence:ticket.sequence,heavy,queuedAt:ticket.queuedAt,acquiredAt:ticket.acquiredAt,waitMs:ticket.waitMs};
+    info={id,contended:!!lastLog,sequence:ticket.sequence,heavy,queuedAt:ticket.queuedAt,acquiredAt:ticket.acquiredAt,waitMs:ticket.waitMs};
     try {info.availableBytes=freemem();info.load1m=process.platform==='win32'?null:loadavg()[0];} catch {info.load1m=null;}
     return {id,info,cancelled,close,update,publish,dirty:()=>!!(ticket.child||ticket.starting)};
   } catch(e) {await close();throw e;}
