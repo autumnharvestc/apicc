@@ -181,12 +181,26 @@ export function originalRuns(home,prior) {
   if(!previous || !complete(previous) || previous.quick) return [];
   return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(r=>r?.isolated&&complete(r)).map(source=>({source,rows:permittedRows(previous,source)}));
 }
+// A matching input with inconsistent independently sealed facts is not
+// resolved by ordering. A third vote cannot undo an earlier conflict.
+export function unambiguous(records,conflicts=new Set()) {
+  const seen=new Map();
+  for(const row of records) {
+    const key=row.input;
+    const facts=digest([row.product?.kind,row.product?.hash,row.counts.map(c=>
+      [c.file,c.node,c.tests,c.passed,c.failed,c.cancelled,c.skipped,c.todo])]);
+    if(seen.has(key) && seen.get(key).facts!==facts)conflicts.add(key);
+    if(!seen.has(key))seen.set(key,{facts,row});
+  }
+  return [...seen.values()].filter(({row})=>!conflicts.has(row.input)).map(({row})=>row);
+}
 export function candidatesFor(current,frozen,report,sources) {
   if (report.policy==='off' || !report.allAffected || report.quick || report.fresh || report.blocked.length ||
       report.gaps.length || frozen.restrictions.length || report.ciFailures.length) return [];
-  const rows=[];
-  const trusted=new Set();
-  for(const {source,rows:allowed} of sources) {
+  const records=[], conflicts=new Set();
+  const rank=({source:{candidate:a}})=>a?.worktree!==frozen.identity.worktree?2:
+    a.inventory===frozen.identity.inventory?0:1;
+  for(const {source,rows:allowed} of [...sources].sort((a,b)=>rank(a)-rank(b))) {
     const a=source.candidate,b=frozen.identity;
     if(!source.isolated || source.quick || !complete(source) || !a || a.repository!==b.repository ||
        a.runtime!==b.runtime || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
@@ -204,10 +218,11 @@ export function candidatesFor(current,frozen,report,sources) {
       if(!live(db,source.id,r)||!filesPresent(from,source.id,r)) continue;
       const i=report.checks.findIndex(step=>commandId(step)===r.commandId);
       if(i<0 || !canBorrow(db,report,i)) continue;
-      if(!trusted.has(r.input)) rows.push({...r,run:source.id,origin:a.worktree,inventory:a.inventory,planKey:source.planKey});
-      trusted.add(r.input);
+      records.push({...r,run:source.id,origin:a.worktree,inventory:a.inventory,planKey:source.planKey});
     }
   }
+  const rows=unambiguous(records,conflicts);
+  report.proofConflicts=[...conflicts];
   if(report.policy==='candidate' && (rows.length!==report.checks.length || new Set(rows.map(r=>r.run)).size!==1))return [];
   return rows;
 }

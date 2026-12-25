@@ -142,7 +142,8 @@ function prepare(current,history,environment,id=randomUUID()) {
   frozen.stores=new Map();
   report.requestedSources=options['source-run']??[];
   const imported=externalRuns(current,report.requestedSources,frozen.stores);
-  const available=candidatesFor(current,frozen,report,[...imported,...archive]);
+  for(const {source} of archive)frozen.stores.delete(source.id);
+  const available=candidatesFor(current,frozen,report,[...archive,...imported]);
   const observed=new Map();
   report.decisions=report.proofPlan.map((row,i)=>{
     const decision=lookup(row,checks[i],observed,available);
@@ -171,6 +172,7 @@ function describe(r) {
     for(const [i,step] of r.checks.entries()) log('  $',step.tool,...step.args,
       r.invalidated.find(x=>x.index===i)?.reason??'');
   }
+  if(r.proofConflicts?.length) log('同一输入出现不同制品或用例计数，放弃相关抵扣',r.proofConflicts.length);
   for(const source of r.sources) log('沿用原实跑',source);
   for(const f of Object.keys(r.pending)) log('  待验证',f);
   for(const f of r.deferredPriorities) log('快速核查未覆盖优先项',f);

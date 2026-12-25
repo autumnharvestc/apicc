@@ -424,3 +424,20 @@ test('ordinary rechecks supersede only equivalent slots; borrowed ordinary recei
   rmSync(join(root,'local','affected'),{force:true,recursive:true});
   assert.equal(run(b).results.length,0);
 });
+
+test('a verified local command wins over equivalent borrowed evidence',t=>{
+  const {root,b,run}=three(t);
+  const first=run(root),second=run(b);
+  const replay=run(root,'--source-run',second.id,'--explain');
+  assert.deepEqual(replay.sources,[first.id]);
+  assert.equal(replay.checks.length,1);
+});
+test('an apparent hit with conflicting products or case counts cannot decide by source order',async()=>{
+  const {unambiguous}=await import('../lib/affected/receipts.mjs');
+  const a={run:'a',input:'i',counts:[],product:{kind:'directory',hash:'x'}};
+  const b={...a,run:'b'};
+  const other={...a,run:'c',input:'j'};
+  assert.deepEqual(unambiguous([a,b,other]),[a,other]);
+  assert.deepEqual(unambiguous([a,{...b,product:{...a.product,hash:'y'}},a,other]),[other]);
+  assert.deepEqual(unambiguous([a,{...b,counts:[{passed:2}]}]),[]);
+});
