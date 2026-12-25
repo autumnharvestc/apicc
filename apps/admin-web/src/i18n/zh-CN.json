@@ -1,4 +1,16 @@
 {
+  "protocolMarket": {
+    "title":"企业协议市场","scope":"仅管理当前项目。协议只使用受管 HTTP 传输，不能加载脚本。","refresh":"刷新",
+    "file":"选择协议声明文件","source":"发布来源","offline":"允许离线安装","publish":"提交审核","review":"待审核的协议",
+    "pending":"审核中","approved":"已批准","withdrawn":"已撤回","approve":"批准","withdraw":"撤回","deploy":"部署","remove":"移除部署",
+    "actions":"支持的操作","required":"必填","optional":"选填","choice":"枚举","integer":"非负整数","token":"标识符","onlyOnline":"仅在线使用",
+    "node":"选择已授权节点","deployed":"已部署节点","none":"暂无","scopeHint":"批准后可在本项目在线安装。节点需要单独批准部署。",
+    "withdrawHint":"撤回将停止新安装和新准备。已固定的定义保留，离线副本要等下次同步才会停用。",
+    "nodeHint":"变更只作用于所选节点。移除后，后续准备会拒绝该版本。",
+    "offlineHint":"获准的离线副本可以显式安装到本机项目。撤回后需同步才会停用。",
+    "confirm":"确认变更","cancel":"取消","failed":"操作未完成。请检查声明文件、权限和版本，再刷新核对结果。","empty":"此项目还没有协议包。",
+    "events":"最近操作","actor":"操作人","digest":"包摘要","busy":"正在核对授权…"
+  },
   "transport": {
     "connection": "连接失败，请检查网络和服务器地址。",
     "timeout": "请求超时。若已提交更改，请先核对结果。"

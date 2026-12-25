@@ -15,6 +15,41 @@ const labels:Record<string,[string,string]>={
   publish:["发布","Publish"],revoke:["撤销","Revoke"],external:["外发","Send externally"],
   "list-assets":["列出资产","List assets"],"get-asset":["查看资产","Read asset"],"agents-list":["查询执行代理","List agents"],
   capabilities:["查询开放能力","Check capabilities"],
+  "revisions-list":["查看版本","List revisions"],"revisions-diff":["比较版本","Compare revisions"],
+  "revisions-preview":["预览恢复","Preview restore"],"revisions-pin":["固定版本","Pin revision"],
+  "revisions-unpin":["取消固定","Unpin revision"],"revisions-restore":["恢复版本","Restore revision"],
+  "sync-sources":["同步来源","List sync sources"],"sync-history":["同步记录","Read sync history"],
+  "sync-policy":["同步策略","Read sync policy"],"sync-schedule-get":["查看同步计划","Read sync schedule"],
+  "sync-configure":["配置同步","Configure sync"],"sync-disable":["解除同步","Disable sync"],
+  "sync-check":["检查远端更新","Check remote changes"],"sync-preview":["预览同步","Preview sync"],
+  "sync-apply":["应用同步","Apply sync"],"sync-rollback-preview":["预览同步回退","Preview rollback"],
+  "sync-rollback":["回退同步","Roll back sync"],"sync-schedule":["设置同步计划","Schedule sync"],
+  schedule:["定时执行","Schedule"],"ai-preview":["预览 AI 建议","Preview AI suggestions"],"publications-list":["查看发布列表","List publications"],
+  "publication-get":["核对发布来源","Read publication"],"publication-preview":["预览发布","Preview publication"],
+  "publication-discard":["取消发布预览","Discard preview"],"publication-confirm":["确认发布","Publish copy"],
+  "publication-status":["核对发布结果","Verify publication status"],"publication-grants":["查看链接授权","Read sharing grants"],
+  "publication-member":["创建成员链接","Create member link"],"publication-external":["创建外部链接","Create external link"],
+  "publication-revoke":["撤销发布或链接","Revoke copy or link"],"mock-state":["启停共享 Mock","Enable or disable shared mock"],
+  "mock-trial":["试调共享 Mock","Try shared mock"],
+  "collection-preview":["预览集合执行","Preview collection"],"rerun-preview":["预览重跑","Preview rerun"],
+  "ai-offer":["暂存 AI 候选","Stage suggestions"],"ai-review":["核对 AI 候选","Review suggestions"],
+  "ai-discard":["放弃 AI 候选","Discard suggestions"],"ai-adopt":["采用为草稿","Adopt as draft"],
+  "schedules-list":["查看定时计划","List schedules"],"schedule-get":["查看计划版本","Read schedule"],
+  "schedule-options":["核对调度能力","Check scheduling"],"schedule-preview":["查看触发时间","Preview trigger times"],
+  "schedule-save":["创建暂停计划","Create paused schedule"],"schedule-update":["修改或启停计划","Update schedule"],
+  "schedule-history":["查看触发记录","Read occurrences"],"notification-history":["核对通知历史","Read notifications"],
+  "notifications-list":["查看项目通知","List notifications"],"notification-read":["标记已读","Mark notification as read"],
+  "sync-status":["同步检查状态","Read sync status"],
+  "history-list":["查看项目历史","Read project history"],"suite-preview":["预览套件","Preview suite"],
+  "workflow-preview":["预览工作流","Preview workflow"],
+  "team-access":["核对项目权限","Check project access"],"team-members":["查询项目成员","Find project members"],
+  "team-job":["核验任务来源","Verify job origin"],"materials-list":["查看材料目录","List materials"],
+  "materials-preview":["预览材料绑定","Preview material binding"],"materials-bind":["修改材料绑定","Change material binding"],
+  "documents-read":["查看说明","Read documentation"],"documents-export":["导出说明","Export documentation"],
+  "documents-preview":["预览说明修改","Preview documentation changes"],
+  "import-preview":["预览导入","Preview import"],"import-apply":["应用导入","Apply import"],
+  "import-discard":["丢弃导入","Discard import"],"export-project":["导出项目","Export project"],
+  "artifact-read":["读取导出副本","Read export"],"artifact-revoke":["撤回导出副本","Revoke export"],
   "list-runs":["查询运行记录","List runs"],"get-run":["查看运行状态","Read run status"],"get-report":["查看报告","Read report"],
   "prepare-run":["准备运行","Prepare run"],"start-run":["启动运行","Start run"],"cancel-run":["取消运行","Cancel run"],
   "discard-run":["放弃准备","Discard prepared run"],
@@ -35,7 +70,22 @@ const labels:Record<string,[string,string]>={
   submit:["提交任务","Submit job"],submitted:["已接纳任务","Job accepted"],
 };
 const label=(key:string)=>Object.hasOwn(labels,key)?tr(...labels[key]!):key;
+const references:Record<string,[string,string]>={
+  project:["项目","Project"],targetRef:["执行目标","Execution target"],assetRef:["资产","Asset"],
+  ticketId:["准备票据","Preparation ticket"],proposalId:["变更提案","Proposal"],runId:["运行","Run"],
+  planId:["计划","Plan"],planRef:["压测计划","Load test plan"],reportId:["报告","Report"],
+  previewId:["预览","Preview"],approvalId:["审批","Approval"],grantId:["授权","Grant"],
+  publicationId:["发布副本","Publication"],scheduleId:["定时计划","Schedule"],notificationId:["通知","Notification"],
+  jobId:["任务","Job"],candidateId:["候选","Candidate"],
+};
+function objectTitle(value:string){
+  const delimiter=value.indexOf(":");
+  if(delimiter<1)return value;
+  const type=value.slice(0,delimiter);
+  return Object.hasOwn(references,type)?tr(...references[type]!)+" "+value.slice(delimiter+1):value;
+}
 const time=(stamp:string)=>new Date(stamp).toISOString().replace("T"," ").replace("Z"," UTC");
+const concurrency=(n:number)=>n+tr(" 个并发",n===1?" concurrent call":" concurrent calls");
 const modes=["remote-member","remote-machine","cli"] as const;
 const stamp=z.string().datetime({offset:true});
 const schema=z.object({
@@ -54,7 +104,7 @@ const schema=z.object({
 });
 const issued=z.object({id:z.string(),token:z.string().min(1),expiresAt:stamp});
 type View=z.infer<typeof schema>;
-type Plan={path:string;body:Record<string,unknown>;verb:string;details:string;issue?:boolean};
+type Plan={path:string;body:Record<string,unknown>;verb:string;details:string;issue?:boolean;tools?:string[]};
 const view=shallowRef<View>();
 const members=shallowRef<AdminMember[]>([]),projects=shallowRef<AdminProject[]>([]);
 const path=computed(()=>"/workspaces/"+encodeURIComponent(props.workspaceId)+"/projects/"+encodeURIComponent(props.projectId)+"/automation");
@@ -63,6 +113,16 @@ const project=(id:string)=>projects.value.find(item=>item.id===id)?.name||"#"+id
 const grantName=(id:string)=>view.value?.grants.find(item=>item.id===id)?.name||id;
 const name=ref(""),subject=ref(""),mode=ref<typeof modes[number]>("remote-member"),source=ref("");
 const parallel=ref(1),days=ref(7),selected=ref(["list-assets"]);
+function groupedTools(tools:string[]){
+  const groups=new Map<string,string[]>();
+  for(const tool of tools){
+    const action=view.value?.tools[tool]??"unavailable";
+    if(!groups.has(action))groups.set(action,[]);
+    groups.get(action)!.push(label(tool));
+  }
+  return Array.from(groups,([action,names])=>({action:label(action),names:names.join(" / ")}));
+}
+const displayedGrants=computed(()=>view.value?.grants.map(grant=>({...grant,groups:groupedTools(grant.tools)})));
 const sections=computed(()=>{
   const groups=new Map<string,string[]>();
   for(const [key,action] of Object.entries(view.value?.tools??{}).sort()){
@@ -82,7 +142,7 @@ let returnFocus:HTMLElement|null=null;
 watch(plan,value=>{
   if(value){
     returnFocus=document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    cancelButton.value?.focus();
+    cancelButton.value?.focus({preventScroll:true});
   }else returnFocus?.focus();
 },{flush:"post"});
 const busy=ref(false),error=ref(""),notice=ref(""),canCopy=ref(false);
@@ -124,9 +184,9 @@ function review(){
   if(tools.includes("prepare-run"))tools.push("discard-run");
   const body={mode:mode.value,name:name.value.trim(),memberId:subject.value,actions:actions.value,tools,
     concurrency:parallel.value,expiresAt,confirm:true,...(copySourceProjectId?{copySourceProjectId}:{})};
-  plan.value={path:path.value,body,issue:true,verb:tr("确认签发","Issue grant"),details:[
-    body.name,label(body.mode),member(body.memberId)+" #"+body.memberId,body.tools.map(label).join(" / "),
-    body.concurrency+tr(" 个并发"," concurrent calls"),tr("到期时间 ","Expires ")+time(expiresAt),
+  plan.value={path:path.value,body,issue:true,tools,verb:tr("确认签发","Issue grant"),details:[
+    body.name,label(body.mode),member(body.memberId)+" #"+body.memberId,
+    concurrency(body.concurrency),tr("到期时间 ","Expires ")+time(expiresAt),
     ...(copySourceProjectId?[tr("只读来源 ","Read-only source ")+project(copySourceProjectId)+" #"+copySourceProjectId]:[]),
   ].join(" · ")};
 }
@@ -137,8 +197,8 @@ function revoke(grant:View["grants"][number]){
 }
 function decision(call:View["approvals"][number],allow:boolean){
   plan.value={path:path.value+"/approvals/"+encodeURIComponent(call.id),body:{allow},verb:allow?tr("批准一次","Approve once"):tr("拒绝请求","Deny"),
-    details:[grantName(call.grantId),label(call.tool),call.objectId,call.agentId?tr("代理 ","Agent ")+call.agentId:"",
-      call.id,time(call.expiresAt)].filter(Boolean).join(" · ")};
+    details:[grantName(call.grantId),label(call.tool),objectTitle(call.objectId),call.agentId?tr("代理 #","Agent #")+call.agentId:"",
+      tr("确认编号 ","Request ")+call.id,tr("到期 ","Expires ")+time(call.expiresAt)].filter(Boolean).join(" · ")};
 }
 async function refresh(action?:Plan){
   if(busy.value)return;
@@ -204,8 +264,15 @@ onUnmounted(()=>{++generation;forget();});
     </aside>
     <template v-if="view">
       <aside v-if="plan" class="confirm" role="alertdialog" aria-modal="true" :aria-label="plan.verb" @keydown.esc="plan=undefined">
-        <strong>{{project(projectId)}} #{{projectId}}</strong>
-        <p>{{plan.details}}</p>
+        <div class="review" tabindex="0">
+          <strong>{{project(projectId)}} #{{projectId}}</strong>
+          <p>{{plan.details}}</p>
+          <dl v-if="plan.tools">
+            <template v-for="group in groupedTools(plan.tools)" :key="group.action">
+              <dt>{{group.action}}</dt><dd>{{group.names}}</dd>
+            </template>
+          </dl>
+        </div>
         <div class="buttons">
           <button ref="cancelButton" type="button" data-testid="action-cancel" @click="plan=undefined">{{tr("取消","Cancel")}}</button>
           <button type="button" class="primary" data-testid="action-confirm" @click="refresh(plan)">{{plan.verb}}</button>
@@ -217,7 +284,7 @@ onUnmounted(()=>{++generation;forget();});
         <article v-for="call in view.approvals" :key="call.id" class="row">
           <div>
             <strong>{{label(call.tool)}} · {{grantName(call.grantId)}}</strong>
-            <p>{{call.objectId}} <span v-if="call.agentId"> · {{tr("代理","Agent")}} #{{call.agentId}}</span></p>
+            <p>{{objectTitle(call.objectId)}} <span v-if="call.agentId"> · {{tr("代理","Agent")}} #{{call.agentId}}</span></p>
             <small>{{tr("确认编号","Request")}} {{call.id}} · {{tr("到期","Expires")}} {{time(call.expiresAt)}}</small>
           </div>
           <div class="buttons">
@@ -229,12 +296,20 @@ onUnmounted(()=>{++generation;forget();});
       <section class="card">
         <h2>{{tr("项目授权","Project grants")}} ({{view.grants.length}})</h2>
         <p>{{tr("有效权限受成员和委托方当前权限限制。调整授权时请撤销原授权并重新签发。","Both parties’ current permissions apply. To change a grant, revoke it and issue a new one.")}}</p>
-        <article v-for="g in view.grants" :key="g.id" class="row">
+        <article v-for="g in displayedGrants" :key="g.id" class="row">
           <div>
             <strong>{{g.name}} · {{label(g.mode)}}</strong> · {{label(g.revoked?"revoked":Date.parse(g.expiresAt)<=Date.now()?"expired":"active")}}
             <p>{{tr("成员","Member")}} {{member(g.memberId)}} #{{g.memberId}} · {{tr("委托方","Delegator")}} {{member(g.delegatorId)}} #{{g.delegatorId}}</p>
-            <p>{{g.concurrency}}{{tr(" 个并发"," concurrent calls")}} · {{tr("到期","Expires")}} {{time(g.expiresAt)}}</p>
-            <p>{{g.tools.map(label).join(" / ")}}</p>
+            <p>{{concurrency(g.concurrency)}} · {{tr("到期","Expires")}} {{time(g.expiresAt)}}</p>
+            <details v-if="g.tools.length>3">
+              <summary>{{g.tools.length}}{{tr(" 项工具"," tools")}} · {{g.groups.map(group=>group.action).join(tr("、",", "))}}</summary>
+              <dl>
+                <template v-for="group in g.groups" :key="group.action">
+                  <dt>{{group.action}}</dt><dd>{{group.names}}</dd>
+                </template>
+              </dl>
+            </details>
+            <p v-else>{{g.tools.map(label).join(" / ")}}</p>
             <p v-if="g.copySourceProjectId">{{tr("只读复制来源","Read-only copy source")}} {{project(g.copySourceProjectId)}} #{{g.copySourceProjectId}}</p>
             <small>{{tr("授权编号","Grant")}} {{g.id}}</small>
           </div>
@@ -305,7 +380,7 @@ onUnmounted(()=>{++generation;forget();});
                   {{tr("委托方","Delegator")}} {{member(event.delegatorId)}} #{{event.delegatorId}}<br />
                   {{tr("操作人","Actor")}} {{member(event.actorId)}} #{{event.actorId}}
                 </td>
-                <td><strong>{{label(event.tool)}}</strong><br />{{event.objectId}}</td>
+                <td><strong>{{label(event.tool)}}</strong><br />{{objectTitle(event.objectId)}}</td>
                 <td>{{event.callId||"—"}}<p v-if="event.jobId">{{tr("任务","Job")}} #{{event.jobId}}</p></td>
               </tr>
             </tbody>
@@ -329,11 +404,16 @@ label{display:grid;gap:5px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px 16px}
 .check{display:flex;align-items:center;gap:6px}
 .tools .grid{margin-top:8px}
+summary{cursor:pointer;padding:4px 0}
+dl{display:grid;grid-template-columns:fit-content(30%) 1fr;gap:6px 12px;margin:8px 0 12px}
+dt{font-weight:600}
+dd{margin:0}
 button,input:not([type=checkbox]),select{background:var(--bg,#fff);color:inherit;min-width:0;max-width:100%;padding:7px 10px;border-radius:6px;border:1px solid var(--border-strong,#b9c5d8);font:inherit}
 button{justify-self:start;cursor:pointer}button:disabled{opacity:.55;cursor:default}
 .primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-.confirm{position:fixed;z-index:100;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(520px,92vw);max-height:90vh;overflow:auto;box-shadow:0 0 0 100vmax #12203855}
-.confirm p{margin:12px 0}.confirm .buttons{justify-content:end}
+.confirm{position:fixed;z-index:100;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(520px,92vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 0 0 100vmax #12203855}
+.review{overflow:auto;min-height:0}
+.confirm p{margin:12px 0}.confirm .buttons{justify-content:end;flex-shrink:0;padding-top:8px}
 [role=alert]{color:#b02d33}
 .scroll{overflow:auto;min-width:0}
 table{table-layout:fixed;width:100%;min-width:760px;border-collapse:collapse}

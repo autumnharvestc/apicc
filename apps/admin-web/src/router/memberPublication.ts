@@ -1,5 +1,5 @@
 const key = 'apicc.member.return';
-const path = /^\/workspaces\/[1-9][0-9]{0,18}\/projects\/[1-9][0-9]{0,18}\/publications\/[1-9][0-9]{0,18}$/;
+const path = /^\/workspaces\/[1-9][0-9]{0,18}\/projects\/[1-9][0-9]{0,18}\/(?:publications\/[1-9][0-9]{0,18}(?:\/links\/[1-9][0-9]{0,18})?|links\/[1-9][0-9]{0,18})$/;
 
 export function rememberMemberTarget(value: unknown) {
   sessionStorage.removeItem(key);

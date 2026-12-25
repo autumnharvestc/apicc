@@ -1,4 +1,16 @@
 {
+  "protocolMarket": {
+    "title":"Enterprise protocol market","scope":"This project only. Protocols use managed HTTP without executable scripts.","refresh":"Refresh",
+    "file":"Choose declaration file","source":"Release source","offline":"Allow offline installation","publish":"Submit for review","review":"Protocol for review",
+    "pending":"In review","approved":"Approved","withdrawn":"Withdrawn","approve":"Approve","withdraw":"Withdraw","deploy":"Deploy","remove":"Remove deployment",
+    "actions":"Supported operations","required":"Required","optional":"Optional","choice":"Choice","integer":"Nonnegative integer","token":"Identifier","onlyOnline":"Online only",
+    "node":"Choose an authorized node","deployed":"Deployed nodes","none":"None","scopeHint":"Approval allows online installation in this project. Each agent needs a separate deployment.",
+    "withdrawHint":"Withdrawal blocks new installations and preparation. Pinned definitions are retained. Offline copies stop after synchronization.",
+    "nodeHint":"Only the selected node is affected. Removing deployment blocks future preparation of this version.",
+    "offlineHint":"Approved offline copies may be installed explicitly in local projects. Sync to apply withdrawals.",
+    "confirm":"Confirm change","cancel":"Cancel","failed":"Check the declaration, permissions and version. Refresh to verify the result.","empty":"No protocol packages in this project.",
+    "events":"Recent actions","actor":"Operator","digest":"Package digest","busy":"Checking permissions…"
+  },
   "transport": {
     "connection": "Connection failed. Check the network and server address.",
     "timeout": "Request timed out. Check any submitted changes before trying again."

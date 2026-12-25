@@ -8,11 +8,12 @@ import PublicationOrigin from '../components/PublicationOrigin.vue';
 import PublicationContent from '../components/PublicationContent.vue';
 
 const props = defineProps<{
-  api: CollaborationApi; scope: {workspaceId: string; projectId: string}; publicationId: string; userId?: string;
+  api: CollaborationApi; scope: {workspaceId: string; projectId: string}; publicationId: string; userId?: string; grantId?:string;
 }>();
 const { t, locale } = useI18n();
 function switchLanguage() { setAdminLocale(locale, locale.value === 'en' ? 'zh-CN' : 'en'); }
 function launch(target:"copy"|"current") {
+  if(props.grantId)return;
   const snapshot=copy.value;
   if(!snapshot||!props.userId||!/^[1-9][0-9]{0,18}$/.test(props.userId) || !/^[0-9a-f]{64}$/.test(snapshot.digest))return;
   const {workspaceId,projectId}=props.scope;
@@ -28,7 +29,8 @@ async function load() {
   if (!props.userId) { state.value = 'denied'; return; }
   try {
     memberPublicationPath(props.scope.workspaceId, props.scope.projectId, props.publicationId);
-    const result = await props.api.publication(props.scope, props.publicationId);
+    const result = props.grantId ? await props.api.recipientCopy(props.scope,props.publicationId,props.grantId)
+      : await props.api.publication(props.scope, props.publicationId);
     if (current !== generation) return;
     if (result.id !== props.publicationId || !('artifact' in result) || result.kind === 'mock') {
       state.value = 'unavailable'; return;
@@ -40,7 +42,7 @@ async function load() {
     state.value = status === 403 || status === 401 ? 'denied' : 'unavailable';
   }
 }
-watch(() => [props.userId, props.scope.workspaceId, props.scope.projectId, props.publicationId], load, { immediate: true, flush: 'sync' });
+watch(() => [props.userId, props.scope.workspaceId, props.scope.projectId, props.publicationId, props.grantId], load, { immediate: true, flush: 'sync' });
 function onVisible() {
   if (document.visibilityState === 'visible') void load();
   else { ++generation; copy.value = undefined; state.value = 'loading'; }
@@ -60,7 +62,7 @@ onUnmounted(() => { ++generation; document.removeEventListener('visibilitychange
         <a data-testid="member-desktop-copy" :href="launch('copy')">{{locale==='en'?'Open copy in desktop':'在客户端查看副本'}}</a>
         <a v-if="copy.source.kind==='document'" data-testid="member-desktop-current" :href="launch('current')">{{locale==='en'?'Locate current APIs':'在客户端定位当前接口'}}</a>
       </nav>
-      <PublicationOrigin :api="api" :scope="scope" :copy="copy" />
+      <PublicationOrigin v-if="!grantId" :api="api" :scope="scope" :copy="copy" />
       <PublicationContent :artifact="copy.artifact" />
     </template>
     <div v-else role="status">

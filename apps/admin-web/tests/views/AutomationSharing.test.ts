@@ -1,0 +1,42 @@
+import {afterEach,expect,it,vi} from "vitest";
+import {mount,flushPromises,enableAutoUnmount} from "@vue/test-utils";
+import {createAdminClient} from "../../src/api/client.js";
+import {createCollaborationApi} from "../../src/api/collaboration.js";
+import {createAdminI18n} from "../../src/i18n/index.js";
+import {safeDocument} from "../../../../packages/core/tests/collaboration/fixtures.js";
+import {publication,grant} from "../helpers/collaboration.js";
+import MemberPublicationView from "../../src/views/MemberPublicationView.vue";
+import LinkPickupView from "../../src/views/LinkPickupView.vue";
+enableAutoUnmount(afterEach);
+const scope={workspaceId:"1",projectId:"2"};
+const global=()=>{const {i18n}=createAdminI18n();i18n.global.locale.value="zh-CN";return {plugins:[i18n]};};
+it("E05 member path rechecks the recipient link and clears the previous copy on identity changes",async()=>{
+  const {policyRevision,...metadata}=publication;
+  const body={...metadata,kind:"document",source:{...metadata.source,kind:"document"},artifact:safeDocument()};
+  const requests:string[]=[];
+  const api=createCollaborationApi(createAdminClient({token:"member",fetch:async url=>{
+    requests.push(String(url));
+    return requests.length===1?Response.json(body):Response.json({code:"forbidden"},{status:403});
+  }}));
+  const wrapper=mount(MemberPublicationView,{props:{api,scope,userId:"5",publicationId:"41",grantId:"42"},global:global()});
+  await flushPromises();
+  expect(requests[0]).toContain("/automation/publications/41/links/42");
+  expect(wrapper.text()).toContain("安全接口");
+  expect(wrapper.find("[data-testid=member-desktop-copy]").exists()).toBe(false);
+  await wrapper.setProps({userId:"9"});await flushPromises();
+  expect(wrapper.text()).not.toContain("安全接口");
+});
+it("E05 pickup is explicit and clears one-time data on hiding or account changes",async()=>{
+  const secret="fixture-one-time-private";
+  const fetch=vi.fn(async()=>Response.json({...grant,id:"42",state:"active",audience:"external",key:secret}));
+  const api=createCollaborationApi(createAdminClient({token:"member",fetch}));
+  const wrapper=mount(LinkPickupView,{props:{api,scope,grantId:"42",userId:"7"},global:global()});
+  expect(fetch).not.toHaveBeenCalled();
+  expect(wrapper.text()).toContain("5 分钟");
+  await wrapper.get("[data-testid=pickup]").trigger("click");await flushPromises();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(wrapper.text()).toContain(secret);
+  await wrapper.setProps({userId:"8"});
+  expect(wrapper.text()).not.toContain(secret);
+  expect(wrapper.text()).not.toContain("private");
+});

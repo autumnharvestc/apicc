@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { computed, ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import type { PublicArtifactDto } from '@apicc/core/collaboration/shared';
 import { publicSections, renderPublicArtifactHtml, type PublicLanguage } from '@apicc/core/collaboration/presentation';
 import { readFragment, sectionFragment } from './fragment.js';
@@ -18,7 +18,7 @@ const language=ref<PublicLanguage>('zh-CN');
 const search=ref('');
 const searchInput=ref<HTMLInputElement>();
 function clearSearch(){search.value='';searchInput.value?.focus();}
-const visit=readFragment(location.hash);
+const visit=reactive(readFragment(location.hash));
 const sections=computed(()=>artifact.value?publicSections(artifact.value,language.value):[]);
 const hits=computed(()=>sections.value.filter(s=>[s.title,...s.blocks.map(b=>b.kind==='text'?b.text:b.kind==='code'?b.title+' '+b.text:b.headers.join(' ')+' '+b.rows.flat().join(' '))].join(' ').toLocaleLowerCase().includes(search.value.toLocaleLowerCase())));
 const content = ref<HTMLElement>();
@@ -37,7 +37,12 @@ function navigate(section: string) {
 }
 async function revisit(event: PopStateEvent) {
   const target = readFragment(location.hash);
-  if (target.key !== visit.key) return;
+  // A browser can reopen an identical fragment without reloading the document.
+  // Only entries created by navigate() are internal section history.
+  if (target.key !== visit.key || event.state?.reader === undefined) {
+    if (!props.artifact) reopen();
+    return;
+  }
   anchors.set(index, { y:content.value?.scrollTop ?? 0, menu:directory.value?.scrollTop ?? 0, query:search.value });
   index = event.state?.reader ?? 0;
   const saved = anchors.get(index);
@@ -49,8 +54,6 @@ async function revisit(event: PopStateEvent) {
     directory.value.scrollTop = saved.menu;
   } else document.getElementById(target.section)?.scrollIntoView?.({block:"start"});
 }
-onMounted(() => window.addEventListener("popstate", revisit));
-onBeforeUnmount(() => window.removeEventListener("popstate", revisit));
 const errorMessage=computed(()=>{
   const en=language.value==='en';const reason=failure.value?.reason;
   const reasons:Record<string,[string,string]>={expired:['授权已到期','Access has expired'],revoked:['授权已撤销','Access was revoked'],responsibility_changed:['发布责任资格已变化','Publication responsibility changed'],policy_changed:['共享策略已变化','Sharing policy changed'],publication_disabled:['发布已停用','Publication was disabled']};
@@ -75,7 +78,57 @@ async function reload(download=false) {
   await nextTick();document.getElementById(readFragment(location.hash).section)?.scrollIntoView?.({block:'start'});
 }
 async function copy(text:string){copied.value=false;copyFailed.value=false;try{await navigator.clipboard.writeText(text);copied.value=true;}catch{copyFailed.value=true;}}
-onMounted(()=>{if(!props.artifact)void reload();});
+let suspended=false;
+function clearLive() {
+  ++generation;
+  loaded.value=undefined;
+  downloadAllowed.value=false;
+  version.value='';
+  search.value='';
+  anchors.clear();
+  index=0;
+  pending.value=true;
+  failure.value=undefined;
+  copied.value=copyFailed.value=false;
+}
+function reopen() {
+  clearLive();
+  Object.assign(visit,readFragment(location.hash));
+  if(!suspended)void reload();
+}
+function onFragment() {
+  if(readFragment(location.hash).key!==visit.key)reopen();
+}
+function suspend() {
+  suspended=true;
+  clearLive();
+}
+function resume() {
+  if(!suspended||document.visibilityState!=='visible')return;
+  suspended=false;
+  reopen();
+}
+function visibility() {
+  if(document.visibilityState==='visible')resume();
+  else suspend();
+}
+onMounted(()=>{
+  window.addEventListener("popstate",revisit);
+  if(props.artifact)return;
+  window.addEventListener('hashchange',onFragment);
+  window.addEventListener('pagehide',suspend);
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',visibility);
+  void reload();
+});
+onBeforeUnmount(()=>{
+  ++generation;
+  window.removeEventListener("popstate",revisit);
+  window.removeEventListener('hashchange',onFragment);
+  window.removeEventListener('pagehide',suspend);
+  window.removeEventListener('pageshow',resume);
+  document.removeEventListener('visibilitychange',visibility);
+});
 </script>
 <template>
   <div class="reader">

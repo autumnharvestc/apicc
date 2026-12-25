@@ -11,9 +11,9 @@ async function page(locale:"zh-CN"|"en"="zh-CN") {
   const first={ id:"grant-1",name:"夜间回归",memberId:"7",delegatorId:"8",mode:"remote-machine",tools:["list-assets"],
     actions:["read"],concurrency:3,expiresAt,revoked:false };
   const grants=[first];
-  const approvals=[{id:"call-1",grantId:"grant-1",tool:"start-run",objectId:"target:order-7",agentId:"4",expiresAt}];
+  const approvals=[{id:"call-1",grantId:"grant-1",tool:"start-run",objectId:"targetRef:target:order-7",agentId:"4",expiresAt}];
   const events=[{id:"1",grantId:"grant-1",actorId:"8",memberId:"7",delegatorId:"8",tool:"start-run",
-    objectId:"target:order-7",callId:"call-1",jobId:"100",outcome:"unknown",createdAt:"2026-12-20T14:15:16.900Z"}];
+    objectId:"targetRef:target:order-7",callId:"call-1",jobId:"100",outcome:"unknown",createdAt:"2026-12-20T14:15:16.900Z"}];
   const client=createAdminClient({fetch:async (url,init)=>{
     const path=String(url);
     if(path.includes("projects/80/")) return Response.json({code:"forbidden",message:"unsafe-response"},{status:403});
@@ -58,10 +58,19 @@ it("R02-5 explains linked tools and the selected read-only source in the immutab
   const dialog=wrapper.get('[role="alertdialog"]');
   expect(dialog.text()).toContain("只读来源 订单来源 #4");
   expect(dialog.text()).toContain("放弃准备");
+  expect(dialog.findAll("dt").map(row=>row.text())).toEqual(["读取","运行","变更"]);
+  expect(dialog.findAll("dd").map(row=>row.text())).toEqual(["列出资产","准备运行 / 放弃准备","预览变更"]);
   expect(dialog.attributes("aria-modal")).toBe("true");
   await dialog.trigger("keydown",{key:"Escape"});
   expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false);
   expect(writes).toHaveLength(0);
+  await find("grant-review").trigger("click");
+  await find("action-confirm").trigger("click");await flushPromises();
+  const grant=wrapper.get("article details");
+  expect(grant.get("summary").text()).toContain("4 项工具");
+  expect(grant.attributes("open")).toBeUndefined();
+  expect(grant.get("summary").text()).toContain("读取、运行、变更");
+  expect(grant.text()).toContain("准备运行 / 放弃准备");
   wrapper.unmount();
 });
 
@@ -70,6 +79,8 @@ it("R02-5 explains audit outcomes and roles, sends only confirmed grants and nev
   for (const text of ["自动化接入","订单","夜间回归","小华","小李","启动运行","结果未知","14:15:16.900 UTC","3 个并发","target:order-7"])
     expect(wrapper.text()).toContain(text);
   expect(wrapper.text()).not.toMatch(/remote-machine|start-run|unknown/);
+  expect(wrapper.get("table").text()).toContain("执行目标 target:order-7");
+  expect(wrapper.text()).not.toContain("targetRef:");
   expect(wrapper.find("pre").exists()).toBe(false);
   await find("grant-name").setValue("持续集成");
   await find("grant-member").setValue("7");
@@ -94,6 +105,7 @@ it("R02-5 binds revocation and approvals to their original project and hides sta
   const {wrapper,writes,find}=await page("en");
   expect(wrapper.text()).toContain("Outcome unknown");
   await find("approve-call-1").trigger("click");
+  expect(wrapper.get('[role="alertdialog"]').text()).toContain("Execution target target:order-7");
   await find("action-confirm").trigger("click"); await flushPromises();
   expect(writes.at(-1)).toEqual({url:"/api/v1/workspaces/1/projects/3/automation/approvals/call-1",body:{allow:true}});
   await find("revoke-grant-1").trigger("click");

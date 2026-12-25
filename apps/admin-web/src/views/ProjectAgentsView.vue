@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ConfirmChange from "../components/ConfirmChange.vue";
+import ProtocolMarket from "../components/ProtocolMarket.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ExclamationCircleOutlined, LoadingOutlined } from "@ant-design/icons-vue";
@@ -235,6 +236,8 @@ function agentName(id:string){return props.agents.candidates.find(n=>n.id===id)?
         <StressCapacityView v-if="node.stressCapacity" :capacity="node.stressCapacity" />
       </section>
 
+      <ProtocolMarket v-if="canManage" :key="workspaceId+'-'+projectId" :workspace="workspaceId" :project="projectId"
+        :request="agents.protocols" :nodes="agents.project.agents" />
       <section v-if="canManage" class="scripts" data-testid="project-script-management">
         <h3 class="section-title">{{t('agents.scriptApprovals')}}</h3>
         <p class="hint">{{t('agents.scriptRecordsHint')}}</p>

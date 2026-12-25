@@ -66,6 +66,10 @@ export function createCollaborationApi(client:AdminClient){
       return request('GET', accessPath(s) + suffix, PublicationAssetsSchema);
     },
     publication:(s:AccessScope,id:string)=>request('GET',`${project(s)}/publications/${e(id)}`,CollaborationPublicationSchema),
+    recipientCopy:(s:AccessScope,id:string,grant:string)=>request('GET',
+      accessPath(s)+'/automation/publications/'+e(id)+'/links/'+e(grant),CollaborationPublicationSchema),
+    pickup:(s:AccessScope,grant:string)=>request('POST',
+      accessPath(s)+'/automation/links/'+e(grant)+'/pickup',CollaborationGrantSchema,{confirm:true}),
     grants:(s:AccessScope,id:string,q:MetadataQuery={})=>request('GET',`${project(s)}/publications/${e(id)}/grants`,CollaborationGrantsSchema,undefined,q),
     createGrant:async(s:AccessScope,id:string,input:unknown)=>{const {publicationId,...body}=CollaborationCreateGrantSchema.parse({...(input as object),publicationId:id});return request('POST',`${project(s)}/publications/${e(publicationId)}/grants`,CollaborationGrantSchema,body);},
     grantOperation:(s:AccessScope,intent:string)=>request('GET',`${project(s)}/grant-operations/${e(intent)}`,GrantOperationSchema),

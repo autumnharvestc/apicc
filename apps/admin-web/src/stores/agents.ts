@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AdminApiError, type AdminClient } from "../api/client.js";
 import { createAgentsApi, formValidationIssues, type FormValidationIssue, type AgentSummary, type AgentDetail, type ProjectExecutionAgents, type ProjectSettings, type WorkspacePolicy, type ScriptGrant, type AgentPatch, type PolicyPatch, type ProjectUpdate } from "../api/agents.js";
 import type { AdminTreeProject } from "../api/contract.js";
+import { protocolReview } from "../api/protocolMarket.js";
 
 export function createAgentsStore({ client }: { client: AdminClient }) {
   const api = createAgentsApi(client);
@@ -33,6 +34,7 @@ export function createAgentsStore({ client }: { client: AdminClient }) {
     try { await work(current); return current(); } catch (error) { if(current())fail(error); return false; } finally { if(session===epoch&&ticket===actionSeq)state.busy=false; }
   }
   const store = Object.assign(state, {
+    protocols: protocolReview(client),
     reset() {
       epoch++;invalidateAction();nodeSeq++; projectSeq++; workspaceSeq++; grantSeq++;listSeq++;directorySeq++;allocationSeq++;
       state.nodes=[]; state.node=null; state.directory=[]; state.workspaceIds=[]; state.available=[]; state.allocation=[]; state.allocationAgentId=""; state.projects=[];

@@ -29,6 +29,7 @@ import SchedulePolicyView from '../views/SchedulePolicyView.vue';
 import NotificationChannelsView from '../views/NotificationChannelsView.vue';
 import ProjectScheduleGrantsView from '../views/ProjectScheduleGrantsView.vue';
 import MemberPublicationView from '../views/MemberPublicationView.vue';
+import LinkPickupView from '../views/LinkPickupView.vue';
 import { consumeMemberTarget } from './memberPublication.js';
 import CollaborationView from '../views/CollaborationView.vue';
 import {createCollaborationApi} from '../api/collaboration.js';
@@ -64,6 +65,22 @@ export function createAppRoutes(deps: AppRouterDeps): RouteRecordRaw[] {
   const scheduling=deps.scheduling??createSchedulingStore({client:deps.client});
   const collaboration=createCollaborationApi(deps.client);
   return [
+    {
+      path: '/workspaces/:id/projects/:projectId/publications/:publicationId/links/:grantId',
+      name: 'member-link', component: MemberPublicationView, meta: {requiresAuth:true},
+      props: route => ({
+        api:collaboration,scope:{workspaceId:String(route.params.id),projectId:String(route.params.projectId)},
+        publicationId:String(route.params.publicationId),grantId:String(route.params.grantId),userId:deps.session.user?.id,
+      }),
+    },
+    {
+      path: '/workspaces/:id/projects/:projectId/links/:grantId',
+      name: 'link-pickup', component: LinkPickupView, meta: {requiresAuth:true},
+      props: route => ({
+        api:collaboration,scope:{workspaceId:String(route.params.id),projectId:String(route.params.projectId)},
+        grantId:String(route.params.grantId),userId:deps.session.user?.id,
+      }),
+    },
     {
       path: '/workspaces/:id/projects/:projectId/publications/:publicationId',
       name: 'member-publication', component: MemberPublicationView, meta: {requiresAuth: true},
@@ -128,7 +145,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
       const target = consumeMemberTarget();
       return target ? { path: target, replace: true } : { name: "workspaces", replace: true };
     }
-    if (to.name === 'member-publication' && (to.hash || Object.keys(to.query).length)) {
+    if (['member-publication','member-link','link-pickup'].includes(String(to.name)) && (to.hash || Object.keys(to.query).length)) {
       return {path: to.path, replace: true};
     }
     if (to.meta.requiresAuth === true && !deps.session.token) {
