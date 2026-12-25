@@ -8,7 +8,7 @@ import {hostRoot} from './lib/affected/host.mjs';
 import { heavy, acquire, supervisedChecks } from './lib/affected/batches.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
-import { activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
+import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
 import {proofPlan,product,restore,pinImage,builtImage} from './lib/affected/proof-plan.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
 import { plan, jobs, documentation } from './lib/affected/plan.mjs';
@@ -19,7 +19,7 @@ import {tools} from './lib/affected/tools.mjs';
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
-  'source-run':{type:'string',multiple:true},supersede:{type:'string'}, 'wait-seconds':{type:'string'},
+  'reuse-policy':{type:'string'},'source-run':{type:'string',multiple:true},supersede:{type:'string'}, 'wait-seconds':{type:'string'},
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
   'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
@@ -105,18 +105,19 @@ function obligations(current) {
   return Object.fromEntries(list.map(f=>[f,digest(events.map(e=>e?.[f]??null))]));
 }
 function prepare(current,history,environment,id=randomUUID()) {
-  const allAffected=!!options['all-affected'], fresh=!!options.fresh, quick=!!options.quick;
+  const policy=reusePolicy(options['reuse-policy']);
+  const allAffected=!!options['all-affected'], fresh=!!options.fresh||policy==='off', quick=!!options.quick;
   const reviewedInfrastructure=options['reviewed-infrastructure'];
   const baseline=join(home,hash(current.branch+current.base)+'.json');
   let prior;
   try { prior=load(baseline); } catch { log('历史快照损坏，按原范围检查'); }
   const receipt=prior?.passed && readReport(home,prior.id,!allAffected);
   const probe=receipt && candidate(current,receipt.checks);
-  const verified=receipt && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
+  const verified=receipt && permittedReceipt(receipt,policy) && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
     !probe.mandatory && complete(receipt) && receipt.snapshotKey===digest(prior) &&
     ancestor(root,prior.head,current.head) && prior.root===root && prior.environment===current.environment &&
     prior.commit===current.commit && prior.history===historyKey(history,[]);
-  const prev=verified && !fresh && !allAffected ? prior : undefined;
+  const prev=verified && !fresh && !allAffected && policy!=='candidate' ? prior : undefined;
   const changes=delta(current,prev,!!prev);
   const events=obligations(current);
   const relevant=current.changes.some(f=>!documentation(f));
@@ -129,11 +130,12 @@ function prepare(current,history,environment,id=randomUUID()) {
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
-  const report={schemaVersion:2,orderVersion:2,id,startedAt,head:current.head,base:current.base,branch:current.branch,
+  const report={schemaVersion:2,orderVersion:2,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,events,extra:options.extra??[],candidate:frozen.identity,
     limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
     executed:[],sources:[],invalidated:[],reusedChecks:[]};
+  report.borrowed=!!prev && !!(receipt.borrowed||receipt.reusedChecks.some(s=>s.origin!==frozen.identity.worktree));
   report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
   report.proofPlan=proofPlan(frozen,checks,id);
   const archive=verified ? originalRuns(home,prior):[];
@@ -155,6 +157,7 @@ function prepare(current,history,environment,id=randomUUID()) {
   return {baseline,available,prior:verified?prior:null,report,frozen,input,history,current};
 }
 function describe(r) {
+  log('复用策略',r.policy);
   log('基线',r.base,'→',r.head,'分支',r.branch);
   log('Node',r.environment.node,'pnpm',r.environment.pnpm,'pnpm 子进程 Node',r.environment.pnpmNode);
   if(r.reused) log('增量基于已验证快照',r.reused);
@@ -384,6 +387,7 @@ async function scheduled(initial,signal) {
 }
 async function main(signal) {
   const ids=options['source-run'];
+  if(!options.feedback && reusePolicy(options['reuse-policy'])!=='normal' && ids) throw Error('当前策略不接受跨树来源');
   if(ids && (!options['all-affected']||options.feedback||options.fresh||options.quick||
       ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)) throw Error('无效或重复来源，只能配合 -AllAffected 核证');
   if((options.supersede&&(!validId(options.supersede)||options.feedback||options.explain))||
@@ -391,7 +395,7 @@ async function main(signal) {
   if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
   if(options['all-affected']&&options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if(!options.feedback&&(options['report-id']||options['link-source'])) throw Error('反馈参数需要 -Feedback');
-  if(options.feedback&&(options.quick||options.fresh||options.extra)) throw Error('-Feedback 不能与选测同用');
+  if(options.feedback&&(options.quick||options.fresh||options.extra||options['reuse-policy'])) throw Error('-Feedback 不能与选测同用');
   if(options.quick&&options['all-affected']) {
     const message='-Quick 不能与 -AllAffected 同用';
     log(message);

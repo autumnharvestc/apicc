@@ -7,6 +7,9 @@ import {fixture} from './affected-fixture.mjs';
 import * as receipts from '../lib/affected/receipts.mjs';
 
 test('delivery guard binds a clean checked HEAD and a remote observation without publishing it',t=>{
+  const policy=process.env.APICC_AFFECTED_REUSE;
+  delete process.env.APICC_AFFECTED_REUSE;
+  t.after(()=>{if(policy!==undefined)process.env.APICC_AFFECTED_REUSE=policy;});
   const {root,git,file,dir,put,execute,code}=fixture(t);
   const bare=join(dir,'upstream');
   git('init','-q','--bare',bare);
@@ -18,6 +21,8 @@ test('delivery guard binds a clean checked HEAD and a remote observation without
   const target={remote:'upstream',branch:'feature',expected:null};
   const guard=patch=>receipts.delivery(root,report.id,{...target,...patch});
   assert.equal(guard().status,'ready');
+  assert.throws(()=>guard({policy:'off'}),/凭证|证据/);
+  assert.equal(guard({policy:'candidate'}).status,'ready');
   assert.throws(()=>guard({after:true}),/远端/);
   assert.throws(()=>guard({branch:'another'}),/分支/);
   git('push','-q','upstream','HEAD:refs/heads/feature');

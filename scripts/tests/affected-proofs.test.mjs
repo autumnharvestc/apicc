@@ -350,3 +350,77 @@ test('retirement protects referenced receipts and only detaches an explicitly re
   assert.deepEqual(retire(home,[a,b,c]),[]);
   assert.ok(readFileSync(reportPath(home,c),'utf8').includes(c));
 });
+
+test('rollback levels prohibit foreign reuse, a partial result or all reuse without narrowing the plan',t=>{
+  const {root,b,run,execute,count}=three(t);
+  const a=run(root);
+  const ref=['--source-run',a.id];
+  assert.equal(run(b,...ref).status,'covered');
+  for(const policy of ['local','candidate','off']){
+    const x=execute(['--all-affected','--explain'],{cwd:b,env:{APICC_AFFECTED_REUSE:policy}});
+    assert.equal(x.checks.length,1);assert.equal(x.reusedChecks.length,0);
+  }
+  assert.match(execute(['--all-affected',...ref,'--reuse-policy','local'],{cwd:b,exit:1}),/来源/);
+  const local=run(b,'--reuse-policy','local');
+  assert.equal(local.results.length,1);
+  assert.equal(run(b,'--reuse-policy','candidate').status,'covered');
+  const no=run(b,'--reuse-policy','off');
+  assert.equal(no.status,'passed');assert.equal(no.results.length,1);
+  assert.equal(count(),3);
+  assert.equal(run(b,'--reuse-policy','candidate').reusedChecks.length,1);
+  const p=execute(['--all-affected','--explain','--reuse-policy','bad'],{cwd:b,exit:1});
+  assert.match(p,/策略/);
+  assert.match(execute(['--all-affected','--reuse-policy','normal'],{cwd:b,exit:1,env:{APICC_AFFECTED_REUSE:'off'}}),/策略/);
+  if(process.platform==='win32') {
+    const ps=execute('-AllAffected -ReusePolicy off -Explain',{cwd:b,ps:true});
+    assert.equal(ps.reusedChecks.length,0);assert.equal(ps.policy,'off');
+  }
+});
+test('candidate policy forbids subset reuse even if one whole command still matches',t=>{
+  const {execute,put,code}=fixture(t);
+  put('scripts/tests/requirements.test.mjs',code);
+  execute(['--all-affected']);
+  put('scripts/tests/requirements.test.mjs',code+'// edited');
+  const partial=execute(['--all-affected','--explain']);
+  assert.equal(partial.reusedChecks.length,1);
+  const entire=execute(['--all-affected','--reuse-policy','candidate','--explain']);
+  assert.deepEqual(entire.checks,partial.checks);
+  assert.equal(entire.reusedChecks.length,0);
+});
+
+test('ordinary deltas cannot hide borrowed ancestry from a tightened policy or later revocation',t=>{
+  const {root,b,git,execute,run,code}=three(t);
+  git('-C',b,'switch','-qc','work');
+  const a=run(root);
+  const borrowed=run(b,'--source-run',a.id);
+  assert.equal(borrowed.status,'covered');
+  writeFileSync(join(b,'scripts/tests/requirements.test.mjs'),code);
+  const delta=execute([],{cwd:b});
+  assert.equal(delta.reused,borrowed.id);
+  assert.equal(delta.results.length,1);
+  assert.equal(execute(['--explain'],{cwd:b}).checks.length,0);
+  assert.equal(execute(['--explain','--reuse-policy','local'],{cwd:b}).checks.length,2);
+  execute(['--fresh'],{cwd:root});
+  assert.equal(execute(['--explain'],{cwd:b}).checks.length,2);
+});
+
+test('ordinary rechecks supersede only equivalent slots; borrowed ordinary receipts retain the full parent proof',t=>{
+  const {root,b,git,execute,run,code,file}=three(t);
+  const first=execute([]);
+  const repeated=execute(['--extra',file]);
+  assert.equal(repeated.reused,first.id);
+  assert.equal(execute(['--explain']).checks.length,0);
+  const extra='scripts/tests/requirements.test.mjs';
+  writeFileSync(join(root,extra),code);
+  git('add',extra);git('commit','-qm','new check');
+  const added=execute([]);
+  assert.equal(added.reused,repeated.id);
+  git('-C',b,'checkout','--quiet','--detach',git('rev-parse','HEAD'));
+  const mixed=run(b,'--source-run',added.id);
+  assert.equal(mixed.status,'covered');
+  assert.equal(mixed.results.length,1);
+  assert.equal(mixed.reusedChecks.length,1);
+  assert.equal(mixed.reusedChecks[0].run,added.id);
+  rmSync(join(root,'local','affected'),{force:true,recursive:true});
+  assert.equal(run(b).results.length,0);
+});

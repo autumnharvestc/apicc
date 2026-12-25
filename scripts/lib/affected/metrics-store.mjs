@@ -52,6 +52,7 @@ function readLocal(file,limit) {
   } finally {closeSync(fd);}
 }
 const shape={
+  cycles:'id field risk size phase mode regression review verified ci natural missing incorrect peak repair ms units workers order effort mechanical authorized',
   tasks:'start end owner phase',waits:'start end',commands:'start end',
   responses:'root thread model effort id at input cached output reasoning kind reentry inherited',
   cumulative:'input cached output',skills:'start end mixed adjacentUnits',
@@ -67,10 +68,10 @@ function clean(row,fields) {
   for(const [key,v] of Object.entries(row)) {
     ensure(allowed.includes(key));
     if(key==='file') ensure(typeof v==='string'&&v.length<500&&!v.includes('..')&&!/[:\\\x00-\x1f]|^\//.test(v));
-    else if(['phase','kind','effort','direction','ci','currency','load','task'].includes(key))
+    else if(['phase','kind','order','effort','direction','ci','currency','load','task'].includes(key))
       ensure(typeof v==='string'&&/^[a-zA-Z_-]{1,30}$/.test(v));
     else if(['mixed','reentry','inherited','started','cleanup','interrupted','expectedFailure','rename','generated',
-        'shared','delayed','authorized','availableTier','regressed'].includes(key))ensure(typeof v==='boolean');
+        'shared','delayed','mechanical','review','verified','natural','authorized','availableTier','regressed'].includes(key))ensure(typeof v==='boolean');
     else if(['amount','first','last','available','reserve'].includes(key))ensure(Number.isFinite(v)&&v>=0);
     else ensure(natural(v));
   }
@@ -78,6 +79,7 @@ function clean(row,fields) {
 function validate(data) {
   ensure(data&&typeof data==='object'&&!Array.isArray(data));
   for(const [key,val] of Object.entries(data)){
+    if(key==='cycles')ensure(small(val)&&val.length<=3);
     if(scalar.includes(key))clean({[key]:val},key);
     else if(key==='commits') {
       ensure(small(val));

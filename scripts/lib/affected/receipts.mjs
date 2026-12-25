@@ -53,13 +53,23 @@ export function validLink(home,link,results,checkBytes=true) {
 }
 // A missing output defeats the producer, not the original observation of a
 // consumer. That observation is usable only after an identical rebuild.
-function resolveProof(home,id,verifyProducts,seen,cache,db) {
+function resolveProof(home,id,verifyProducts,seen,cache,db,replaced=new Map()) {
   if(cache.has(id)) return cache.get(id);
   if(seen.has(id)||seen.size>128) return;
   const path=new Set(seen).add(id);
   const report=sealed(home,id);
   if(!report) return;
   if(db && !seen.size && complete(report) && report.results.some(r=>!live(db,id,r)))return;
+  if(report.reused && !report.allAffected && complete(report)) {
+    const newer=new Map(replaced);
+    for(const r of report.results) {
+      if(r.epoch && !newer.has(r.epoch.key) && r.input && db && live(db,id,r))newer.set(r.epoch.key,r.input);
+    }
+    const prior=resolveProof(home,report.reused,verifyProducts,path,cache,db,newer);
+    if(!prior || prior.quick || !complete(prior) || prior.candidate.worktree!==report.candidate.worktree ||
+        (db && !prior.results.every(r=>live(db,prior.id,r)||
+          r.input && newer.get(r.epoch?.key)===r.input))) return;
+  }
   if(verifyProducts && !report.results.every(item=>filesPresent(home,id,item))) return;
   for(const link of report.reusedChecks) {
     const source=link.run!==id && resolveProof(home,link.run,false,path,cache,db);
@@ -111,6 +121,7 @@ export function retain(home,from,link) {
     seen.add(id);
     const r=readReport(from,id,false,true);
     if(!r||!complete(r)) throw Error('来源已改变 '+id);
+    if(r.reused)collect(r.reused);
     for(const parent of r.sources) collect(parent);
     const prior=sealed(home,id);
     if(prior && digest(prior)!==digest(r)) throw Error('来源副本冲突');
@@ -171,7 +182,7 @@ export function originalRuns(home,prior) {
   return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(r=>r?.isolated&&complete(r)).map(source=>({source,rows:permittedRows(previous,source)}));
 }
 export function candidatesFor(current,frozen,report,sources) {
-  if (!report.allAffected || report.quick || report.fresh || report.blocked.length ||
+  if (report.policy==='off' || !report.allAffected || report.quick || report.fresh || report.blocked.length ||
       report.gaps.length || frozen.restrictions.length || report.ciFailures.length) return [];
   const rows=[];
   const trusted=new Set();
@@ -180,6 +191,9 @@ export function candidatesFor(current,frozen,report,sources) {
     if(!source.isolated || source.quick || !complete(source) || !a || a.repository!==b.repository ||
        a.runtime!==b.runtime || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
     const foreign=a.worktree!==b.worktree;
+    if(foreign&&report.policy!=='normal')continue;
+    if(report.policy==='candidate' && (source.planKey!==report.planKey||a.inventory!==b.inventory||
+        source.reusedChecks.length||source.results.length!==report.checks.length))continue;
     if(foreign ? !source.clean || digest(source.after)!==digest(a) :
        (a.base!==b.base || a.commit!==b.commit || a.branch!==b.branch ||
        !ancestor(current.root,a.head,b.head) || (a.head!==b.head && !frozen.clean)))continue;
@@ -190,10 +204,11 @@ export function candidatesFor(current,frozen,report,sources) {
       if(!live(db,source.id,r)||!filesPresent(from,source.id,r)) continue;
       const i=report.checks.findIndex(step=>commandId(step)===r.commandId);
       if(i<0 || !canBorrow(db,report,i)) continue;
-      if(!trusted.has(r.input)) rows.push({...r,run:source.id});
+      if(!trusted.has(r.input)) rows.push({...r,run:source.id,origin:a.worktree,inventory:a.inventory,planKey:source.planKey});
       trusted.add(r.input);
     }
   }
+  if(report.policy==='candidate' && (rows.length!==report.checks.length || new Set(rows.map(r=>r.run)).size!==1))return [];
   return rows;
 }
 export function lookup(row,step,observed,available) {
@@ -202,7 +217,7 @@ export function lookup(row,step,observed,available) {
   const {state,key,reason,match}=decide(row,observed,same);
   const eligible=!!key && same.some(r=>r.input===key);
   const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
-  if(match) Object.assign(decision,{run:match.run,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
+  if(match) Object.assign(decision,{run:match.run,origin:match.origin,planKey:match.planKey,inventory:match.inventory,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
   return decision;
 }
 
@@ -212,10 +227,10 @@ export function evidenceEpoch(home,head,base) {
 }
 
 // Explicitly called by the person doing a delivery. Never pushes or changes refs.
-export function delivery(root,id,{remote,branch,expected,after=false,round}) {
+export function delivery(root,id,{remote,branch,expected,after=false,round,policy}) {
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,stdio:'pipe'}).trim();
   const home=join(root,'local/affected'), r=readReport(home,id);
-  if(!r || !r.clean || !r.coverageComplete || !complete(r)) throw Error('没有干净候选的完整增量证据');
+  if(!r || !r.clean || !r.coverageComplete || !complete(r)||!permittedReceipt(r,reusePolicy(policy))) throw Error('没有干净候选的完整增量证据');
   if(!/^[a-zA-Z0-9][\w.-]*$/.test(remote) || !git('remote').split(/\r?\n/).includes(remote) ||
       !branch || branch!==r.branch || branch==='HEAD') throw Error('目标远端或分支不匹配');
   if(expected!==null && !/^[0-9a-f]{40}$/.test(expected)) throw Error('需明确原远端提交或新分支');
@@ -266,6 +281,7 @@ export function retire(home,ids,confirmed=false) {
     for(const name of readdirSync(join(home,'runs')).filter(f=>validId(f.slice(0,-5))&&f.endsWith('.json'))) {
       const r=load(join(home,'runs',name));
       if(!r.status||r.status==='planned') throw Error('存在未结束的运行，请先核实');
+      if(r.reused)keep.add(r.reused);
       for(const id of r.sources??[])keep.add(id);
     }
     return ids.filter(id=>!keep.has(id)&&sealed(home,id));
@@ -282,4 +298,22 @@ export function retire(home,ids,confirmed=false) {
     }
     return list;
   },true);
+}
+// The process setting is a ceiling. A command can tighten it but cannot
+// silently undo an incident response already in effect.
+export function reusePolicy(value,environment=process.env.APICC_AFFECTED_REUSE??'normal') {
+  const levels=['normal','local','candidate','off'];
+  const requested=value??environment;
+  if(!levels.includes(environment)||!levels.includes(requested)||levels.indexOf(requested)<levels.indexOf(environment))
+    throw Error('无效或放宽了当前复用策略');
+  return requested;
+}
+export function permittedReceipt(r,policy) {
+  if(!r)return false;
+  if(policy==='normal')return true;
+  if(r.borrowed)return false;
+  if(!r.reusedChecks.length)return true;
+  if(policy==='off'||r.reusedChecks.some(link=>link.origin!==r.candidate.worktree))return false;
+  return policy==='local'||(r.sources.length===1 && !r.results.length &&
+    r.reusedChecks.every(link=>link.inventory===r.candidate.inventory&&link.planKey===r.planKey));
 }

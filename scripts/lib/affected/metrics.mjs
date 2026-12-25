@@ -188,5 +188,35 @@ export function review(data) {
     waitMs:ci.some(c=>count(c.wait))?sum(ci.filter(c=>count(c.wait)),'wait'):null,review:ci.length>0}:null;
   return {time:timeline(data,events),usage:u,coordination:coordination(data.coordination,units),
     context:context(events,units),practice:practice(data),volume:volume(data),verification:verification(data.runs),
-    capacity:profile(data),quality,push};
+    capacity:profile(data),quality,push,cycles:cycles(data.cycles)};
+}
+
+// Compare only observations supplied explicitly. No collection, experiments,
+// assignment changes or automatic tier selection follow from this result.
+export function cycles(rows) {
+  if(!rows?.length)return {action:'wait',samples:0};
+  if(rows.some(r=>r.natural&&(r.review===false||r.verified===false||r.missing>0||r.incorrect>0||r.peak>1||
+      r.ci==='failed')))return {action:'pause',samples:new Set(rows.filter(r=>r.natural&&count(r.id)).map(r=>r.id)).size};
+  const ids=new Set();
+  const data=rows.filter(r=>{
+    if(ids.has(r.id)||!r.natural||r.ci!=='passed'||!r.verified||!r.review||
+        ![r.id,r.field,r.size,r.mode,r.risk,r.regression,r.workers,r.ms,r.units,r.repair,r.peak,r.missing,r.incorrect].every(count)||
+        !['before','after'].includes(r.order)||!['high','xhigh','medium','low'].includes(r.effort)||
+        !['dev','review','fix','resource','push'].includes(r.phase))return false;
+    ids.add(r.id);
+    return true;
+  });
+  if(data.length<2)return {action:'wait',samples:data.length};
+  const matches={workers:0,order:0,effort:0},pairs=[];
+  for(const [index,a] of data.entries())for(const b of data.slice(index+1)){
+    if(['phase','field','risk','size','mode','regression','mechanical'].some(k=>a[k]!==b[k]))continue;
+    const diff=Object.keys(matches).filter(k=>a[k]!==b[k]);
+    if(diff.length!==1)continue;
+    const [kind]=diff;
+    if(kind==='workers' && !(Math.min(a.workers,b.workers)===1&&Math.max(a.workers,b.workers)===2))continue;
+    if(kind!=='workers' && (a.phase!=='dev'||a.risk!==1||!a.mechanical||!a.authorized||!b.authorized))continue;
+    matches[kind]++;
+    pairs.push({kind,from:a.id,to:b.id,elapsedDelta:b.ms-a.ms,unitsDelta:b.units-a.units,repairDelta:b.repair-a.repair});
+  }
+  return {action:pairs.length?'review':data.length<3?'seek-match':'inconclusive',samples:data.length,matches,pairs};
 }

@@ -92,3 +92,9 @@ node scripts/affected-metrics.mjs --detail --run $first --run $last --input $inp
 | load、available、reserve、task、authorized、availableTier、regressed | 容量情景 low、peak、ongoing 或 night。任务类别 mechanical、design、process 或 review，只输出条件建议，不调用账户和模型 |
 
 按同一固定基线和交付范围提供记录。运行记录按开始时点排序，首败时间为验证器观测到失败命令结束的时点，不能倒推具体断言时刻。旧数据未记录资格、重槽或失败用例总数时输出 null。自然观察缺样本不得写成已达标。交叉计量不是净收益，不用统计替代验收。
+
+### 后续两至三轮的复评
+
+没有常驻收集或后台轮询。下一次确有可比交付且操作者要求复盘时，沿用已有记录。可在同一个脱敏输入中给出最多三条 `cycles` 记录，字段与[复评用例](../scripts/tests/affected-metrics.test.mjs)一致。每个独立自然交付仅一个数字 id。用数字标记 field、risk、size、mode、regression 分组，用 phase 表示阶段，workers 为开发者人数，独审另列 review。记录 natural、verified、ci、missing、incorrect、peak、repair、ms、units、order、effort。机械任务另确认 mechanical 与 authorized，risk=1 仅代表获准低风险。缺项保持未知。
+
+出现错误命中、漏项、失去独审、重槽峰值超过一或 CI 失败，先暂停对应优化并按[分级回退](affected-verification.md#分级回退)处置，不能用时间收益抵消。相同阶段、风险、规模、模式、回归与任务属性且只变一个因素才给出差值。开发人数仅比较一人与两人，双方均需独审。测试时机和档位只比较获准的低风险机械开发。资料不足等待自然样本，第二轮不可比时再看第三轮，仍不可比记录无结论。结果只能供人工复核，保留质量、成本与其他同时发生的变化，不会调整资源、另跑用例、派发协作者或执行推送。

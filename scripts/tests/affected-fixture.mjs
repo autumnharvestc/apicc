@@ -13,6 +13,8 @@ export function fixture(t) {
   const root=join(dir,'source');
   mkdirSync(root);
   const gitEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GIT_')));
+  // The private fixture exercises all policies, including local rollback.
+  delete gitEnv.APICC_AFFECTED_REUSE;
   const git=(...args)=>execFileSync('git',args,{cwd:root, env:gitEnv, encoding:'utf8',windowsHide:true}).trim();
   const put=(p,s)=>{mkdirSync(dirname(join(root,p)),{recursive:true});writeFileSync(join(root,p),s);};
   git('init','-q','-b','feature');

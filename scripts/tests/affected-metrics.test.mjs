@@ -244,3 +244,36 @@ test('an untrusted reuse count cannot exceed the eligible set or borrow an arbit
   for(const confirmedReuse of [[0,0],[1]])assert.throws(()=>observed({...r,confirmedReuse}));
   assert.throws(()=>observed({...r,confirmedReuse:[0],decisions:[{index:0,eligible:false}]}));
 });
+
+test('review waits for comparable real cycles; a hard regression stops the affected optimisation before any trend',async()=>{
+  const {cycles}=await import('../lib/affected/metrics.mjs');
+  const a={id:1,field:5,risk:1,size:2,phase:'dev',mode:3,regression:7,review:true,verified:true,
+    ci:'passed',natural:true,missing:0,incorrect:0,peak:1,repair:1200,ms:60000,units:123,workers:1,order:'before',effort:'high',mechanical:true,authorized:true};
+  const b={...a,id:2,ms:57000,units:113,workers:2,order:'after',effort:'medium'};
+  assert.equal(cycles([a]).action,'wait');
+  assert.equal(cycles([a,{...b,id:1}]).action,'wait');
+  assert.equal(cycles([a,{...b,field:4}]).action,'seek-match');
+  assert.equal(cycles([a,{...b,review:false}]).action,'pause');
+  assert.equal(cycles([{...a,incorrect:1}]).action,'pause');
+  assert.equal(cycles([a,{...b,ci:'unknown'}]).action,'wait');
+  assert.equal(cycles([a,{...b,natural:false}]).action,'wait');
+  assert.equal(cycles([a,b]).action,'seek-match');
+  const pair=cycles([a,{...a,id:3,workers:2}]);
+  assert.equal(pair.action,'review');
+  assert.deepEqual(pair.matches,{workers:1,order:0,effort:0});
+  assert.equal(cycles([a,{...a,id:4,order:'after'}]).matches.order,1);
+  assert.equal(cycles([a,{...a,id:5,effort:'medium',authorized:false}]).matches.effort,0);
+  assert.equal(cycles([a,{...a,id:6,effort:'medium'}]).matches.effort,1);
+});
+
+test('a pause excludes invented or duplicate cycles and experimental comparisons exclude review or risky work',async()=>{
+  const {cycles}=await import('../lib/affected/metrics.mjs');
+  const a={id:1,field:5,risk:3,size:2,phase:'dev',mode:3,regression:7,review:true,verified:true,
+    ci:'passed',natural:true,missing:0,incorrect:0,peak:1,repair:1200,ms:60000,units:123,workers:1,order:'before',effort:'high',mechanical:true,authorized:true};
+  const bad={...a,incorrect:1};
+  assert.equal(cycles([bad,bad,{...a,id:3,natural:false}]).samples,1);
+  for(const src of [a,{...a,phase:'review',risk:1},{...a,risk:1,authorized:false}]){
+    assert.equal(cycles([src,{...src,id:3,order:'after'}]).matches.order,0);
+    assert.equal(cycles([src,{...src,id:4,effort:'low'}]).matches.effort,0);
+  }
+});

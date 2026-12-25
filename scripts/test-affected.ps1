@@ -10,6 +10,7 @@ param(
   [string]$Feedback,
   [string]$ReportId,
   [string[]]$LinkSource = @(),
+  [string]$ReusePolicy,
   [string[]]$SourceRun = @(),
   [string]$Supersede,
   [int]$WaitSeconds,
@@ -19,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 $arguments = @((Join-Path $PSScriptRoot 'test-affected.mjs'))
 if ($Base) { $arguments += @('--base', $Base) }
 if ($Explain) { $arguments += '--explain' }
+if ($ReusePolicy) { $arguments += @('--reuse-policy', $ReusePolicy) }
 if ($Fresh) { $arguments += '--fresh' }
 if ($Quick) { $arguments += '--quick' }
 if ($AllAffected) { $arguments += '--all-affected' }

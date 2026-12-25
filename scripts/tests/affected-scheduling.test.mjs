@@ -63,7 +63,7 @@ test('two wrappers and a direct runner in two worktrees and another clone serial
   const run=(cwd,ps)=>new Promise((ok,no)=>{
     const wrapper=ps&&process.platform==='win32';
     const child=spawn(wrapper?'pwsh':process.execPath,wrapper?['-NoProfile','-File','scripts/test-affected.ps1','-Base',base,'-AllAffected','-Json']:
-      ['scripts/test-affected.mjs','--base',base,'--all-affected','--json'],{cwd,env:{...process.env,NODE_TEST_CONTEXT:undefined},windowsHide:true});
+      ['scripts/test-affected.mjs','--base',base,'--all-affected','--json'],{cwd,env:{...process.env,NODE_TEST_CONTEXT:undefined,APICC_AFFECTED_REUSE:undefined},windowsHide:true});
     let out='',err='';
     child.stdout.on('data',v=>out+=v);child.stderr.on('data',v=>err+=v);
     child.on('error',no);
@@ -82,7 +82,7 @@ test('ordinary callers with identical extras join a successful in-flight check b
   put(file,code+"test('hold',()=>new Promise(ok=>setTimeout(ok,1200)));");
   const start=(...flags)=>new Promise((resolve,reject)=>{
     const proc=spawn(process.execPath,['scripts/test-affected.mjs','--base',base,'--json','--extra',file,...flags],
-      {cwd:root,windowsHide:true,env:{...process.env,NODE_TEST_CONTEXT:undefined}});
+      {cwd:root,windowsHide:true,env:{...process.env,NODE_TEST_CONTEXT:undefined,APICC_AFFECTED_REUSE:undefined}});
     let out='',err='';
     proc.stdout.on('data',v=>out+=v);proc.stderr.on('data',v=>err+=v);
     proc.on('error',reject);

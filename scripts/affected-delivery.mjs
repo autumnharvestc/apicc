@@ -4,12 +4,12 @@ import {delivery} from './lib/affected/receipts.mjs';
 
 // Explicit read-only remote verification. There is no push or CI operation.
 try {
-  const {values:{id,remote,branch,expected,after,round}}=parseArgs({options:{
+  const {values:{id,remote,branch,expected,after,round,'reuse-policy':policy}}=parseArgs({options:{
     id:{type:'string'},remote:{type:'string'},branch:{type:'string'},expected:{type:'string'},
-    after:{type:'boolean'},round:{type:'string'},
+    'reuse-policy':{type:'string'},after:{type:'boolean'},round:{type:'string'},
   }});
   const result=delivery(resolve(import.meta.dirname,'..'),id,{
-    remote,branch,expected:expected==='new'?null:expected,after,round,
+    remote,branch,expected:expected==='new'?null:expected,after,round,policy,
   });
   console.log(JSON.stringify(result));
 } catch {
