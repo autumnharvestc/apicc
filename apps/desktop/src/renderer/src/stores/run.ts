@@ -126,6 +126,7 @@ export function useRunStore(api: ApiccApi) {
       },
       readCaseRuns(root:string, project:ProjectLocator) { return api.caseRunsList?.({root, project:{...project}}) ?? Promise.resolve([]); },
       readArchiveList() { return api.runsList(); },
+      archiveReporter(input:import("../../../shared/types.js").ArchiveReporterInput) { return api.archiveReporter(input); },
       readArchive(file: string, proof?: ArchiveReadProof) { return proof ? api.runsGet(file, proof) : api.runsGet(file); },
       compareArchivedStress(project: ProjectLocator, baseFile: string, candidateFile: string) { return api.stressCompare(project, { baseFile, candidateFile }); },
       exportArchivedStress(project: ProjectLocator, file: string, baselineFile?: string) { return api.stressExport(project, { file, baselineFile, format: 'html' }); },

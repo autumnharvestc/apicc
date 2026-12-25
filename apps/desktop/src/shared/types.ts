@@ -240,6 +240,18 @@ export interface RunCollectionInput {
  * kind 必填（M2-D3 任务 1）：运行历史按 kind 区分集合/压测两类报告（规格 §2 D11）。
  */
 export interface ArchiveReadProof { scope: ProjectLocator; digest?: string }
+export interface ArchiveReporterInput {root:string;scope:ProjectLocator;digest:string;file:string;reporterId?:string}
+export interface ProtocolMarketInput {
+  target:{mode:"local";root:string;scope:ProjectLocator}|{mode:"online";context:import("./online/execution.js").OnlineExecutionContext};
+  change?:{action:"install"|"upgrade"|"rollback"|"uninstall";issuer:string;digest:string};
+}
+export type ProtocolEntry=import("@apicc/core").InstalledProtocol & {
+  issuer:string;source:string;installed:boolean;enabled:boolean;status:"approved"|"withdrawn";agents:string[];
+};
+export interface ArchiveReporterResult {
+  status:"ready"|"cancelled"|"saved";
+  items:{id:string;name:string;version:string}[];
+}
 export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "collection" | "suite" | "workflow"; projectId?: string; file: string; collectionName: string; startedAt: string; total: number; passed: number; failed: number; skipped?: number; reportingUnits?: RunResult["reportingUnits"]; reportingMode?: RunResult["reportingMode"]; logicalVerdict?: "passed" | "failed" | "aborted" }
 /**
  * runs:list 行摘要（压测，M2-D3 任务 1）：startedAt 为 report.startedAt（epoch ms）格式化的
@@ -443,6 +455,7 @@ export interface ApiccApi extends TestingApi {
   nodeCreate(input: NodeCreateInput): Promise<NodeCreatedDTO>;
   directoryInspect(input:{root:string;locator:ProjectLocator}):Promise<{project:ContractProject;revision:string}>;
   projectRevision(input: import("./revisions.js").RevisionInput): Promise<import("./revisions.js").RevisionResult>;
+  automationProposal(input: import("./automationProposals.js").ProposalCommand): Promise<import("./automationProposals.js").ProposalReview>;
   containerSettingsSave(input: import("./containerSettings.js").ContainerSettingsSave): Promise<void>;
   directoryApply(input: { locator: ProjectLocator; source?: ProjectLocator; root: string; revision: string; change: import("./directoryChange.js").DirectoryChange }): Promise<import("./directoryChange.js").DirectoryReceipt>;
   nodeRename(node: NodeLocator, name: string): Promise<void>;
@@ -501,6 +514,8 @@ export interface ApiccApi extends TestingApi {
   caseRunsList(input:{root:string;project:ProjectLocator}):Promise<CaseRunRecord[]>;
   runsList(): Promise<Array<RunSummaryDTO | StressRunSummaryDTO>>;
   runsGet(file: string, proof?: ArchiveReadProof): Promise<RunResult | StressReportDTO | null>;
+  archiveReporter(input:ArchiveReporterInput):Promise<ArchiveReporterResult>;
+  protocolMarket(input:ProtocolMarketInput):Promise<ProtocolEntry[]>;
   /** stress:run（M2-D3 任务 1）：main 进程执行压测，返回最终报告 + 落盘文件名；单活动约束（「已有压测进行中」）。 */
   stressRun: ReturnType<typeof createStressRunInvoker>;
   stressPreflight(scope: StressCheckScope, plan: import("@apicc/core").StressPlan): Promise<StressPreflightResult>;

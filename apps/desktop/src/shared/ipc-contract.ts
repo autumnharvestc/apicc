@@ -1,11 +1,12 @@
 import { RevisionInputSchema } from "./revisions.js";
+import { AutomationProposalSchema } from "./automationProposals.js";
 import { DirectoryChangeSchema } from "./directoryChange.js";
 import { ContainerSettingsSaveSchema } from "./containerSettings.js";
 import { PrivateInputSchema } from "./privateVariables.js";
 import { SynchronizationInputSchema } from './synchronization.js';
 import { OnlineIdentitySchema } from "./online/identity.js";
 import { z } from "zod";
-import { OnlineExecutionInputSchema } from "./online/execution.js";
+import { OnlineExecutionInputSchema,OnlineExecutionContextSchema } from "./online/execution.js";
 import { RecoveryActionSchema } from "./saveRecovery.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
 import { OnlineSchedulingInputSchema } from './online/scheduling.js';
@@ -252,6 +253,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.NodeCreate]: z.tuple([NodeCreateInputSchema]),
   [IpcChannel.DirectoryInspect]: z.tuple([z.object({root:z.string().min(1),locator:ProjectLocatorSchema}).strict()]),
   [IpcChannel.ProjectRevision]: z.tuple([RevisionInputSchema]),
+  [IpcChannel.AutomationProposal]: z.tuple([AutomationProposalSchema]),
   [IpcChannel.ContainerSettingsSave]: z.tuple([ContainerSettingsSaveSchema]),
   [IpcChannel.DirectoryApply]: z.tuple([z.object({ locator: ProjectLocatorSchema, source: ProjectLocatorSchema.optional(), root: z.string(), revision:z.string().min(1), change: DirectoryChangeSchema }).strict()]),
   [IpcChannel.NodeRename]: z.tuple([NodeLocatorSchema, z.string()]),
@@ -331,6 +333,15 @@ export const IpcArgsSchemas = {
   [IpcChannel.CaseRunsList]: z.tuple([z.object({root:z.string().min(1),project:ProjectLocatorSchema}).strict()]),
   [IpcChannel.RunsList]: z.tuple([]),
   [IpcChannel.RunsGet]: z.union([z.tuple([z.string()]), z.tuple([StressReportFileSchema, z.object({ scope: ProjectLocatorSchema, digest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()])]),
+  [IpcChannel.ArchiveReporter]: z.tuple([z.object({root:z.string().min(1),scope:ProjectLocatorSchema,file:StressReportFileSchema,
+    digest:z.string().regex(/^[a-f0-9]{64}$/),reporterId:z.string().min(1).max(512).optional()}).strict()]),
+  [IpcChannel.ProtocolMarket]: z.tuple([z.object({
+    target:z.discriminatedUnion("mode",[
+      z.object({mode:z.literal("local"),root:z.string().min(1),scope:ProjectLocatorSchema}).strict(),
+      z.object({mode:z.literal("online"),context:OnlineExecutionContextSchema}).strict(),
+    ]),change:z.object({action:z.enum(["install","upgrade","rollback","uninstall"]),digest:z.string().regex(/^[a-f0-9]{64}$/),
+      issuer:z.string().regex(/^[a-f0-9]{64}$/)}).strict().optional(),
+  }).strict()]),
   [IpcChannel.ImportPreview]: z.tuple([ImportPreviewInputSchema]),
   [IpcChannel.ImportPlan]: z.tuple([ImportPlanInputSchema]),
   [IpcChannel.ImportApply]: z.tuple([ImportApplyInputSchema]),
@@ -459,6 +470,7 @@ const resultMethodByChannel = {
   [IpcChannel.NodeCreate]: "nodeCreate",
   [IpcChannel.DirectoryInspect]: "directoryInspect",
   [IpcChannel.ProjectRevision]: "projectRevision",
+  [IpcChannel.AutomationProposal]: "automationProposal",
   [IpcChannel.ContainerSettingsSave]: "containerSettingsSave",
   [IpcChannel.DirectoryApply]: "directoryApply",
   [IpcChannel.NodeRename]: "nodeRename",
@@ -509,6 +521,8 @@ const resultMethodByChannel = {
   [IpcChannel.CaseRunsList]: "caseRunsList",
   [IpcChannel.RunsList]: "runsList",
   [IpcChannel.RunsGet]: "runsGet",
+  [IpcChannel.ArchiveReporter]: "archiveReporter",
+  [IpcChannel.ProtocolMarket]: "protocolMarket",
   [IpcChannel.ImportPreview]: "importPreview",
   [IpcChannel.ImportPlan]: "importPlan",
   [IpcChannel.ImportApply]: "importApply",

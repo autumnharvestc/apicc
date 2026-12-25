@@ -496,6 +496,22 @@ describe("saved online API debug history", () => {
     } finally { f.clean(); }
   });
 
+  it("F05 shows the saved enterprise operation when reopening a member's debug history without execution", async () => {
+    const f = await fixture();
+    try {
+      const saved = captured(f.locator(), 200, "ok");
+      saved.result.replay.requestTemplate = { ...template, enterprise: {
+        id: "orders.rpc", version: "1.2.3", digest: "e".repeat(64), operation: "find", parameters: { channel: "PRIVATE_FIELD" },
+      } };
+      f.records.set(saved.historyId, saved);
+      await f.build(); await f.open(); await f.choose(saved.result.runId);
+      const heading = f.wrapper().get('[data-testid="online-debug-response"] [data-testid="recorded-protocol"]').text();
+      expect(heading).toMatch(/orders\.rpc.*1\.2\.3.*find/);
+      expect(heading).not.toMatch(/PRIVATE_FIELD|eeeeeeee/);
+      expect(f.calls.some(input => input.operation === "run")).toBe(false);
+    } finally { f.clean(); }
+  });
+
   it.each([[2, 200], [1, 503]] as const)("rebuilds the component and displays v%s saved HTTP %s response and request details without execution", async (version, status) => {
     const f = await fixture();
     try {

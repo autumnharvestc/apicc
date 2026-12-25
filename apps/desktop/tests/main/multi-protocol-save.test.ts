@@ -32,6 +32,19 @@ function apiYaml(root: string, locator: ApiLocator): string {
 }
 
 describe("WS/SOAP 保存链路：经新 schema 落盘往返", () => {
+  it("F05-5 保存和重开未安装的具名协议，保留操作、参数及版本摘要",async()=>{
+    const {root,session,collection}=await seededSession();
+    const api=await session.createApi(collection,{name:"orders",protocol:"http",method:"POST",baseUrl:"http://127.0.0.1:9",path:"/rpc"});
+    if(api.contract.request.protocol!=="http")throw new Error("fixture");
+    const enterprise={id:"orders.rpc",version:"1.0.0",digest:"a".repeat(64),operation:"find",parameters:{channel:"web"}};
+    api.contract.request.enterprise=enterprise;
+    const locator:ApiLocator={...collection,folderIds:[],apiId:api.contract.id};
+    await session.saveApi(locator,api);
+    expect(apiYaml(root,locator)).toContain("orders.rpc");
+    const reopened=createSession();
+    await reopened.open(root);
+    expect(reopened.locateApi(locator)?.api.contract.request).toMatchObject({enterprise});
+  });
   it("WS 接口：protocol/message 经 saveApi 落盘，reopen 读回不丢", async () => {
     const { session, root, collection } = await seededSession();
     const api = await session.createApi(collection, { name: "ws-echo", protocol: "websocket", baseUrl: "ws://127.0.0.1:9", path: "/echo" });

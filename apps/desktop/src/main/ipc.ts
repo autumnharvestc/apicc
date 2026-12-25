@@ -1,4 +1,6 @@
 import type { RevisionInput } from "../shared/revisions.js";
+import { automationProposal } from "./automationProposals.js";
+import type { ProposalCommand } from "../shared/automationProposals.js";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import { OnlineProjectViewSchema } from "../shared/online/execution.js";
 import { onlineRevision } from "./online/revisions.js";
@@ -58,6 +60,8 @@ import type { AiKeyStatus, AiSaveConfigInput, AiSuggestInput, AiTestConfigInput 
 import { AiProgressDtoSchema } from '../shared/ai/contract.js';
 import { aiReportDigest } from '../shared/ai/reportDigest.js';
 import { createPluginsRuntime, type PluginsRuntime, type PluginsRuntimeOptions } from "./plugins/runtime.js";
+import { exportPluginReport } from "./plugins/reportExport.js";
+import { accessProtocolMarket } from "./plugins/protocolMarket.js";
 import { designExportSnapshot, previewDesignDraft } from "./designPreview.js";
 import { createMockManager } from "./mockManager.js";
 import type { PluginsListResult } from "../shared/plugins/contract.js";
@@ -129,6 +133,8 @@ export interface IpcDepsOptions {
    * 清单）。运行频道（debug/集合/工作流）与 plugins:list、import:preview 探测共用其 registry。
    */
   plugins?: PluginsRuntimeOptions;
+  pickReportFile?:(defaultPath:string)=>Promise<string>;
+  proposalPrivateRoot?: string;
   openPluginsHome?:()=>Promise<void>;
   credentials?: DesktopCredentialHostOptions;
   /** Lazy factory prevents unrelated IPC/debug tests from reading or creating app-data history. */
@@ -227,7 +233,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
   const online: OnlineSession | null = options.online
     ? createOnlineSession(options.online)
     : null;
-  const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: online.controlFetch,
+  const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: online.controlFetch,protocolHomeDir:options.plugins?.homeDir,
     saveRecovery: options.saveRecovery,
     debugHistory: options.onlineDebugHistory,
     debugHistoryPreferences: options.debugHistory ? () => options.debugHistory!().getPreferences() : undefined,
@@ -552,6 +558,14 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.DirectoryInspect:
         return session.directoryInspect(a[0] as Parameters<Session["directoryInspect"]>[0]);
+      case IpcChannel.AutomationProposal: {
+        const input=a[0] as ProposalCommand;
+        if (!options.proposalPrivateRoot) throw Error("change-unavailable");
+        if (input.scope.kind==="local"&&input.operation==="apply"&&localActivities.has(input.scope.root))
+          throw Error("change-busy");
+        return automationProposal({session,privateRoot:options.proposalPrivateRoot,
+          ...(input.scope.kind==="online"&&{online:requireOnline()})},input);
+      }
       case IpcChannel.ProjectRevision: {
         const input = a[0] as RevisionInput;
         return input.scope.kind === "online" ? onlineRevision(requireOnline(), input) : session.localRevision(input);
@@ -1000,6 +1014,14 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const [file, proof] = a as IpcArgsMap[typeof IpcChannel.RunsGet];
         if (proof && !session.locateProject(proof.scope)) return null;
         return readRun(workspaceRunsDir(session.root), file, proof);
+      }
+      case IpcChannel.ProtocolMarket: {
+        const [input]=a as IpcArgsMap[typeof IpcChannel.ProtocolMarket];
+        return accessProtocolMarket(input,session,online,options.plugins);
+      }
+      case IpcChannel.ArchiveReporter: {
+        const [input]=a as IpcArgsMap[typeof IpcChannel.ArchiveReporter];
+        return exportPluginReport(session,pluginsRuntime,input,options.pickReportFile);
       }
       case IpcChannel.StressPlansList: { const scope = a[0] as ProjectLocator; return createStressPlanRepository(stressProject(scope)).list(scope); }
       case IpcChannel.StressPreflight: {

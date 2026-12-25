@@ -27,7 +27,7 @@ import { createOnlineDebugHistory } from './debugHistory.js';
 import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 
 type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
-export function createOnlineExecutionHost(deps: { session: OnlineSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'];
+export function createOnlineExecutionHost(deps: { session: OnlineSession; protocolHomeDir?: string; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'];
   saveRecovery?: import("../saveRecovery.js").SaveRecovery }) {
   const history = deps.debugHistory && createOnlineDebugHistory(deps.debugHistory, deps.debugHistoryPreferences);
   async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T, owner?:DebugIdentity): Promise<T> {

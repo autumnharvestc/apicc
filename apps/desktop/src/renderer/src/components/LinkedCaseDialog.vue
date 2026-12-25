@@ -59,13 +59,14 @@ function select(value: string) {
 }
 function endpoint(request: ApiRequest) {
   const method = "method" in request ? request.method : "";
-  return [t(`protocol.${request.protocol}`), method, request.baseUrl, request.path].filter(Boolean).join(" ");
+  const named=request.protocol==="http"&&request.enterprise;
+  return [named?named.id+" · "+named.version+" · "+named.operation:t(`protocol.${request.protocol}`), method, request.baseUrl, request.path].filter(Boolean).join(" ");
 }
 const differences = computed(() => {
   const left = props.current, right = props.source;
   if (!left || !right) return [];
   const labels = {
-    protocol: "requestWorkbench.protocol", method: "editor.method", baseUrl: "editor.baseUrl", path: "editor.path",
+    protocol: "requestWorkbench.protocol", enterprise:"requestWorkbench.protocol", method: "editor.method", baseUrl: "editor.baseUrl", path: "editor.path",
     pathParams: "contract.location.path", query: "contract.location.query", headers: "editor.headers",
     cookies: "contract.location.cookie", auth: "editor.auth", body: "editor.body", message: "protocol.message",
     envelope: "protocol.envelope", soapAction: "protocol.soapAction",

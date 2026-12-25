@@ -27,6 +27,7 @@ import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import RunSummaryView from "./RunSummaryView.vue";
 import StressReportView from "./StressReportView.vue";
+import ReportPluginExport from "./ReportPluginExport.vue";
 
 const props = defineProps<{ run: ReturnType<typeof useRunStore>; workspace: ReturnType<typeof useWorkspaceStore>;
   project: ProjectLocator; file?: string | null; ai?: AiStore; reportError: (e: unknown) => void }>();
@@ -302,6 +303,8 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <button data-testid="record-share" @click="emit('collaboration', {kind: stress ? 'stress' : 'run', file:selected.file, project:{...project}})">{{ t("collaboration.publishToProject") }}</button>
           <button v-if="ai && runReport" :disabled="ai.suggestLoading" @click="analyze">{{ t("ai.analyzeReport") }}</button>
           <template v-if="stress"><button @click="baseline=selected.file">{{ t("stressPresentation.pin") }}</button><button v-if="baseline" @click="baseline=''">{{ t("stressPresentation.clear") }}</button><button @click="exportStress">{{ t("stressPresentation.export") }}</button></template>
+          <ReportPluginExport v-if="selected.archiveDigest && typeof run.archiveReporter==='function'"
+            :input="{root:workspace.root,scope:project,file:selected.file,digest:selected.archiveDigest}" :dispatch="run.archiveReporter" />
         </div>
         <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
         <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
@@ -329,6 +332,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
             <summary><span class="case-name">{{ row.apiName }} / {{ row.caseName }}</span>
               <span class="verdict" :data-verdict="caseVerdict(row)">{{ label(caseVerdict(row)) }}</span>
               <span class="case-duration">{{ duration(row.durationMs) }} ms</span></summary>
+            <p v-if="row.enterpriseProtocol">{{row.enterpriseProtocol.id}} · {{row.enterpriseProtocol.version}} · {{row.enterpriseProtocol.operation}}</p>
             <button v-if="ai && trusted && selected.kind === 'collection'" class="record-back" data-testid="ai-select-observation"
               :disabled="!observationLocator(row)" @click="selectObservation(index)">{{ t('ai.selectObservation') }}</button>
             <p v-if="caseVerdict(row) === 'aborted'">{{ t("runImprovements.caseStopped") }}</p>

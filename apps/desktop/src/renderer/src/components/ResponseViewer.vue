@@ -9,6 +9,7 @@ import type { DebugResult } from "@apicc/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
+import RecordedProtocol from "./RecordedProtocol.vue";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import ResponseExampleCapture from "./ResponseExampleCapture.vue";
 import type { ExampleTarget } from "./responseExamples.js";
@@ -510,6 +511,8 @@ defineExpose({actualResponse, revealEvidence});
       </div>
       <div v-if="$slots.actions" class="response-actions"><slot name="actions" /></div>
       </div>
+      <RecordedProtocol v-if="expanded && debugResult?.replay?.requestTemplate && debugResult.identityAvailable !== false && debugResult.replay.identityAvailable !== false"
+        :request="debugResult.replay.requestTemplate" />
       <div v-if="expanded && visibleError" class="response-error" :class="{ cancelled }" :role="cancelled ? 'status' : 'alert'" :data-testid="error || !result ? 'response-error' : 'response-terminal-error'">
         <span>{{ visibleError }}</span>
         <button v-if="detailTab && detailTab !== displayTab" type="button" class="summary-button" @click="showFailureDetail">{{ t("responseWorkbench.details") }}</button>

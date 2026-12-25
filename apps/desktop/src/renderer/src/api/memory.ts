@@ -638,6 +638,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async directoryInspect(input){await ensureReady();return session.directoryInspect(input);},
     async projectRevision(input){ return session.localRevision(input); },
+    async automationProposal(){ throw Error("change-unavailable"); },
     async containerSettingsSave(input){
       await ensureReady();
       if (session.readOnly) throw new Error("工作区处于只读模式，不能写入");
@@ -1252,6 +1253,14 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       return [...collectionRows, ...stressRows].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
     },
 
+    async protocolMarket(input) {
+      if(input.change)throw new Error("protocol-market-unavailable");
+      return [];
+    },
+    async archiveReporter(input) {
+      if(input.reporterId) throw new Error("report-plugin-unavailable");
+      return {status:"ready",items:[]};
+    },
     async runsGet(file, proof): Promise<RunResult | StressReportDTO | null> {
       const collection = runs.find((r) => r.file === file);
       const stress = stressRuns.find((r) => r.file === file);

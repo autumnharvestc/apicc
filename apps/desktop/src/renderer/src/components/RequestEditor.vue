@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RevisionLink from "./RevisionLink.vue";
+import ProtocolEditor from "./ProtocolEditor.vue";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
@@ -235,9 +236,30 @@ const hasUnsaved = computed(() => props.hasDrafts || props.editor.dirty);
 watch([invalidRequest, invalidAddress, hasUnsaved], ([rules, address, dirty]) => {
   if (rules || address || (dirty && saveFeedback.value === "editor.saved")) saveFeedback.value = "";
 });
-const protocolItems = computed(() => (["http", "websocket", "soap"] as const).map((key) => ({
-  key, label: t(`protocol.${key}`), checked: request.value?.protocol === key, testId: `request-protocol-${key}`,
-})));
+const enterpriseOpen=ref(false);
+watch(credentialContextKey,()=>{enterpriseOpen.value=false;});
+const protocolTarget=computed(()=>{
+  const root=props.requestTab?.root??(props.editor.activeKey?props.editor.sessions[props.editor.activeKey]?.root:undefined);
+  const scope=credentialProjectLocator.value;
+  if(!root||!scope)return;
+  const {workspaceId,groupId,projectId}=scope;
+  return {mode:"local" as const,root,scope:{workspaceId,groupId,projectId}};
+});
+const namedProtocol=computed(()=>request.value?.protocol==="http"?request.value.enterprise:undefined);
+const protocolItems = computed(() => [
+  ...(["http", "websocket", "soap"] as const).map(key=>({
+    key,label:t(`protocol.${key}`),checked:!namedProtocol.value&&request.value?.protocol===key,
+    disabled:!!namedProtocol.value||props.editor.readOnly,testId:`request-protocol-${key}`,
+  })),
+  ...(request.value?.protocol==="http"&&protocolTarget.value&&props.api?.protocolMarket?
+    [{key:"enterprise",label:locale.value==="zh-CN"?"企业协议与市场":"Enterprise protocols",checked:!!namedProtocol.value,testId:"request-protocol-enterprise"}]:[]),
+]);
+function applyEnterprise(value?:import("@apicc/core").EnterpriseProtocol){
+  const current=request.value;
+  if(!current||current.protocol!=="http"||props.editor.readOnly)return;
+  if(value)current.enterprise=value;else delete current.enterprise;
+  enterpriseOpen.value=false;
+}
 const moreItems = computed(() => [
   ...(props.suggestCases && props.compactSuggest && !isFreeRequest.value ? [{ key: "suggest-cases", label: t("ai.suggestBtn"),
     disabled: props.editor.readOnly || props.suggestingCases, testId: "ai-suggest-btn" }] : []),
@@ -268,6 +290,7 @@ const sendDisabled = computed(() => sendAction.value === "cancel"
     || !!freeSession.value?.urlDraftInvalid);
 
 function selectProtocol(key: string) {
+  if(key==="enterprise"){enterpriseOpen.value=true;return;}
   if (key === "http" || key === "websocket" || key === "soap") switchProtocol(key);
 }
 
@@ -772,9 +795,9 @@ async function saveRequest(requestOnly: boolean) {
       </div>
       <div class="request-command" data-testid="request-command">
         <div class="request-address">
-          <ActionMenu :key="credentialContextKey" class="protocol-trigger" test-id="editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)"
-            :disabled="editor.readOnly || !!freeSession?.urlDraftInvalid || invalidRequest" :title="invalidRequest ? (locale==='zh-CN'?'请先修正或取消请求参数和正文中的修改':'Resolve pending edits in the request parameters or body first') : undefined" :items="protocolItems" @select="selectProtocol">
-            {{ t(`protocol.${request.protocol}`) }} <DownOutlined />
+          <ActionMenu :key="credentialContextKey" class="protocol-trigger" test-id="editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + (namedProtocol?.id ?? t(`protocol.${request.protocol}`))"
+            :disabled="(editor.readOnly && !namedProtocol) || !!freeSession?.urlDraftInvalid || invalidRequest" :title="invalidRequest ? (locale==='zh-CN'?'请先修正或取消请求参数和正文中的修改':'Resolve pending edits in the request parameters or body first') : namedProtocol?.id" :items="protocolItems" @select="selectProtocol">
+            <span v-if="namedProtocol" class="protocol-name">{{namedProtocol.id}}</span><template v-else>{{ t(`protocol.${request.protocol}`) }}</template> <DownOutlined />
           </ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="request.method" class="method-select" :class="methodTone" data-testid="editor-method" :aria-label="t('requestWorkbench.method')" :disabled="editor.readOnly" :options="methods.map((value) => ({ label: value, value }))" />
           <span v-else-if="request.protocol === 'soap'" class="method-fixed method-post" data-testid="editor-method">POST</span>
@@ -1017,6 +1040,8 @@ async function saveRequest(requestOnly: boolean) {
       :collection-id="isFreeRequest ? undefined : editor.locator?.collectionId" :environment-id="selectedEnvironmentId || undefined"
       @close="previewOpen = false" />
     <DebugSettings v-if="api" :protocol="request?.protocol" :open="settingsOpen" :api="api" :debug="debug" :editor="editor" :request-tab="requestTab" @close="settingsOpen = false" />
+    <ProtocolEditor v-if="enterpriseOpen&&protocolTarget&&api?.protocolMarket" :key="credentialContextKey" :target="protocolTarget" :value="namedProtocol"
+      :read-only="editor.readOnly" :dispatch="api.protocolMarket" @apply="applyEnterprise" @close="enterpriseOpen=false" />
   </section>
   <EmptyState v-else :text="t('editor.empty')" />
 </template>
@@ -1061,6 +1086,7 @@ async function saveRequest(requestOnly: boolean) {
   transition: border-color var(--dur-fast) var(--ease-std), box-shadow var(--dur-fast) var(--ease-std);
 }
 .request-address:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
+.protocol-name{max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .request-address :deep(.protocol-trigger) {
   border: 0; border-inline-end: 1px solid var(--border); border-radius: 0;
   min-height: 32px; padding-inline: 8px; background: var(--subtle); color: var(--text-muted);

@@ -101,7 +101,27 @@ export function debugHeaderFailure(
   }
 }
 
+export function protocolFailureText(message: string | undefined, locale: string): string | undefined {
+  if (!message) return;
+  const zh = locale === "zh-CN";
+  switch (message) {
+    case "企业协议未安装、版本不符或未经授权，不能发送":
+      return zh ? message : "The request was not sent. Check the enterprise protocol installation, version and authorization.";
+    case "企业协议定义或参数无效":
+      return zh ? message : "The enterprise protocol definition or its parameters are invalid.";
+    case "企业协议不支持所选操作":
+      return zh ? message : "The enterprise protocol does not support the selected operation.";
+    case "存在未知的企业协议参数":
+      return zh ? message : "The request contains an unknown enterprise protocol parameter.";
+  }
+  if (/^企业协议参数无效或缺失 [a-z][a-z0-9-]{0,31}$/.test(message)) {
+    return zh ? "企业协议参数无效或缺失，请核对协议字段。" : "A required protocol parameter is missing or invalid. Check the protocol fields.";
+  }
+}
+
 export function debugFailureText(message: string, locale: string) {
+  const protocol = protocolFailureText(message, locale);
+  if (protocol) return protocol;
   const header = requestHeaderFailure(message, locale);
   if (header) return header;
   if (locale !== "zh-CN") return message;

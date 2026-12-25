@@ -13,8 +13,9 @@ import type { useDebugHistoryStore } from "../stores/debugHistory.js";
 import type { useEditorStore } from "../stores/editor.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import HistoryAssertions from "./HistoryAssertions.vue";
+import RecordedProtocol from "./RecordedProtocol.vue";
 import { debugEvidence, focusReportTarget } from "../ai/evidenceNavigation.js";
-import { debugHeaderFailure } from "../contractAssertionText.js";
+import { debugHeaderFailure, protocolFailureText } from "../contractAssertionText.js";
 
 const props = defineProps<{
   open: boolean;
@@ -101,7 +102,11 @@ const currentProject = computed(() => props.projectLocator ?? (activeSession.val
 const currentProjectId = computed(() => currentProject.value?.projectId ?? "");
 const currentApiId = computed(() => activeSession.value?.locator.apiId ?? "");
 const record = computed(() => props.history.selected?.record ?? null);
-const headerFailure = computed(() => debugHeaderFailure(record.value?.result, locale.value));
+const requestFailure = computed(() => {
+  const result = record.value?.result;
+  return debugHeaderFailure(result, locale.value) ?? protocolFailureText(result?.error, locale.value)
+    ?? result?.outcomes?.map(outcome => protocolFailureText(outcome.error, locale.value)).find(Boolean);
+});
 function shareRecord() {
   const selected = record.value!, replay = selected.result.replay;
   const owner = DebugHistoryOwnerIdentitySchema.parse(replay.mode === 'free' ? { sourceKind: 'free', project: replay.project, draftId: replay.draftId } : replay.mode === 'case' ? { sourceKind: 'asset', mode: 'case', case: replay.case } : { sourceKind: 'asset', mode: 'request', locator: replay.locator });
@@ -502,6 +507,8 @@ async function savePreferences() {
               <span class="row-time">{{ selectedSummary ? formatTime(selectedSummary.createdAt) : "" }}</span>
               <a-button size="small" danger :loading="busyAction === 'delete'" data-testid="debug-history-delete" @click="deleteRecord">{{ t("debugLoop.deleteRecord") }}</a-button>
             </div>
+            <RecordedProtocol v-if="record.result.identityAvailable !== false && record.result.replay.identityAvailable !== false"
+              :request="record.result.replay.requestTemplate" />
             <div class="detail-tools">
               <a-button v-if="currentProject" data-testid="collaboration-publish-debug" @click="shareRecord">{{ t('collaboration.publishToProject') }}</a-button>
               <a-button v-if="ai && currentProject" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
@@ -518,9 +525,9 @@ async function savePreferences() {
             <a-alert v-if="record.result.replay.mode === 'free' && !freeSourceMatchesCurrentProject" type="warning" :message="t('debugLoop.switchToSourceProject')" data-testid="debug-history-switch-project" />
             <a-alert v-if="record.result.errorName === 'CredentialError' && record.result.error === 'credential-unavailable'"
               type="error" :message="t('onlineExecution.reasons.credential-unavailable')" />
-            <a-alert v-else-if="headerFailure" type="error" :message="headerFailure" />
+            <a-alert v-else-if="requestFailure" type="error" :message="requestFailure" />
             <HistoryAssertions v-if="record.result.outcomes?.length" :outcomes="record.result.outcomes" />
-            <div class="exchange-select">
+            <div v-if="exchanges.length" class="exchange-select">
               <label>{{ t("debugLoop.exchange") }}</label>
               <a-select :value="selectedExchange?.order" :options="exchanges.map((item) => ({ label: `#${item.order} · ${t('debugLoop.transport.' + item.transportState)}${item.response ? ` · HTTP ${item.response.status}` : ''}`, value: item.order }))" data-testid="debug-history-exchange" @update:value="(value) => selectedExchangeOrder = value as number" />
             </div>

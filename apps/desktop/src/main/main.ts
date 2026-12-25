@@ -260,6 +260,11 @@ async function startDesktop() {
   const plugins = { homeDir: isolatedRoot ? join(isolatedRoot, "user-home") : app.getPath("home") };
   const deps = createIpcDeps({
     session, saveRecovery, pickDirectory, saveFile, confirmLossyExport, online, ai, plugins,
+    async pickReportFile(defaultPath) {
+      const result=await dialog.showSaveDialog({defaultPath});
+      return result.canceled?"":result.filePath??"";
+    },
+    proposalPrivateRoot: join(plugins.homeDir, ".apicc", "mcp", "execution"),
     async openPluginsHome(){
       const directory=join(plugins.homeDir,".apicc");
       await mkdir(directory,{recursive:true});

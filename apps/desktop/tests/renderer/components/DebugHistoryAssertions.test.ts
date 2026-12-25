@@ -48,6 +48,46 @@ async function showHistory() {
   return { history, setLocale, detail: () => document.querySelector('[data-testid="debug-history-detail"]')!.textContent! };
 }
 
+it("F05 失效协议仍从调试历史和响应查看原版本和操作，不展示参数或摘要", async () => {
+  const { history, detail, setLocale } = await showHistory();
+  const record = recordWithAssertions();
+  const { result } = record;
+  const enterprise = { id: "orders.rpc", version: "1.2.3", digest: "e".repeat(64), operation: "reserve",
+    parameters: { channel: "PRIVATE_FIELD" } };
+  const refusal = "企业协议未安装、版本不符或未经授权，不能发送";
+  Object.assign(result.outcomes[0]!, { passed: false, failureKind: "config", error: refusal, assertions: [] });
+  delete result.outcomes[0]!.evidence;
+  result.exchangeTotal = 0;
+  result.omittedExchangeCount = 0;
+  result.replay.requestTemplate = { protocol: "http", method: "POST", path: "/orders", baseUrl: "https://example.test",
+    headers: [], cookies: [], pathParams: [], query: [], body: { kind: "none" }, auth: { kind: "none" }, enterprise };
+  Object.assign(history, { selected: { record, diagnostics: [] } });
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const viewer = mount(ResponseViewer, { props: { result }, global: { plugins: [i18n] } });
+  await flushPromises();
+  for (const text of [detail(), viewer.text()]) {
+    expect(text).toContain("企业协议");
+    expect(text).toContain("orders.rpc");
+    expect(text).toContain("1.2.3");
+    expect(text).toContain("reserve");
+    expect(text).toContain(refusal);
+  }
+  expect(document.querySelector('[data-testid="debug-history-exchange"]')).toBeNull();
+  const heading = () => document.querySelector('[data-testid="debug-history-detail"] [data-testid="recorded-protocol"]')!.textContent!;
+  expect(heading()).not.toMatch(/PRIVATE_FIELD|eeeeeeee/);
+  setLocale("en");
+  i18n.global.locale.value = "en";
+  await flushPromises();
+  expect(heading()).toContain("Enterprise protocol");
+  expect(detail()).toContain("The request was not sent");
+  expect(viewer.text()).toContain("The request was not sent");
+  expect(debugFailureText("企业协议参数无效或缺失 field-name", "en")).toContain("required protocol parameter");
+  Object.assign(history, { selected: { record: recordWithAssertions(), diagnostics: [] } });
+  await flushPromises();
+  expect(detail()).not.toContain("orders.rpc");
+});
+
 it("本地、在线响应和历史使用同一条可读的请求头失败提示，保留原始记录", async () => {
   const { history, detail, setLocale } = await showHistory();
   const record = recordWithAssertions();

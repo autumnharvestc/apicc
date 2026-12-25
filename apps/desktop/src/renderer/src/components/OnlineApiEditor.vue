@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import HttpBodyEditor from "./HttpBodyEditor.vue";
+import ProtocolEditor from "./ProtocolEditor.vue";
 import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import { inject } from "vue";
@@ -37,7 +38,7 @@ const props = defineProps<{
   viewModel?: (modelId: string, trigger: HTMLElement) => void;
   actualResponse?: import("./responseContract.js").ActualResponse;
   online: ReturnType<typeof createOnlineStore>;
-  api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected">>;
+  api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected"|"protocolMarket">>;
   titlePath?: string;
   draft?: ProtocolDraftOwner & { copy?:import("@apicc/core").ApiAsset;copySourceId?:string;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
   draftWritable?: boolean;
@@ -100,7 +101,22 @@ function openContract(id?:string) {
   place.value.responseSelection.set(owner,response);
 }
 const designProject = computed(() => !props.draft && api.value ? props.online.execution?.project : null);
-const protocolItems = computed(() => (["http", "websocket", "soap"] as const).map(key => ({ key, label: t(`protocol.${key}`), checked: request.value?.protocol === key, testId: `request-protocol-${key}` })));
+const namedProtocol=computed(()=>request.value?.protocol==="http"?request.value.enterprise:undefined);
+const enterpriseOpen=ref(false);
+const protocolTarget=computed(()=>props.online.execution?.context?{mode:"online" as const,context:props.online.execution.context}:undefined);
+watch([contextKey,protocolTarget],()=>{enterpriseOpen.value=false;});
+const protocolItems=computed(()=>[
+  ...(["http","websocket","soap"] as const).map(key=>({key,label:t(`protocol.${key}`),checked:!namedProtocol.value&&request.value?.protocol===key,
+    disabled:!!namedProtocol.value||!writable.value,testId:`request-protocol-${key}`})),
+  ...(request.value?.protocol==="http"&&protocolTarget.value&&props.api?.protocolMarket?
+    [{key:"enterprise",label:locale.value==="zh-CN"?"企业协议与市场":"Enterprise protocols",checked:!!namedProtocol.value,testId:"request-protocol-enterprise"}]:[]),
+]);
+function applyEnterprise(value?:import("@apicc/core").EnterpriseProtocol){
+  const current=request.value;
+  if(!current||current.protocol!=="http"||!writable.value)return;
+  if(value)current.enterprise=value;else delete current.enterprise;
+  enterpriseOpen.value=false;
+}
 const authKinds = ["none", "bearer", "basic", "apikey"];
 const authOptions = computed(() => {
   const options = [
@@ -255,6 +271,7 @@ function setAuthKind(kind: string) {
 }
 function clone<T>(value: T): T { return structuredClone(toRaw(value)); }
 function switchProtocol(protocol: string) {
+  if(protocol==="enterprise"){enterpriseOpen.value=true;return;}
   const current = request.value;
   if (!writable.value || !current || current.protocol === protocol || !["http", "websocket", "soap"].includes(protocol)) return;
   const owner = controlOwner.value;
@@ -320,7 +337,9 @@ function switchProtocol(protocol: string) {
       </header>
       <div class="top-row">
         <div v-show="!contractVisible" class="request-address" :class="methodTone">
-          <ActionMenu :key="contextKey" class="protocol-trigger" test-id="online-editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + t(`protocol.${request.protocol}`)" :disabled="!writable" :items="protocolItems" @select="switchProtocol">{{ t(`protocol.${request.protocol}`) }} <DownOutlined /></ActionMenu>
+          <ActionMenu :key="contextKey" class="protocol-trigger" test-id="online-editor-protocol" :label="t('requestWorkbench.protocol') + ' · ' + (namedProtocol?.id??t(`protocol.${request.protocol}`))" :disabled="!writable&&!namedProtocol" :items="protocolItems" @select="switchProtocol">
+            <span v-if="namedProtocol" class="protocol-name" :title="namedProtocol.id">{{namedProtocol.id}}</span><template v-else>{{t(`protocol.${request.protocol}`)}}</template> <DownOutlined />
+          </ActionMenu>
           <a-select v-if="request.protocol === 'http'" v-model:value="httpMethod" class="method-select" :data-method="httpMethod" data-testid="online-editor-method" :options="METHOD_OPTIONS" :aria-label="t('requestWorkbench.method')" :disabled="!writable" /><span v-else-if="request.protocol === 'soap'" class="method-fixed" data-testid="online-editor-method">POST</span>
           <a-input
             v-model:value="baseUrl"
@@ -434,6 +453,8 @@ function switchProtocol(protocol: string) {
         <ResponseEditor :view-model="viewModel" :key="contextKey" :responses="responses" :assets="assets" :context-key="contextKey" :read-only="!writable"
           draft-scope="responses" :drafts="controlDrafts" @update:control-draft="updateControlDraft" @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts" />
       </details>
+      <ProtocolEditor v-if="enterpriseOpen&&protocolTarget&&props.api?.protocolMarket" :key="contextKey" :target="protocolTarget"
+        :value="namedProtocol" :read-only="!writable" :dispatch="props.api.protocolMarket" @apply="applyEnterprise" @close="enterpriseOpen=false" />
       <OnlineApiDesign v-if="designing && designProject && api" :asset="api" :project="designProject"
         :revision="online.execution.view?.assets.manifestHash ?? String(buffer?.version ?? '')"
         :invalid="invalidControlDrafts || !!addressError(request)" :read-only="!writable" :save-file="props.api?.debugSaveProjected" />
@@ -442,6 +463,7 @@ function switchProtocol(protocol: string) {
 </template>
 
 <style scoped>
+.protocol-name{display:inline-block;max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor {
   container-type: inline-size;
   display: flex;

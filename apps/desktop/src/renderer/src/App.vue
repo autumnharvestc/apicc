@@ -73,6 +73,7 @@ import SideTree from "./components/SideTree.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import MemberTarget from "./components/online/MemberTarget.vue";
 import ProjectRevisions from "./components/ProjectRevisions.vue";
+import AutomationProposals from "./components/AutomationProposals.vue";
 import OnlineLoginDialog from "./components/OnlineLoginDialog.vue";
 import OnlineApiEditor from "./components/OnlineApiEditor.vue";
 import OnlineProjectAssets from "./components/online/OnlineProjectAssets.vue";
@@ -2147,6 +2148,7 @@ const projectOnlineTarget = computed(() => {
 const projectToolsKey = computed(() => JSON.stringify([tabs.activeTabId, syncScopeKey.value, projectOnlineTarget.value, localProjectToolsKey.value]));
 type RevisionFocus={library?:true;version?:string;digest?:string;sourceRef?:string;apiIds?:string[];key?:string;hash?:string};
 const revisionFocus=shallowRef<RevisionFocus|null>(null);
+const reviewingProposals=ref(false);
 let revisionInvoker: HTMLElement|null=null;
 function showRevisions(event?:Event) {
   if (!syncScope.value || (onlineMode.value && (online.sessionLocked || !online.execution.project))) return;
@@ -2170,10 +2172,11 @@ async function afterHistoryRestore(){
 }
 onMounted(()=>window.addEventListener("apicc:revision",showRevisions));
 onBeforeUnmount(()=>window.removeEventListener("apicc:revision",showRevisions));
-watch([projectToolsKey,lockOnlineProject],()=>{revisionFocus.value=null});
+watch([projectToolsKey,lockOnlineProject],()=>{revisionFocus.value=null;reviewingProposals.value=false;});
 const projectToolItems = computed(() => [
   ...(syncScope.value && (localProjectTools.value || online.execution.project&&!online.execution.projectAccessLost) ?
-    [{key:"revisions",label:sessionLocale.value.startsWith("zh")?"版本历史":"Version history",testId:"project-revisions-entry"}] : []),
+    [{key:"revisions",label:sessionLocale.value.startsWith("zh")?"版本历史":"Version history",testId:"project-revisions-entry"},
+     {key:"proposals",label:sessionLocale.value.startsWith("zh")?"自动化提案":"Automation proposals",testId:"project-proposals-entry"}] : []),
   ...(localProjectTools.value ? [
     { key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" },
     { key: "plan-revisions", label: sessionLocale.value.startsWith("zh")?"本地计划库历史":"Local plan history", testId: "plan-revisions-entry" },
@@ -2201,6 +2204,7 @@ function selectProjectTool(action: string) {
     return;
   }
   if (action === "revisions") { showRevisions(); return; }
+  if (action === "proposals") { reviewingProposals.value=true; return; }
   if (action === "plan-revisions") { revisionFocus.value={library:true}; return; }
   if (action === "sync") openSyncPanel();
   if (action === "materials") onlineMaterialsOpen.value = true;
@@ -4543,6 +4547,9 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
     </div>
     <MemberTarget :api="apicc" :context="onlineMode && !isHome && online.loggedIn ? online.execution.context : null"
       :version="online.execution.view?.assets.version" :blocked="!!lockOnlineProject || projectTransitionPending" @locate="visitMemberApi" />
+    <AutomationProposals v-if="reviewingProposals && syncScope" :key="projectToolsKey" :api="apicc" :scope="syncScope"
+      :writable="onlineMode ? onlineDirectory.writable.value : !workspace.readOnly" :dirty="!!unsaved.length || projectTransitionPending"
+      @close="reviewingProposals=false" @applied="afterHistoryRestore" />
     <ProjectRevisions :collaboration="collaboration" v-if="revisionFocus && syncScope" :key="projectToolsKey" :api="apicc" :scope="syncScope" :initial="revisionFocus"
       :writable="onlineMode ? onlineDirectory.writable.value : !workspace.readOnly" :dirty="!!unsaved.length || projectTransitionPending"
       @close="closeRevisions" @restored="afterHistoryRestore" @sync="revisionSync" />
