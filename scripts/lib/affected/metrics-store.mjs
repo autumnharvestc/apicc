@@ -110,7 +110,12 @@ export function observed(r) {
   const bad=r.results.filter(s=>s.code!==0||s.error||s.signal||s.problems?.length);
   const counted=attempted&&bad.every(s=>small(s.counts)&&s.members===s.counts.length&&s.counts.length&&s.counts.every(c=>natural(c.failed)));
   const decisions=r.decisions;
-  const reasons=decisions.filter(d=>d.state!=='reuse').map(d=>d.state==='pending'?'pending':
+  // Early V2 receipts could retain the preview's pending state after execution.
+  // Correct only this read-only projection, never the sealed record or eligibility.
+  const executed=new Map(r.results.map(s=>[s.index,s.commandId]));
+  const pending=d=>d.state==='pending'&&!(natural(d.index)&&d.index<r.checks.length&&
+    typeof d.commandId==='string'&&d.commandId.length&&executed.get(d.index)===d.commandId);
+  const reasons=decisions.filter(d=>d.state!=='reuse').map(d=>pending(d)?'pending':
     r.fresh?'fresh':r.ciFailures?.length?'ci':r.limitations?.length?'unsupported':d.previous?'changed':'missing');
   const liveStart=r.queue?.acquiredAt??r.startedAt;
   ensure([r.startedAt,liveStart,r.finishedAt].every(natural));
@@ -121,7 +126,7 @@ export function observed(r) {
     firstFailure:natural(bad[0]?.endedAt)?bad[0].endedAt:null,notRun:r.notRunChecks?.length,
     eligible:decisions.every(d=>typeof d.eligible==='boolean')?decisions.filter(d=>d.eligible).length:null,
     hits:r.confirmedReuse?.length??(r.coverageComplete===true?r.reusedChecks.length:null),
-    pending:decisions.filter(d=>d.state==='pending').length,invalid:reasons.length,
+    pending:decisions.filter(pending).length,invalid:reasons.length,
     skipped:r.results.every(s=>s.members===0 || small(s.counts)&&s.counts.length===s.members&&s.counts.every(c=>natural(c.skipped)))?
       r.results.reduce((n,row)=>n+(row.counts??[]).reduce((s,c)=>s+c.skipped+(natural(c.todo)?c.todo:0),0),0):null,reasons};
 }

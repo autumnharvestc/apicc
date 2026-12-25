@@ -27,7 +27,9 @@ test('original scope survives a commit, preview and recheck execute nothing, Fre
   rmSync(saved);
   assert.equal(execute(all).status,'passed');
   assert.equal(count(),2);
-  assert.equal(execute([...all,'--fresh']).status,'passed');
+  const fresh=execute([...all,'--fresh']);
+  assert.equal(fresh.status,'passed');
+  assert.equal(fresh.decisions[0].reason,'强制刷新');
   assert.equal(count(),3);
   const extra=execute([...all,'--extra',other,'--extra',other]);
   assert.equal(extra.status,'passed');
@@ -68,7 +70,9 @@ test('CI failure on a reused test requires real execution, including on empty or
   const fb=execute(['--feedback',path,'--report-id',report.id]);
   assert.deepEqual(fb.reusedFailures,[file]);
   assert.equal(count(),1);
-  assert.equal(execute([]).status,'passed');
+  const recheck=execute([]);
+  assert.equal(recheck.status,'passed');
+  assert.equal(recheck.decisions[0].reason,'CI 失败需要复验');
   assert.equal(count(),2);
   assert.equal(execute([]).status,'no-changes');
   execute(['--feedback',path,'--report-id',report.id]);
@@ -89,6 +93,7 @@ test('an unregistered test gets a real checkout, never an empty git repository o
   const r=execute(['--all-affected']);
   assert.equal(r.isolated,false);
   assert.ok(r.limitations.length);
+  assert.equal(r.decisions[0].reason,r.limitations[0]);
 });
 
 test('even an interrupted or failed Quick invalidates older success',t=>{

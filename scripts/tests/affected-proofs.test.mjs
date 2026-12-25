@@ -105,6 +105,18 @@ test('a rebuilt producer defers a consumer until the actual bytes match',()=>{
   assert.equal(proof.decide(item,inputs,sources).state,'execute');
 });
 
+test('an observed producer without an archived product forces execution without a reusable key',()=>{
+  const item={key:'consumer',dependencies:[0,1]};
+  const inputs=new Map([[0,{code:0,portable:false}]]);
+  const sources=[{input:undefined}];
+  assert.equal(proof.decide(item,inputs,sources).state,'pending');
+  inputs.set(1,{product:{hash:'current'}});
+  const decision=proof.decide(item,inputs,sources);
+  assert.equal(decision.state,'execute');
+  assert.equal(decision.key,undefined);
+  assert.equal(decision.match,undefined);
+});
+
 test('installed inputs and executable wrappers are frozen independently, symlinks are remapped within the private root only', t=>{
   const {root,put,base}=fixture(t);
   put('packages/plugin-sdk/package.json','{"name":"@apicc/plugin-sdk","scripts":{"build":"tsc -p tsconfig.build.json"}}');

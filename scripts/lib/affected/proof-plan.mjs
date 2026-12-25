@@ -64,8 +64,11 @@ export function restore(from,to,fact) {
 }
 
 export function decide(row,executions,records) {
+  if(row.dependencies.some(i=>!executions.has(i))) return {state:'pending',reason:'先核对前置产物'};
   const upstream=row.dependencies.map(i=>executions.get(i)?.product?.hash);
-  if(upstream.some(v=>!v)) return {state:'pending',reason:'先核对前置产物'};
+  // A real checkout can run a build without archiving its output. There is
+  // nothing left to wait for, but no safe input key for borrowing or lending.
+  if(upstream.some(v=>!v)) return {state:'execute',reason:'前置产物缺少独立凭证，需实际执行'};
   const key=digest([row.key,upstream]);
   const match=records.find(r=>r.input===key);
   return match ? {state:'reuse',reason:'命令、依赖与实跑证明一致',key,match} :

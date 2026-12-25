@@ -226,13 +226,14 @@ export function candidatesFor(current,frozen,report,sources) {
   if(report.policy==='candidate' && (rows.length!==report.checks.length || new Set(rows.map(r=>r.run)).size!==1))return [];
   return rows;
 }
-export function lookup(row,step,observed,available) {
+export function lookup(row,step,observed,available,report) {
   const command=commandId(step);
   const same=available.filter(r=>r.commandId===command);
   const {state,key,reason,match}=decide(row,observed,same);
   const eligible=!!key && same.some(r=>r.input===key);
   const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
   if(match) Object.assign(decision,{run:match.run,origin:match.origin,planKey:match.planKey,inventory:match.inventory,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
+  else decision.reason=report.fresh?'强制刷新':report.ciFailures.length?'CI 失败需要复验':report.limitations[0]??reason;
   return decision;
 }
 

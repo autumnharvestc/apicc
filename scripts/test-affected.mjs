@@ -146,10 +146,8 @@ function prepare(current,history,environment,id=randomUUID()) {
   const available=candidatesFor(current,frozen,report,[...archive,...imported]);
   const observed=new Map();
   report.decisions=report.proofPlan.map((row,i)=>{
-    const decision=lookup(row,checks[i],observed,available);
+    const decision=lookup(row,checks[i],observed,available,report);
     if(decision.state==='reuse') observed.set(i,decision);
-    else if(fresh||ciFailures.length||frozen.restrictions.length)
-      decision.reason=fresh?'强制刷新':ciFailures.length?'CI 失败需要复验':frozen.restrictions[0];
     return decision;
   });
   report.reusedChecks=report.decisions.filter(d=>d.state==='reuse');
@@ -270,7 +268,7 @@ async function execute(state,lease) {
     failed=await supervisedChecks(todo,async step=>{
       const index=checks.indexOf(step);
       const row=r.proofPlan[index];
-      const decision=lookup(row,step,actual,state.available);
+      const decision=lookup(row,step,actual,state.available,r);
       decision.decidedAt=Date.now();
       r.decisions[index]=decision;
       if(decision.state==='reuse') {

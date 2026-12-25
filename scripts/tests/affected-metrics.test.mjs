@@ -214,6 +214,21 @@ test('keeps unknown compaction and scope private even when given a malformed nat
   writeFileSync(join(home,'runs',id+'.json'),JSON.stringify(r));
   assert.throws(()=>detail(home,{runs:[id]}),/输入/);
 });
+test('legacy pending decisions count as attempted only with a matching result index and command',async()=>{
+  const {observed}=await import('../lib/affected/metrics-store.mjs');
+  const decisions=['a','b','c'].map((id,index)=>({index,commandId:id.repeat(64),state:'pending',eligible:false}));
+  const data={...raw(),id:randomUUID(),schemaVersion:2,startedAt:1,finishedAt:2,decisions,
+    limitations:['not isolated'],checks:[{},{},{}],coverageComplete:false,notRunChecks:[3],
+    results:[{index:0,commandId:'a'.repeat(64),code:1},{index:1,commandId:'c'.repeat(64),code:0}]};
+  const before=structuredClone(data);
+  const stat=observed(data);
+  assert.equal(stat.pending,2);
+  assert.deepEqual(stat.reasons,['unsupported','pending','pending']);
+  assert.equal(stat.failedCommands,1);
+  assert.equal(stat.hits,null);
+  assert.deepEqual(data,before);
+});
+
 test('decision-time eligibility, confirmed individual hits and overall status are separate',async()=>{
   const {observed}=await import('../lib/affected/metrics-store.mjs');
   const data={...raw(),id:randomUUID(),schemaVersion:2,startedAt:1,finishedAt:2,

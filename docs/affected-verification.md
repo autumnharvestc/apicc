@@ -105,6 +105,7 @@ pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportI
 ### 怎样读报告
 
 - `local/affected/runs/<id>.json` 是运行事实，`latest.json` 是最近一次可发布的摘要入口。核对 `candidate`、`proofPlan`、`initialDecisions`、`decisions`、`results`、`reusedChecks`、`sources`、`failedChecks`、`notRunChecks`、`skipped`、`pending` 和 `gaps`。人读序号从 1 起，行内 index 从 0 起。
+- `initialDecisions` 中的 `pending` 表示尚待核对前置产物。前置已实跑但没有可核证制品时，后继转为 `execute`，不能据此签发可复用输入。实际是否执行、是否成功分别核对 `results` 和退出状态。早期 V2 混合计划可能留下过时的待定决策，回读时按同一序号和命令标识核对实跑记录，保留原件。顶层 `pending` 另指快速核查尚未选入的文件。
 - `passed` 表示本次选中检查实际通过，仅 `coverageComplete=true` 表示完整增量。混合或全部抵扣为 `covered`，必须列原运行及新实跑数量。`joined` 还要看原报告。预览、无变更、纯文档、Quick、失败、覆盖不完整、中断或被替代都不能替代交付证明。失败返回 1，已知阻断和未覆盖返回 2。
 - 只抵扣可隔离、语义完整的命令，按正式登记的 Node 脚本和少量纯 Vitest、构建与类型检查适配。混合计划出现未登记路径时整轮保守实跑。工作区安装按实际文件复制，拒绝不明链接和外部写入。生产者制品缺失则补建，后继等到实际内容可比再决定。Java、Docker、外部服务和真实进程用例不能据本工具跳过。镜像构建 ID 与消费前标签再次核对。环境 PATH 等变化可能降低命中。
 - `proofs/v1` 保存每次完成清单和独立的必要材料。共同 Git 目录内部 `local/affected/lineage` 只登记仓库内的代次与引用，无权授予新来源。源树回收后凭证和失效索引仍需完整。执行前置检查中，真实失败、异常中断、CI 事件均可撤销借用。回收需先停止相关工作，调用 `receipts.mjs` 的 `retire(home, ids)` 预览，人工核实无引用后才能显式隔离，诊断仍保留。不自动删除旧数据。
