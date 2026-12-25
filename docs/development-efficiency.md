@@ -1,6 +1,6 @@
-# 开发效能与验证协作指引（待实施）
+# 开发效能与验证协作指引
 
-2026-12-25 · 设计基线 `5db6d367` · 适用于[开发效能专题](archives/2026-12-development-efficiency/README.md)。这里记录拟定做法、理由和观察口径。现行要求继续见 [AGENTS.md](../AGENTS.md) 和[增量验证说明](affected-verification.md)。新增的执行语义和选项尚未交付，不能据此跳过任何检查。
+2026-12-25 · 设计基线 `5db6d367` · 适用于[开发效能专题](archives/2026-12-development-efficiency/README.md)。本分支 B5 起采用。配合 [AGENTS.md](../AGENTS.md) 和[增量验证说明](affected-verification.md)执行。旧分支在收到整套实现前沿用自身规则。完整要求、证据与未决条件以专题台账为准。
 
 ## 怎样安排一次交付
 

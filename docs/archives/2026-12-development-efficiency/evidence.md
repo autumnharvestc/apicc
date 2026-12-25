@@ -27,8 +27,8 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | ID-01 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=基线冻结；边界=实际 Git 基线与后续提交；报告保留 ref、commit、base，普通提交未移除原始选测 | — |
 | ID-02 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=候选采集；边界=提交、暂存重命名、删除与未跟踪；NUL 清单保留中文空格路径，冲突和部分暂存保留拦截 | — |
-| ID-03 | 工具 | 部分实现 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=文件身份；边界=实际字节、Git 模式与执行位；常规输入采用独立摘要，链接走保守路径 | 待补 Linux 模式、别名及链接定向核对 |
-| ID-04 | 工具 | 部分实现 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=候选冻结点；边界=头提交和消费产物；报告冻结分支、引用、Git 树、实际文件及输入摘要 | CLI 示例和成品在 B2、B3 另验 |
+| ID-03 | 工具 | 已验 | 5db6d367 → B5 专项实机核验 | B4-linux、B5-interrupt、export-check | 入口=文件身份；边界=Linux 实际执行位、链接与 Windows 字节及别名；Node 22.19.0 Linux 42 项通过，改执行位换摘要，链接拒绝冻结。Windows 脚本按实际路径及内容核验 | — |
+| ID-04 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=候选冻结点；边界=消费端修正后再冻结；成品摘要 2440965f3322，仓外安装与首次调用，调用端类型错误未作为通过；最后候选由 B4 固定基线重核 | — |
 | ID-05 | 工具 | 已验 | 5db6d367 → B3 proof-plan、installed 与 receipts | affected-proofs / receipts，隔离实跑 3f6b0404、e7a15570 | 入口=执行中漂移；边界=运行期间切换原文件后还原；私有输入保持不变。排队与持久漂移沿用 B2 的退出 2 回归 | — |
 | ID-06 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=纯归档变化；边界=部署说明和包内文档；部署说明零任务，包内 README 显式选中消费入口，规则未扩大部署批准范围 | — |
 | ID-07 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=空变更；边界=文档、空差量、已有证明；文档为 docs-only，CI 复验后的空差量为 no-changes，仅核证为 covered | — |
@@ -38,7 +38,7 @@
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
 | EV-01 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=报告查找；边界=直接按运行号读取和来源删除；删除原始实跑后拒绝沿用，受控计数器增加一次 | — |
-| EV-02 | 工具 | 部分实现 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=运行记录落盘；边界=检查中屏障和完成凭证；先写失效状态，完成后原子封存。失败重查未恢复旧成功 | 待补进程强制中断及并发发布演练 |
+| EV-02 | 工具 | 已验 | 5db6d367 → B5 专项实机核验 | B4-linux、B5-interrupt、export-check | 入口=运行记录落盘；边界=子进程中途退出；在完成记录、签证和索引发布前分别退出 73，各自均拒绝新旧成功，下次原范围实跑才恢复 | — |
 | EV-03 | 工具 | 已验 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=按命令核验；边界=信号、空文件和 Surefire；信号停止，零测试及全跳过均不完整，丢类与过期 XML 被检出 | — |
 | EV-04 | 工具 | 已验 | 5db6d367 → B3 proof-plan、installed 与 receipts | affected-proofs / receipts，隔离实跑 3f6b0404、e7a15570 | 入口=全量覆盖对账；边界=同文件不同调用、漏执行、重复；命令身份及文件双向清点定位缺项，不能签发完整覆盖 | — |
 | EV-05 | 工具 | 部分实现 | 5db6d367 → 6f25b331 | Windows Node 24 记录 648323ee 和 055434ff | 入口=人读摘要；边界=运行摘要；列出实跑、沿用、失败、失效、未执行及来源 | 补列条件跳过和逐成员失败 |
@@ -94,29 +94,29 @@
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
 | ER-01 | 工具 | 已验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=早排编排；边界=编译依赖、私有批次和真实进程优先；重排前后有序批次内容集合相同，前置未变，原调度格式仍可读 | — |
-| ER-02 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=CLI 冷启动；边界=CLI 独立进程运行、服务响应和清理；独立安装和模拟服务进程正常收发并退出 | 补受控启动延迟和异常退出 |
-| ER-03 | 本地 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=桌面二次启动；边界=桌面启动复用；main-quit 的 23 项含锁已占用、未二次初始化窗口 | 还要启动真实客户端检查唤醒与回收 |
-| ER-04 | 工具 | 待验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=服务重启；边界=服务端口；复用已有启动检查 | 补真实重启与端口切换 |
-| ER-05 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=Git SSH 夹具；边界=自有 SSH 服务实测；29 项通过，包含受控连接停滞及资源回收 | 核对取消和拒绝场景各自覆盖 |
-| ER-06 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=宿主与容器联通；边界=主机与容器；真实 Docker SSH 和子进程夹具可达 | 补停服后两端失败对照 |
-| ER-07 | 在线 | 待验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=共享 Mock 大响应；边界=大响应；需要服务端接收端对照 | 待执行共享 Mock 专项 |
-| ER-08 | 代理 | 待验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=代理回收；边界=已分配进程；已识别 24.21.0 的执行兼容阻断 | 待按 CI 指定运行时重试 |
-| ER-09 | 本机 | 待验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=压测进程回收；边界=多进程回收；执行层 22 项负载测试通过 | 待对两种真实执行位置复查 |
-| ER-09 | 代理 | 待验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=压测进程回收；边界=多进程回收；执行层 22 项负载测试通过 | 待对两种真实执行位置复查 |
-| ER-10 | 本地 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=目录改名；边界=本地目录保存；directoryTransfer、workspace-concurrent-save 各 14 项通过 | 补延迟重开和命名核对 |
-| ER-11 | 本地 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=资产导入；边界=本地桌面；ImportWizard 13 项、asset-transfer 2 项成功 | 待实际客户端冲突目标 |
+| ER-02 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=CLI 冷启动；边界=CLI 冷启动、观察到期、进程异常；1969 ms 退出 0，140 ms 测试方到期，1248 ms 非法参数退出 1，按进程收尾 | — |
+| ER-03 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=桌面二次启动；边界=Windows 成品、独立数据目录；第二次启动退出 0，原渲染进程保持唯一，结束后退出 0 | — |
+| ER-04 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=服务重启；边界=两个服务进程端口和停机；两次实际映射各自返回预期 401，旧端口在停机后拒绝连接，另验持久化重启两例 | — |
+| ER-05 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=Git SSH 夹具；边界=Git SSH 取消、读取与拒绝；真实 SSH 29 项和进程 16 项通过，收尾无挂起，保留原超时 | — |
+| ER-06 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=宿主与容器联通；边界=受控临时 HTTP 服务；宿主与独立容器均确认正文。关闭后宿主不可达，容器 ECONNREFUSED | — |
+| ER-07 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=共享 Mock 大响应；边界=共享 Mock 真实连接；SharedMockApi 16、Lifecycle 35，通过正常请求、4 MiB 头后阻塞、断流取消与槽回收 | — |
+| ER-08 | 代理 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=代理回收；边界=已分配、开始许可前及运行中取消；真实 supervisor 跨任务隔离，取消后目标无新请求，stress 进程账本和主机 PID 对照 | — |
+| ER-09 | 本机 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=压测进程回收；边界=双子进程低负载与退出；execution 的取消、关闭和异常退出只收两次请求，协调进程及两子进程均不存在 | — |
+| ER-09 | 代理 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=压测进程回收；边界=代理双子进程取消与故障；stress 41 项含真实进程身份、取消、排空和账本重开，无另一任务误停 | — |
+| ER-10 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=目录改名；边界=IPC 与异步文件事务；写入期间切根按事务顺序收尾，工作流改名后清单与树一致。重开后原存储可读 | — |
+| ER-11 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=资产导入；边界=导入预览、实际落盘及标识冲突；真实 OpenAPI 导入、项目重开和模块归属通过；标识冲突保留原预览与工作区 | — |
 | ER-11 | 工具 | 已验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=资产导入；边界=独立 CLI 临时工作区；E07 导入、合并和回收，另验显式预览与覆盖分离 | — |
-| ER-12 | 本地 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=资产导出；边界=桌面导出；asset-transfer 实际项目文件路径通过 | 待同名目标冲突后回读原件 |
+| ER-12 | 本地 | 已验 | 5db6d367 → B5 专项实机核验 | B4-linux、B5-interrupt、export-check | 入口=资产导出；边界=桌面导出与已有同名目标；IPC 投影与真实原子落盘读回；同路径拒绝覆盖后返回空，原件不变。用原生对话框返回值夹具，非手点系统窗口 | — |
 | ER-12 | 工具 | 已验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=资产导出；边界=CLI 真实导出；重读所选资产并检查错误、空范围和有损确认，导入导出路径实跑 | — |
-| ER-13 | 本地 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=旧运行报告；边界=报告显示；reportPresentation 11 项、reportReading 3 项、OnlineRunRecordsHost 14 项，包含历史计数与缺失处理 | 还需页面复核 |
-| ER-13 | 在线 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=旧运行报告；边界=报告显示；reportPresentation 11 项、reportReading 3 项、OnlineRunRecordsHost 14 项，包含历史计数与缺失处理 | 还需页面复核 |
-| ER-14 | 管理端 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=管理端错误反馈；边界=管理台可恢复失败；App 和 formContinuity 共 9 项成功 | 待真实浏览器确认错误反馈和出口 |
-| ER-15 | 本机 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=在线本机关闭；边界=本机关闭；main-quit 与在线压力编排 26 项成功 | 需实际运行时复核 |
+| ER-13 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=旧运行报告；边界=本地历史视图和旧文件；LocalRunRecords、reportPresentation 验证缺失摘要、旧计数和无摘要同名替换不得误开 | — |
+| ER-13 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=旧运行报告；边界=在线历史视图；OnlineRunRecordsHost 覆盖缺时间或不合法时间、无报告、任务失败及状态回查。三文件共 30 项 | — |
+| ER-14 | 管理端 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=管理端错误反馈；边界=管理端真实构建、1280 × 800；错误精确到用户名或密码；重开后无残留错误，未出现成功提示 | — |
+| ER-15 | 本机 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=在线本机关闭；边界=桌面本机关闭与恢复；运行中关闭等待三进程退出，不向代理重交；新 host 只读已有记录，无重复提交 | — |
 | ER-16 | 工具 | 已验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=独立安装预检；边界=仓外安装；四个真实 tarball 离线安装并运行，另有独立客户端制品消费 | — |
 | ER-17 | 工具 | 已验 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=插件脚手架；边界=插件工程；6 项通过，生成、仅依赖 SDK 构建、实际贡献回调及静态清单加载 | — |
-| ER-18 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=CLI 公开示例；边界=外部示例；独立 CLI 与 stdio 已发起临时工作区操作 | 另核对公开示例预览与实际收件 |
-| ER-19 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=生成边界；边界=当前构建；core 类型及 execution 两套边界、协作运行时指纹均匹配 | 补隔离输入漂移与恢复 |
-| ER-20 | 工具 | 部分实现 | 5db6d367 → B2 scripts/lib/affected/coordinator.mjs | B2 定向记录 B2-ER、B2-artifact、affected-scheduling | 入口=TypeScript 首例；边界=公开客户端；仓外安装平台包，验证导出及 transport 工作目录 | 还需独立 TS 编译及实际业务和错误回执 |
+| ER-18 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=CLI 公开示例；边界=公开 stdio 示例指向隔离目标；预览 0 次，确认后仅 GET /health 一次，运行 e4ad0bcd 成功。源站预览限制见实施记录 | — |
+| ER-19 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=生成边界；边界=隔离 Core 运行时代码漂移；重编四包、Core typecheck、两个 Java Schema 通过，协作严格边界先检出漂移，再生成并还原两次匹配 | — |
+| ER-20 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=TypeScript 首例；边界=仓外严格编译和真实调用；离线安装 0.1.0 独立包，Node 22.19，读取发布验收项目 28 条用例，错误项目回执 invalid_project | — |
 
 ## B3 · IN 命令输入（P0）
 
@@ -154,48 +154,48 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| TM-01 | 工具 | 待实施 | — | — | — | B5 尚未交付「任务分工」的整改和验收证据 |
-| TM-02 | 工具 | 待实施 | — | — | — | B5 尚未交付「所有权」的整改和验收证据 |
-| TM-03 | 工具 | 待实施 | — | — | — | B5 尚未交付「进度协调」的整改和验收证据 |
-| TM-04 | 工具 | 待实施 | — | — | — | B5 尚未交付「批次交接」的整改和验收证据 |
-| TM-05 | 工具 | 待实施 | — | — | — | B5 尚未交付「独立审核」的整改和验收证据 |
-| TM-06 | 工具 | 待实施 | — | — | — | B5 尚未交付「开发会话接入」的整改和验收证据 |
-| TM-07 | 工具 | 待实施 | — | — | — | B5 尚未交付「同类补审」的整改和验收证据 |
+| TM-01 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=任务分工；边界=单点修正、独立子模块和跨层协作；依当前授权均由主代理开发，审核者只读；多开发者仅作授权后备选 | — |
+| TM-02 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=所有权；边界=共享入口冲突；B3 镜像与调度、B4 导入与反馈均交主代理唯一整合，独立分批回退 | — |
+| TM-03 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=进度协调；边界=正常交接与异常处理；委托说明风险、范围、版本及复核条件，报告冷启动和凭证失效路径而不传原始长日志 | — |
+| TM-04 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=批次交接；边界=统一集成；按同一基线在主树集成，核对脚本已暂存差异与 96、104 项报告，未混入开发树改动 | — |
+| TM-05 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=独立审核；边界=独立复核及回传；按独审复现并修正来源误用、兄弟制品缺失与错误隔离，附回归证据 | — |
+| TM-06 | 工具 | 待验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=开发会话接入；边界=原开发会话接入；本分支已同步规则与交接指引 | 需获准集成后由原会话核对新入口和同候选，当前未合并 |
+| TM-07 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=同类补审；边界=补审；同一只读审核者多次集中补审，开发者对每条首次失败与修复复核 | — |
 
 ## B5 · CX 上下文（P1）
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| CX-01 | 工具 | 待实施 | — | — | — | B5 尚未交付「材料收敛」的整改和验收证据 |
-| CX-02 | 工具 | 待实施 | — | — | — | B5 尚未交付「短任务恢复」的整改和验收证据 |
-| CX-03 | 工具 | 待实施 | — | — | — | B5 尚未交付「压缩与恢复」的整改和验收证据 |
-| CX-04 | 工具 | 待实施 | — | — | — | B5 尚未交付「日志回传」的整改和验收证据 |
+| CX-01 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=材料收敛；边界=最小交接；独立审核仅提供树、范围、位置及风险，由审核者反查实现及缺漏 | — |
+| CX-02 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=短任务恢复；边界=恢复首响与选择依据；独审初次用独立上下文，追加复审复用同一上下文，首响非缓存量未知，记录漏验与修复 | — |
+| CX-03 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=压缩与恢复；边界=会话自然恢复；按运行号核对在途 Core 回放，取到完成结果后接续，未重复发起 | — |
+| CX-04 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=日志回传；边界=截断与中间失败；保留日志，首尾正常的 green-form 在第 10 行定位 admin-reset 反例，未按截断尾部判断 | — |
 
 ## B5 · BE 行为验证与技能（P1）
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| BE-01 | 工具 | 待实施 | — | — | — | B5 尚未交付「技能选择」的整改和验收证据 |
-| BE-02 | 工具 | 待实施 | — | — | — | B5 尚未交付「高风险回归」的整改和验收证据 |
-| BE-03 | 工具 | 待实施 | — | — | — | B5 尚未交付「失败与通过判定」的整改和验收证据 |
-| BE-04 | 工具 | 待实施 | — | — | — | B5 尚未交付「成组测试」的整改和验收证据 |
-| BE-05 | 本地 | 待实施 | — | — | — | B5 尚未交付「视觉验收」的整改和验收证据 |
-| BE-05 | 在线 | 待实施 | — | — | — | B5 尚未交付「视觉验收」的整改和验收证据 |
-| BE-05 | 管理端 | 待实施 | — | — | — | B5 尚未交付「视觉验收」的整改和验收证据 |
-| BE-05 | 分享页 | 待实施 | — | — | — | B5 尚未交付「视觉验收」的整改和验收证据 |
-| BE-05 | 离线 | 待实施 | — | — | — | B5 尚未交付「视觉验收」的整改和验收证据 |
-| BE-06 | 本地 | 待实施 | — | — | — | B5 尚未交付「接口验证约束」的整改和验收证据 |
-| BE-06 | 本机 | 待实施 | — | — | — | B5 尚未交付「接口验证约束」的整改和验收证据 |
-| BE-06 | 代理 | 待实施 | — | — | — | B5 尚未交付「接口验证约束」的整改和验收证据 |
-| BE-07 | 工具 | 待实施 | — | — | — | B5 尚未交付「规则同步」的整改和验收证据 |
-| BE-08 | 在线 | 待实施 | — | — | — | B5 尚未交付「跨账号隔离复现」的整改和验收证据 |
-| BE-09 | 本地 | 待实施 | — | — | — | B5 尚未交付「跨项目隔离复现」的整改和验收证据 |
-| BE-09 | 在线 | 待实施 | — | — | — | B5 尚未交付「跨项目隔离复现」的整改和验收证据 |
-| BE-10 | 本地 | 待实施 | — | — | — | B5 尚未交付「保存与冲突复现」的整改和验收证据 |
-| BE-10 | 在线 | 待实施 | — | — | — | B5 尚未交付「保存与冲突复现」的整改和验收证据 |
-| BE-11 | 本机 | 待实施 | — | — | — | B5 尚未交付「资源回收复现」的整改和验收证据 |
-| BE-11 | 代理 | 待实施 | — | — | — | B5 尚未交付「资源回收复现」的整改和验收证据 |
-| BE-12 | 工具 | 待实施 | — | — | — | B5 尚未交付「对外制品复现」的整改和验收证据 |
+| BE-01 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=技能选择；边界=适用技能与授权；排障复现、先测试、只读独审、完成前核验各有实际动作，仅主代理开发 | — |
+| BE-02 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=高风险回归；边界=迟到、撤权及重复处理；重用 G03、LOGIN-001、过期写入和开始确认前取消反例，核对迟到次序与实际拒绝、无重复派发 | — |
+| BE-03 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=失败与通过判定；边界=同条件验收判定；名为 green 的失败、空过滤和单项过滤都未通过对账；一致的三项退出 0 | — |
+| BE-04 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=成组测试；边界=共用表单启动；独立回放登录缺用户名、缺密码、重开恢复，三次负对照各只暴露目标失败，恢复后三条全过 | — |
+| BE-05 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=视觉验收；边界=本地 1280 × 800；用例覆盖、运行、保存、结果与历史关闭，末字换行见观察 | — |
+| BE-05 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=视觉验收；边界=在线 1280 × 800；同一套覆盖、执行位置和失败明细可回看。入口差异与长名折行另记 | — |
+| BE-05 | 管理端 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=视觉验收；边界=真实 Chromium 窗口；空提交、补用户名重试和重开，界面可恢复无成功误报 | — |
+| BE-05 | 分享页 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=视觉验收；边界=只读分享页；显示 UTC、逻辑计数和失败，未采集有区分且无写入口。同名目录待产品审视 | — |
+| BE-05 | 离线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=视觉验收；边界=真实离线 HTML；中文表格、请求每秒、毫秒和完整度可读。英文术语已另记 | — |
+| BE-06 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=接口验证约束；边界=定义、调试草稿、用例路径不同；选择=本地覆盖路径，独立草稿保留；收件=选择时 0，执行 CASE-ONLY 一次；定义=落盘摘要一致；历史=200 对 201 失败可读 | — |
+| BE-06 | 本机 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=接口验证约束；边界=在线本机三种请求互异；选择=在线本机覆盖路径；收件=执行前 0、执行后仅本机一次；定义=版本和文件摘要相同；历史=本机失败可查 | — |
+| BE-06 | 代理 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=接口验证约束；边界=代理三种请求互异；选择=在线代理覆盖，回到接口草稿仍在；收件=选择时仅本机 1，执行后代理加 1；定义=版本与摘要一致；历史=按位置区分两次失败 | — |
+| BE-07 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=规则同步；边界=本树规则与回退；两个脚本、AGENTS、增量说明和协作指引对齐。旧分支与全量、推送权限不变 | — |
+| BE-08 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=跨账号隔离复现；边界=G03、LOGIN-001 和跨账号工作区；更换目标、旧登录在恢复前后迟到，真实 HTTP、IPC 与隔离存储不把旧会话交给新账号，失权不继续写入 | — |
+| BE-09 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=跨项目隔离复现；边界=重复标识和错误归属；按完整定位分别保存及改名，仅特定物理用例修改，其他项目字节未改变 | — |
+| BE-09 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=跨项目隔离复现；边界=旧项目请求迟到；双项目同时驻留，甲的 409 仅覆盖甲，乙编辑和调用不受影响，重开旧目标回执仍隔离 | — |
+| BE-10 | 本地 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=保存与冲突复现；边界=过期版本与并发保存；真实目录外部先提交，原持久化保留，草稿冲突恢复与放弃路径分开 | — |
+| BE-10 | 在线 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=保存与冲突复现；边界=409 冲突与草稿处置；强制覆盖与保留缓冲对照，过期回执不清新项目草稿 | — |
+| BE-11 | 本机 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=资源回收复现；边界=本机取消与关闭；实际进程取消、退出、停止时逐 PID 检查，目标请求未重复，开始前取消无新增快照 | — |
+| BE-11 | 代理 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=资源回收复现；边界=代理取消与资源回收；复核 4197785c 记录的进程判定问题；按原生进程实际退出和账本核证，未影响相邻执行 | — |
+| BE-12 | 工具 | 已验 | 5db6d367 → B5 本分支规则及 rollout.md | F4 / F5，B2-22、B5-desktests、B5-report、B5-java、B5-four 与独立消费者 | 入口=对外制品复现；边界=独立消费与实际回执；补查 SDK 依赖缺失、CLI 打包和创作工程，仓外缺包 TS2307、离线安装后严格编译并执行读取与错误路径 | — |
 
 ## B6 · ME 成效统计（P1）
 

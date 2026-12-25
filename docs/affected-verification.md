@@ -1,31 +1,38 @@
 # 变更影响分析与增量验证
 
-本页描述现行脚本。[开发效能与验证协作指引](development-efficiency.md)和[分批实施计划](archives/2026-12-development-efficiency/implementation-plan.md)记录后续设计。当前 `-AllAffected` 仍忽略既有成功快照。
+本页描述现行脚本。[开发效能与验证协作指引](development-efficiency.md)和[分批实施计划](archives/2026-12-development-efficiency/implementation-plan.md)分别说明日常操作和交付边界。本分支采用第二版增量报告。
 
 日常入口为 `scripts/test-affected.ps1`。无 PowerShell 时可用 `node scripts/test-affected.mjs`，例如 `--base origin/main --explain`。从仓库根目录运行，先准备好工作区依赖、Java 和 Maven。脚本不会替你切换分支、提交或推送。
 
 ## 一批改动怎样验证
 
 ```powershell
-# 在开始改动前记录已核实的起点。常规分支也可以省略 -Base，使用 origin/main。
-$base = git rev-parse HEAD
-pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base -Explain
-pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base
-# 需要补一条跨端验证时
-pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base -ExtraTest apps/desktop/tests/renderer/components/OnlineStressTrust.test.ts
-# 推送前复查从同一基线起算的所有变化
-pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base -Fresh -Explain
+# 常规分支先核实远端引用，再固定起点。堆叠分支改用已核实的父提交。
+$base = git merge-base HEAD origin/main
+if ($LASTEXITCODE -or !$base) { throw '缺少可信基线' }
+$options = @{ Base = $base }
+# 如需手工必验，预览前启用下一行并明确所有路径。后续沿用同一组参数。
+# $options.ExtraTest = @('apps/desktop/tests/renderer/components/OnlineStressTrust.test.ts')
+& ./scripts/test-affected.ps1 @options -Explain
+# 人工核对范围、依赖和缺口后再执行
+& ./scripts/test-affected.ps1 @options
+# 推送前或跨批复核
+& ./scripts/test-affected.ps1 @options -AllAffected -Explain
+& ./scripts/test-affected.ps1 @options -AllAffected
 ```
 
 - 省略 `-Base` 时对比与 `origin/main` 的共同祖先，先确认远端跟踪引用有效。浅克隆请显式传入可达的基线。传 `HEAD` 只看未提交内容，不能用于证明此前的提交已验证。
 - `-Explain` 只收集本地 Git 信息、工具版本及验证计划。加 `-Json` 可从标准输出读取结构化计划或结果。PowerShell 直接调用脚本时可给 `-ExtraTest` 传字符串数组，Node 可重复传 `--extra`。
-- Git 逐路径比较分支、暂存区、工作树和未跟踪文件，重命名按旧路径删除与新路径加入分别分析。部分暂存同一文件会阻断。被忽略的文件不属于验证对象。
-- 只在同工作区、同分支、同共同祖先、上次 HEAD 仍是祖先、工具及配置指纹和历史索引一致时，复用成功批次的未变化部分。按内容比较，回退也算变更。配置、依赖锁文件、工具版本、进程路径、平台和关键环境变量参与判定。外部服务状态、手改依赖、未入库环境和时间相关变化无法由 Git 证明，必要时用 `-Fresh` 重新核查。
-- 结果在 `local/affected/runs/<ID>.json` 和 `local/affected/latest.json`，包含选择理由、基线、实际命令、耗时、退出码和未执行清单。验证中途变更、失败及覆盖缺口均不推进基线。
+- Git 逐路径比较分支、暂存区、工作树和未跟踪文件，重命名按旧路径删除与新路径加入分别分析。部分暂存同一文件会阻断。被忽略的文件不直接选测，受支持的隔离命令还会核对已安装依赖和制品。
+- 普通差量只在同工作区、同分支、同共同祖先、上次 HEAD 仍是祖先、工具及配置指纹和历史索引一致时，复用成功批次的未变化部分。按内容比较，回退也算变更。配置、依赖锁文件、工具版本、进程路径、平台和关键环境变量参与判定。外部服务状态、手改依赖、未入库环境和时间相关变化无法由 Git 证明，必要时用 `-Fresh` 重新核查。
+- 结果在 `local/affected/runs/<ID>.json` 。先核本次退出状态及运行号，未发布的请求可能没有报告或未更新 `local/affected/latest.json`，禁止将上次成功当作本次结果。报告包含选择理由、基线、实际命令、耗时、退出码和未执行清单。验证中途变更、失败及覆盖缺口均不推进基线。
 
 | 结果 | 含义 |
 | --- | --- |
 | `passed` | 本次定向选择成功，仍需审核和远端 CI |
+| `covered` | 完整增量里有可核验的原始实跑，区分本次补跑和已覆盖 |
+| `joined` | 等待中的普通请求已合流，按原运行号核对 |
+| `superseded`、`cancelled`、`timed-out` | 被替代、取消或等待超时，不能作为成功记录 |
 | `no-changes`、`docs-only`、`planned` | 未执行测试，不能报告通过 |
 | `failed` 或异常退出 1 | 核对首个失败命令及尚未执行的项目 |
 | `incomplete`、`blocked`、`changed-during-run` 或退出 2 | 核对 gaps、blocked、pending，补齐映射或重新评估 |
@@ -45,7 +52,7 @@ pwsh -NoProfile -File scripts/test-affected.ps1 -Base $base -Fresh -Explain
 
 ## 完整执行增量候选
 
-当多个修复相互影响或 CI 连续失败时，先在固定基线上用 `-AllAffected -Explain` 核对候选和必要环境，再用相同参数去掉 `-Explain` 执行。Node 入口对应 `--all-affected`。这个选项自动忽略历史成功快照，保留历史命中、失败复验和 `-ExtraTest`，与 `-Quick`、`-Feedback` 互斥。开发中可用快速核查优先发现问题。遇到超限、待验或涉及跨批交付时，必须回到同一基线执行完整增量，不能把快速报告当作交付结论。
+当多个修复相互影响或 CI 连续失败时，先在固定基线上用 `-AllAffected -Explain` 核对候选和必要环境，再用相同参数去掉 `-Explain` 执行。Node 入口对应 `--all-affected`。这个选项重算完整选择范围，按整条命令核证已有实跑，保留历史命中、失败复验和 `-ExtraTest`，与 `-Quick`、`-Feedback` 互斥。开发中可用快速核查优先发现问题。遇到超限、待验或涉及跨批交付时，必须回到同一基线执行完整增量，不能把快速报告当作交付结论。
 
 同一报告按包列出明确的文件或类名，每条命令最多 40 个文件或 12 个 Java 类。独立测试批次返回 1 时保留失败并继续其他批次。构建、准备工作失败，或进程无法启动、被中断、异常退出时停止。报告中 `failedChecks`、`notRunChecks` 按从 1 开始的命令序号区分失败和未尝试。它们与快速核查未入选的 `pending` 分开。任一失败均不会更新成功基线。只有全部命令成功、无缺口或待验、候选未变才能标为通过。增量仍禁止整套 Java、全工作区测试及拆分等价全量，条件跳过和远端 CI 单独记录。
 
@@ -77,7 +84,30 @@ pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportI
 - 反馈导入按提交核对。提交前的报告要求当前干净工作区已经是该 CI 提交，且相对原基线的内容摘要一致。PR 合并提交与分支 SHA 不同，不能混用。缺报告时可导入覆盖，但不推断漏选。
 - 允许对照仅因 `-Quick` 上限而 `incomplete` 的报告。候选数量和未执行清单须符合选测上限，所选命令、参数与逐步结果须完整匹配且全部成功。预览、执行中断、检测到文件变化、其他覆盖缺口和阻断均不能用于归因。反馈命令返回 0 只表示证据处理成功，原报告仍不完整，不能推进基线。
 - 从 CI139 修复版起，快速核查也比较执行前后的工作区快照。旧版快速核查缺少结束快照，对照历史报告可核查当时的选择和执行记录，无法追溯证明执行期间文件没有变化。
-- `selected` 表示已执行仍失败，检查运行环境、顺序、并发与测试本身。`pending` 表示已列入候选但未执行，核查排序并记录优先项。`omitted` 表示漏选，补充关联。类型错误单列。仅有一个候选来源时可自动关联，多个候选需通过 `-LinkSource` 指明已核实的来源。反馈记录见 `local/affected/feedback.json`。持续有效的规则应提交入库供其他工作区复用。
+- `selected` 包含沿用后失败，扣除 `reusedFailures` 才是本次已执行仍失败，检查运行环境、顺序、并发与测试本身。`pending` 表示已列入候选但未执行，核查排序并记录优先项。`omitted` 表示漏选，补充关联。类型错误单列。仅有一个候选来源时可自动关联，多个候选需通过 `-LinkSource` 指明已核实的来源。反馈记录见 `local/affected/feedback.json`。持续有效的规则应提交入库供其他工作区复用。
 - 对照成功后，工具按提交在本机记录失败的测试文件。当前 HEAD 或固定基线与该 CI 提交相同且有代码或测试变动时，选测会加入“CI 失败复验”，包括上次已跑仍失败、待验证和未选中的文件。多次导入同一提交时取并集，复验清单变化会使原有缓存失效。测试删除或改名会留下覆盖缺口。预览、未对照报告的日志、空变更和纯文档不会触发额外执行。
 - 未选中只说明当时的验证范围没有覆盖该测试。即使没有可确认的源码关联，核实过提交的失败项仍会进入复验，反馈命令仍按未完成归因返回 2。避免将无关文件传给 `-LinkSource`。对附件、取消等时序问题，应控制事件顺序复现，并核对完整收件与中断路径，不能靠延时或自动重试掩盖失败。
 - 本地历史与回填结果不替代原有 CI。不要通过删除断言、放宽校验、自动重写样例来消除差异。
+
+## 第二版证明与复核
+
+固定开工基线，预览与执行根目录、参数、运行环境保持一致。普通增量只看可信同树快照之后的变化。完整增量重新计算全部必验项，自动对账已实跑且可证明等价的命令。推送前再核对同一基线的完整计划，无需主动指定 `-Fresh`。提交后仍须确认实际 HEAD、工作树清洁度和范围。提交钩子改写、移动的基线、安装内容、环境、历史和新增失败都可能改变决定。
+
+| 情况 | 如何操作与判断 |
+| --- | --- |
+| PowerShell | `pwsh -NoProfile -File scripts/test-affected.ps1 -Base <固定提交> -AllAffected -Explain`。核对后去掉 `-Explain`，保留其余参数 |
+| Node | `node scripts/test-affected.mjs --base <固定提交> --all-affected --explain`。数组选项重复传值。用 `--json` 时仅标准输出承接 JSON |
+| 显式借用已完成工作树 | 在 PowerShell 中调用 `& ./scripts/test-affected.ps1 -Base $base -AllAffected -SourceRun @($a,$b) -Explain`，Node 用 `--source-run <UUID>`。仅同仓库登记树的干净来源。重复、无归属、路径、外部 URL、Quick、Fresh 和反馈组合拒绝。原始执行逐行核实，默认仅沿用本树已经核实的材料 |
+| 调度 | `-WaitSeconds` 与 `--wait-seconds` 为排队时限，默认 7200 秒。重任务跨克隆互斥。仅本交付链可用 `-Supersede` 或 `--supersede` 指定旧 ID，不能与预览、反馈同用。等待期间取消只撤出本请求。执行中待当前命令退出，不派发余项 |
+| 异常处理 | 记录运行号、进程及子进程、时间、资源、清理结果。登记损坏、占用者身份不明或子进程未决时停止后续发放。先由主机维护者核对进程树、端口与容器，停止受影响任务，保留记录，确认清理后再恢复队列。不能按心跳过期直接抢占 |
+| 强制回退 | 对怀疑错误的来源暂停使用，原基线预览和实跑均传 `-AllAffected -Fresh`，Node 对应 `--all-affected --fresh`。保留原件，复核依赖与关联报告，补回归并独审后才能恢复。调度故障时由整合人手工串行，保持相同必验范围 |
+
+### 怎样读报告
+
+- `local/affected/runs/<id>.json` 是运行事实，`latest.json` 是最近一次可发布的摘要入口。核对 `candidate`、`proofPlan`、`initialDecisions`、`decisions`、`results`、`reusedChecks`、`sources`、`failedChecks`、`notRunChecks`、`skipped`、`pending` 和 `gaps`。人读序号从 1 起，行内 index 从 0 起。
+- `passed` 表示本次选中检查实际通过，仅 `coverageComplete=true` 表示完整增量。混合或全部抵扣为 `covered`，必须列原运行及新实跑数量。`joined` 还要看原报告。预览、无变更、纯文档、Quick、失败、覆盖不完整、中断或被替代都不能替代交付证明。失败返回 1，已知阻断和未覆盖返回 2。
+- 只抵扣可隔离、语义完整的命令，按正式登记的 Node 脚本和少量纯 Vitest、构建与类型检查适配。混合计划出现未登记路径时整轮保守实跑。工作区安装按实际文件复制，拒绝不明链接和外部写入。生产者制品缺失则补建，后继等到实际内容可比再决定。Java、Docker、外部服务和真实进程用例不能据本工具跳过。镜像构建 ID 与消费前标签再次核对。环境 PATH 等变化可能降低命中。
+- `proofs/v1` 保存每次完成清单和独立的必要材料。共同 Git 目录内部 `local/affected/lineage` 只登记仓库内的代次与引用，无权授予新来源。源树回收后凭证和失效索引仍需完整。执行前置检查中，真实失败、异常中断、CI 事件均可撤销借用。回收需先停止相关工作，调用 `receipts.mjs` 的 `retire(home, ids)` 预览，人工核实无引用后才能显式隔离，诊断仍保留。不自动删除旧数据。
+- 远端比对函数 `delivery(root,id,{remote,branch,expected,after})` 只作交付核实，要求原远端精确 SHA，新分支传 null。只在获准交付时调用，执行前看 ready，送达后以 after 核对 delivered。CI 未知和本机定向结果分开。发现 CI 失败时仍按上节导入同一候选，`reusedFailures` 与 `origins` 单列沿用后失败及实际来源。
+
+回退旧版前先确认新旧进程均已退出。旧版不维护共享索引，失败和 CI 事件不会自动撤销新版凭证，须暂停引用。重新启用新版前核对期间失败，去掉来源参数，按原始基线和所有追加项做完整增量强制预览和实跑。人工串行只能协助排队，不替代完整证据。
