@@ -56,7 +56,7 @@ export function nodeLibraries(root) {
 export function candidate(current, checks) {
   const {entries,restrictions}=manifest(current);
   const nodeOnly=checks.length>0 && checks.every(s=>s.tool==='node'&&s.args[0]==='--test' &&
-    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery)?|requirements)\.test\.mjs$/.test(f)));
+    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery|-scheduling)?|requirements|ci-stage)\.test\.mjs$/.test(f)));
   let libs=[];
   if (nodeOnly) {
     try { libs=nodeLibraries(current.root); }

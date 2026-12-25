@@ -22,6 +22,11 @@ export function fixture(t) {
   for(const path of ['scripts/lib/affected','scripts/test-affected.mjs','scripts/test-affected.ps1']) {
     cpSync(join(repo,path),join(root,path),{recursive:true});
   }
+  // Each synthetic machine has its own registry. Nested verification must not
+  // wait for the outer test's machine lease. All its clones share the same path.
+  const host=join(root,'scripts/lib/affected/host.mjs');
+  rmSync(host,{force:true});
+  put('scripts/lib/affected/host.mjs','export const hostRoot=()=>'+JSON.stringify(join(dir,'machine'))+';');
   const install=tree=>{
     mkdirSync(join(tree,'packages/core/node_modules'),{recursive:true});
     symlinkSync(ts,join(tree,'packages/core/node_modules/typescript'),'junction');

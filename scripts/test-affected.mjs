@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
-import { runChecks } from './lib/affected/batches.mjs';
+import {hostRoot} from './lib/affected/host.mjs';
+import { heavy, acquire, supervisedChecks } from './lib/affected/batches.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import { evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, reuseWhole, validId } from './lib/affected/receipts.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
@@ -16,18 +17,26 @@ import {tools} from './lib/affected/tools.mjs';
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
+  supersede:{type:'string'}, 'wait-seconds':{type:'string'},
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
   'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
   feedback: {type:'string'}, 'report-id': {type:'string'}, 'link-source': {type:'string', multiple:true},
 }});
 const log = options.json ? console.error : console.log;
-function run(tool, args, capture = false, env = {}, cwd=root) {
+function run(tool,args,capture=false,env={},cwd=root,lease) {
   const shell = process.platform === 'win32' && ['pnpm', 'mvn'].includes(tool);
   if (shell && args.some(a => !/^[a-z0-9_.,/=:.-]+$/i.test(a))) throw Error('命令参数不安全');
-  return spawnSync(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
+  const start=lease ? spawn : spawnSync;
+  const proc=start(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
     cwd, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
     env: { ...(cwd===root?process.env:withoutGit), ...env, NODE_TEST_CONTEXT:undefined, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
+  });
+  if(!lease) return proc;
+  return new Promise(resolve=>{
+    if(proc.pid) lease.update({child:proc.pid,starting:false});
+    proc.once('error',error=>resolve({error,status:null,started:!!proc.pid}));
+    proc.once('close',(status,signal)=>resolve({status,signal}));
   });
 }
 const historyPath = join(home, 'history.json');
@@ -83,7 +92,7 @@ function obligations(current) {
   const events=[...new Set([current.head,current.base])].map(h=>load(join(home,'ci-events-'+h+'.json')));
   return Object.fromEntries(list.map(f=>[f,digest(events.map(e=>e?.[f]??null))]));
 }
-function prepare(current,history,environment) {
+function prepare(current,history,environment,id=randomUUID()) {
   const allAffected=!!options['all-affected'], fresh=!!options.fresh, quick=!!options.quick;
   const reviewedInfrastructure=options['reviewed-infrastructure'];
   const baseline=join(home,hash(current.branch+current.base)+'.json');
@@ -103,11 +112,11 @@ function prepare(current,history,environment) {
   const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
   const p=plan({...input,ciFailures,history:indexHistory(history)});
-  const id=randomUUID();
-  const checks=jobs({...p,id});
+
+  const checks=jobs({...p,id,ciFailures,orderVersion:1});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
-  const report={schemaVersion:2,id,startedAt,head:current.head,base:current.base,branch:current.branch,
+  const report={schemaVersion:2,orderVersion:1,id,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,events,extra:options.extra??[],candidate:frozen.identity,
     limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
@@ -146,13 +155,22 @@ function describe(r) {
   for(const message of r.blocked) log('停止',message);
   for(const message of r.limitations) log('限制',message);
 }
-function execute(state) {
+async function execute(state,lease) {
   const {current,history,input,frozen,baseline,report:r,prior}=state;
   const {id,checks}=r;
   process.env.APICC_AFFECTED_HEAD=current.head;
   process.env.APICC_AFFECTED_RUN=id;
   const output=reportPath(home,id);
-  function finish(status,code,next) {
+  log('运行号',id);
+  r.queue=lease.info;
+  let newHistory;
+  async function finish(status,code,next) {
+    const cancel=lease.cancelled();
+    if(cancel) {
+      r.abort=cancel;
+      if(code!==1) { status=cancel;code=2; }
+      next=undefined;
+    }
     r.status=status;
     r.passed=status==='passed';
     r.coverageComplete=r.allAffected && (r.passed||status==='covered');
@@ -163,10 +181,18 @@ function execute(state) {
     r.finishedAt=Date.now();
     r.elapsedMs=r.finishedAt-r.startedAt;
     if(next) { r.snapshotKey=digest(next); r.evidenceEpoch=evidenceEpoch(home,r.head,r.base); }
-    save(output,r);
-    seal(home,r);
-    if(next) save(baseline,next);
-    save(join(home,'latest.json'),r);
+    const write=()=>{
+      if(newHistory && next) {
+        save(historyPath,newHistory);
+        r.evidenceEpoch=evidenceEpoch(home,r.head,r.base);
+      }
+      save(output,r);
+      seal(home,r);
+      if(next) save(baseline,next);
+      if(!cancel) save(join(home,'latest.json'),r);
+    };
+    if(cancel) write();
+    else await lease.publish(write);
     log('命令',checks.length,'实跑',r.executed.length,'沿用',r.reusedChecks.length,'失效或缺证',r.invalidated.length,
       '失败序号',r.failedChecks.join(',')||'无','未执行序号',r.notRunChecks.join(',')||'无','缺口',r.gaps.length);
     log('结果',status,'报告',output);
@@ -174,6 +200,12 @@ function execute(state) {
     return code;
   }
   if(r.blocked.length) return finish('blocked',2);
+  if(state.joined) {
+    r.reused=state.joined;
+    r.sources=[state.joined];
+    log('合流核对原实跑',state.joined);
+    return finish('joined',0);
+  }
   if(!checks.length && !r.gaps.length) return finish(r.changes.length?'docs-only':'no-changes',0);
   save(baseline,{id,passed:false});
   save(output,r);
@@ -183,21 +215,24 @@ function execute(state) {
   const cwd=isolated?.cwd??root;
   let failed=false;
   try {
-    failed=runChecks(todo,step=>{
+    failed=await supervisedChecks(todo,async step=>{
       const index=checks.indexOf(step);
       const runtime=runtimeStep(cwd,home,id,step,index);
       log('[执行]',index+1,step.tool,...step.args);
       const start=Date.now();
-      const result=run(runtime.tool,runtime.args,false,runtime.env,cwd);
+      const result=await run(runtime.tool,runtime.args,false,runtime.env,cwd,lease);
       const record=observation(cwd,step,runtime,index,start,result);
       r.results.push(record);
       for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
       save(output,r);
       if(result.error) log(result.error.message);
       return result;
-    });
-  } finally { isolated?.close(); }
+    },lease);
+  } finally {
+    try {isolated?.close();} catch(e) {lease.quarantine=true;throw e;}
+  }
   if(failed) return finish('failed',1);
+  if(lease.cancelled()) return finish(lease.cancelled(),2);
   const after=snapshot(root,options.base,tools(root));
   r.after=candidate(after,checks).identity;
   if(digest(frozen.identity)!==digest(r.after) || digest(current)!==digest(after) ||
@@ -209,7 +244,7 @@ function execute(state) {
   const fresh=Object.fromEntries(Object.entries(local).filter(([f,v])=>v.head===current.head && v.run===id && Object.hasOwn(r.tests,f)));
   r.coverageFiles=Object.keys(fresh);
   const next=mergeHistory(history,fresh,{});
-  save(historyPath,next);
+  newHistory=next;
   const updated=plan({...input,ciFailures:r.ciFailures,history:indexHistory(next)});
   for(const file of Object.keys(updated.tests)) if(!Object.hasOwn(r.tests,file)) r.gaps.push('历史新增必验 '+file);
   if(r.gaps.length) return finish('incomplete',2);
@@ -221,7 +256,39 @@ function execute(state) {
     ...snapshotState,id,passed:true,ack,history:historyKey(next,[]),source:r.sources[0]??id,
   });
 }
-function main() {
+async function scheduled(initial,signal) {
+  const {report,current}=initial;
+  const tree=hash(root);
+  const lease=await acquire({
+    dir:hostRoot(),tree,heavy:heavy(report),id:report.id,
+    chain:digest([tree,current.branch,current.base]),replace:options.supersede,
+    signal,log,timeout:options['wait-seconds']?Number(options['wait-seconds'])*1000:undefined,
+  });
+  try {
+    // A waiter can observe a partially changed history or a late failure.
+    // Acquire before trusting any success, even on an apparently empty queue.
+    const env=tools(root);
+    const next=snapshot(root,options.base,env);
+    const state=prepare(next,mergeHistory(load(historyPath),{},{}),env,report.id);
+    const replay=digest(report.checks)===digest(state.report.checks)?state.frozen:candidate(next,report.checks);
+    if(digest(replay.identity)!==digest(initial.frozen.identity))
+      throw Object.assign(Error('排队期间候选发生变化，请重新预览'),{queueStatus:'changed-during-run'});
+    if(heavy(state.report)&&!lease.info.heavy)
+      throw Object.assign(Error('等待后需重新排重验证'),{queueStatus:'blocked'});
+    const finished=state.prior && readReport(home,state.prior.id);
+    if(!report.allAffected && !report.quick && !report.fresh && finished &&
+        finished.finishedAt>=startedAt && !finished.fresh && !finished.allAffected &&
+        !state.report.ciFailures.length && !state.report.gaps.length &&
+        finished.planKey===report.planKey && digest(finished.candidate)===digest(report.candidate) &&
+        digest(finished.extra)===digest(report.extra) && !state.report.checks.some(c=>!report.checks.some(t=>commandId(c)===commandId(t)))) {
+      state.joined=finished.id;
+    }
+    return await execute(state,lease);
+  } finally {await lease.close({quarantine:lease.quarantine||lease.dirty()});}
+}
+async function main(signal) {
+  if((options.supersede&&(!validId(options.supersede)||options.feedback||options.explain))||
+    (options['wait-seconds']!==undefined&&!/^[1-9][0-9]{0,5}$/.test(options['wait-seconds']))) throw Error('无效的替代标识或排队时限');
   if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
   if(options['all-affected']&&options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if(!options.feedback&&(options['report-id']||options['link-source'])) throw Error('反馈参数需要 -Feedback');
@@ -235,14 +302,31 @@ function main() {
   const history=mergeHistory(load(historyPath),{},{});
   const environment=tools(root);
   const current=snapshot(root,options.feedback?'HEAD':options.base,environment);
-  if(options.feedback) return importEvidence(current,history);
+  if(options.feedback) {
+    if(options.explain) return importEvidence(current,history);
+    const lease=await acquire({dir:hostRoot(),tree:hash(root),heavy:false,id:randomUUID(),signal,log});
+    try {return importEvidence(snapshot(root,'HEAD',environment),mergeHistory(load(historyPath),{},{}));}
+    finally {await lease.close();}
+  }
   const state=prepare(current,history,environment);
   describe(state.report);
   if(options.explain) {
     if(options.json) console.log(JSON.stringify(state.report));
     return state.report.blocked.length||state.report.gaps.length?2:0;
   }
-  return execute(state);
+
+  return scheduled(state,signal);
 }
-try { process.exitCode=main(); }
-catch (e) { console.error(e.message);process.exitCode=1; }
+const stop=new AbortController();
+const abort=()=>{stop.abort(); log('正在取消，等待当前命令释放资源');};
+process.on('SIGINT',abort);
+process.on('SIGTERM',abort);
+try { process.exitCode=await main(stop.signal); }
+catch(e) {
+  console.error(e.message);
+  if(e.queueStatus && options.json) console.log(JSON.stringify({status:e.queueStatus,passed:false,coverageComplete:false,reason:e.message}));
+  process.exitCode=e.queueStatus?2:1;
+} finally {
+  process.off('SIGINT',abort);
+  process.off('SIGTERM',abort);
+}

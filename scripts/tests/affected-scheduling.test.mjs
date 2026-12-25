@@ -1,0 +1,165 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {join} from 'node:path';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {randomUUID} from 'node:crypto';
+import * as scheduler from '../lib/affected/batches.mjs';
+import {jobs} from '../lib/affected/plan.mjs';
+import {fixture} from './affected-fixture.mjs';
+import {spawn} from 'node:child_process';
+
+test('registered resources and original limits control admission; a verification with no work needs no machine slot',()=>{
+  const heavy=(files,all=false)=>scheduler.heavy({tests:Object.fromEntries(files.map(f=>[f,[]])),allAffected:all,
+    checks:[{tool:'node',args:['--test',...files]}],reusedChecks:[]});
+  for(const [suffix,size] of [['.ts',40],['.java',12]]) {
+    const files=Array.from({length:size},(_,i)=>i+suffix);
+    assert.equal(heavy(files),false);
+    assert.equal(heavy([...files,'more'+suffix]),true);
+    assert.equal(heavy(files,true),true);
+  }
+  assert.equal(heavy(['apps/runner-agent/tests/f7d-acceptance.test.ts']),true);
+  assert.equal(scheduler.heavy({allAffected:true,tests:{},checks:[],reusedChecks:[]}),false);
+});
+test('explicit replacement, ordered waiting, cleanup quarantine and timeout never steal an active slot',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-queue-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+  const request=(tree,extra={})=>scheduler.acquire({dir,tree,heavy:true,id:randomUUID(),chain:tree,...extra});
+  const first=await request('worktree1');
+  t.after(()=>first.close());
+  const side=await request('worktree2',{heavy:false});
+  await side.close();
+  await assert.rejects(request('worktree2',{timeout:60}),/超时/);
+  const controller=new AbortController();
+  const waiting=request('worktree3',{signal:controller.signal});
+  controller.abort();
+  await assert.rejects(waiting,/取消/);
+  const replacement=request('worktree1',{replace:first.id});
+  await new Promise(r=>setTimeout(r,150));
+  assert.equal(first.cancelled(),'superseded');
+  await first.close();
+  const winner=await replacement;
+  await winner.close({quarantine:true});
+  await assert.rejects(request('worktree1',{timeout:50}),/隔离|超时/);
+});
+test('stable risk ordering keeps identical batches and preserves producer order',()=>{
+  const files=['packages/plugin-sdk/tests/a.test.ts','apps/desktop/tests/main/online/execution.test.ts'];
+  const p={tests:Object.fromEntries(files.map(f=>[f,[]])),changes:files,modules:['packages/plugin-sdk','apps/desktop']};
+  const before=jobs(p);
+  const after=jobs({...p,orderVersion:1});
+  assert.deepEqual(before.filter(x=>!scheduler.isTestBatch(x)),after.filter(x=>!scheduler.isTestBatch(x)));
+  assert.deepEqual(after.filter(scheduler.isTestBatch).map(x=>x.args.at(-1)),[files[1],files[0]]);
+  assert.deepEqual(before.map(x=>JSON.stringify(x)).sort(),after.map(x=>JSON.stringify(x)).sort());
+});
+test('two wrappers and a direct runner in two worktrees and another clone serialize real heavy launches', async t=>{
+  const {dir,root,file,git,put,install,base}=fixture(t);
+  const events=join(dir,'events');
+  put(file,"import test from 'node:test'; import {appendFileSync} from 'node:fs'; test('time',async()=>{ const start=Date.now(); await new Promise(r=>setTimeout(r,350)); appendFileSync("+JSON.stringify(events)+",start+','+Date.now()+'\\n') });");
+  git('add',file);git('commit','-qm','probe');
+  const two=join(dir,'worktree'),three=join(dir,'clone');
+  git('worktree','add','--quiet','--detach',two,'HEAD');
+  git('clone','--quiet','--no-hardlinks',root,three);
+  install(two);install(three);
+  const run=(cwd,ps)=>new Promise((ok,no)=>{
+    const wrapper=ps&&process.platform==='win32';
+    const child=spawn(wrapper?'pwsh':process.execPath,wrapper?['-NoProfile','-File','scripts/test-affected.ps1','-Base',base,'-AllAffected','-Json']:
+      ['scripts/test-affected.mjs','--base',base,'--all-affected','--json'],{cwd,env:{...process.env,NODE_TEST_CONTEXT:undefined},windowsHide:true});
+    let out='',err='';
+    child.stdout.on('data',v=>out+=v);child.stderr.on('data',v=>err+=v);
+    child.on('error',no);
+    child.on('close',status=>{if(status!==0) no(Error(err.slice(-1200)));else ok(JSON.parse(out));});
+  });
+  const reports=await Promise.all([run(root,true),run(two,false),run(three,true)]);
+  const spans=readFileSync(events,'utf8').trim().split('\n').map(row=>row.split(',').map(Number)).sort((a,b)=>a[0]-b[0]);
+  assert.equal(spans.length,3);
+  assert.ok(spans[1][0]>=spans[0][1]&&spans[2][0]>=spans[1][1]);
+  assert.ok(reports.every(r=>r.queue.heavy&&r.queue.acquiredAt>=r.queue.queuedAt));
+  assert.equal(new Set(reports.map(r=>r.queue.sequence)).size,3);
+});
+
+test('ordinary callers with identical extras join a successful in-flight check but Fresh runs independently',async t=>{
+  const {dir,root,base,file,code,put,count}=fixture(t);
+  put(file,code+"test('hold',()=>new Promise(ok=>setTimeout(ok,1200)));");
+  const start=(...flags)=>new Promise((resolve,reject)=>{
+    const proc=spawn(process.execPath,['scripts/test-affected.mjs','--base',base,'--json','--extra',file,...flags],
+      {cwd:root,windowsHide:true,env:{...process.env,NODE_TEST_CONTEXT:undefined}});
+    let out='',err='';
+    proc.stdout.on('data',v=>out+=v);proc.stderr.on('data',v=>err+=v);
+    proc.on('error',reject);
+    proc.on('close',status=>status===0?resolve(JSON.parse(out)):reject(Error(err)));
+  });
+  const pair=await Promise.all([start(),start()]);
+  assert.deepEqual(pair.map(r=>r.status).sort(),['joined','passed']);
+  assert.equal(count(),1);
+  const joined=pair.find(r=>r.status==='joined');
+  assert.equal(joined.queue.id,joined.id);
+  assert.equal(joined.reused,pair.find(r=>r.status==='passed').id);
+  assert.equal((await start('--fresh')).status,'passed');
+  assert.equal(count(),2);
+});
+test('a superseded job never dispatches its next command, even if the first returned success', async()=>{
+  let active=true,calls=0;
+  const lease={update(){},cancelled:()=>active?null:'superseded'};
+  const task={tool:'node',args:['--test','t.mjs']};
+  await scheduler.supervisedChecks([task,task], async()=>{calls++;active=false;return {status:0};},lease);
+  assert.equal(calls,1);
+});
+
+test('Quick accounts for pending files and real stress workers, without treating the cap as a smaller request',()=>{
+  const quick={checks:[{tool:'node',args:['--test']}],reusedChecks:[],tests:{},pending:{}};
+  for(let i=0;i<41;i++) (i<16?quick.tests:quick.pending)[i+'.ts']=[];
+  assert.equal(scheduler.heavy(quick),true);
+  assert.equal(scheduler.heavy({...quick,tests:{'packages/execution/tests/stress.test.ts':[]},pending:{}}),true);
+});
+test('abnormal exit keeps a quarantine until the owner can prove cleanup',async()=>{
+  let child=3;
+  const lease={cancelled:()=>false,update:patch=>{if('child' in patch)child=patch.child;}};
+  assert.equal(await scheduler.supervisedChecks([{tool:'node',args:['--test']}],async()=>({status:null,signal:'SIGINT'}),lease),true);
+  assert.equal(child,3);
+});
+
+test('a missing executable fails without quarantining a host that never spawned it', async()=>{
+  let starting=false;
+  const lease={cancelled:()=>false,update:patch=>{starting=patch.starting;}};
+  const failed=await scheduler.supervisedChecks([{tool:'docker',args:[]}],async()=>({status:null,started:false,error:Error('ENOENT')}),lease);
+  assert.equal(failed,true);
+  assert.equal(starting,false);
+});
+
+test('stale heartbeat and PID reuse cannot steal a live lease; dead parents leave child uncertainty quarantined',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-lease-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+  const id=randomUUID(),tree='repo',path=join(dir,id+'.ticket');
+  writeFileSync(join(dir,'sequence'),'1');
+  const old={id,tree,state:'running',heavy:true,sequence:1,pid:process.pid,processStart:0,heartbeat:1};
+  const put=p=>writeFileSync(path,JSON.stringify({...old,...p}));
+  const request=()=>scheduler.acquire({dir,tree,heavy:true,id:randomUUID(),timeout:60});
+  put({});
+  await assert.rejects(request(),/超时/);
+  // A reaped direct child is a real, no-longer-owned process.
+  const dead=spawn(process.execPath,['-e','void 0'],{windowsHide:true});
+  await new Promise(ok=>dead.once('close',ok));
+  put({pid:dead.pid,child:process.pid});
+  await assert.rejects(request(),/隔离/);
+  put({pid:dead.pid});
+  const lease=await request();
+  await lease.close();
+});
+test('a queued replacement stops its predecessor without stealing a different chain',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-replace-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+  const request=(args={})=>scheduler.acquire({dir,tree:'A',chain:'A',heavy:true,id:randomUUID(),timeout:4000,...args});
+  const active=await request({tree:'B',chain:'B'});
+  t.after(()=>active.close());
+  const queued=randomUUID();
+  let ready;
+  const pending=new Promise(ok=>ready=ok);
+  const wait=request({id:queued,log:ready});
+  await pending;
+  await assert.rejects(request({replace:active.id}),/替代关系/);
+  const winner=request({replace:queued});
+  await assert.rejects(wait,e=>e.queueStatus==='superseded');
+  assert.equal(active.cancelled(),null);
+  await active.close();
+  await (await winner).close();
+});

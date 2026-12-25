@@ -1,3 +1,4 @@
+import {orderChecks} from './batches.mjs';
 import { privateSuites } from './acceptance.mjs';
 import { graph, owner } from './graph.mjs';
 import { hash } from './git.mjs';
@@ -273,7 +274,7 @@ export function jobs(p) {
     for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
     for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
-  return result;
+  return p.orderVersion===1 ? orderChecks(result,p) : result;
 }
 
 // Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.

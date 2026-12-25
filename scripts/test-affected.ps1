@@ -10,6 +10,8 @@ param(
   [string]$Feedback,
   [string]$ReportId,
   [string[]]$LinkSource = @(),
+  [string]$Supersede,
+  [int]$WaitSeconds,
   [switch]$Json
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +22,8 @@ if ($Fresh) { $arguments += '--fresh' }
 if ($Quick) { $arguments += '--quick' }
 if ($AllAffected) { $arguments += '--all-affected' }
 if ($ReviewedInfrastructure) { $arguments += @('--reviewed-infrastructure', $ReviewedInfrastructure) }
+if ($Supersede) { $arguments += @('--supersede', $Supersede) }
+if ($PSBoundParameters.ContainsKey('WaitSeconds')) { $arguments += @('--wait-seconds', [string]$WaitSeconds) }
 if ($Json) { $arguments += '--json' }
 if ($Feedback) { $arguments += @('--feedback', (Resolve-Path -LiteralPath $Feedback).Path) }
 if ($ReportId) { $arguments += @('--report-id', $ReportId) }
