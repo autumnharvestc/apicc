@@ -10,6 +10,7 @@ param(
   [string]$Feedback,
   [string]$ReportId,
   [string[]]$LinkSource = @(),
+  [string[]]$SourceRun = @(),
   [string]$Supersede,
   [int]$WaitSeconds,
   [switch]$Json
@@ -27,6 +28,7 @@ if ($PSBoundParameters.ContainsKey('WaitSeconds')) { $arguments += @('--wait-sec
 if ($Json) { $arguments += '--json' }
 if ($Feedback) { $arguments += @('--feedback', (Resolve-Path -LiteralPath $Feedback).Path) }
 if ($ReportId) { $arguments += @('--report-id', $ReportId) }
+foreach ($item in $SourceRun) { $arguments += @('--source-run', $item) }
 foreach ($path in $LinkSource) { $arguments += @('--link-source', $path) }
 foreach ($path in $ExtraTest) { $arguments += @('--extra', $path) }
 & node @arguments

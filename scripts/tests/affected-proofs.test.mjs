@@ -198,3 +198,155 @@ test('changing controlled side effects must invalidate the ordinary prior as wel
   const next=execute(['--explain'],{env:{APICC_MCP_STDIO_EVIDENCE:dir}});
   assert.ok(next.checks.length>0);
 });
+
+function three(t) {
+  const f=fixture(t);
+  f.git('add','.');
+  f.git('commit','-qm','select evidence');
+  const b=join(f.dir,'B'), c=join(f.dir,'C');
+  for(const path of [b,c]) { f.git('worktree','add','--quiet','--detach',path,'HEAD');f.install(path); }
+  const run=(cwd,...args)=>f.execute(['--all-affected',...args],{cwd});
+  return {...f,b,c,run};
+}
+test('explicit cross-tree receipts require one registered source, equal inputs and complete independent copies',t=>{
+  const {root,b,c,execute,run,file,code,git,count}=three(t);
+  const a=run(root);
+  assert.equal(run(b,'--explain').reusedChecks.length,0);
+  const ref=['--source-run',a.id];
+  assert.equal(run(b,...ref,'--explain').reusedChecks.length,1);
+  const target=run(b,...ref);
+  assert.equal(target.status,'covered');
+  assert.equal(count(),1);
+  const check=run(c,'--source-run',target.id);
+  assert.equal(check.status,'covered');
+  assert.deepEqual(check.sources,[a.id]);
+  assert.equal(count(),1);
+  writeFileSync(join(c,file),code+'// changed');
+  assert.equal(run(c,...ref,'--explain').reusedChecks.length,0);
+  writeFileSync(join(c,file),code);
+  git('worktree','remove',b);
+  // The primary fixture tree remains registered, but no source material can be read there.
+  rmSync(join(root,'local','affected'),{recursive:true});
+  assert.equal(run(c).status,'covered');
+  rmSync(join(c,'local','affected','proofs','v1',a.id),{recursive:true});
+  assert.equal(run(c).status,'passed');
+  assert.equal(count(),2);
+  for(const args of [ref,['--all-affected',...ref,...ref],['--all-affected',...ref,'--fresh'],
+    ['--all-affected','--source-run','../tree'],['--all-affected','--source-run','462a35ee-a096-4fe9-88d6-ce1234567890']]) {
+    assert.match(execute(args,{cwd:c,exit:1}),/来源/);
+  }
+});
+test('a newer failed attempt or loss of the shared registry revokes imported evidence even with no source flag',t=>{
+  const {root,b,c,execute,run,git,file,code}=three(t);
+  const content=code+"test('conditional',()=>{ if(process.env.FIXTURE_BROKEN)throw Error('repro'); });";
+  for(const dir of [root,b,c]) writeFileSync(join(dir,file),content);
+  for(const dir of [root,b,c]) { git('-C',dir,'add','.');git('-C',dir,'commit','-qm','updated'); }
+  const source=run(b);
+  assert.equal(run(root,'--source-run',source.id).status,'covered');
+  const failed=execute(['--all-affected','--fresh'],{cwd:b,env:{FIXTURE_BROKEN:'1'},exit:1});
+  assert.equal(failed.status,'failed');
+  git('worktree','remove',b);
+  assert.equal(run(root).status,'passed');
+  const newer=run(c);
+  assert.equal(run(root,'--source-run',newer.id).status,'covered');
+  rmSync(join(root,'.git','local','affected','lineage'),{recursive:true});
+  assert.equal(run(root).status,'passed');
+});
+test('explicit ids from unrelated clones or two conflicting source paths cannot be used',t=>{
+  const {root,b,execute,git,run,dir,install,base}=three(t);
+  const original=run(root),other=join(dir,'independent');
+  git('clone','--quiet',root,other);install(other);
+  const command=['--all-affected','--source-run',original.id];
+  assert.match(execute(command,{cwd:other,exit:1}),/来源/);
+  const refusal=execute([...command,'--explain'],{cwd:b});
+  assert.equal(refusal.base,base);
+  assert.equal(refusal.reusedChecks.length,1);
+  if(process.platform==='win32') {
+    const ps=execute('-AllAffected -Explain -SourceRun '+original.id,{cwd:b,ps:true});
+    assert.deepEqual(ps.requestedSources,[original.id]);
+    // PowerShell can prepend its own tools to PATH.
+    assert.equal(ps.reusedChecks.length,Number(ps.candidate.runtime===original.candidate.runtime));
+  }
+});
+
+test('a fresh reservation fences every covered command before spawn without displacing an unrelated checkout',async t=>{
+  const {root}=fixture(t);
+  const {begin,finishEpochs,change,epochs,live,revoke}=await import('../lib/affected/lineage.mjs');
+  const home=join(root,'local/affected');
+  function run(tree,id,head=tree) {
+    const r={id,head,candidate:{worktree:tree},proofPlan:[{key:'1'},{key:'2'}],results:[],reusedChecks:[],fresh:true};
+    const marks=begin(home,r,[0,1]);
+    r.results=[0,1].map(i=>({epoch:marks.get(i),index:i,input:'abc'}));
+    return r;
+  }
+  const a=run('a','first'),b=run('b','second');
+  change(home,db=>{for(const r of [a,b])finishEpochs(db,{...r,passed:true})});
+  const retry=run('a','retry');
+  change(home,db=>finishEpochs(db,{...retry,status:'failed',results:retry.results.slice(0,1)}));
+  assert.equal(epochs(home).rows[retry.results[1].epoch.key].state,'not-run');
+  assert.equal(live(epochs(home),a.id,a.results[1]),false);
+  assert.equal(live(epochs(home),b.id,b.results[1]),true);
+  revoke(home,undefined,['a']);
+  assert.equal(live(epochs(home),b.id,b.results[1]),true);
+  revoke(home,undefined,['b']);
+  assert.equal(live(epochs(home),b.id,b.results[1]),false);
+});
+test('a reference can only expand the rows accepted by the intermediate target',async ()=>{
+  const {permittedRows}=await import('../lib/affected/receipts.mjs');
+  const rows=[{index:0},{index:1}];
+  const parent={id:'A',results:rows};
+  const child={id:'B',reusedChecks:[{run:'A',sourceIndex:1}]};
+  assert.deepEqual(permittedRows(child,parent),[rows[1]]);
+  assert.deepEqual(permittedRows(parent,parent),rows);
+});
+
+test('six CLI edits, forty-file supplement and archive-only final tree preserve the original partition',async()=>{
+  const {jobs}=await import('../lib/affected/plan.mjs');
+  const files=Array.from({length:46},(_,i)=>'packages/cli/tests/item'+String(i).padStart(2,'0')+'.test.ts');
+  const plan=(selected,version)=>{
+    const entries=Object.fromEntries(files.map((f,i)=>[f,version&&i<6?'changed':'same']));
+    if(version===2) entries['docs/archives/x/review.md']='record';
+    const checks=jobs({modules:['packages/cli'],changes:selected,tests:Object.fromEntries(selected.map(f=>[f,[]])),orderVersion:2});
+    const rows=proof.proofPlan({entries,identity:{runtime:'same'}},checks);
+    return rows.map((r,i)=>({...r,step:checks[i]}));
+  };
+  const a=plan(files,0),b=plan(files.slice(6),1),c=plan(files,2);
+  const tests=rows=>rows.filter(r=>r.step.args[0]==='scripts/lib/affected/vitest.mjs');
+  assert.deepEqual(tests(c).flatMap(r=>r.step.args.slice(2)),files);
+  assert.ok(tests(c).every(r=>![...a,...b].some(s=>s.key===r.key)));
+  assert.ok(a.some(r=>r.output&&c.some(s=>s.key===r.key)));
+  assert.deepEqual(c.map(r=>r.key),plan(files,1).map(r=>r.key));
+});
+
+test('a healthy source cannot cover a failed or interrupted equivalent target',async t=>{
+  const {root}=fixture(t);
+  const {begin,change,finishEpochs,epochs,canBorrow}=await import('../lib/affected/lineage.mjs');
+  const home=join(root,'local/affected');
+  const r={id:'target',proofPlan:[{key:'same'}],candidate:{worktree:'target'},reusedChecks:[]};
+  const e=begin(home,r,[0]).get(0);
+  assert.equal(canBorrow(epochs(home),r,0),false);
+  change(home,db=>finishEpochs(db,{...r,status:'failed',results:[{epoch:e}]}));
+  assert.equal(canBorrow(epochs(home),r,0),false);
+  const next=begin(home,r,[0]).get(0);
+  change(home,db=>finishEpochs(db,{...r,passed:true,results:[{epoch:next}]}));
+  assert.equal(canBorrow(epochs(home),r,0),true);
+});
+
+test('retirement protects referenced receipts and only detaches an explicitly reviewed private proof',async t=>{
+  const {root}=fixture(t);
+  const home=join(root,'local','affected');
+  const {seal,reportPath,save,retire}=await import('../lib/affected/receipts.mjs');
+  const {randomUUID}=await import('node:crypto');
+  const a=randomUUID(),b=randomUUID(),c=randomUUID();
+  for(const id of [a,b,c]) {
+    const r={schemaVersion:2,status:'passed',id,sources:id===b?[a]:[]};
+    save(reportPath(home,id),r);seal(home,r);
+  }
+  save(join(home,'latest.json'),{id:b});
+  assert.deepEqual(retire(home,[a,b,c]),[c]);
+  assert.throws(()=>retire(home,['..']));
+  assert.throws(()=>retire(home,[a],true));
+  assert.deepEqual(retire(home,[c],true),[c]);
+  assert.deepEqual(retire(home,[a,b,c]),[]);
+  assert.ok(readFileSync(reportPath(home,c),'utf8').includes(c));
+});

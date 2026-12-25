@@ -1,7 +1,8 @@
-import {decide,product} from './proof-plan.mjs';
+import {trees,exact,epochs,live,change,canBorrow} from './lineage.mjs';
+import {decide,product,restore} from './proof-plan.mjs';
 import {tools} from './tools.mjs';
-import {existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, lstatSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {readdirSync,realpathSync,existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {dirname, join, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {hash,snapshot} from './git.mjs';
@@ -22,11 +23,12 @@ export function seal(home,report) {
   if (existsSync(file)) throw Error('凭证已存在');
   save(file,{id:report.id,version:1,sha256:digest(report)});
 }
+const importPath=(home,id)=>join(home,'proofs','v1',id,'import.json');
 function sealed(home,id) {
   if (!validId(id)) return;
   try {
-    const file=reportPath(home,id), proof=proofPath(home,id);
-    if (!lstatSync(file).isFile() || !lstatSync(proof).isFile()) return;
+    const file=existsSync(reportPath(home,id))?reportPath(home,id):importPath(home,id), proof=proofPath(home,id);
+    if (!exact(file) || !exact(proof)) return;
     const value=load(file), mark=load(proof);
     if (mark?.version===1 && mark.id===id && value?.schemaVersion===2 &&
         value.id===id && digest(value)===mark.sha256) return value;
@@ -50,22 +52,80 @@ export function validLink(home,link,results,checkBytes=true) {
 }
 // A missing output defeats the producer, not the original observation of a
 // consumer. That observation is usable only after an identical rebuild.
-function resolveProof(home,id,verifyProducts,seen,cache) {
+function resolveProof(home,id,verifyProducts,seen,cache,db) {
   if(cache.has(id)) return cache.get(id);
   if(seen.has(id)||seen.size>128) return;
   const path=new Set(seen).add(id);
   const report=sealed(home,id);
   if(!report) return;
+  if(db && !seen.size && complete(report) && report.results.some(r=>!live(db,id,r)))return;
   if(verifyProducts && !report.results.every(item=>filesPresent(home,id,item))) return;
   for(const link of report.reusedChecks) {
-    const source=link.run!==id && resolveProof(home,link.run,false,path,cache);
+    const source=link.run!==id && resolveProof(home,link.run,false,path,cache,db);
     if(!source || !source.isolated || source.quick || !complete(source) ||
-       !validLink(home,link,source.results,verifyProducts)) return;
+       !validLink(home,link,source.results,verifyProducts) ||
+       (db&&!live(db,link.run,source.results.find(r=>r.index===link.sourceIndex)))) return;
   }
   cache.set(id,report);
   return report;
 }
-export const readReport=(home,id,verifyProducts=true)=>resolveProof(home,id,verifyProducts,new Set(),new Map());
+export function readReport(home,id,verifyProducts=true,historical=false) {
+  try {return resolveProof(home,id,verifyProducts,new Set(),new Map(),historical?null:epochs(home));}
+  catch {return undefined;}
+}
+
+export function permittedRows(target,source) {
+  if(target.id===source.id) return source.results;
+  return source.results.filter(r=>target.reusedChecks.some(s=>s.run===source.id&&s.sourceIndex===r.index));
+}
+// Only explicit ids can select another tree. No scanning of source histories.
+export function externalRuns(current,ids,stores) {
+  if(!ids?.length) return [];
+  const roots=trees(current.root,current.repository);
+  const sources=new Map();
+  for(const id of ids) {
+    const matches=roots.filter(home=>existsSync(reportPath(home,id)));
+    if(matches.length!==1) throw Error('来源未登记或存在重复 '+id);
+    const home=matches[0];
+    const full=readReport(home,id,false);
+    if(!full?.clean || !complete(full) || full.quick || full.candidate.repository!==current.repository ||
+       full.candidate.worktree!==hash(resolve(home,'../..')) || digest(full.after)!==digest(full.candidate))
+      throw Error('来源不完整或无法证明归属 '+id);
+    for(const src of [full,...full.sources.map(run=>readReport(home,run,false,true))]) {
+      if(!src?.isolated||!complete(src)||src.quick||!src.clean||src.candidate.repository!==current.repository)continue;
+      if(sources.has(src.id) && digest(sources.get(src.id).source)!==digest(src)) throw Error('来源冲突 '+src.id);
+      stores.set(src.id,home);
+      sources.set(src.id,{source:src,rows:[...(sources.get(src.id)?.rows??[]),...permittedRows(full,src)]});
+    }
+  }
+  return [...sources.values()];
+}
+// Keep original receipts and only the artifacts actually consumed. A borrowed
+// receipt is not a local "run" and never becomes a source by discovery.
+export function retain(home,from,link) {
+  if(!from || from===home) return;
+  const seen=new Set();
+  function collect(id) {
+    if(seen.has(id))return;
+    seen.add(id);
+    const r=readReport(from,id,false,true);
+    if(!r||!complete(r)) throw Error('来源已改变 '+id);
+    for(const parent of r.sources) collect(parent);
+    const prior=sealed(home,id);
+    if(prior && digest(prior)!==digest(r)) throw Error('来源副本冲突');
+    if(!prior) {
+      if(existsSync(reportPath(home,id)))throw Error('本机运行号冲突');
+      save(importPath(home,id),r);
+      seal(home,r);
+    }
+  }
+  collect(link.run);
+  if(!link.product) return;
+  const dest=artifactDir(home,link.run,link.sourceIndex);
+  if(!existsSync(dest)) restore(artifactDir(from,link.run,link.sourceIndex),dest,link.product);
+  if(digest(product(dest,link.product.kind))!==digest(link.product)) throw Error('本地制品副本失效');
+}
+
 
 export function members(step) {
   if (step.args[0]==='--test') return step.args.slice(1);
@@ -107,22 +167,28 @@ export function complete(report) {
 export function originalRuns(home,prior) {
   const previous=prior && readReport(home,prior.id,false);
   if(!previous || !complete(previous) || previous.quick) return [];
-  return [previous,...previous.sources.map(id=>readReport(home,id,false))].filter(r=>r?.isolated&&complete(r));
+  return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(r=>r?.isolated&&complete(r)).map(source=>({source,rows:permittedRows(previous,source)}));
 }
 export function candidatesFor(current,frozen,report,sources) {
   if (!report.allAffected || report.quick || report.fresh || report.blocked.length ||
       report.gaps.length || frozen.restrictions.length || report.ciFailures.length) return [];
   const rows=[];
   const trusted=new Set();
-  for(const source of sources) {
+  for(const {source,rows:allowed} of sources) {
     const a=source.candidate,b=frozen.identity;
-    if(!source.isolated || source.quick || !complete(source) || !a || a.base!==b.base ||
-       a.branch!==b.branch || a.repository!==b.repository || a.commit!==b.commit || a.worktree!==b.worktree ||
-       a.runtime!==b.runtime || !ancestor(current.root,a.head,b.head) ||
-       (a.head!==b.head && !frozen.clean) || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
-    for(const r of source.results) {
+    if(!source.isolated || source.quick || !complete(source) || !a || a.repository!==b.repository ||
+       a.runtime!==b.runtime || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
+    const foreign=a.worktree!==b.worktree;
+    if(foreign ? !source.clean || digest(source.after)!==digest(a) :
+       (a.base!==b.base || a.commit!==b.commit || a.branch!==b.branch ||
+       !ancestor(current.root,a.head,b.head) || (a.head!==b.head && !frozen.clean)))continue;
+    const from=frozen.stores?.get(source.id)??frozen.store;
+    const db=epochs(from);
+    for(const r of allowed) {
       if(!success(r)||!r.input||!r.portable) continue;
-      if(!filesPresent(frozen.store,source.id,r)) continue;
+      if(!live(db,source.id,r)||!filesPresent(from,source.id,r)) continue;
+      const i=report.checks.findIndex(step=>commandId(step)===r.commandId);
+      if(i<0 || !canBorrow(db,report,i)) continue;
       if(!trusted.has(r.input)) rows.push({...r,run:source.id});
       trusted.add(r.input);
     }
@@ -134,7 +200,7 @@ export function lookup(row,step,observed,available) {
   const same=available.filter(r=>r.commandId===command);
   const {state,key,reason,match}=decide(row,observed,same);
   const decision={index:row.index,commandId:command,state,input:key,reason};
-  if(match) Object.assign(decision,{run:match.run,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
+  if(match) Object.assign(decision,{run:match.run,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
   return decision;
 }
 
@@ -160,5 +226,50 @@ export function delivery(root,id,{remote,branch,expected,after=false}) {
      evidenceEpoch(home,now.head,now.base)!==r.evidenceEpoch ||
      baseline?.id!==id || !baseline.passed || digest(baseline)!==r.snapshotKey) throw Error('候选或证据已经改变');
   if(actual!==(after?r.head:expected) || (!after&&actual&&!ancestor(root,actual,r.head))) throw Error('远端分支已变化或尚未送达');
+  change(home,db=>{
+    if(!r.results.every(item=>live(db,id,item)) || !r.reusedChecks.every(link=>activeLink(home,link,db)) ||
+       digest(load(join(home,hash(branch+now.base)+'.json')))!==r.snapshotKey ||
+       evidenceEpoch(home,now.head,now.base)!==r.evidenceEpoch || !readReport(home,id))
+      throw Error('交付复核期间来源已改变');
+  },true);
   return {status:after?'delivered':'ready',head:r.head,remote,branch,ci:'unknown',id};
+}
+
+export function activeLink(home,link,db) {
+  const source=sealed(home,link.run);
+  const result=source?.results.find(r=>r.index===link.sourceIndex);
+  return live(db,link.run,result) && validLink(home,link,source.results);
+}
+
+// Explicit administrative operation only. Preserve diagnostics and stage
+// detached proof folders next to the originals, never delete user files.
+export function retire(home,ids,confirmed=false) {
+  if(!ids.length || ids.some(id=>!validId(id)) || new Set(ids).size!==ids.length ||
+     resolve(home,'../../local/affected')!==home || realpathSync.native(home)!==home) throw Error('无效的凭证回收目标');
+  const select=()=>{
+    const keep=new Set();
+    for(const file of readdirSync(home).filter(f=>f==='latest.json'||/^[a-f0-9]{64}\.json$/.test(f))) {
+      const r=load(join(home,file));
+      keep.add(r.id);
+      if(r.source)keep.add(r.source);
+    }
+    for(const name of readdirSync(join(home,'runs')).filter(f=>validId(f.slice(0,-5))&&f.endsWith('.json'))) {
+      const r=load(join(home,'runs',name));
+      if(!r.status||r.status==='planned') throw Error('存在未结束的运行，请先核实');
+      for(const id of r.sources??[])keep.add(id);
+    }
+    return ids.filter(id=>!keep.has(id)&&sealed(home,id));
+  };
+  if(!confirmed)return select();
+  return change(home,db=>{
+    const list=select();
+    if(list.length!==ids.length||Object.values(db.rows).some(row=>row.state==='checking'||ids.includes(row.id)&&row.state==='verified'))
+      throw Error('运行中或关联凭证不能回收');
+    for(const id of list) {
+      const from=dirname(proofPath(home,id));
+      if(realpathSync.native(from)!==from) throw Error('回收路径越界');
+      renameSync(from,from+'.retired-'+randomUUID());
+    }
+    return list;
+  },true);
 }

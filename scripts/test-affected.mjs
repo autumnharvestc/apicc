@@ -7,7 +7,8 @@ import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
 import { heavy, acquire, supervisedChecks } from './lib/affected/batches.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
-import { validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
+import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
+import { activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
 import {proofPlan,product,restore,pinImage,builtImage} from './lib/affected/proof-plan.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
 import { plan, jobs, documentation } from './lib/affected/plan.mjs';
@@ -18,7 +19,7 @@ import {tools} from './lib/affected/tools.mjs';
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
-  supersede:{type:'string'}, 'wait-seconds':{type:'string'},
+  'source-run':{type:'string',multiple:true},supersede:{type:'string'}, 'wait-seconds':{type:'string'},
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
   'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
@@ -56,7 +57,7 @@ function importEvidence(current, stored) {
   const id = options['report-id'];
   if (id && !validId(id)) throw Error('无效报告 ID');
   let report = id && load(join(home, 'runs', id + '.json'));
-  if (report?.schemaVersion && !readReport(home,id)) throw Error('缺少完整凭证');
+  if (report?.schemaVersion && !readReport(home,id,false,true)) throw Error('缺少完整凭证');
   if (id && !report) throw Error('未找到验证报告');
   if (report && !report.clean) {
     const now=snapshot(root, report.base);
@@ -65,9 +66,10 @@ function importEvidence(current, stored) {
     report = bindCandidate(report, now, clean(), observed.heads[0]);
   }
   const info = feedback(observed, report, options['link-source']);
-  const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length;
+  const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length && !info.unresolved.length;
   if (!options.explain && !empty) {
     mkdirSync(home, {recursive:true});
+    if(info.failures.length||info.typeErrors.length||info.unresolved.length) revoke(home,report,info.heads);
     save(historyPath, mergeHistory(stored, observed.coverage, info.corrections, info.priorities));
     saveCiFeedback(home, info, load, save);
   }
@@ -135,7 +137,10 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
   report.proofPlan=proofPlan(frozen,checks,id);
   const archive=verified ? originalRuns(home,prior):[];
-  const available=candidatesFor(current,frozen,report,archive);
+  frozen.stores=new Map();
+  report.requestedSources=options['source-run']??[];
+  const imported=externalRuns(current,report.requestedSources,frozen.stores);
+  const available=candidatesFor(current,frozen,report,[...imported,...archive]);
   const observed=new Map();
   report.decisions=report.proofPlan.map((row,i)=>{
     const decision=lookup(row,checks[i],observed,available);
@@ -209,8 +214,13 @@ async function execute(state,lease) {
       if(next) save(baseline,next);
       if(!cancel) save(join(home,'latest.json'),r);
     };
-    if(cancel) write();
-    else await lease.publish(write);
+    const guarded=()=>change(home,db=>{
+      finishEpochs(db,r);
+      if(next && r.reusedChecks.some(link=>!activeLink(home,link,db))) throw Error('发布前来源失效');
+      return write;
+    });
+    if(cancel) guarded();
+    else await lease.publish(guarded);
     log('命令',checks.length,'实跑',r.executed.length,'沿用',r.reusedChecks.length,'失效或缺证',r.invalidated.length,
       '失败序号',r.failedChecks.join(',')||'无','未执行序号',r.notRunChecks.join(',')||'无','缺口',r.gaps.length);
     log('结果',status,'报告',output);
@@ -225,9 +235,11 @@ async function execute(state,lease) {
     return finish('joined',0);
   }
   if(!checks.length && !r.gaps.length) return finish(r.changes.length?'docs-only':'no-changes',0);
+  const reservations=begin(home,r,r.decisions.filter(d=>d.state==='execute'||r.fresh||r.quick||r.ciFailures.length).map(d=>d.index));
   save(baseline,{id,passed:false});
   save(output,r);
   const todo=checks.filter((s,i)=>!r.reusedChecks.some(x=>x.index===i));
+  for(const link of r.reusedChecks) retain(home,frozen.stores.get(link.run),link);
   const isolated=todo.length && !frozen.restrictions.length ? isolate(current,frozen) : undefined;
   r.isolated=!!isolated;
   r.initialDecisions=structuredClone(r.decisions);
@@ -251,6 +263,7 @@ async function execute(state,lease) {
       decision.decidedAt=Date.now();
       r.decisions[index]=decision;
       if(decision.state==='reuse') {
+        retain(home,frozen.stores.get(decision.run),decision);
         if(decision.product) restore(artifactDir(home,decision.run,decision.sourceIndex),join(cwd,row.output),decision.product);
         actual.set(index,decision);
         r.reusedChecks.push(decision);
@@ -265,11 +278,13 @@ async function execute(state,lease) {
         if(step.env?.APICC_AFFECTED_ACCEPTANCE_IMAGE && (!jar || product(jarFolder,'jar').hash!==jar.hash))
           throw Error('消费前服务制品与本轮记录不符');
       }
+      const epoch=reservations.get(index)??begin(home,r,[index]).get(index);
       log('[执行]',index+1,step.tool,...step.args);
       const start=Date.now();
       const result=await run(runtime.tool,runtime.args,false,runtime.env,cwd,lease);
       const record=observation(cwd,step,runtime,index,start,result);
       record.input=decision.input;
+      record.epoch=epoch;
       if(tag) record.imageId=imageId;
       if(result.status===0 && step.tool==='docker' && step.args[0]==='build') {
         imageId=builtImage(runtime,imageFor(step.args[step.args.indexOf('-t')+1]));
@@ -309,7 +324,7 @@ async function execute(state,lease) {
   if(digest(frozen.identity)!==digest(r.after) || digest(current)!==digest(after) ||
     digest(r.events)!==digest(obligations(after))) return finish('changed-during-run',2);
   for(const link of r.reusedChecks) {
-    const source=readReport(home,link.run,false);
+    const source=readReport(home,link.run,false,true);
     if(!source || !complete(source) || !validLink(home,link,source.results))
       r.gaps.push('来源已失效 '+link.run);
   }
@@ -362,6 +377,9 @@ async function scheduled(initial,signal) {
   } finally {await lease.close({quarantine:lease.quarantine||lease.dirty()});}
 }
 async function main(signal) {
+  const ids=options['source-run'];
+  if(ids && (!options['all-affected']||options.feedback||options.fresh||options.quick||
+      ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)) throw Error('无效或重复来源，只能配合 -AllAffected 核证');
   if((options.supersede&&(!validId(options.supersede)||options.feedback||options.explain))||
     (options['wait-seconds']!==undefined&&!/^[1-9][0-9]{0,5}$/.test(options['wait-seconds']))) throw Error('无效的替代标识或排队时限');
   if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
