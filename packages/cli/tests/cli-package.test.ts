@@ -62,7 +62,11 @@ it("Q01-6 installs the four real tarballs offline and starts the CLI outside the
       expect(projects).not.toContain("target:");
       const ref = projects.match(/project:[\w-]+/)?.[0];
       expect(ref).toBeTruthy();
-      expect(invoke("--project", ref!)).toMatch(/target:[\w-]+/);
+      const target = invoke("--project", ref!).match(/target:[\w-]+/)?.[0];
+      expect(target).toBeTruthy();
+      const preview = invoke("--project", ref!, "--target", target!);
+      expect(preview).toContain(fixture.baseUrl);
+      expect(preview).toContain("/saved-case");
       expect(fixture.requests).toEqual([]);
     } finally { await fixture.close(); }
   } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }

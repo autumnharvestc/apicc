@@ -2110,7 +2110,7 @@ async function runCliCommand(
       const result = generatePluginPackage(name, opts.dir);
       for (const w of result.warnings) log(`[警告] ${w}`);
       log(`已生成插件脚手架: ${result.dir}`);
-      log("下一步：进入该目录 pnpm install → pnpm build → pnpm test（契约自检），详见目录内 README.md");
+      log("进入生成目录，按 README.md 先用 pnpm add -D 安装本地插件 SDK 的 .tgz 包，再执行 pnpm build 和 pnpm test。");
     });
 
   try {

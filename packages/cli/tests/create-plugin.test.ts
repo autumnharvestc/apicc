@@ -78,6 +78,9 @@ describe("create-plugin 脚手架", () => {
 
     const readme = readFileSync(join(genDir, "README.md"), "utf8");
     expect(readme).toContain("plugins.json");
+    expect(readme).toContain("pnpm add -D");
+    expect(readme).not.toMatch(/C:\/path|f7a-author-sdk-\d+/);
+    expect(logs.join("\n")).toMatch(/pnpm add -D.*\.tgz.*pnpm build.*pnpm test/);
     expect(logs.join("\n")).toContain("apicc-plugin-demo");
   });
 

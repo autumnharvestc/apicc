@@ -64,7 +64,7 @@ if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
 
 CLI 传输在创建时固定工作区绝对路径。默认只读，`allowRun` 同时控制准备、发起、取消和丢弃票据。只开 AI、写入或压测权限不会授予普通运行权限。远程 MCP 的能力以服务的项目授权和逐次审批为准。
 
-`PlatformError.code` 优先采用工具回执的稳定错误码，MCP 只有文字时为 `tool_error`。原工具回执的安全字段保留在 `error.receipt?.data`。收到 `collection-changed` 或 `revision_conflict` 应重新预览。遇到 `report-budget` 可读回执里的首条失败，按 `section="failures"`、`limit=1` 和 `nextCursor` 继续读。超时或通信中断可能没有回执，只用原意图对账。
+`PlatformError.code` 优先采用工具回执的稳定错误码，MCP 版本 1 的错误回执若只有文字且无有效错误码，返回 `tool_error`。缺少结构化回执、版本缺失或不匹配时返回 `invalid_receipt`。原工具回执的安全字段保留在 `error.receipt?.data`。收到 `collection-changed` 或 `revision_conflict` 应重新预览。遇到 `report-budget` 可读回执里的首条失败，按 `section="failures"`、`limit=1` 和 `nextCursor` 继续读。超时或通信中断可能没有回执，只用原意图对账。
 
 工作流带输入时，先调用 `project.previewPlan("workflow", target)`，再把同一份输入和所需的草稿批准值交给 `prepare`。CLI 每个调用都是独立进程，要用 `startWithInputs(ticketId, intentId, inputs)` 重新提供原输入。MCP 由原宿主保有输入，使用 `start(ticketId, intentId)`。
 

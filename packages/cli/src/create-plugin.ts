@@ -163,18 +163,18 @@ API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范�
 
 ## 构建与测试
 
-先在 apicc 仓库构建 SDK 并本地 pack（不发布）：
+在 apicc 仓库根目录构建插件 SDK 并记下压缩包路径。已有对应版本的本地包时可以跳过构建。
 
 \`\`\`powershell
 pnpm -C packages/plugin-sdk build
-pnpm -C packages/plugin-sdk pack --pack-destination ../../local/f7a-author-sdk-20261023
+pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.0.tgz).Path
 \`\`\`
 
-在本作者目录安装该实际 tarball 的绝对路径；SDK 尚未发布时不要依赖 npm 下载：
+在同一 PowerShell 窗口切换到生成的插件目录。若使用已有压缩包，先将 $sdk 设为该文件的绝对路径。
 
 \`\`\`powershell
-pnpm add -D "C:/path/to/apicc/local/f7a-author-sdk-20261023/apicc-plugin-sdk-0.1.0.tgz"
-pnpm install
+pnpm add -D "$sdk"
 pnpm build
 pnpm test
 \`\`\`
@@ -183,10 +183,10 @@ pnpm test
 
 ## 本地登记与执行
 
-由用户主动在用户级 \`~/.apicc/plugins.json\` 登记包根目录（包含 apicc-plugin.json）：
+在生成目录运行下面的 PowerShell 片段，预览当前插件的登记内容。确认信任该包后，将这一项合并到用户级 \`~/.apicc/plugins.json\` 的 plugins 数组，保留已登记的其他项。
 
-\`\`\`json
-{ "plugins": [{ "source": "C:/path/to/${name}", "config": {} }] }
+\`\`\`powershell
+@{ plugins = @(@{ source = (Resolve-Path -LiteralPath .).Path; config = @{} }) } | ConvertTo-Json -Depth 4
 \`\`\`
 
 source 也可为已安装包名或 apicc-plugin.json 文件；相对路径以用户清单所在目录为基准。

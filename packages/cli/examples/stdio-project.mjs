@@ -65,6 +65,7 @@ async function main() {
     const location=args.agent?{kind:"agent",agentId:args.agent}:{kind:"local"};
     const ticket=await project.prepare({targetRef:choice.targetRef,location,environmentId:args.environment});
     console.log("预览",selected.name,choice.apiName,choice.name,choice.method,choice.path,
+      ticket.destination && ticket.destination !== "unresolved" ? ticket.destination : "目标源站未解析",
       ticket.requestSelection,ticket.environmentId??"无环境",location.agentId??"本机",ticket.definitionRevision);
     if(!args.approve) {
       await project.discard(ticket.ticketId);

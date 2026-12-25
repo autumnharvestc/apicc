@@ -21,7 +21,7 @@ $target = Read-Host '按模块、接口和用例核对后复制 target 引用'
 node ./stdio-project.mjs @scope --project $project --target $target
 ```
 
-第三条 Node 命令只准备并释放票据。核对服务地址、请求来源、版本、环境和执行位置。确认允许调用测试服务后，单独运行下面两条命令。回查会使用新的宿主进程。
+第三条 Node 命令只准备并释放票据。核对预览中的目标源站、接口路径、请求来源、版本、环境和执行位置。若源站依赖运行时变量，示例显示「目标源站未解析」。请先在可信配置中确认变量与最终目标。确认允许调用测试服务后，单独运行下面两条命令。回查会使用新的宿主进程。
 
 ```powershell
 $intent = [guid]::NewGuid().ToString()
