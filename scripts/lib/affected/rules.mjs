@@ -12,6 +12,9 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('发布包说明', /^(?:packages\/(?:cli\/platform-sdk|plugin-sdk)\/README\.md|examples\/plugin-sdk-v1\/.*\.md)$/, 'packages/cli/tests/cli-package.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),
+  rule('代理部署说明', /^apps\/runner-agent\/README\.md$/, 'apps/runner-agent/tests/e2e-server.test.ts'),
+  rule('夹具前提', /^packages\/execution\/tests\/sourceHost\/git-fixture-prerequisites\.md$/, 'packages/execution/tests/sourceHost/process.test.ts'),
   rule('无头制品与插件示例', /^(?:packages\/(?:cli\/package|plugin-sdk\/(?:package|tsconfig))\.json|examples\/plugin-sdk-v1\/)/,
     'packages/plugin-sdk/tests/contracts.test.ts','packages/cli/tests/cli-package.test.ts','packages/cli/tests/create-plugin.test.ts','packages/cli/tests/platform-artifact.test.ts'),
   rule('临时 Mock 子进程与停止', /^packages\/cli\/src\/automation\/mock(?:Host|Worker)?\.ts$/,
@@ -201,7 +204,8 @@ export const rules = [
   { ...rule('桌面私有变量与压测进程', /^(?:apps\/desktop\/src\/main\/(?:privateVariables|online\/(?:stressProcess|stressChild))|packages\/core\/src\/credentials\/privateVariables)\.ts$/,
     desktop('main/online/execution'),desktop('main/privateVariables'),panel('EnvPanel'),core('privateVariables')),quickPriority:true },
   rule('需求追踪', /^scripts\/check-requirements\.mjs$/, 'scripts/tests/requirements.test.mjs'),
-  rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.)/, 'scripts/tests/affected.test.mjs'),
+  rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.)/, 'scripts/tests/affected.test.mjs',
+    'scripts/tests/affected-delivery.test.mjs','scripts/tests/affected-receipts.test.mjs'),
   rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs'),
   { ...rule('Windows 来源进程打包探针', /^(?:apps\/desktop\/scripts\/(?:smoke-dir\.mjs|source-host-package-probe\.(?:mjs|d\.mts))|packages\/execution\/(?:scripts\/build-source-host-resources\.mjs|src\/source-host\/(?:owned-process\.cs|(?:process|tools)\.ts)))$/,
     desktop('source-host-package-probe')), quickPriority: true },

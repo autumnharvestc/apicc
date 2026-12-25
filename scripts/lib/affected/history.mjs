@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { deferredTests, exceedsLimit, isTest, jobs, pendingGap } from './plan.mjs';
+import { complete, members } from './receipts.mjs';
 import { hash } from './git.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
@@ -93,7 +94,8 @@ export function feedback(observed, report, links = []) {
   if (report && (heads.length !== 1 || !sha.test(report.head) || heads[0] !== report.head)) {
     throw Error('CI 与验证报告的提交不一致，拒绝归因');
   }
-  if (report && !(report.status === 'passed' && report.passed === true && !Object.keys(report.pending ?? {}).length)
+  if (report?.schemaVersion && !complete(report) && !completedQuick(report)) throw Error('验证报告不完整');
+  if (report && !complete(report) && !(report.status === 'passed' && report.passed === true && !Object.keys(report.pending ?? {}).length)
       && !completedQuick(report)) {
     throw Error('仅可对照成功报告或仅因快速核查上限而不完整且所选检查全部成功的报告');
   }
@@ -109,14 +111,16 @@ export function feedback(observed, report, links = []) {
       if (sources.length) (deferred ? priorities : corrections)[test] = {head:report.head, sources};
     }
   }
-  return { heads, failures, typeErrors, unresolved, selected, pending, omitted, corrections, priorities, reportStatus:report?.status,
+  const reusedFailures=selected.filter(f=>report.reusedChecks?.some(item=>members(report.checks[item.index]).includes(f)));
+  const origins=Object.fromEntries(reusedFailures.map(f=>[f,report.reusedChecks.find(item=>members(report.checks[item.index]).includes(f)).run]));
+  return { heads, failures, typeErrors, unresolved, selected, pending, omitted, reusedFailures, origins, corrections, priorities, reportStatus:report?.status,
     coverageFiles:Object.keys(observed.coverage).length, compared:!!report };
 }
 
 // A failed file needs a recheck even when there is no verified causal source link.
 // Limit that obligation to a repair based on this exact commit, never an arbitrary ancestor.
 function verifiedHead(info) {
-  if (info?.compared === true && ['passed', 'incomplete'].includes(info.reportStatus) &&
+  if (info?.compared === true && ['passed', 'covered', 'incomplete'].includes(info.reportStatus) &&
       info.heads?.length === 1 && sha.test(info.heads[0]) && Array.isArray(info.failures)) return info.heads[0];
 }
 
@@ -139,6 +143,14 @@ export function loadCiRetests(home, current, load) {
 }
 
 export function saveCiFeedback(home, info, load, save) {
+  const incoming=verifiedHead(info);
+  if(incoming && info.failures.length) {
+    // A later occurrence of the same failure is a new obligation, even for the same commit.
+    const path=join(home,'ci-events-'+incoming+'.json');
+    const updated={...load(path)};
+    for(const f of info.failures) updated[f]=crypto.randomUUID();
+    save(path,updated);
+  }
   const latest = join(home, 'feedback.json');
   // Migrate pre-upgrade feedback before even a coverage-only import can overwrite it.
   for (const receipt of [load(latest), info]) {

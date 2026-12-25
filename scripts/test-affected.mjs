@@ -1,12 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { snapshot, delta, hash } from './lib/affected/git.mjs';
-import { runChecks, isTestBatch } from './lib/affected/batches.mjs';
-import { plan, jobs, checkJavaReports } from './lib/affected/plan.mjs';
+import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
+import { runChecks } from './lib/affected/batches.mjs';
+import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
+import { evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, reuseWhole, validId } from './lib/affected/receipts.mjs';
+import { observation, runtimeStep } from './lib/affected/execution.mjs';
+import { plan, jobs, documentation } from './lib/affected/plan.mjs';
 import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
+
+import {tools} from './lib/affected/tools.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -17,40 +22,28 @@ const { values: options } = parseArgs({options:{
   feedback: {type:'string'}, 'report-id': {type:'string'}, 'link-source': {type:'string', multiple:true},
 }});
 const log = options.json ? console.error : console.log;
-const load = path => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : undefined;
-function save(path, data) {
-  const tmp = path + '.' + randomUUID();
-  writeFileSync(tmp, JSON.stringify(data, null, 2));
-  renameSync(tmp, path);
-}
-function run(tool, args, capture = false, env = {}) {
+function run(tool, args, capture = false, env = {}, cwd=root) {
   const shell = process.platform === 'win32' && ['pnpm', 'mvn'].includes(tool);
   if (shell && args.some(a => !/^[a-z0-9_.,/=:.-]+$/i.test(a))) throw Error('命令参数不安全');
   return spawnSync(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
-    cwd: root, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
-    env: { ...process.env, ...env, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
+    cwd, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
+    env: { ...(cwd===root?process.env:withoutGit), ...env, NODE_TEST_CONTEXT:undefined, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
   });
-}
-function tools() {
-  const versions = { node: process.version, execPath: process.execPath };
-  for (const tool of ['pnpm', 'mvn']) {
-    const result = run(tool, ['--version'], true);
-    versions[tool] = result.status === 0 ? result.stdout.trim() : '不可用';
-  }
-  const child = run('pnpm', ['--config.verify-deps-before-run=false', '-C', 'apps/desktop', 'exec', 'node', '--version'], true);
-  versions.pnpmNode = child.status === 0 ? child.stdout.trim().split(/\r?\n/).at(-1) : '不可用';
-  return versions;
 }
 const historyPath = join(home, 'history.json');
 function importEvidence(current, stored) {
   const observed = evidence(options.feedback, current.files);
   if (observed.heads.length > 1) throw Error('请按提交分别导入 CI 证据');
   const id = options['report-id'];
-  if (id && !/^[\da-f-]{36}$/.test(id)) throw Error('无效报告 ID');
+  if (id && !validId(id)) throw Error('无效报告 ID');
   let report = id && load(join(home, 'runs', id + '.json'));
+  if (report?.schemaVersion && !readReport(home,id)) throw Error('缺少完整凭证');
   if (id && !report) throw Error('未找到验证报告');
   if (report && !report.clean) {
-    report = bindCandidate(report, snapshot(root, report.base), clean(), observed.heads[0]);
+    const now=snapshot(root, report.base);
+    if (report.candidate && (report.branch!==now.branch || !ancestor(root,report.head,now.head) ||
+        candidate(now,[]).identity.inventory!==report.candidate.inventory)) throw Error('工作树与原报告不一致');
+    report = bindCandidate(report, now, clean(), observed.heads[0]);
   }
   const info = feedback(observed, report, options['link-source']);
   const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length;
@@ -66,6 +59,7 @@ function importEvidence(current, stored) {
     if (info.reportStatus === 'incomplete') log('对照快速核查记录，仅用于归因，原报告仍为 incomplete');
     for (const file of info.failures) {
       if (!report) log('未对照验证报告', file);
+      else if (info.reusedFailures.includes(file)) log('沿用后失败',file,info.origins[file]);
       else if (info.selected.includes(file)) log('已执行仍失败', file);
       else {
         const link = info.priorities[file] ?? info.corrections[file];
@@ -83,105 +77,172 @@ function clean() {
   const result = run('git', ['status','--porcelain','--untracked-files=normal'], true);
   return result.status === 0 && !result.stdout.trim();
 }
-function main() {
-  const allAffected = !!options['all-affected'];
-  const reviewedInfrastructure = options['reviewed-infrastructure'];
-  if (reviewedInfrastructure && !allAffected) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
-  if (allAffected && options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
-  if (!options.feedback && (options['report-id'] || options['link-source'])) throw Error('反馈参数需要 -Feedback');
-  const history = mergeHistory(load(historyPath), {}, {});
-  const environment = tools();
-  const current = snapshot(root, options.feedback ? 'HEAD' : options.base, environment);
-  if (options.feedback) return importEvidence(current, history);
-  process.env.APICC_AFFECTED_HEAD = current.head;
-  const baseline = join(home, hash(current.branch + current.base) + '.json');
-  const ciFailures = loadCiRetests(home, current, load);
-  const prev = !options.fresh && !allAffected && load(baseline);
-  const reusable = prev?.passed && prev.history === historyKey(history, ciFailures) && /^[a-f0-9]{40}$/.test(prev.head)
-    && run('git', ['merge-base', '--is-ancestor', prev.head, current.head], true).status === 0;
-  const changes = delta(current, prev, reusable);
-  const p = plan({...current, changes, ciFailures, reviewedInfrastructure, extra: options.extra, quick:options.quick, allAffected, history:indexHistory(history)});
-  const id = randomUUID();
-  const checks = jobs({...p, id});
-  process.env.APICC_AFFECTED_RUN = id;
-  const report = { id, head:current.head, base:current.base, branch:current.branch, environment, ...p, checks,
-    clean:clean(), digest:hash(JSON.stringify(current.content)),
-    status: 'planned', passed:false, results:[], reused: reusable && prev.environment === current.environment ? prev.id : undefined };
-  const count = Object.keys(p.tests).length;
-  log('基线', current.base, '→', current.head, '分支', current.branch);
-  log('Node', environment.node, 'pnpm', environment.pnpm, 'pnpm 子进程 Node', environment.pnpmNode);
-  if (report.reused) log('增量基于已验证快照', report.reused);
-  log('变更', changes.length, '个文件，选中', count, '个测试文件。模块', p.modules.join(', '));
-  for (const file of changes) log('  ' + file);
-  for (const [file, reasons] of Object.entries(p.tests)) {
-    log('  →', file);
-    for (const reason of reasons) log('    ', reason);
-  }
-  for (const step of checks) log('  $', step.tool, ...step.args);
-  for (const file of Object.keys(p.pending)) log('  待验证', file);
-  for (const file of p.deferredPriorities) log('快速核查未覆盖优先项', file);
-  for (const gap of p.gaps) log('覆盖缺口', gap);
-  if (p.reviewDigest && options.explain && !p.reviewed) log('单独复核配置后可指定 -ReviewedInfrastructure', p.reviewDigest);
-  if (p.reviewed) log('已核对基础设施摘要', p.reviewDigest);
-  if (Object.keys(p.pending).length) log('请用相同基线 -AllAffected 补齐全部增量');
-  for (const message of p.blocked) log('停止', message);
-  const print = () => { if (options.json) console.log(JSON.stringify(report)); };
-  if (options.explain) {
-    print();
-    return p.blocked.length || p.gaps.length ? 2 : 0;
-  }
-  mkdirSync(join(home, 'runs'), {recursive:true});
-  const output = join(home, 'runs', id + '.json');
-  const finish = (status, code) => {
-    report.status = status;
-    report.passed = status === 'passed';
-    report.failedChecks = report.results.flatMap((r, i) => r.code !== 0 || r.signal || r.error ? [i + 1] : []);
-    report.notRunChecks = checks.slice(report.results.length).map((_, i) => report.results.length + i + 1);
-    log('命令', checks.length, '尝试执行', report.results.length, '失败序号', report.failedChecks.join(',') || '无',
-      '未执行序号', report.notRunChecks.join(',') || '无');
-    save(output, report);
-    save(join(home, 'latest.json'), report);
-    log('结果', status, '报告', output);
-    print();
-    return code;
-  };
-  if (p.blocked.length) return finish('blocked', 2);
-  if (!checks.length && !p.gaps.length) return finish(changes.length ? 'docs-only' : 'no-changes', 0);
-  // Never fall back to an older success after an interrupted or failed recheck.
-  save(baseline, {id, passed:false});
-  save(output, report);
-  const batches = checks.filter(isTestBatch).length;
-  let batch = 0;
-  const failed = runChecks(checks, step => {
-    log('[执行]', report.results.length + 1, isTestBatch(step) ? `[测试批次 ${++batch}/${batches}]` : '', step.tool, ...step.args);
-    const start = Date.now();
-    const result = run(step.tool, step.args, false, step.env);
-    report.results.push({...step, code:result.status, ms:Date.now()-start, error:result.error?.message, signal:result.signal});
-    save(output, report);
-    if (result.error) log(result.error.message);
-    if (result.status === 0 && step.tool === 'mvn') for (const name of checkJavaReports(root, step.args, start)) {
-      const message = '没有本轮成功且实际执行的 Surefire 报告 ' + name;
-      log(message);
-      report.gaps.push(message);
-    }
-    return result;
-  });
-  if (failed) return finish('failed', 1);
-  const after = snapshot(root, options.base, tools());
-  if (hash(JSON.stringify(current)) !== hash(JSON.stringify(after))) return finish('changed-during-run', 2);
-  if (p.gaps.length) return finish('incomplete', 2);
-  const { files, ...state } = current;
-  const observed = join(home, 'observations');
-  const local = existsSync(observed) ? evidence(observed, current.files).coverage : {};
-  const fresh = Object.fromEntries(Object.entries(local).filter(([f,v]) => v.head === current.head && v.run === id && Object.hasOwn(p.tests,f)));
-  report.coverageFiles = Object.keys(fresh);
-  for (const f of Object.keys(p.tests)) {
-    if (f.endsWith('.test.ts') && !fresh[f]) log('未采集到执行路径，保留静态关联', f);
-  }
-  const next = mergeHistory(history, fresh, {});
-  save(historyPath, next);
-  save(baseline, {...state, id, passed:true, history:historyKey(next, ciFailures)});
-  return finish('passed', 0);
+const startedAt=Date.now();
+function obligations(current) {
+  const list=loadCiRetests(home,current,load);
+  const events=[...new Set([current.head,current.base])].map(h=>load(join(home,'ci-events-'+h+'.json')));
+  return Object.fromEntries(list.map(f=>[f,digest(events.map(e=>e?.[f]??null))]));
 }
-try { process.exitCode = main(); }
-catch (e) { console.error(e.message); process.exitCode = 1; }
+function prepare(current,history,environment) {
+  const allAffected=!!options['all-affected'], fresh=!!options.fresh, quick=!!options.quick;
+  const reviewedInfrastructure=options['reviewed-infrastructure'];
+  const baseline=join(home,hash(current.branch+current.base)+'.json');
+  let prior;
+  try { prior=load(baseline); } catch { log('历史快照损坏，按原范围检查'); }
+  const receipt=prior?.passed && readReport(home,prior.id);
+  const probe=receipt && candidate(current,receipt.checks);
+  const verified=receipt && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
+    !probe.restrictions.some(reason=>reason.includes('冻结')) && complete(receipt) && receipt.snapshotKey===digest(prior) &&
+    ancestor(root,prior.head,current.head) && prior.root===root && prior.environment===current.environment &&
+    prior.commit===current.commit && prior.history===historyKey(history,[]);
+  const prev=verified && !fresh && !allAffected ? prior : undefined;
+  const changes=delta(current,prev,!!prev);
+  const events=obligations(current);
+  const relevant=current.changes.some(f=>!documentation(f));
+  const ciFailures=relevant ? Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f]) : [];
+  const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected};
+  if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
+  const p=plan({...input,ciFailures,history:indexHistory(history)});
+  const id=randomUUID();
+  const checks=jobs({...p,id});
+  const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
+  frozen.clean=clean();
+  const report={schemaVersion:2,id,startedAt,head:current.head,base:current.base,branch:current.branch,
+    environment,...p,checks,quick,fresh,ciFailures,events,extra:options.extra??[],candidate:frozen.identity,
+    limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
+    status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
+    executed:[],sources:[],invalidated:[],reusedChecks:[]};
+  report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
+  if(!ciFailures.length && verified && !fresh && allAffected) {
+    report.reusedChecks=reuseWhole(home,current,frozen,report,prior);
+  }
+  report.sources=[...new Set(report.reusedChecks.map(r=>r.run))];
+  const reason=fresh?'强制刷新':ciFailures.length?'CI 失败需要复验':frozen.restrictions[0]??
+    (!verified?'缺少对应的有效快照':'候选、计划或原始证明不一致');
+  if(allAffected && !report.reusedChecks.length)
+    report.invalidated=checks.map((step,index)=>({index,commandId:commandId(step),reason}));
+  return {baseline,prior:verified?prior:null,report,frozen,input,history,current};
+}
+function describe(r) {
+  log('基线',r.base,'→',r.head,'分支',r.branch);
+  log('Node',r.environment.node,'pnpm',r.environment.pnpm,'pnpm 子进程 Node',r.environment.pnpmNode);
+  if(r.reused) log('增量基于已验证快照',r.reused);
+  log('变更',r.changes.length,'个文件，选中',Object.keys(r.tests).length,'个测试文件。模块',r.modules.join(', '));
+  if(options.explain) {
+    for (const f of r.changes) log('  '+f);
+    for (const [f,reasons] of Object.entries(r.tests)) {
+      log('  →',f);
+      for(const reason of reasons) log('    ',reason);
+    }
+    for(const [i,step] of r.checks.entries()) log('  $',step.tool,...step.args,
+      r.invalidated.find(x=>x.index===i)?.reason??'');
+  }
+  for(const source of r.sources) log('沿用原实跑',source);
+  for(const f of Object.keys(r.pending)) log('  待验证',f);
+  for(const f of r.deferredPriorities) log('快速核查未覆盖优先项',f);
+  for(const gap of r.gaps) log('覆盖缺口',gap);
+  if(r.reviewDigest && options.explain && !r.reviewed) log('单独复核配置后可指定 -ReviewedInfrastructure',r.reviewDigest);
+  if(r.reviewed) log('已核对基础设施摘要',r.reviewDigest);
+  for(const message of r.blocked) log('停止',message);
+  for(const message of r.limitations) log('限制',message);
+}
+function execute(state) {
+  const {current,history,input,frozen,baseline,report:r,prior}=state;
+  const {id,checks}=r;
+  process.env.APICC_AFFECTED_HEAD=current.head;
+  process.env.APICC_AFFECTED_RUN=id;
+  const output=reportPath(home,id);
+  function finish(status,code,next) {
+    r.status=status;
+    r.passed=status==='passed';
+    r.coverageComplete=r.allAffected && (r.passed||status==='covered');
+    r.executed=r.results.map(x=>x.index+1);
+    r.failedChecks=r.results.filter(x=>x.code!==0||x.signal||x.error).map(x=>x.index+1);
+    const done=new Set([...r.executed,...r.reusedChecks.map(x=>x.index+1)]);
+    r.notRunChecks=checks.flatMap((_,i)=>done.has(i+1)?[]:[i+1]);
+    r.finishedAt=Date.now();
+    r.elapsedMs=r.finishedAt-r.startedAt;
+    if(next) { r.snapshotKey=digest(next); r.evidenceEpoch=evidenceEpoch(home,r.head,r.base); }
+    save(output,r);
+    seal(home,r);
+    if(next) save(baseline,next);
+    save(join(home,'latest.json'),r);
+    log('命令',checks.length,'实跑',r.executed.length,'沿用',r.reusedChecks.length,'失效或缺证',r.invalidated.length,
+      '失败序号',r.failedChecks.join(',')||'无','未执行序号',r.notRunChecks.join(',')||'无','缺口',r.gaps.length);
+    log('结果',status,'报告',output);
+    if(options.json) console.log(JSON.stringify(r));
+    return code;
+  }
+  if(r.blocked.length) return finish('blocked',2);
+  if(!checks.length && !r.gaps.length) return finish(r.changes.length?'docs-only':'no-changes',0);
+  save(baseline,{id,passed:false});
+  save(output,r);
+  const todo=checks.filter((s,i)=>!r.reusedChecks.some(x=>x.index===i));
+  const isolated=todo.length && !frozen.restrictions.length ? isolate(current,frozen) : undefined;
+  r.isolated=!!isolated;
+  const cwd=isolated?.cwd??root;
+  let failed=false;
+  try {
+    failed=runChecks(todo,step=>{
+      const index=checks.indexOf(step);
+      const runtime=runtimeStep(cwd,home,id,step,index);
+      log('[执行]',index+1,step.tool,...step.args);
+      const start=Date.now();
+      const result=run(runtime.tool,runtime.args,false,runtime.env,cwd);
+      const record=observation(cwd,step,runtime,index,start,result);
+      r.results.push(record);
+      for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
+      save(output,r);
+      if(result.error) log(result.error.message);
+      return result;
+    });
+  } finally { isolated?.close(); }
+  if(failed) return finish('failed',1);
+  const after=snapshot(root,options.base,tools(root));
+  r.after=candidate(after,checks).identity;
+  if(digest(frozen.identity)!==digest(r.after) || digest(current)!==digest(after) ||
+    digest(r.events)!==digest(obligations(after))) return finish('changed-during-run',2);
+  r.gaps.push(...reconcile(r));
+  if(r.gaps.length) return finish('incomplete',2);
+  const observed=join(home,'observations');
+  const local=existsSync(observed)?evidence(observed,current.files).coverage:{};
+  const fresh=Object.fromEntries(Object.entries(local).filter(([f,v])=>v.head===current.head && v.run===id && Object.hasOwn(r.tests,f)));
+  r.coverageFiles=Object.keys(fresh);
+  const next=mergeHistory(history,fresh,{});
+  save(historyPath,next);
+  const updated=plan({...input,ciFailures:r.ciFailures,history:indexHistory(next)});
+  for(const file of Object.keys(updated.tests)) if(!Object.hasOwn(r.tests,file)) r.gaps.push('历史新增必验 '+file);
+  if(r.gaps.length) return finish('incomplete',2);
+  const {files,...snapshotState}=current;
+  if (r.quick) return finish('passed',0);
+  const ack={...prior?.ack};
+  for(const f of r.ciFailures) ack[f]=r.events[f];
+  return finish(r.reusedChecks.length?'covered':'passed',0,{
+    ...snapshotState,id,passed:true,ack,history:historyKey(next,[]),source:r.sources[0]??id,
+  });
+}
+function main() {
+  if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
+  if(options['all-affected']&&options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
+  if(!options.feedback&&(options['report-id']||options['link-source'])) throw Error('反馈参数需要 -Feedback');
+  if(options.feedback&&(options.quick||options.fresh||options.extra)) throw Error('-Feedback 不能与选测同用');
+  if(options.quick&&options['all-affected']) {
+    const message='-Quick 不能与 -AllAffected 同用';
+    log(message);
+    if(options.json) console.log(JSON.stringify({status:'blocked',blocked:[message],passed:false,coverageComplete:false}));
+    return 2;
+  }
+  const history=mergeHistory(load(historyPath),{},{});
+  const environment=tools(root);
+  const current=snapshot(root,options.feedback?'HEAD':options.base,environment);
+  if(options.feedback) return importEvidence(current,history);
+  const state=prepare(current,history,environment);
+  describe(state.report);
+  if(options.explain) {
+    if(options.json) console.log(JSON.stringify(state.report));
+    return state.report.blocked.length||state.report.gaps.length?2:0;
+  }
+  return execute(state);
+}
+try { process.exitCode=main(); }
+catch (e) { console.error(e.message);process.exitCode=1; }

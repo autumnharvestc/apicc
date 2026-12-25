@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {fixture} from './affected-fixture.mjs';
+import * as receipts from '../lib/affected/receipts.mjs';
+
+test('delivery guard binds a clean checked HEAD and a remote observation without publishing it',t=>{
+  const {root,git,file,dir,put,execute,code}=fixture(t);
+  const bare=join(dir,'upstream');
+  git('init','-q','--bare',bare);
+  git('remote','add','upstream',bare);
+  git('add',file);git('commit','-qm','clean');
+  const first=execute(['--all-affected']);
+  const report=execute(['--all-affected']);
+  assert.equal(report.status,'covered');
+  const target={remote:'upstream',branch:'feature',expected:null};
+  const guard=patch=>receipts.delivery(root,report.id,{...target,...patch});
+  assert.equal(guard().status,'ready');
+  assert.throws(()=>guard({after:true}),/远端/);
+  assert.throws(()=>guard({branch:'another'}),/分支/);
+  git('push','-q','upstream','HEAD:refs/heads/feature');
+  assert.throws(()=>guard(),/远端/);
+  const arrived=guard({after:true});
+  assert.equal(arrived.head,git('rev-parse','HEAD'));
+  assert.equal(arrived.ci,'unknown');
+  const problem=join(dir,'ci.log');
+  writeFileSync(problem,'git log -1 --format=%H\n'+arrived.head+'\nFAIL '+file);
+  execute(['--feedback',problem,'--report-id',report.id]);
+  assert.throws(()=>guard({after:true}),/候选/);
+  rmSync(join(root,'local/affected/runs',first.id+'.json'));
+  assert.throws(()=>guard({after:true}),/候选/);
+  put(file,code+';');
+  assert.throws(()=>guard({after:true}),/候选/);
+  git('commit','-qam','moved');
+  assert.throws(()=>guard({after:true}),/候选/);
+});

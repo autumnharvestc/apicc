@@ -1,0 +1,98 @@
+import {execFileSync} from 'node:child_process';
+import {chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+  realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join, resolve} from 'node:path';
+import {hash,withoutGit} from './git.mjs';
+
+export const digest = data => hash(JSON.stringify(data));
+export const ancestor = (root, parent, head) => {
+  if (!/^[0-9a-f]{40}$/.test(parent)) return false;
+  try {
+    execFileSync('git',['merge-base','--is-ancestor',parent,head],{cwd:root,windowsHide:true,stdio:'ignore'});
+    return true;
+  } catch { return false; }
+};
+export function regular(path) {
+  const st=lstatSync(path);
+  if (!st.isFile() || realpathSync.native(path)!==resolve(path)) throw Error('输入含链接或大小写别名');
+  return [st.mode & 0o111,hash(readFileSync(path))];
+}
+export function inventory(root, prefix='', entries={}) {
+  for (const entry of readdirSync(join(root,prefix),{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name,'en'))) {
+    const name=prefix ? prefix+'/'+entry.name : entry.name;
+    if (entry.isDirectory()) inventory(root,name,entries);
+    else entries[name]=regular(join(root,name));
+  }
+  return entries;
+}
+export function manifest(current) {
+  const {root,files}=current;
+  const modes=new Map(execFileSync('git',['ls-files','-s','-z'],{cwd:root,windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024})
+    .split('\0').map(line=>[line.slice(line.indexOf('\t')+1),line.slice(0,6)]));
+  const entries={}, restrictions=[];
+  for (const file of files) {
+    try {
+      if (modes.get(file)==='120000') throw Error('Git 链接');
+      const [x,h]=regular(join(root,file));
+      entries[file]=[x,h,modes.get(file)??(x?'100755':'100644')];
+    } catch {
+      restrictions.push('输入无法冻结，须在原树验证 '+file);
+    }
+  }
+  return {entries,restrictions};
+}
+
+// The Node test adapter has two installed libraries. Materialize their bytes, not pnpm junctions.
+export function nodeLibraries(root) {
+  const libs=[];
+  for (const pkg of ['packages/core/node_modules/typescript','packages/core/node_modules/yaml','apps/desktop/node_modules/yaml']) {
+    if (!existsSync(join(root,pkg))) continue;
+    const source=realpathSync.native(join(root,pkg));
+    libs.push({pkg,source,entries:inventory(source)});
+  }
+  return libs;
+}
+export function candidate(current, checks) {
+  const {entries,restrictions}=manifest(current);
+  const nodeOnly=checks.length>0 && checks.every(s=>s.tool==='node'&&s.args[0]==='--test' &&
+    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery)?|requirements)\.test\.mjs$/.test(f)));
+  let libs=[];
+  if (nodeOnly) {
+    try { libs=nodeLibraries(current.root); }
+    catch { restrictions.push('不能确认安装依赖'); }
+  } else if (checks.length) restrictions.push('当前命令没有独立输入快照');
+  if (process.env.NODE_PATH || process.env.NODE_OPTIONS) restrictions.push('Node 进程有外部加载配置');
+  const inputs=digest(Object.entries(entries).filter(([f])=>!f.startsWith('docs/archives/')));
+  const dependency=digest(libs.map(({pkg,entries})=>[pkg,entries]));
+  const runtime=digest([current.environment,regular(realpathSync.native(process.execPath)),dependency,
+    ['PATH','TEMP','TMP','LANG','TZ','CI','APICC_TEST_PWSH'].map(k=>process.env[k])]);
+  const identity={inputs,runtime,dependency,repository:current.repository, worktree:hash(current.root),
+    head:current.head,tree:current.tree,index:current.index,branch:current.branch,base:current.base,
+    ref:current.ref,commit:current.commit, inventory:digest(entries)};
+  return {entries,libs,restrictions,identity};
+}
+export function deposit(source, target, entries) {
+  for (const [file,[x,h]] of Object.entries(entries)) {
+    const src=join(source,file),dest=join(target,file);
+    const data=readFileSync(src);
+    if (hash(data)!==h) throw Error('冻结时文件变化 '+file);
+    mkdirSync(dirname(dest),{recursive:true});
+    writeFileSync(dest,data,{flag:'wx',mode:x?0o555:0o444});
+    chmodSync(dest,x?0o555:0o444);
+  }
+}
+export function isolate(current, frozen) {
+  const cwd=mkdtempSync(join(tmpdir(),'apicc-verify-'));
+  const close=()=>rmSync(cwd,{recursive:true,force:true,maxRetries:4});
+  try {
+    deposit(current.root,cwd,frozen.entries);
+    for (const {pkg,source,entries} of frozen.libs) deposit(source,join(cwd,pkg),entries);
+    // Provide the exact file list used by scripts that inspect their own checkout.
+    const git=(...args)=>execFileSync('git',args,{cwd,env:withoutGit,windowsHide:true,stdio:'pipe'});
+    git('init','-q');
+    execFileSync('git',['-c','core.autocrlf=false','add','--all'],
+      {cwd,env:withoutGit,windowsHide:true,stdio:'pipe'});
+    return {cwd,close};
+  } catch (e) { close(); throw e; }
+}

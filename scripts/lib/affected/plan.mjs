@@ -68,6 +68,9 @@ const infrastructure = /^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerf
 const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/docker-compose.yml',
   'deploy/k8s/secret.yaml', 'server/src/main/resources/application.yml']);
 
+// Project documentation can be read by packaged examples. Keep it in the plan.
+export const documentation = f => /^(?:docs\/|LICENSE$|(?:[^/]+|deploy\/[^/]+\/README|server\/README)\.md$)/i.test(f);
+
 export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
   const present = new Set(files);
   const importerTests = [sdk+'/tests/contracts.test.ts',cli+'/tests/cli-package.test.ts'];
@@ -88,7 +91,7 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     modules.add(owner(file));
   };
   for (const file of changes) {
-    if (/^(?:docs\/|LICENSE$)|\.md$/i.test(file)) { skipped.push(file); continue; }
+    if (documentation(file)) { skipped.push(file); continue; }
     const scope = owner(file);
     if (dependencies.has(scope)) modules.add(scope);
     if (isTest(file)) {
