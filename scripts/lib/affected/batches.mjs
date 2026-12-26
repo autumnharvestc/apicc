@@ -30,8 +30,10 @@ export function orderChecks(checks,plan) {
   const files=step=>step.args.find(a=>a.startsWith('-Dtest='))?.slice(7).split(',').map(
     n=>'server/src/test/java/'+n.replaceAll('.','/')+'.java')??step.args;
   const priority=step=>{
+    if(plan.localFailures?.length && step.args[0]==='--test'&&files(step).some(f=>plan.localFailures.includes(f)))return -2;
     if(!isTestBatch(step)) return -1;
     const names=files(step);
+    if(names.some(f=>plan.localFailures?.includes(f))) return -0.5;
     if(names.some(f=>plan.ciFailures?.includes(f))) return 0;
     if(names.some(f=>plan.tests[f]?.some(reason=>reason.startsWith('历史CI')))) return 1;
     if(names.some(f=>processRisk.test(f))) return 2;
@@ -85,10 +87,11 @@ export async function supervisedChecks(steps,execute,lease) {
   for(const step of steps) {
     if(lease.cancelled()) break;
     const result=await execute(step);
-    if(!await confirmExit(result,lease)||result.error) return true;
+    if(lease.quarantine||!await confirmExit(result,lease)||result.error) return true;
+    if(result.stop&&result.status===0)break;
     if(result.status!==0) {
       failed=true;
-      if(!isTestBatch(step)||result.status!==1) break;
+      if(result.stop||!isTestBatch(step)||result.status!==1) break;
     }
   }
   return failed;

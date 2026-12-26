@@ -107,3 +107,78 @@ test('even an interrupted or failed Quick invalidates older success',t=>{
   assert.equal(execute(['--all-affected']).status,'passed');
   assert.equal(count(),3);
 });
+
+test('repair journal binds branch and delivery, preserves repeated failures and distinguishes grouped evidence',async t=>{
+  const {repairSet,updateRepairs}=await import('../lib/affected/retests.mjs');
+  const {dir,file,other}=fixture(t);
+  const r={branch:'feature',head:'h1',deliveryBaseline:{sha:'green'},id:'a',
+    results:[{index:0,code:1,tool:'node',args:['--test',file,other],problems:[],counts:[
+      {file,passed:0,failed:1},{file:other,passed:2,failed:0}]}]};
+  updateRepairs(dir,r);
+  assert.deepEqual(repairSet(dir,r).required,[file]);
+  assert.deepEqual(repairSet(dir,{...r,branch:'else'}).required,[]);
+  updateRepairs(dir,{...r,id:'b',results:[{...r.results[0],counts:[]}]});
+  assert.deepEqual(repairSet(dir,r).required,[file,other].sort());
+  const success={...r.results[0],code:0,args:['--test',file],counts:[{file,passed:1,failed:0}]};
+  updateRepairs(dir,{...r,id:'c',status:'passed',quick:true,results:[success]});
+  assert.equal(repairSet(dir,r).required.length,2);
+  updateRepairs(dir,{...r,id:'d',status:'passed',results:[success]});
+  assert.equal(repairSet(dir,r).required.length,2);
+  updateRepairs(dir,{...r,id:'e',status:'passed',results:[{...success,args:['--test',file,other],counts:[...success.counts,{file:other,passed:2,failed:0}]}]});
+  assert.deepEqual(repairSet(dir,r).required,[]);
+});
+
+test('recheck closure includes failed targets and their producers but not siblings',async()=>{
+  const {forcedChecks}=await import('../lib/affected/retests.mjs');
+  const a='scripts/tests/a.test.mjs',b='scripts/tests/b.test.mjs';
+  const steps=[{tool:'pnpm',args:['-C','packages/core','build']},{tool:'node',args:['--test',a]},{tool:'node',args:['--test',b]}];
+  const proof=[{dependencies:[]},{dependencies:[0]},{dependencies:[0]}];
+  assert.deepEqual(forcedChecks(steps,proof,[a]),[0,1]);
+  assert.deepEqual(forcedChecks(steps,proof,['missing']),[0,1,2]);
+});
+
+
+test('CI recheck cannot revoke unrelated independent commands or hide another failure',t=>{
+  const {file,execute,code,put,dir,git,count}=fixture(t);
+  put('scripts/tests/requirements.test.mjs',code);
+  git('add','.');git('commit','-qm','selected two commands');
+  const initial=execute(['--all-affected']);
+  const path=join(dir,'job.log');
+  writeFileSync(path,'git log -1 --format=%H\n'+git('rev-parse','HEAD')+'\nFAIL '+file);
+  execute(['--feedback',path,'--report-id',initial.id]);
+  const retry=execute(['--all-affected']);
+  assert.equal(retry.status,'covered');
+  assert.equal(count(),3);
+  assert.deepEqual(retry.results.map(row=>row.args[1]),[file]);
+  assert.deepEqual(retry.requiredRetests,[file]);
+  assert.ok(retry.repair.executed.length);
+});
+
+test('journal adds an unchanged manual failure to the next plan and stops unrelated tests if still failing',t=>{
+  const {other,file,execute,put,code,count}=fixture(t);
+  const failing='scripts/tests/requirements.test.mjs';
+  put(failing,"import test from 'node:test';test('failed',()=>{throw Error('break')})");
+  const broken=execute(['--all-affected','--extra',other],{exit:1});
+  assert.ok(broken.failedChecks.length);
+  const again=execute(['--all-affected'],{exit:1});
+  assert.deepEqual(again.repair.required,[failing]);
+  assert.equal(again.results.length,1);
+  assert.ok(again.notRunChecks.length);
+  assert.equal(again.coverageComplete,false);
+  put(failing,code);
+  const next=execute(['--all-affected']);
+  assert.deepEqual(next.repair.required,[failing]);
+  assert.deepEqual(execute(['--all-affected','--explain']).repair.required,[]);
+});
+
+
+test('failed cohorts require evidence in the same order and cannot be cleared by unrelated skips',async()=>{
+  const {repairVerified,relatedFailures}=await import('../lib/affected/retests.mjs');
+  const a='scripts/tests/a.test.mjs',b='scripts/tests/b.test.mjs';
+  const row={tool:'node',args:['--test',a,b],code:0,problems:[],counts:[a,b].map(file=>({file,passed:1,skipped:0}))};
+  assert.equal(repairVerified(row,{grouped:true,files:[a,b]}),true);
+  assert.equal(repairVerified(row,{grouped:true,files:[b,a]}),false);
+  row.counts[1].skipped=1;
+  assert.equal(repairVerified(row,{grouped:true,files:[a,b]}),false);
+  assert.equal(relatedFailures(['apps/runner-agent/tests/f7d-acceptance.test.ts']).length,4);
+});

@@ -43,8 +43,8 @@ export function observation(root,step,runtime,index,start,result) {
       }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}
     }
   }
-  if (result.status===0 && step.tool==='mvn') {
-    for (const name of checkJavaReports(root,step.args,start)) problems.push('未找到本轮实际执行的 Surefire 报告 '+name);
+  if (step.tool==='mvn') {
+    for (const name of checkJavaReports(root,step.args,start,counts,result.status)) problems.push('未找到本轮实际执行的 Surefire 报告 '+name);
   }
   return {...step,index,members:files.length,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
     code:result.status,signal:result.signal,error:result.error?.message,counts,problems};

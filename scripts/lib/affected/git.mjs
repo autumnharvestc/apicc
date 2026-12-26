@@ -43,7 +43,9 @@ export function snapshot(root, ref, tools = {}) {
   }));
   const content = Object.fromEntries(changes.map(f => [f, digest(f)]));
   const config = files.filter(f => /^(scripts\/(lib\/affected\/|test-affected)|\.github\/workflows\/)|(^|\/)(package\.json|pnpm-.*yaml|\.npmrc|pom\.xml|(?:vite|vitest|tsconfig).*?\.(ts|json))$/.test(f));
-  const environment = hash(JSON.stringify([process.platform, process.arch, process.execPath, process.version, tools,
+  const packaged=process.env.APICC_RUNNER_E2E_PACKAGED_EXE;
+  const setup=packaged?[packaged,existsSync(packaged)?hash(readFileSync(packaged)):null]:null;
+  const environment = hash(JSON.stringify([process.platform, process.arch, process.execPath, process.version, tools,setup,
     process.env.NODE_OPTIONS, process.env.JAVA_HOME, process.env.CI, affectedWorkers(process.env), config.map(f => [f, digest(f)])]));
   // Staged-only bytes cannot be certified by tests executed against a different worktree.
   const unstaged = new Set(list('diff', '--name-only', '--no-renames', '-z', '--'));

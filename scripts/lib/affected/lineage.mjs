@@ -129,17 +129,18 @@ export function recordFailures(db,branch,head,files,legacy=false) {
   for(const f of files)if(!legacy||!Object.hasOwn(markers,f)) markers[f]=randomUUID();
 }
 
-export function revoke(home,report,heads=[],failures=[]) {
+export function revoke(home,report,heads=[],failures=[],affected=null) {
   if(!report?.proofPlan&&!heads.length) return;
   change(home,db=>{
     if(report&&heads.includes(report.head))recordFailures(db,report.branch,report.head,failures);
-    const keys=report?.proofPlan ? report.proofPlan.map((_,i)=>slot(report,i)):
+    const keys=report?.proofPlan ? report.proofPlan.flatMap((_,i)=>!affected||affected.includes(i)?[slot(report,i)]:[]):
       [...new Set([db.rows,db.links??{}].flatMap(map=>Object.keys(map).filter(k=>heads.includes(map[k].head))))];
     for(const key of keys) {
       invalidate(db,key,'ci-failed');
       db.rows[key]={id:report?.id??null,serial:++db.serial,state:'ci-failed'};
     }
     for(const link of report?.reusedChecks??[]) {
+      if(affected&&!affected.includes(link.index))continue;
       const source=db.rows[link.epoch?.key];
       if(source && source.serial===link.epoch.serial) source.state='ci-failed';
     }

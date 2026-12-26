@@ -9,6 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {hash,snapshot} from './git.mjs';
 import {digest,ancestor,candidate} from './candidate.mjs';
 import {checkDeliveryBaseline,checkpoint,retestHeads,sharedRetests} from './baseline.mjs';
+import {repairToken,repairSet} from './retests.mjs';
 
 export const validId = id => typeof id==='string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id);
 export const load = f=>existsSync(f)?JSON.parse(readFileSync(f,'utf8')):undefined;
@@ -218,7 +219,9 @@ export function sourceRow(report,index) {
 // Look through an already checked reference, always recording the original execution.
 // No partial proof, guessed input or fallback to an older success after a failure.
 export function originalRuns(home,prior) {
-  const previous=prior && readReport(home,prior.id,false);
+  // A selective revocation makes the old delivery unusable as a whole.
+  // Read its sealed inventory, then require a live epoch per original row.
+  const previous=prior && readReport(home,prior.id,false,true);
   if(!previous || previous.quick || previous.schemaVersion!==3 || (!complete(previous)&&!previous.independent)) return [];
   return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(Boolean)
     .map(source=>({source,rows:permittedRows(previous,source).filter(r=>sourceRow(source,r.index))}))
@@ -239,7 +242,7 @@ export function unambiguous(records,conflicts=new Set()) {
 }
 export function candidatesFor(current,frozen,report,sources) {
   if (report.policy==='off' || !report.allAffected || report.quick || report.fresh || report.blocked.length ||
-      report.gaps.length || frozen.mandatory || report.ciFailures.length) return [];
+      report.gaps.length || frozen.mandatory) return [];
   const records=[], conflicts=new Set();
   const rank=({source:{candidate:a}})=>a?.worktree!==frozen.identity.worktree?2:
     a.inventory===frozen.identity.inventory?0:1;
@@ -256,12 +259,19 @@ export function candidatesFor(current,frozen,report,sources) {
        (a.base!==b.base || a.commit!==b.commit || a.branch!==b.branch ||
        !ancestor(current.root,a.head,b.head) || (a.head!==b.head && !frozen.clean)))continue;
     const from=frozen.stores?.get(source.id)??frozen.store;
-    const db=epochs(from);
+    let db;
+    try {db=epochs(from);}
+    catch(e) {
+      // The ledger may have been removed since the local copy was sealed.
+      // No epoch can then be proven live. A corrupt ledger is still fatal.
+      if(e.code==='ENOENT')continue;
+      throw e;
+    }
     for(const r of allowed) {
       if(!sourceRow(source,r.index)||!success(r)||!r.input||!r.portable) continue;
       if(!live(db,source.id,r)||!filesPresent(from,source.id,r)) continue;
       const i=report.checks.findIndex(step=>commandId(step)===r.commandId);
-      if(i<0 || !frozen.isolatedIndexes.includes(i) || !canBorrow(db,report,i)) continue;
+      if(i<0 || report.forcedChecks?.includes(i) || !frozen.isolatedIndexes.includes(i) || !canBorrow(db,report,i)) continue;
       records.push({...r,run:source.id,origin:a.worktree,inventory:a.inventory,planKey:source.planKey});
     }
   }
@@ -278,7 +288,8 @@ export function lookup(row,step,observed,available,report) {
   const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
   if(match) Object.assign(decision,{run:match.run,origin:match.origin,planKey:match.planKey,inventory:match.inventory,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
   else {
-    decision.reasons=[...report.fresh?['强制刷新']:[],...report.ciFailures.length?['CI 失败需要复验']:[],
+    const forced=report.forcedChecks?.includes(row.index);
+    decision.reasons=[...report.fresh?['强制刷新']:[],...forced?[report.ciFailures.length?'CI 失败需要复验':'本地失败需要复验']:[],
       ...report.isolatedIndexes?.includes(row.index)?[]:report.limitations,reason];
     decision.reason=decision.reasons[0];
   }
@@ -301,6 +312,8 @@ export function delivery(root,id,{remote,branch,expected,after=false,round,polic
       !branch || branch!==r.branch || branch==='HEAD') throw Error('目标远端或分支不匹配');
   if(expected!==null && !/^[0-9a-f]{40}$/.test(expected)) throw Error('需明确原远端提交或新分支');
   checkDeliveryBaseline(root,r,remote);
+  const pending=()=>r.repairToken!==repairToken(home,r)||repairSet(home,r).required.length>0;
+  if(pending())throw Error('本地复验状态已经变化');
   const ref='refs/heads/'+branch;
   const actual=git('ls-remote','--refs',remote,ref).split(/\s+/)[0]||null;
   const now=snapshot(root,r.candidate.ref,tools(root));
@@ -313,7 +326,7 @@ export function delivery(root,id,{remote,branch,expected,after=false,round,polic
   if(actual!==(after?r.head:expected) || (!after&&actual&&!ancestor(root,actual,r.head))) throw Error('远端分支已变化或尚未送达');
   change(home,db=>{
     checkDeliveryBaseline(root,r,remote);
-    if(!r.results.every(item=>live(db,id,item)) || !r.reusedChecks.every(link=>activeLink(home,link,db)) ||
+    if(pending()||!r.results.every(item=>live(db,id,item)) || !r.reusedChecks.every(link=>activeLink(home,link,db)) ||
        digest(load(path))!==r.snapshotKey ||
        evidenceEpoch(home,now.head,now.base,r.deliveryBaseline)!==r.evidenceEpoch || !readReport(home,id))
       throw Error('交付复核期间来源已改变');

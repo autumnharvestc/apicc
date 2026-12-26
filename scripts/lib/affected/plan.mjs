@@ -72,7 +72,7 @@ const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/doc
 // Project documentation can be read by packaged examples. Keep it in the plan.
 export const documentation = f => /^(?:docs\/|LICENSE$|(?:[^/]+|deploy\/[^/]+\/README|server\/README)\.md$)/i.test(f);
 
-export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false,deliveryBaseline}) {
+export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], localFailures=[], partial = [], quick = false, allAffected = false,deliveryBaseline}) {
   const present = new Set(files);
   const importerTests = [sdk+'/tests/contracts.test.ts',cli+'/tests/cli-package.test.ts'];
   const importer = allAffected && !quick && base && importerTests.every(f=>present.has(f)) &&
@@ -148,17 +148,22 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     if (!present.has(file) || !isTest(file)) gaps.push('CI 失败用例已删除或改名，需核对替代覆盖 ' + file);
     else add(file, 'CI 失败复验');
   }
+  for(const file of localFailures) {
+    if(!present.has(file)||!isTest(file)) gaps.push('本地失败用例已删除或改名，需核对替代覆盖 '+file);
+    else add(file,'本地失败复验');
+  }
   for (const file of extra) add(file, '手工补充');
   const selected = Object.keys(tests).sort();
   const pending = {};
   const deferredPriorities = [];
   if (quick && !allAffected && exceedsLimit(selected)) {
     // Keep the full selection in the report. Do not turn a partial check into a reusable baseline.
-    const reserved = new Set([...extra, ...ciFailures, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
+    const reserved = new Set([...extra, ...ciFailures,...localFailures, ...quickPriority, ...selected.filter(f => tests[f].some(r => r.startsWith('历史CI')))]);
     for (const {test, count} of interactionPriorities(root, hosts, reserved)) {
       tests[test].push('交互优先 · 与变更组件或宿主共用 ' + count + ' 个控件标识');
     }
     const rank = file => Math.min(...tests[file].map(reason => {
+      if (reason==='本地失败复验') return -1;
       if (/^手工/.test(reason)) return 0;
       if (reason === 'CI 失败复验') return 0.25;
       if (quickPriority.has(file)) return 0.5;
@@ -192,7 +197,7 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
   const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
   if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 -AllAffected -Explain');
   if (!reviewed) for (const file of infra) blocked.push('基础设施变更需单独评估 ' + file);
-  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected };
+  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected, localFailures };
 }
 
 export function jobs(p) {
@@ -278,14 +283,27 @@ export function jobs(p) {
   for (const pkg of dependencies.keys()) {
     const tests = selected.filter(f => owner(f) === pkg && !isolated(f));
     const limit = pkg === 'server' ? javaLimit : fileLimit;
-    for (let i = 0; i < tests.length; i += limit) testBatch(pkg, tests.slice(i, i + limit));
+    // An ordinary failure may be localized to a single file. Unknown
+    // failures (including JVM cohorts) retain the original batch and order.
+    const repairs=p.repair?.attempts??[];
+    const remaining=new Set(tests);
+    for(const a of [...repairs].sort((a,b)=>Number(b.grouped)-Number(a.grouped))) {
+      const files=a.files.filter(f=>remaining.has(f));
+      if(!files.length)continue;
+      if(a.grouped&&files.length!==a.files.length)
+        p.blocked.push('复验组成员缺失或相互重叠，请核对原批次 '+a.run);
+      testBatch(pkg,files);
+      for(const f of files)remaining.delete(f);
+    }
+    const rest=[...remaining];
+    for (let i = 0; i < rest.length; i += limit) testBatch(pkg, rest.slice(i, i + limit));
     for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
   return [1,2].includes(p.orderVersion) ? orderChecks(result,p) : result;
 }
 
 // Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.
-export function checkJavaReports(root, args, started) {
+export function checkJavaReports(root, args, started, counts=[], exit=0) {
   const classes = args.find(a => a.startsWith('-Dtest='))?.slice(7).split(',') ?? [];
   return classes.filter(name => {
     const path = join(root, 'server/target/surefire-reports', 'TEST-' + name + '.xml');
@@ -293,7 +311,9 @@ export function checkJavaReports(root, args, started) {
     if (!stat || stat.mtimeMs < started) return true;
     const tag = readFileSync(path, 'utf8').match(/<testsuite\b[^>]+>/)?.[0] ?? '';
     const count = attr => Number(tag.match(new RegExp('\\b' + attr + '="(\\d+)"'))?.[1]);
-    return !tag.includes('name="' + name + '"') || !(count('tests') > count('skipped')) ||
-      count('errors') !== 0 || count('failures') !== 0;
+    const tests=count('tests'),skipped=count('skipped'),failed=count('errors')+count('failures');
+    if(!tag.includes('name="' + name + '"') || !(tests>skipped) || !(failed>=0&&failed<=tests-skipped))return true;
+    counts.push({file:'server/src/test/java/'+name.replaceAll('.','/')+'.java',tests,passed:tests-skipped-failed,skipped,failed});
+    return failed!==0&&exit!==1;
   });
 }

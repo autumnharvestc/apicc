@@ -256,3 +256,25 @@ test('a rejected artifact before starting a process does not orphan the host lea
   await assert.rejects(supervisedChecks([{}],async()=>{throw Error('artifact');},lease),/artifact/);
   assert.ok(!patch.starting&&!patch.child);
 });
+
+test('repair gate prioritizes last failure over other work and fails closed on a deleted member',async()=>{
+  const {orderChecks}=await import('../lib/affected/batches.mjs');
+  const {plan}=await import('../lib/affected/plan.mjs');
+  const f='scripts/tests/requirements.test.mjs',b='scripts/tests/affected.test.mjs';
+  const make=file=>({tool:'node',args:['--test',file]});
+  const planned=plan({root:process.cwd(),files:[f,b],changes:[b],localFailures:[f]});
+  assert.deepEqual(Object.keys(planned.tests).sort(),[b,f]);
+  assert.deepEqual(orderChecks([make(b),make(f)],{...planned,localFailures:[f]}),[make(f),make(b)]);
+  assert.ok(plan({root:process.cwd(),files:[b],changes:[],localFailures:[f]}).gaps.some(s=>s.includes(f)));
+});
+
+test('runner preflight requires a fresh callback from the pinned container and a local receipt',async()=>{
+  const {preflight}=await import('../lib/affected/acceptance.mjs');
+  const probe=async (_image,url)=>{const response=await fetch(url);return {status:response.status===204?0:1};};
+  const image='sha256:'+'1'.repeat(64);
+  const ok=await preflight(image,probe,'127.0.0.1');
+  assert.equal(ok.received,2);
+  await assert.rejects(preflight(image,async()=>({status:0}),'127.0.0.1'),/未收到/);
+  await assert.rejects(preflight(image,async()=>({status:1}),'127.0.0.1'),/互通/);
+  await assert.rejects(preflight('moving-tag',probe,'127.0.0.1'),/镜像/);
+});

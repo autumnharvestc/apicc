@@ -8,6 +8,7 @@ import {hostRoot} from './lib/affected/host.mjs';
 import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} from './lib/affected/baseline.mjs';
 import { heavy, acquire, runChild, supervisedChecks, isTestBatch } from './lib/affected/batches.mjs';
 import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
+import {repairSet,updateRepairs,forcedChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
@@ -17,6 +18,7 @@ import { plan, jobs, documentation } from './lib/affected/plan.mjs';
 import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
 
 import {tools} from './lib/affected/tools.mjs';
+import {preflight,containerProbe} from './lib/affected/acceptance.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -58,7 +60,11 @@ function importEvidence(current, stored) {
   const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length && !info.unresolved.length;
   if (!options.explain && !empty) {
     mkdirSync(home, {recursive:true});
-    if(info.failures.length||info.typeErrors.length||info.unresolved.length) revoke(home,report,info.heads,info.failures);
+    if(info.failures.length||info.typeErrors.length||info.unresolved.length) {
+      const affected=report?.schemaVersion===3 && !info.unresolved.length && !info.typeErrors.length
+        ?forcedChecks(report.checks,report.proofPlan,info.failures):null;
+      revoke(home,report,info.heads,info.failures,affected);
+    }
     save(historyPath, mergeHistory(stored, observed.coverage, info.corrections, info.priorities));
     saveCiFeedback(home, info, load, save);
   }
@@ -115,14 +121,17 @@ function prepare(current,history,environment,id=randomUUID()) {
   const delivery=allAffected&&!!current.deliveryBaseline;
   const relevant=delivery||current.changes.some(f=>!documentation(f));
   const ciFailures=relevant ? Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f]) : [];
-  const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected};
+  const repair=repairSet(home,{...current,environment});
+  const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected,localFailures:repair.required};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
   // A local acknowledgement can allow reuse, but must not drop a previously
   // failing file from the next complete delivery plan.
   const requiredRetests=delivery?Object.keys(events):ciFailures;
   const p=plan({...input,ciFailures:requiredRetests,history:indexHistory(history)});
+  if(repair.attempts.some(a=>a.head!==current.head&&!ancestor(root,a.head,current.head)))
+    p.blocked.push('上次失败的提交已不在当前历史，请核实复验来源');
 
-  const checks=jobs({...p,id,ciFailures:requiredRetests,orderVersion:2});
+  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:2});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
@@ -136,8 +145,10 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
   report.scopeKey=scopeKey(report);
   report.proofPlan=proofPlan(frozen,checks,id);
-  const archive=verified || prior?.passed===false && !fresh && allAffected ? originalRuns(home,prior):[];
-  if(delivery&&!fresh&&!ciFailures.length) {
+  report.repair=repair;
+  report.forcedChecks=forcedChecks(checks,report.proofPlan,[...ciFailures,...repair.required]);
+  const archive=prior && (verified||!fresh&&allAffected) ? originalRuns(home,prior):[];
+  if(delivery&&!fresh) {
     // An independent dev checkpoint can supply signed command candidates,
     // never the delivery scope, an acknowledgement, or a successful receipt.
     let dev;
@@ -167,6 +178,7 @@ function describe(r) {
   if(r.deliveryBaseline) log(r.scope==='delivery'?'交付全增量':'开发增量','交付基线',r.deliveryBaseline.sha,'CI',r.deliveryBaseline.number,'来源',r.deliveryBaseline.source,'指定起点',r.developmentRef??'默认');
   log('Node',r.environment.node,'pnpm',r.environment.pnpm,'pnpm 子进程 Node',r.environment.pnpmNode);
   if(r.reused) log('增量基于已验证快照',r.reused);
+  if(r.forcedChecks.length)log('修复先验命令',r.forcedChecks.map(i=>i+1).join(','),'本地失败',r.repair.required.join(','));
   log('变更',r.changes.length,'个文件，选中',Object.keys(r.tests).length,'个测试文件。模块',r.modules.join(', '));
   if(options.explain) {
     for (const f of r.changes) log('  '+f);
@@ -212,6 +224,8 @@ async function execute(state,lease) {
     r.failedChecks=r.results.filter(x=>x.code!==0||x.signal||x.error).map(x=>x.index+1);
     const done=new Set([...r.executed,...r.reusedChecks.map(x=>x.index+1)]);
     r.notRunChecks=checks.flatMap((_,i)=>done.has(i+1)?[]:[i+1]);
+    r.repair.executed=r.executed.filter(n=>r.forcedChecks.includes(n-1));
+    r.repair.remaining=r.notRunChecks.filter(n=>r.forcedChecks.includes(n-1));
     const memberCounts=r.results.flatMap(result=>result.counts);
     r.memberCounts={knownFailed:memberCounts.reduce((n,c)=>n+(c.failed??0),0),
       skipped:memberCounts.reduce((n,c)=>n+(c.skipped??0)+(c.todo??0),0),
@@ -224,6 +238,8 @@ async function execute(state,lease) {
         save(historyPath,newHistory);
         r.evidenceEpoch=evidenceEpoch(home,r.head,r.base,r.deliveryBaseline);
       }
+      updateRepairs(home,r);
+      r.repairToken=repairToken(home,r);
       save(output,r);
       seal(home,r);
       if(next) save(baseline,next);
@@ -246,7 +262,7 @@ async function execute(state,lease) {
     if(options.json) console.log(JSON.stringify(r));
     return code;
   }
-  if(r.blocked.length) return finish('blocked',2);
+  if(r.blocked.length||[...r.repair.required,...r.requiredRetests].some(f=>!Object.hasOwn(r.tests,f)))return finish('blocked',2);
   if(state.joined) {
     r.reused=state.joined;
     r.sources=[state.joined];
@@ -254,7 +270,7 @@ async function execute(state,lease) {
     return finish('joined',0);
   }
   if(!checks.length && !r.gaps.length) return finish(r.changes.length?'docs-only':'no-changes',0);
-  const reservations=begin(home,r,r.decisions.filter(d=>d.state==='execute'||r.fresh||r.quick||r.ciFailures.length).map(d=>d.index));
+  const reservations=begin(home,r,r.decisions.filter(d=>d.state==='execute'||r.fresh||r.quick||r.forcedChecks.includes(d.index)).map(d=>d.index));
   save(baseline,{id,passed:false});
   save(output,r);
   const todo=checks.filter((s,i)=>!r.reusedChecks.some(x=>x.index===i));
@@ -319,6 +335,17 @@ async function execute(state,lease) {
       if(succeeded && step.tool==='docker' && step.args[0]==='build') {
         imageId=builtImage(runtime,imageFor(step.args[step.args.indexOf('-t')+1]));
         record.imageId=imageId;
+        const host=process.env.APICC_RUNNER_E2E_HOST || (process.platform==='win32'?'host.docker.internal':
+          run('docker',['network','inspect','bridge','--format','{{(index .IPAM.Config 0).Gateway}}'],true).stdout.trim());
+        try {
+          r.runnerProbe=await preflight(imageId,(...args)=>containerProbe(
+            argv=>run('docker',argv,false,{},root,lease),...args),host);
+        }catch(e) {
+          record.problems.push('执行代理前置检查失败 '+e.message);
+          result.error=e;
+          record.error=e.message;
+          if(lease.dirty())lease.quarantine=true;
+        }
       }
       if(succeeded && step.tool==='mvn' && step.args.at(-1)==='package') {
         jar=product(jarFolder,'jar');
@@ -334,9 +361,17 @@ async function execute(state,lease) {
           result.error=Error('不能确认本次构建输出');
         }
       }
+      if(succeeded&&r.forcedChecks.includes(index)) {
+        const files=record.counts.map(c=>c.file);
+        if(files.length&&!repairVerified(record,{files}))record.problems.push('复验缺少有效执行或发生未允许的跳过');
+      }
       actual.set(index,record);
       record.portable=succeeded && !record.problems.length && privateInput && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
       r.results.push(record);
+      if(result.status!==0||record.problems.length) {
+        updateRepairs(home,{...r,results:[record]});
+        if(r.forcedChecks.includes(index))result.stop=true;
+      }
       for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
       save(output,r);
       if(result.error) log(result.error.message);
@@ -362,6 +397,8 @@ async function execute(state,lease) {
     return finish('failed',1);
   }
   if(lease.cancelled()) return finish(lease.cancelled(),2);
+  for(const attempt of r.repair.attempts)if(!r.results.some(row=>repairVerified(row,attempt)))
+    r.gaps.push('未完整确认本地失败 '+attempt.run);
   const after=verificationSnapshot(root,options.base,tools(root),r.allAffected);
   r.after=candidate(after,checks).identity;
   if(digest(frozen.identity)!==digest(r.after) || digest(current)!==digest(after) ||
@@ -411,7 +448,7 @@ async function scheduled(initial,signal) {
     if(heavy(state.report)&&!lease.info.heavy)
       throw Object.assign(Error('等待后需重新排重验证'),{queueStatus:'blocked'});
     const finished=state.prior && readReport(home,state.prior.id);
-    if(!report.allAffected && !report.quick && !report.fresh && finished &&
+    if(!report.allAffected && !report.quick && !report.fresh && !state.report.forcedChecks.length && finished &&
         finished.finishedAt>=startedAt && !finished.fresh && !finished.allAffected &&
         !state.report.ciFailures.length && !state.report.gaps.length &&
         finished.planKey===report.planKey && digest(finished.candidate)===digest(report.candidate) &&
