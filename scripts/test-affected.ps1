@@ -4,6 +4,7 @@ param(
   [switch]$Explain,
   [switch]$Fresh,
   [switch]$Quick,
+  [switch]$StopOnFailure,
   [switch]$AllAffected,
   [string]$ReviewedInfrastructure,
   [string[]]$ExtraTest = @(),
@@ -23,6 +24,7 @@ if ($Explain) { $arguments += '--explain' }
 if ($ReusePolicy) { $arguments += @('--reuse-policy', $ReusePolicy) }
 if ($Fresh) { $arguments += '--fresh' }
 if ($Quick) { $arguments += '--quick' }
+if ($StopOnFailure) { $arguments += '--stop-on-failure' }
 if ($AllAffected) { $arguments += '--all-affected' }
 if ($ReviewedInfrastructure) { $arguments += @('--reviewed-infrastructure', $ReviewedInfrastructure) }
 if ($Supersede) { $arguments += @('--supersede', $Supersede) }

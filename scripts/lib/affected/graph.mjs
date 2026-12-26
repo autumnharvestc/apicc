@@ -35,6 +35,34 @@ function resolve(file, specifier, known) {
     .map(suffix => base + suffix)].find(f => known.has(f));
 }
 
+// Inspect the test and its fixture modules. Freeze the classification for replay.
+export function processMembers(root,files,selected) {
+  const known=new Set(files),cache=new Map();
+  const inspect=f=>{
+    if(cache.has(f))return cache.get(f);
+    let result;
+    try {
+      const source=readFileSync(join(root,f),'utf8');
+      const refs=imports(f,source);
+      const sensitive=refs.some(x=>/^(?:node:)?(?:https?|http2|tls|net|dgram|cluster|sqlite|child_process|worker_threads)$/.test(x))||
+        /\b(?:spawn|spawnSync|execFile|createServer|listen|fork|connectToBrowser)\s*\(|\bimport\s*\(\s*[^'"\s]/.test(source);
+      result={sensitive,helpers:refs.map(x=>resolve(f,x,known)).filter(x=>x?.includes('/tests/')&&code.test(x))};
+    } catch {result={sensitive:true,helpers:[]};}
+    cache.set(f,result);
+    return result;
+  };
+  return selected.filter(file=>{
+    if(!file.endsWith('.test.ts'))return false;
+    const seen=new Set([file]);
+    for(const f of seen){
+      const {sensitive,helpers}=inspect(f);
+      if(sensitive)return true;
+      for(const helper of helpers)seen.add(helper);
+    }
+    return false;
+  });
+}
+
 // Only traverse importers, not siblings. Retain deleted names for unresolved imports.
 export function graph(root, files, changes) {
   const known = new Set([...files, ...changes]);

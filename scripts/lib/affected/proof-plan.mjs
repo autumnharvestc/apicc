@@ -25,6 +25,10 @@ export function proofPlan(frozen,checks,run) {
   return checks.map((step,index)=>{
     const pkg=pkgOf(step);
     const targets=roots.has(pkg)?[pkg,...roots.get(pkg)]:null;
+    if(pkg==='apps/runner-agent'&&step.args.some(f=>/\/(e2e-server|f7f-acceptance)\.test\.ts$/.test(f)))
+      targets.push('apps/desktop','apps/share-viewer');
+    if(pkg==='apps/runner-agent'&&step.args.some(f=>f.endsWith('/f7f-acceptance.test.ts')))
+      targets.push('apps/collaboration-runtime');
     const deps=step.args[0]==='--test' ? [] : checks.slice(0,index).flatMap((s,i)=>outputDir(s)&&(!targets||targets.includes(pkgOf(s)))?[i]:[]);
     const scope=all.filter(([file])=>{
       // Keep helpers and imported fixtures. Omitted siblings are never placed
@@ -59,6 +63,16 @@ export function restore(from,to,fact) {
     if(digest(product(tmp,fact.kind))!==digest(fact)) throw Error('制品就位核对失败');
     renameSync(tmp,to);
   } finally {rmSync(tmp,{force:true,recursive:true});}
+}
+
+export function checkInputs(root,row,plan,actual) {
+  for(const index of row.dependencies) {
+    const output=plan[index].output;
+    const prior=actual.get(index);
+    const expected=prior?.product?.hash??prior?.builtHash;
+    if(output&&(!expected||product(join(root,output)).hash!==expected))
+      throw Error('消费目录中的制品缺失或已改变 '+output);
+  }
 }
 
 export function decide(row,executions,records) {

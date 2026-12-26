@@ -39,7 +39,7 @@ function tickets(dir) {
     if(!validId(v.id)||name!==v.id+'.ticket'||!Number.isSafeInteger(v.sequence)||!v.tree||
        !['waiting','running','quarantine','publishing'].includes(v.state)||typeof v.heavy!=='boolean') throw blocked('排队记录损坏');
     if(v.state!=='quarantine'&&Date.now()-v.heartbeat>30000&&!exists(v.pid)) {
-      if(v.child || v.starting) {
+      if(v.child || v.starting || Object.keys(v.children??{}).length) {
         // A detached descendant or cleanup might still be running. Never steal that slot.
         v.state='quarantine';
         write(file,v);
@@ -71,7 +71,7 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     write(seqFile,ticket.sequence);
     write(file,ticket);
   });
-  let timer,closed=false,fault=false,lastLog=0,info;
+  let timer,closed=false,fault=false,lastLog=0,info,stopDispatch=false;
   // All replacements, including heartbeat and PID writes, share the readers'
   // gate. Windows cannot replace a ticket while a queue scan has it open.
   const updateLocked=patch=>{
@@ -94,6 +94,26 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     }
     updateLocked(patch);
   });
+  const child=index=>{
+    if(!Number.isSafeInteger(index)||index<0)throw Error('无效的命令序号');
+    return {
+      pause:()=>{stopDispatch=true;},
+      cancelled,dirty:()=>!!ticket.children?.[index],
+      update:patch=>guard(dir,()=>{
+        if(patch.starting) {
+          const state=cancelled();
+          if(state||stopDispatch)throw blocked('派发已取消或替代',state||'blocked');
+        }
+        const children={...ticket.children};
+        const next={...children[index],...patch};
+        if(next.starting||next.child)children[index]=next;
+        else delete children[index];
+        // Legacy readers see at least one outstanding owner as well.
+        const entries=Object.values(children);
+        updateLocked({children,starting:entries.some(x=>x.starting),child:entries.find(x=>x.child)?.child??null});
+      })
+    };
+  };
   async function close({quarantine=false}={}) {
     if(closed) return;
     clearInterval(timer);
@@ -136,7 +156,7 @@ export async function acquire({dir,id,tree,heavy,chain,replace,signal,timeout=72
     }
     info={id,contended:!!lastLog,sequence:ticket.sequence,heavy,queuedAt:ticket.queuedAt,acquiredAt:ticket.acquiredAt,waitMs:ticket.waitMs};
     try {info.availableBytes=freemem();info.load1m=process.platform==='win32'?null:loadavg()[0];} catch {info.load1m=null;}
-    return {id,info,cancelled,close,update,publish,dirty:()=>!!(ticket.child||ticket.starting)};
+    return {id,info,cancelled,close,update,publish,child,paused:()=>stopDispatch,dirty:()=>!!(ticket.child||ticket.starting||Object.keys(ticket.children??{}).length)};
   } catch(e) {await close();throw e;}
 }
 function fileForStop(dir,id) {return join(dir,id+'.stop');}

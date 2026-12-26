@@ -20,7 +20,7 @@ export function workerPolicy(env) {
   if(!['serial','auto'].includes(schedule)||!['1','2','3','4'].includes(limit))
     throw Error('未知增量并发设置');
   const serial=schedule==='serial'||affectedWorkers(env)===1;
-  return {schedule,ordinary:serial?1:Number(limit)};
+  return {schedule:serial||limit==='1'?'serial':schedule,ordinary:serial?1:Number(limit)};
 }
 
 export function workload(file) {

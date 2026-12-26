@@ -1,3 +1,4 @@
+import {track,settledFamily} from './descendants.mjs';
 // Only tests are independent. Failed builds, fixtures and interrupted processes
 // cannot provide a valid basis for continuing the remaining commands.
 export function isTestBatch({tool, args}) {
@@ -22,6 +23,8 @@ const processRisk=/runner-agent|privateServer|f7[defg]-acceptance|e2e-server|git
 const diskRisk=/create-plugin|cli-package|platform-artifact|workspace|asset|export|import|report|admin-web|online\/local|syncCheck|fileSystem|directory/i;
 export function heavy(report) {
   if(report.checks.length===report.reusedChecks.length) return false;
+  if(report.workerPolicy?.schedule==='auto'&&report.checks.length>1&&
+      (report.checks.some(s=>s.tool==='pnpm')||report.checks.filter(isTestBatch).length>1))return true;
   const files=Object.keys({...report.tests,...report.pending});
   return report.allAffected || files.length>40 || files.filter(f=>f.endsWith('.java')).length>12 ||
     files.some(f=>processRisk.test(f)) || report.checks.some(s=>s.tool==='docker'||s.env?.APICC_BATCH_GROUP==='exclusive'||s.args.includes('scripts/prepare-git-fixture.mjs'));
@@ -55,7 +58,7 @@ async function confirmExit(result,lease) {
   return true;
 }
 
-export async function runChild(launch,lease) {
+export async function runChild(launch,lease,family) {
   await lease.update({starting:true});
   let proc;
   try {proc=launch();} catch(error) {
@@ -70,10 +73,24 @@ export async function runChild(launch,lease) {
     proc.once('close',(status,signal)=>resolve({status,signal}));
   });
   if(proc.pid) {
-    try {await lease.update({child:proc.pid,starting:false});}
-    catch(cause) {error??=cause;}
+    try {await lease.update({child:proc.pid,starting:false,...family?.receipt?{receipt:family.receipt}:{}});}
+    catch(cause) {error??=cause;lease.pause?.();}
   }
+  const confirm=proc.pid&&lease.pause&&!family?.receipt?track(proc.pid,lease):undefined;
   const exit=await closed;
+  if(proc.pid&&family?.receipt)try {
+    const {total,pids,active}=settledFamily(family.receipt,proc.pid,exit.status);
+    exit.processTree={pid:proc.pid,descendants:pids,active,total,exitedAt:Date.now()};
+  } catch(cause) {
+    lease.pause();
+    return {...exit,error:cause,unconfirmed:true};
+  }
+  if(confirm)try {
+    exit.processTree={pid:proc.pid,descendants:await confirm(),exitedAt:Date.now()};
+  } catch(cause) {
+    lease.pause();
+    return {...exit,error:cause,unconfirmed:true};
+  }
   const result=error ? {...exit,error,started:!!proc.pid} : exit;
   // Record the observed exit even if interpreting the process output later fails.
   await confirmExit(result,lease);

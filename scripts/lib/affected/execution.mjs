@@ -49,5 +49,5 @@ export function observation(root,step,runtime,index,start,result) {
     for (const name of checkJavaReports(root,step.args,start,counts,result.status)) problems.push('未找到本轮实际执行的 Surefire 报告 '+name);
   }
   return {...step,index,members:files.length,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
-    code:result.status,signal:result.signal,error:result.error?.message,counts,problems};
+    code:result.status,signal:result.signal,error:result.error?.message,processTree:result.processTree,counts,problems};
 }

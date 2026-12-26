@@ -1,7 +1,7 @@
 import {orderChecks} from './batches.mjs';
 import {workload,chooseWorkers} from './workers.mjs';
 import { privateSuites } from './acceptance.mjs';
-import { graph, owner } from './graph.mjs';
+import { graph, owner, processMembers } from './graph.mjs';
 import { hash } from './git.mjs';
 import { posix } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
@@ -198,10 +198,12 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
   const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
   if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 -AllAffected -Explain');
   if (!reviewed) for (const file of infra) blocked.push('基础设施变更需单独评估 ' + file);
-  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected, localFailures };
+  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected, localFailures,
+    processTests:processMembers(root,files,Object.keys(tests).filter(f=>workload(f)==='ordinary')) };
 }
 
 export function jobs(p) {
+  const category=file=>p.processTests?.includes(file)?'exclusive':workload(file);
   const result = [];
   const step = (tool, ...args) => result.push({ tool, args });
   const pnpm = (pkg, cmd) => step('pnpm', '-C', pkg, cmd);
@@ -270,8 +272,8 @@ export function jobs(p) {
     } else {
       const env = {};
       if(p.orderVersion===3) {
-        const groups=new Set(tests.map(workload));
-        const group=groups.size===1?workload(tests[0]):'exclusive';
+        const groups=new Set(tests.map(category));
+        const group=groups.size===1?category(tests[0]):'exclusive';
         const max=chooseWorkers(group,p.workerPolicy);
         if(originalWorkers>max)p.blocked.push('原失败并发度高于当前限制，请按原运行条件复核');
         env.APICC_BATCH_WORKERS=String(originalWorkers||max);
@@ -307,7 +309,7 @@ export function jobs(p) {
     const rest=[...remaining];
     const groups=new Map();
     for(const f of rest) {
-      const group=p.orderVersion===3&&p.workerPolicy.schedule!=='serial'&&f.endsWith('.test.ts')?workload(f):'default';
+      const group=p.orderVersion===3&&p.workerPolicy.schedule!=='serial'&&f.endsWith('.test.ts')?category(f):'default';
       if(!groups.has(group))groups.set(group,[]);
       groups.get(group).push(f);
     }

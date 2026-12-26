@@ -22,7 +22,7 @@ process.chdir(cwd);
 const maxWorkers = configureWorkers(process.env);
 const {createVitest} = await import(pathToFileURL(require.resolve('vitest/node')).href);
 const filters = files.map(f => f.slice(pkg.length + 1));
-const ctx = await createVitest('test', { watch: false, run: true, maxWorkers, allowOnly: false,
+const ctx = await createVitest('test', { watch: false, run: true, maxWorkers, allowOnly: false,cache:false,
   reporters: ['default', new AffectedReporter()] });
 const exact = list => {
   const actual = list.map(spec => relative(root, spec.moduleId).replaceAll('\\', '/')).sort();

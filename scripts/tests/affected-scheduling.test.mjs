@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync,rmdirSync,openSync,closeSync} from 'node:fs';
+import {mkdtempSync,rmSync,readFileSync,writeFileSync,mkdirSync,rmdirSync,openSync,closeSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import * as scheduler from '../lib/affected/batches.mjs';
@@ -315,6 +315,81 @@ test('admission reacts to memory, processor and disk pressure without disabling 
   assert.equal(admit(2,{...ample,disk:0}).blocked,true);
 });
 
+test('parallel admission preserves ready dependencies, mandatory gates, exclusive leases and stable identities',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const steps=[{tool:'pnpm',args:['-C','packages/core','build']},...
+    ['a','b','c'].map(f=>({tool:'node',args:['scripts/lib/affected/vitest.mjs','packages/core',f],env:{APICC_BATCH_GROUP:'ordinary',APICC_BATCH_WORKERS:'2'}})),
+    {tool:'mvn',args:['-Dtest=SomeTest','test']},{tool:'mvn',args:['-Dtest=OtherTest','test']}];
+  const plan={checks:steps,proofPlan:steps.map((_,i)=>({dependencies:i?[0]:[]})),forcedChecks:[0],workerPolicy:{schedule:'auto'}};
+  const starts=[],active=new Set();
+  let peak=0;
+  const lease={cancelled:()=>false,child:id=>({id})};
+  const result=await dispatch(steps,plan,async(step,slot)=>{
+    const i=steps.indexOf(step);
+    assert.equal(slot.id,i);
+    assert.equal(active.has(0),false);
+    if(i>=4)assert.ok(!active.has(4)&&!active.has(5));
+    active.add(i);
+    starts.push(i);
+    peak=Math.max(peak,active.size);
+    await new Promise(resolve=>setTimeout(resolve,i===1?35:10));
+    active.delete(i);
+    return {status:0};
+  },lease,()=>({cpu:8,free:12*2**30,disk:30*2**30,busy:0.2}));
+  assert.equal(result,false);
+  assert.equal(starts[0],0);
+  assert.deepEqual(starts.sort(),[0,1,2,3,4,5]);
+  assert.ok(peak>=2&&peak<=3);
+  assert.equal(active.size,0);
+  assert.equal(plan.scheduling.peak,peak);
+});
+
+test('parallel collection drains children before abort and distinguishes failed from incomplete',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  for(const mode of ['collect','stop','gap','abort','signal','throw','cycle']){
+    const steps=['a','b','c'].map(f=>({tool:'node',args:['scripts/lib/affected/vitest.mjs','packages/core',f],env:{APICC_BATCH_GROUP:'ordinary',APICC_BATCH_WORKERS:'2'}}));
+    const plan={checks:steps,proofPlan:steps.map(()=>({dependencies:mode==='cycle'?[1]:[]})),forcedChecks:[],workerPolicy:{schedule:'auto'},stopOnFailure:mode==='stop'};
+    let cancelled=false;
+    const done=[],start=[];
+    const run=()=>dispatch(steps,plan,async step=>{
+      const i=steps.indexOf(step);
+      start.push(i);
+      await new Promise(resolve=>setTimeout(resolve,i===1?50:5));
+      done.push(i);
+      if(i)return {status:0};
+      if(mode==='throw')throw Error('register');
+      if(mode==='abort')cancelled=true;
+      if(mode==='signal')return {status:null,signal:'SIGTERM'};
+      if(mode==='gap')return {status:0,stop:true};
+      return {status:1};
+    },{cancelled:()=>cancelled,child:()=>({})},()=>({cpu:6,free:12*2**30,disk:30*2**30,busy:0.2}));
+    if(mode==='throw'||mode==='cycle')await assert.rejects(run,mode==='throw'?/register/:/依赖/);
+    else assert.equal(await run(),mode!=='gap',mode);
+    assert.equal(start.length,mode==='collect'?3:mode==='cycle'?0:2,mode);
+    assert.deepEqual(done.sort(),start.sort());
+  }
+});
+
+test('one exited command cannot clear another registered child in the same machine ticket',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-members-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const id=randomUUID();
+  const lease=await scheduler.acquire({dir,id,heavy:true,tree:'project'});
+  try {
+    const a=lease.child(2),b=lease.child(5);
+    await Promise.all([a.update({starting:true}),b.update({starting:true})]);
+    await a.update({starting:false,child:process.pid});
+    await b.update({starting:false,child:process.pid});
+    await b.update({starting:false,child:null});
+    assert.equal(lease.dirty(),true);
+    assert.equal(a.dirty(),true);
+    assert.equal(b.dirty(),false);
+    assert.equal(JSON.parse(readFileSync(join(dir,id+'.ticket'),'utf8')).children[2].child,process.pid);
+    await a.update({starting:false,child:null});
+    assert.equal(lease.dirty(),false);
+  } finally {await lease.close();}
+});
+
 test('a downshift cannot close a previous two-worker regression or create a conflicting one-worker record',async()=>{
   const {admit,configureWorkers}=await import('../lib/affected/workers.mjs');
   assert.equal(admit(2,{free:2**30,cpu:8,disk:3*2**30,busy:0.95},true).blocked,true);
@@ -324,4 +399,140 @@ test('a downshift cannot close a previous two-worker regression or create a conf
   const subject={checks:[{tool:'node',args:['scripts/lib/affected/vitest.mjs','packages/execution',file],
     env:{APICC_BATCH_GROUP:'exclusive'}}],reusedChecks:[],tests:{[file]:[]}};
   assert.equal(scheduler.heavy(subject),true);
+});
+
+test('mutating a mounted product after admission fails the consumer check',async t=>{
+  const {product,checkInputs}=await import('../lib/affected/proof-plan.mjs');
+  const root=mkdtempSync(join(tmpdir(),'apicc-mount-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'dist'));
+  const path=join(root,'dist','main.js');
+  writeFileSync(path,'expected');
+  const commands=[{output:'dist'},{dependencies:[0]}];
+  const rows=new Map([[0,{builtHash:product(join(root,'dist')).hash}]]);
+  checkInputs(root,commands[1],commands,rows);
+  writeFileSync(path,'different');
+  assert.throws(()=>checkInputs(root,commands[1],commands,rows),/制品/);
+});
+
+test('first admission cannot exceed capacity and known failures start ahead of unrelated work',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const steps=['unrelated','required'].map(f=>({tool:'node',args:['scripts/lib/affected/vitest.mjs','packages/core',f],env:{APICC_BATCH_GROUP:'ordinary',APICC_BATCH_WORKERS:'2'}}));
+  const plan={checks:steps,proofPlan:steps.map(()=>({dependencies:[]})),forcedChecks:[1],workerPolicy:{schedule:'auto'},blocked:[]};
+  const seen=[];
+  const run=cpu=>dispatch(steps,plan,async step=>{seen.push(steps.indexOf(step));return {status:0};},
+    {cancelled:()=>false,child:()=>({})},()=>({cpu,free:12*2**30,disk:30*2**30,busy:0.2}));
+  await run(2);
+  assert.equal(plan.blocked.length,1);
+  assert.deepEqual(seen,[]);
+  plan.blocked=[];
+  await run(6);
+  assert.deepEqual(seen,[1,0]);
+});
+
+test('descendant observation tracks a child tree until physical exit without killing unrelated processes',async()=>{
+  const {childrenOf}=await import('../lib/affected/descendants.mjs');
+  const p=spawn(process.execPath,['-e','process.stdin.resume()'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
+  const closed=new Promise(resolve=>p.once('close',resolve));
+  try {assert.ok((await childrenOf([process.pid])).includes(p.pid));}
+  finally {p.stdin.end();await closed;}
+  assert.ok(!(await childrenOf([process.pid])).includes(p.pid));
+});
+
+test('short-lived launcher cannot release the job before an independent grandchild exits',async t=>{
+  const {contained}=await import('../lib/affected/descendants.mjs');
+  if(!['win32','linux'].includes(process.platform)) {
+    assert.throws(()=>contained(process.execPath,[]),/不能核实/);
+    return;
+  }
+  const dir=mkdtempSync(join(tmpdir(),'apicc-family-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const marker=join(dir,'done');
+  const child="setTimeout(()=>require('node:fs').writeFileSync("+JSON.stringify(marker)+",'done'),400)";
+  const script="require('node:child_process').spawn(process.execPath,['-e',"+JSON.stringify(child)+"],{detached:true,windowsHide:true,stdio:'ignore'}).unref()";
+  const family=contained(process.execPath,['-e',script],true);
+  const proc=spawn(family.tool,family.args,{windowsHide:true,stdio:['ignore','inherit','inherit']});
+  assert.equal(await new Promise(resolve=>proc.once('close',resolve)),0);
+  if(process.platform==='win32'){
+    const {settledFamily}=await import('../lib/affected/descendants.mjs');
+    const info=settledFamily(family.receipt,proc.pid,0);
+    assert.ok(info.total>=3&&info.active===1);
+  }
+  assert.equal(readFileSync(marker,'utf8'),'done');
+});
+
+test('both runner probes bind the desktop output and collaboration binds its runtime and viewer',async()=>{
+  const {proofPlan}=await import('../lib/affected/proof-plan.mjs');
+  const build=(pkg,task='build')=>({tool:'pnpm',args:['-C','apps/'+pkg,task]});
+  const probe=file=>({tool:'node',args:['scripts/lib/affected/vitest.mjs','apps/runner-agent','apps/runner-agent/tests/'+file+'.test.ts']});
+  const steps=[build('desktop','build:electron'),build('share-viewer'),build('collaboration-runtime'),probe('e2e-server'),probe('f7f-acceptance')];
+  const keys=proofPlan({entries:{},identity:{}},steps);
+  assert.ok(keys[3].dependencies.includes(0));
+  assert.deepEqual(keys[4].dependencies,[0,1,2]);
+});
+
+test('independent verified build outputs are ready together, consumers wait and unknown producers remain barriers',async()=>{
+  const {dependencyGraph}=await import('../lib/affected/dispatch.mjs');
+  const {proofPlan}=await import('../lib/affected/proof-plan.mjs');
+  const build=(pkg,task='build')=>({tool:'pnpm',args:['-C',pkg,task]});
+  const checks=[build('packages/plugin-sdk'),build('packages/core'),build('packages/execution'),
+    build('apps/share-viewer'),build('apps/runner-agent'),build('apps/runner-agent','typecheck'),
+    build('packages/new-package'),build('packages/cli')];
+  const p={checks,proofPlan:proofPlan({identity:{},entries:{}},checks),workerPolicy:{schedule:'auto'}};
+  const graph=dependencyGraph(checks,p);
+  assert.deepEqual([...graph.get(3).deps],[0,1]);
+  assert.deepEqual([...graph.get(4).deps],[0,1,2]);
+  assert.ok(graph.get(5).deps.has(4));
+  assert.ok(graph.get(6).exclusive);
+  assert.ok(graph.get(7).deps.has(6));
+  assert.ok(!graph.get(4).locks.some(k=>graph.get(3).locks.includes(k)));
+  assert.ok(graph.get(5).locks.some(k=>graph.get(4).locks.includes(k)));
+  p.workerPolicy.schedule='serial';
+  assert.ok([...dependencyGraph(checks,p).values()].every(s=>s.exclusive));
+});
+
+
+test('one desktop test with concurrent build prerequisites reserves the heavy host and cannot downsize a compiler',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const steps=['packages/execution','apps/share-viewer'].map(pkg=>({tool:'pnpm',args:['-C',pkg,'build']}));
+  const plan={checks:steps,proofPlan:steps.map(()=>({dependencies:[]})),forcedChecks:[],workerPolicy:{schedule:'auto'},blocked:[],
+    tests:{'apps/desktop/tests/renderer/components/a.test.ts':[]},reusedChecks:[]};
+  assert.equal(scheduler.heavy(plan),true);
+  let started=0;
+  await dispatch(steps,plan,async()=>{started++;return {status:0};},{cancelled:()=>false,child:()=>({})},
+    ()=>({cpu:8,free:20*2**30,disk:8*2**30,busy:.98}));
+  assert.equal(started,0);
+  assert.equal(plan.blocked.length,1);
+});
+
+
+test('a renderer or API helper that starts real processes cannot borrow the ordinary group',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'apicc-workloads-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const {mkdirSync}=await import('node:fs');
+  const dir='apps/admin-web/tests';
+  mkdirSync(join(root,dir),{recursive:true});
+  const caller=dir+'/client.test.ts',helper=dir+'/transport.ts',other=dir+'/pure.test.ts';
+  writeFileSync(join(root,caller),"import './transport.js'");
+  writeFileSync(join(root,helper),"import {createServer} from 'node:http'");
+  writeFileSync(join(root,other),'export const value=1');
+  const {processMembers}=await import('../lib/affected/graph.mjs');
+  assert.deepEqual(processMembers(root,[caller,helper,other],[caller,other]),[caller]);
+});
+
+
+test('native job accounting survives PID recycling and missing or conflicting proof stays quarantined',async t=>{
+  const {settledFamily}=await import('../lib/affected/descendants.mjs');
+  const path=mkdtempSync(join(tmpdir(),'apicc-accounting-'));
+  t.after(()=>rmSync(path,{recursive:true,force:true}));
+  const receipt=join(path,'status');
+  const proof={active:1,total:73,launcher:101,child:102,code:0,pids:[102,process.pid]};
+  assert.throws(()=>settledFamily(receipt,101,0));
+  for(const patch of [{active:2},{launcher:103},{code:1},{child:0},{total:0},{pids:[]}]){
+    writeFileSync(receipt,JSON.stringify({...proof,...patch}));
+    assert.throws(()=>settledFamily(receipt,101,0));
+  }
+  writeFileSync(receipt,JSON.stringify(proof));
+  assert.deepEqual(settledFamily(receipt,101,0),proof);
+  assert.equal(existsSync(receipt),false);
 });

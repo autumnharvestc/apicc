@@ -6,13 +6,15 @@ import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
 import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} from './lib/affected/baseline.mjs';
-import { heavy, acquire, runChild, supervisedChecks, isTestBatch } from './lib/affected/batches.mjs';
+import { heavy, acquire, runChild, isTestBatch } from './lib/affected/batches.mjs';
+import {dispatch} from './lib/affected/dispatch.mjs';
+import {contained} from './lib/affected/descendants.mjs';
 import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
 import {repairSet,updateRepairs,forcedChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
-import {proofPlan,product,restore,pinImage,builtImage} from './lib/affected/proof-plan.mjs';
+import {proofPlan,product,restore,pinImage,builtImage,checkInputs} from './lib/affected/proof-plan.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
 import { plan, jobs, documentation } from './lib/affected/plan.mjs';
 import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
@@ -24,6 +26,7 @@ import {workerPolicy,resourceMonitor,admit} from './lib/affected/workers.mjs';
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
 const { values: options } = parseArgs({options:{
+  'stop-on-failure':{type:'boolean'},
   'reuse-policy':{type:'string'},'source-run':{type:'string',multiple:true},supersede:{type:'string'}, 'wait-seconds':{type:'string'},
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
   'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
@@ -36,11 +39,14 @@ function run(tool,args,capture=false,env={},cwd=root,lease) {
   if (shell && args.some(a => !/^[a-z0-9_.,/=:.-]+$/i.test(a))) throw Error('命令参数不安全');
   const start=lease ? spawn : spawnSync;
   if(tool==='pnpm' && !capture) args=['--config.verify-deps-before-run=false',...args];
-  const launch=()=>start(shell ? 'cmd.exe' : tool === 'node' ? process.execPath : tool, shell ? ['/d','/s','/c', [tool,...args].join(' ')] : args, {
-    cwd, encoding:'utf8', windowsHide:true, stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
+  const name=shell?'cmd.exe':tool==='node'?process.execPath:tool;
+  const argv=shell?['/d','/s','/c',[tool,...args].join(' ')]:args;
+  const child=lease?contained(name,argv,true):{tool:name,args:argv};
+  const launch=()=>start(child.tool,child.args, {
+    cwd, encoding:'utf8', windowsHide:true, detached:!!lease&&process.platform!=='win32', stdio: capture ? 'pipe' : ['ignore', options.json ? 2 : 1, 2],
     env: { ...(cwd===root?process.env:withoutGit), ...env, APICC_AFFECTED_RUN:process.env.APICC_AFFECTED_RUN, APICC_AFFECTED_HEAD:process.env.APICC_AFFECTED_HEAD, NODE_TEST_CONTEXT:undefined, APICC_TEST_NODE: process.execPath, npm_config_verify_deps_before_run:'false' },
   });
-  return lease ? runChild(launch,lease) : launch();
+  return lease ? runChild(launch,lease,child) : launch();
 }
 const historyPath = join(home, 'history.json');
 function importEvidence(current, stored) {
@@ -150,6 +156,7 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.scopeKey=scopeKey(report);
   report.proofPlan=proofPlan(frozen,checks,id);
   report.repair=repair;
+  report.stopOnFailure=!!options['stop-on-failure'];
   report.forcedChecks=forcedChecks(checks,report.proofPlan,[...ciFailures,...repair.required]);
   const archive=prior && (verified||!fresh&&allAffected) ? originalRuns(home,prior):[];
   if(delivery&&!fresh) {
@@ -221,6 +228,8 @@ async function execute(state,lease) {
       next=undefined;
     }
     r.status=status;
+    r.results.sort((a,b)=>a.index-b.index);
+    r.reusedChecks.sort((a,b)=>a.index-b.index);
     r.passed=status==='passed';
     r.coverageComplete=r.allAffected && (r.passed||status==='covered');
     r.invalidated=r.decisions.filter(d=>d.state!=='reuse');
@@ -278,12 +287,10 @@ async function execute(state,lease) {
   save(baseline,{id,passed:false});
   save(output,r);
   const todo=checks.filter((s,i)=>!r.reusedChecks.some(x=>x.index===i));
-  for(const link of r.reusedChecks) retain(home,frozen.stores.get(link.run),link);
   const privateSteps=todo.filter(step=>frozen.isolatedIndexes.includes(checks.indexOf(step)));
-  const isolated=privateSteps.some(s=>s.args[0]!=='--test')?isolate(current,frozen):undefined;
+  let isolated;
   r.isolated=!!privateSteps.length && !frozen.restrictions.length;
   r.initialDecisions=structuredClone(r.decisions);
-  const isolatedRoot=isolated?.cwd??root;
   let failed=false,observations={},imageId,jar;
   const jarFolder=join(home,'acceptance',id,'maven');
   const imageFor=tag=>{
@@ -292,15 +299,19 @@ async function execute(state,lease) {
   };
   const actual=new Map(r.reusedChecks.map(x=>[x.index,x]));
   try {
+    for(const link of r.reusedChecks) retain(home,frozen.stores.get(link.run),link);
+    if(privateSteps.some(s=>s.args[0]!=='--test'))isolated=isolate(current,frozen);
+    const isolatedRoot=isolated?.cwd??root;
     if(isolated) for(const item of r.reusedChecks.filter(x=>x.product)) {
       const target=join(isolatedRoot,r.proofPlan[item.index].output);
       restore(artifactDir(home,item.run,item.sourceIndex),target,item.product);
     }
-    failed=await supervisedChecks(todo,async step=>{
+    failed=await dispatch(todo,r,async (step,slot,budget)=>{
       const index=checks.indexOf(step);
       const privateInput=frozen.isolatedIndexes.includes(index);
       const cwd=privateInput?isolatedRoot:root;
       const row=r.proofPlan[index];
+      checkInputs(cwd,row,r.proofPlan,actual);
       const decision=lookup(row,step,actual,state.available,r);
       decision.decidedAt=Date.now();
       r.decisions[index]=decision;
@@ -319,6 +330,11 @@ async function execute(state,lease) {
       if(requested) {
         const sample=resources();
         admission={...admit(requested,sample,r.forcedChecks.includes(index)),sample,requested};
+        if(admission.workers>budget){
+          admission.workers=budget;
+          admission.reason='同机并发配额';
+          if(r.forcedChecks.includes(index))admission.blocked=true;
+        }
         decision.admission=admission;
         if(admission.blocked) {
           r.blocked.push(admission.reason);
@@ -339,16 +355,24 @@ async function execute(state,lease) {
       let result;
       try {
         if(script)runtime=runtimeStep(script.cwd,home,id,step,index);
-        result=await run(runtime.tool,runtime.args,false,runtime.env,script?.cwd??cwd,lease);
+        result=await run(runtime.tool,runtime.args,false,runtime.env,script?.cwd??cwd,slot);
       } finally {
-        try {script?.close();} catch(e) {lease.quarantine=true;throw e;}
+        if(slot.dirty())lease.quarantine=true;
+        if(!lease.quarantine)try {script?.close();} catch(e) {
+          lease.quarantine=true;
+          r.blocked.push('隔离脚本目录回收失败 '+e.code);
+        }
+        if(script&&lease.quarantine)(r.retainedRoots??=[]).push(script.cwd);
       }
       const record=observation(cwd,step,runtime,index,start,result);
+      try {checkInputs(cwd,row,r.proofPlan,actual);}
+      catch(e) {record.problems.push(e.message);record.error=e.message;result.error=e;}
       if(admission)record.admission=admission;
       record.input=decision.input;
       record.epoch=epoch;
       const succeeded=result.status===0&&!result.signal&&!result.error;
       if(tag) record.imageId=imageId;
+      try {
       if(succeeded && step.tool==='docker' && step.args[0]==='build') {
         imageId=builtImage(runtime,imageFor(step.args[step.args.indexOf('-t')+1]));
         record.imageId=imageId;
@@ -356,28 +380,37 @@ async function execute(state,lease) {
           run('docker',['network','inspect','bridge','--format','{{(index .IPAM.Config 0).Gateway}}'],true).stdout.trim());
         try {
           r.runnerProbe=await preflight(imageId,(...args)=>containerProbe(
-            argv=>run('docker',argv,false,{},root,lease),...args),host);
+            argv=>run('docker',argv,false,{},root,slot),...args),host);
         }catch(e) {
           record.problems.push('执行代理前置检查失败 '+e.message);
           result.error=e;
           record.error=e.message;
-          if(lease.dirty())lease.quarantine=true;
+          if(slot.dirty())lease.quarantine=true;
         }
       }
       if(succeeded && step.tool==='mvn' && step.args.at(-1)==='package') {
         jar=product(jarFolder,'jar');
         record.jarDigest=jar.hash;
       }
-      if(succeeded && row.output && privateInput) {
+      if(succeeded && row.output) {
         const folder=join(cwd,row.output);
         try {
-          record.product=product(folder);
-          restore(folder,artifactDir(home,id,index),record.product);
+          const built=product(folder);
+          record.builtHash=built.hash;
+          if(privateInput){
+            record.product=built;
+            restore(folder,artifactDir(home,id,index),built);
+          }
         } catch {
           record.problems.push('不能确认新生成的制品 '+row.output);
           result.error=Error('不能确认本次构建输出');
         }
       }
+      } catch(e) {
+        record.problems.push('制品后验失败 '+e.message);
+        result.error=e;
+      }
+      if(result.error)record.error=result.error.message;
       if(succeeded&&r.forcedChecks.includes(index)) {
         const files=record.counts.map(c=>c.file);
         if(files.length&&!repairVerified(record,{files}))record.problems.push('复验缺少有效执行或发生未允许的跳过');
@@ -388,19 +421,31 @@ async function execute(state,lease) {
       r.results.push(record);
       if(result.status!==0||record.problems.length) {
         updateRepairs(home,{...r,results:[record]});
-        if(r.forcedChecks.includes(index))result.stop=true;
+        if(r.forcedChecks.includes(index)||record.problems.length||!ordinaryFailure(record))result.stop=true;
       }
       for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
       save(output,r);
       if(result.error) log(result.error.message);
       return result;
-    },lease);
+    },lease,resources);
+    if(todo.length&&!failed&&!r.blocked.length&&!lease.cancelled()){
+      const dependencies=r.proofPlan.flatMap(x=>x.output?[x.index]:[]);
+      checkInputs(isolatedRoot,{dependencies},r.proofPlan,actual);
+    }
     for(const dir of new Set(r.isolated?[isolatedRoot]:[root,isolatedRoot])) {
       const observed=join(dir,'local/affected/observations');
       if(existsSync(observed)) Object.assign(observations,evidence(observed,current.files).coverage);
     }
+  } catch(e) {
+    failed=r.results.some(x=>x.code!==0||x.error||x.signal);
+    r.blocked.push('派发中断 '+e.message);
   } finally {
-    try {isolated?.close();} catch(e) {lease.quarantine=true;throw e;}
+    if(lease.dirty())lease.quarantine=true;
+    if(!lease.quarantine)try {isolated?.close();} catch(e) {lease.quarantine=true;r.blocked.push('隔离目录回收未确认');}
+    if(lease.quarantine){
+      r.blocked.push('进程或目录待核实，已保留隔离现场');
+      if(isolated)(r.retainedRoots??=[]).push(isolated.cwd);
+    }
   }
   if(r.blocked.length)return finish(failed?'failed':'blocked',failed?1:2);
   if(failed) {
@@ -487,7 +532,7 @@ async function main(signal) {
   if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
   if(options['all-affected']&&options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if(!options.feedback&&(options['report-id']||options['link-source'])) throw Error('反馈参数需要 -Feedback');
-  if(options.feedback&&(options.quick||options.fresh||options.extra||options['reuse-policy'])) throw Error('-Feedback 不能与选测同用');
+  if(options.feedback&&(options.quick||options.fresh||options.extra||options['reuse-policy']||options['stop-on-failure'])) throw Error('-Feedback 不能与选测同用');
   if(options.quick&&options['all-affected']) {
     const message='-Quick 不能与 -AllAffected 同用';
     log(message);
