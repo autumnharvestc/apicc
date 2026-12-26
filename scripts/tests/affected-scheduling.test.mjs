@@ -633,3 +633,32 @@ test('the CPU resampling allowance is shared by consecutive commands, never rese
   assert.equal(p.blocked.length,1);
   assert.deepEqual(p.scheduling.pending,[1]);
 });
+
+test('CLI repair runs after its builds but before an unrelated database, image, probe or desktop preparation',()=>{
+  const cli='packages/cli/tests/stress-subprocess.test.ts',agent='apps/runner-agent/tests/f7d-acceptance.test.ts';
+  const p={modules:['packages/cli','apps/runner-agent'],changes:[cli,agent],tests:{[cli]:[],[agent]:[]},
+    orderVersion:3,workerPolicy:{schedule:'auto',ordinary:2},ciFailures:[cli],requiredRetests:[agent,cli],blocked:[]};
+  const checks=jobs(p);
+  const ix=checks.findIndex(s=>s.args.includes(cli));
+  assert.ok(ix>0&&checks.slice(0,ix).some(s=>s.args.includes('packages/cli')&&s.args.includes('build')));
+  assert.ok(checks.findIndex(s=>s.tool==='docker')>ix);
+  assert.ok(checks.findIndex(s=>s.tool==='mvn')>ix);
+  assert.ok(checks.findIndex(s=>s.args.includes(agent))>checks.findIndex(s=>s.tool==='docker'));
+  assert.deepEqual(p.requiredRetests,[agent,cli]);
+  assert.equal(checks.filter(s=>s.args.includes(agent)).length,1);
+});
+
+test('an imported CI failure of one acceptance path forces the whole private environment group before unrelated work',t=>{
+  const {put,git,execute}=fixture(t);
+  const files=['apps/runner-agent/tests/e2e-server.test.ts','apps/runner-agent/tests/f7d-acceptance.test.ts',
+    'apps/runner-agent/tests/f7f-acceptance.test.ts','packages/cli/tests/f7e-acceptance.test.ts'];
+  for(const f of [...files,'packages/cli/tests/not-selected.test.ts'])put(f,'export {};');
+  git('add','.');git('commit','-qm','fixture');
+  const head=git('rev-parse','HEAD');
+  put('local/affected/ci-retest-'+head+'.json',JSON.stringify({compared:true,heads:[head],failures:files.slice(0,1),reportStatus:'passed'}));
+  put('scripts/tests/affected-receipts.test.mjs',"import test from 'node:test'; test('other',()=>{});");
+  const p=execute(['--base','HEAD','--explain','--all-affected'],{replaceBase:true});
+  assert.deepEqual(p.requiredRetests,[...files].sort());
+  for(const f of files)assert.ok(p.forcedChecks.some(i=>p.checks[i].args.includes(f)),f);
+  assert.equal(p.forcedChecks.some(i=>p.checks[i].args.includes('scripts/tests/affected-receipts.test.mjs')),false);
+});

@@ -58,7 +58,8 @@ test('JSON is isolated, PowerShell passes arrays, feedback flags fail before wri
 
 test('a zero-test executable or a skipped-only file cannot prove execution', t=>{
   const {file,put,execute}=fixture(t);
-  for(const body of ['void 0;', "import test from 'node:test'; test.skip('nothing',()=>{});"]){
+  for(const body of ['void 0;', "import test from 'node:test'; test.skip('nothing',()=>{});",
+    "import test from 'node:test';test('ok',()=>{});test.skip('unexpected',()=>{})"]){
     put(file,body);
     const r=execute(['--all-affected'],{exit:2});
     assert.equal(r.coverageComplete,false);
@@ -119,13 +120,13 @@ test('repair journal binds branch and delivery, preserves repeated failures and 
   const {dir,file,other}=fixture(t);
   const r={branch:'feature',head:'h1',deliveryBaseline:{sha:'green'},id:'a',
     results:[{index:0,code:1,tool:'node',args:['--test',file,other],problems:[],counts:[
-      {file,passed:0,failed:1},{file:other,passed:2,failed:0}]}]};
+      {file,passed:0,failed:1,failedCases:['failed-case']},{file:other,passed:2,failed:0}]}]};
   updateRepairs(dir,r);
   assert.deepEqual(repairSet(dir,r).required,[file]);
   assert.deepEqual(repairSet(dir,{...r,branch:'else'}).required,[]);
   updateRepairs(dir,{...r,id:'b',results:[{...r.results[0],counts:[]}]});
   assert.deepEqual(repairSet(dir,r).required,[file,other].sort());
-  const success={...r.results[0],code:0,args:['--test',file],counts:[{file,passed:1,failed:0}]};
+  const success={...r.results[0],code:0,args:['--test',file],counts:[{file,passed:1,failed:0,passedCases:['failed-case']}]};
   updateRepairs(dir,{...r,id:'c',status:'passed',quick:true,results:[success]});
   assert.equal(repairSet(dir,r).required.length,2);
   updateRepairs(dir,{...r,id:'d',status:'passed',results:[success]});
@@ -172,6 +173,10 @@ test('journal adds an unchanged manual failure to the next plan and stops unrela
   assert.ok(again.notRunChecks.length);
   assert.equal(again.coverageComplete,false);
   put(failing,code);
+  const removal=execute(['--all-affected'],{exit:2});
+  assert.ok(removal.gaps.some(s=>s.includes('原失败用例')));
+  assert.equal(removal.coverageComplete,false);
+  put(failing,code.replace("'ok'","'failed'"));
   const next=execute(['--all-affected']);
   assert.deepEqual(next.repair.required,[failing]);
   assert.deepEqual(execute(['--all-affected','--explain']).repair.required,[]);
@@ -187,4 +192,89 @@ test('failed cohorts require evidence in the same order and cannot be cleared by
   row.counts[1].skipped=1;
   assert.equal(repairVerified(row,{grouped:true,files:[a,b]}),false);
   assert.equal(relatedFailures(['apps/runner-agent/tests/f7d-acceptance.test.ts']).length,4);
+});
+
+test('a partial skip or todo never certifies a mixed command, even during normal execution',async()=>{
+  const {caseComplete}=await import('../lib/affected/cases.mjs');
+  for(const patch of [{skipped:1},{todo:1},{cancelled:1},{failed:1},{conditional:1},{passed:0}])
+    assert.equal(caseComplete({passed:1,skipped:0,...patch}),false);
+  assert.equal(caseComplete({passed:1,skipped:1,conditional:1}),true);
+});
+test('removing a failed title cannot clear a repair with another pass in the same file',async()=>{
+  const {repairVerified,updateRepairs,repairSet}=await import('../lib/affected/retests.mjs');
+  const {caseId}=await import('../lib/affected/cases.mjs');
+  const {mkdtempSync}=await import('node:fs');
+  const dir=mkdtempSync(join((await import('node:os')).tmpdir(),'apicc-case-proof-'));
+  try {
+    const f='scripts/tests/affected.test.mjs';
+    const row={index:0,tool:'node',args:['--test',f],problems:[],code:1,counts:[{
+      file:f,passed:1,failed:1,passedCases:[caseId('A')],failedCases:[caseId('A')]}]};
+    const report={status:'failed',id:'case',base:'b',head:'h',branch:'x',results:[row]};
+    updateRepairs(dir,report);
+    const [attempt]=repairSet(dir,report).attempts;
+    for(const [ids,ok] of [[['A'],false],[['A','B'],false],[['A','A'],true]]){
+      assert.equal(repairVerified({...row,code:0,counts:[{file:f,passed:ids.length,failed:0,passedCases:ids.map(caseId)}]},attempt),ok);
+    }
+  } finally {rmSync(dir,{force:true,recursive:true});}
+});
+
+test('legitimate skips are bound to the exact runner, platform, architecture, packaged executable and names',async()=>{
+  const {conditionalCases,javaCases,caseId,confirmsCases}=await import('../lib/affected/cases.mjs');
+  const e2e='apps/runner-agent/tests/e2e-server.test.ts',ssh='packages/execution/tests/sourceHost/gitSsh.test.ts';
+  const processFile='packages/execution/tests/sourceHost/process.test.ts';
+  assert.equal(conditionalCases(e2e,{},'linux','x64').size,2);
+  assert.equal(conditionalCases(e2e,{},'win32','x64').size,1);
+  assert.equal(conditionalCases(e2e,{APICC_RUNNER_E2E_PACKAGED_EXE:'real'},'win32','x64').size,0);
+  assert.equal(conditionalCases(ssh,{},'linux','x64').size,7);
+  assert.equal(conditionalCases(ssh,{},'win32','x64').size,0);
+  assert.equal(conditionalCases(processFile,{},'win32','arm64').size,1);
+  assert.equal(conditionalCases('other.test.ts',{},'linux').size,0);
+  const cases=javaCases('<testsuite><testcase name="first" classname="A"><error/></testcase>'+
+    '<testcase name="second" classname="A"><system-out><![CDATA[<failure>]]></system-out></testcase></testsuite>');
+  assert.deepEqual(cases.failedCases,[caseId('["A","first"]')]);
+  assert.deepEqual(cases.passedCases,[caseId('["A","second"]')]);
+  assert.equal(confirmsCases([{file:'a',...cases}],[{file:'a',ids:cases.failedCases}]),false);
+  const boot=javaCases('<testsuite><testcase name="A" classname="p.A"><error/></testcase></testsuite>');
+  assert.equal(boot.containerFailures,1);
+  assert.equal(boot.failedCases.length,0);
+  const {caseObligations}=await import('../lib/affected/cases.mjs');
+  const last=caseObligations([{file:'a',...boot,passed:2,failed:1}]);
+  assert.ok(confirmsCases([{file:'a',passed:2}],last,true));
+  assert.equal(confirmsCases([{file:'a',passed:1}],last,true),false);
+  assert.equal(javaCases('<testcase name="m" classname="B"/>','A').passedCases.length,0);
+});
+test('the Vitest report retains failed identities and rejects a mapped skip twice',async t=>{
+  const {default:Reporter}=await import('../lib/affected/reporter.mjs');
+  const {hash}=await import('../lib/affected/git.mjs');
+  const {caseId}=await import('../lib/affected/cases.mjs');
+  const {dir}=fixture(t), reporter=new Reporter();
+  const file='apps/runner-agent/tests/f7d-acceptance.test.ts';
+  const one=(name,state)=>({name,fullName:'group/'+name,result:()=>({state})});
+  const optional='UI context resumes retained identities without replaying prior jobs';
+  const items=[one('A','passed'),one('B','failed'),one(optional,'skipped'),one(optional,'skipped')];
+  reporter.root=dir;
+  reporter.onTestModuleEnd({moduleId:join(dir,file),children:{allTests:()=>items},state:()=> 'failed'});
+  const {counts}=JSON.parse(readFileSync(join(dir,'local/affected/observations',hash(file)+'.result.json'),'utf8'));
+  assert.deepEqual(counts.failedCases,[caseId('group/B')]);
+  assert.deepEqual(counts.passedCases,[caseId('group/A')]);
+  assert.equal(counts.skipped,2);
+  assert.equal(counts.conditional,process.env.APICC_F7D_RESUME_ROOT?0:1);
+});
+
+test('unknown, incomplete and missing case identities require a full cohort and keep every known failure',async t=>{
+  const {repairVerified,updateRepairs,repairSet}=await import('../lib/affected/retests.mjs');
+  const {dir,file,other}=fixture(t);
+  for(const [i,failedCases] of [undefined,[],['known']].entries()){
+    const input={index:0,code:1,tool:'node',args:['--test',file,other],problems:[],admission:{workers:2,requested:2},
+      counts:[{file,passed:0,failed:2,failedCases},{file:other,passed:1,failed:0}]};
+    const r={branch:'test-'+i,base:'b',id:'a'+i,results:[input]};
+    updateRepairs(dir,r);
+    const [attempt]=repairSet(dir,r).attempts;
+    assert.ok(attempt.grouped);assert.deepEqual(attempt.files,[file,other]);
+    const fixed={...input,code:0,counts:[{file,passed:2,failed:0,passedCases:['known','second']},input.counts[1]]};
+    assert.ok(repairVerified(fixed,attempt));
+    assert.equal(repairVerified({...fixed,args:['--test',file]},attempt),false);
+    assert.equal(repairVerified({...fixed,counts:[{file,passed:1,failed:0,passedCases:['known']},fixed.counts[1]]},attempt),false);
+    if(failedCases?.length)assert.equal(repairVerified({...fixed,counts:[{file,passed:2,failed:0,passedCases:['other','second']},fixed.counts[1]]},attempt),false);
+  }
 });

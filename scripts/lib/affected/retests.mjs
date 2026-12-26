@@ -1,5 +1,6 @@
 import {join} from 'node:path';
 import {hash} from './git.mjs';
+import {caseObligations,confirmsCases} from './cases.mjs';
 import {load,save,members,ordinaryFailure,success} from './receipts.mjs';
 const sha = /^[0-9a-f]{40}$/;
 
@@ -25,7 +26,7 @@ export function relatedFailures(files) {
 export function repairVerified(row,attempt) {
   if(row.admission && row.admission.workers!==row.admission.requested ||
      (attempt.grouped||row.args[0]!=='--test')&&attempt.workers&&row.admission?.workers!==attempt.workers)return false;
-  if(!success(row)||!attempt.files.every(f=>members(row).includes(f))||
+  if(!success(row)||!confirmsCases(row.counts,attempt.cases,attempt.grouped)||!attempt.files.every(f=>members(row).includes(f))||
       attempt.grouped&&JSON.stringify(members(row))!==JSON.stringify(attempt.files))return false;
   if(row.tool==='mvn'&&!row.counts.length)return false;
   return attempt.files.every(file=>{
@@ -57,10 +58,12 @@ export function updateRepairs(home,r) {
     if(!batch.length||data.attempts.some(a=>a.run===r.id&&a.index===row.index))continue;
     // Keep JVM cohorts together. For a missing report no individual result
     // can localize the failure, so replay every member of the batch.
-    const exact=ordinaryFailure(row)&&row.args[0]==='--test';
+    const cases=caseObligations(row.counts);
+    const exact=ordinaryFailure(row)&&row.args[0]==='--test'&&!cases.some(c=>c.unknown);
     const files=exact?row.counts.filter(c=>c.failed>0).map(c=>c.file):batch;
     data.attempts.push({run:r.id,head:r.head,environment:context(r),index:row.index,files,
-      batch,grouped:!exact,workers:row.admission?.workers,failedAt:row.endedAt});
+      batch,grouped:!exact,workers:row.admission?.workers,failedAt:row.endedAt,
+      cases});
   }
   if(!r.quick&&['passed','covered'].includes(r.status)) {
     data.attempts=data.attempts.filter(a=>{

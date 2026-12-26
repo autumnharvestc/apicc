@@ -467,7 +467,7 @@ test('isolated successes survive an unrelated ordinary failure without promoting
   assert.equal(count(),1);
   const repeated=execute(['--all-affected'],{exit:1});
   assert.deepEqual(repeated.reusedChecks.map(c=>c.run),[first.id]);
-  put(other,code);
+  put(other,code.replace("'ok'","'broken'"));
   const fixed=execute(['--all-affected']);
   assert.equal(fixed.status,'covered');
   assert.deepEqual(fixed.reusedChecks.map(c=>c.run),[first.id]);

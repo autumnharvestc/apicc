@@ -903,7 +903,8 @@ test('one passed Java class cannot hide a missing, stale or wholly skipped sibli
   const reports = join(dir, 'server/target/surefire-reports');
   mkdirSync(reports, {recursive:true});
   const write = (name, skipped) => writeFileSync(join(reports, 'TEST-'+name+'.xml'),
-    '<testsuite name="'+name+'" tests="2" skipped="'+skipped+'" failures="0" errors="0"/>');
+    '<testsuite name="'+name+'" tests="2" skipped="'+skipped+'" failures="0" errors="0">'+
+    [1,2].map(i=>'<testcase name="m'+i+'" classname="'+name+'">'+(skipped?'<skipped/>':'')+'</testcase>').join('')+'</testsuite>');
   write('OneTest', 0);
   write('TwoTest', 2);
   const args = ['-Dtest=OneTest,TwoTest,ThreeTest'];

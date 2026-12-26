@@ -12,7 +12,7 @@ import {contained} from './lib/affected/descendants.mjs';
 import {offlineCommand,reviewed} from './lib/affected/adapters.mjs';
 import {safeCompare} from './lib/affected/shadow.mjs';
 import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
-import {repairSet,updateRepairs,forcedChecks,repairChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
+import {repairSet,updateRepairs,forcedChecks,repairChecks,repairToken,repairVerified,relatedFailures} from './lib/affected/retests.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
@@ -133,13 +133,13 @@ function prepare(current,history,environment,id=randomUUID()) {
   const events=obligations(current);
   const delivery=allAffected&&!!current.deliveryBaseline;
   const relevant=delivery||current.changes.some(f=>!documentation(f));
-  const ciFailures=relevant ? Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f]) : [];
+  const ciFailures=relevant ? relatedFailures(Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f])) : [];
   const repair=repairSet(home,{...current,environment});
   const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected,localFailures:repair.required};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
   // A local acknowledgement can allow reuse, but must not drop a previously
   // failing file from the next complete delivery plan.
-  const requiredRetests=delivery?Object.keys(events):ciFailures;
+  const requiredRetests=delivery?relatedFailures(Object.keys(events)):ciFailures;
   const p=plan({...input,ciFailures:requiredRetests,history:indexHistory(history)});
   if((repair.required.length||ciFailures.length)&&(input.extra??[]).some(f=>Object.hasOwn(p.pending,f)))
     p.blocked.push('快速核查不能容纳修复时追加的检查，请按原起点补齐');
@@ -148,14 +148,16 @@ function prepare(current,history,environment,id=randomUUID()) {
 
   const policyWorkers=workerPolicy(process.env);
   const adapters=reviewed(current,Object.keys(p.tests));
-  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:3,workerPolicy:policyWorkers,adapters});
+  // Acknowledged interval failures stay in the delivery plan, but cannot
+  // delay the outstanding repair behind their own external prerequisites.
+  const checks=jobs({...p,id,repair,ciFailures,orderVersion:3,workerPolicy:policyWorkers,adapters});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=!current.hidden.length&&clean();
   frozen.store=home;
   const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:3,workerPolicy:policyWorkers,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
-    hidden:current.hidden,limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
+    caseProof:1,hidden:current.hidden,limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
     executed:[],sources:[],invalidated:[],reusedChecks:[]};
   report.borrowed=!!prev && !!(receipt.borrowed||receipt.reusedChecks.some(s=>s.origin!==frozen.identity.worktree));
@@ -452,6 +454,8 @@ async function execute(state,lease) {
       if(succeeded&&r.forcedChecks.includes(index)) {
         const files=record.counts.map(c=>c.file);
         if(files.length&&!repairVerified(record,{files}))record.problems.push('复验缺少有效执行或发生未允许的跳过');
+        for(const a of r.repair.attempts)if(a.files.some(f=>files.includes(f))&&!repairVerified(record,a))
+          record.problems.push('原失败用例未完整通过，请核对改名、删除和执行条件 '+a.run);
       }
       actual.set(index,record);
       record.portable=succeeded && !record.problems.length && privateInput && !!record.input &&
@@ -526,7 +530,7 @@ async function execute(state,lease) {
   const {files,...snapshotState}=current;
   if (r.quick) return finish('passed',0);
   const ack={...prior?.ack};
-  for(const f of r.ciFailures) ack[f]=r.events[f];
+  for(const f of r.ciFailures) if(Object.hasOwn(r.events,f))ack[f]=r.events[f];
   return finish(r.reusedChecks.length?'covered':'passed',0,{
     ...snapshotState,id,passed:true,ack,history:historyKey(next,[]),source:r.sources[0]??id,
   });

@@ -7,6 +7,7 @@ import {dirname, join, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {hash,snapshot,needsBinding} from './git.mjs';
+import {caseComplete} from './cases.mjs';
 import {digest,ancestor,candidate} from './candidate.mjs';
 import {checkDeliveryBaseline,checkpoint,retestHeads,sharedRetests} from './baseline.mjs';
 import {repairToken,repairSet} from './retests.mjs';
@@ -178,6 +179,12 @@ export function reconcile(report) {
       continue;
     }
     seen.add(result.index);
+    if(!result.run&&report.caseProof===1) {
+      const expected=members(step);
+      if(!Array.isArray(result.counts)||result.counts.length!==expected.length||
+          expected.some(file=>result.counts.filter(c=>c.file===file&&caseComplete(c)).length!==1))
+        errors.push('用例计数不完整或非条件跳过 '+(result.index+1));
+    }
     for (const file of members(step)) {
       if (paths.has(file)||!Object.hasOwn(report.tests,file)) errors.push('重复或计划外测试 '+file);
       paths.add(file);

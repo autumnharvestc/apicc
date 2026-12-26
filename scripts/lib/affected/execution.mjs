@@ -5,6 +5,7 @@ import {hash} from './git.mjs';
 import {checkJavaReports} from './plan.mjs';
 import {members,commandId} from './receipts.mjs';
 import {checkOfflineXML} from './adapters.mjs';
+import {caseComplete} from './cases.mjs';
 
 export function workerFact(info,worker) {
   if(!worker||worker.test!==info.test||worker.run!==info.run||worker.head!==info.head||
@@ -73,6 +74,8 @@ export function observation(root,step,runtime,index,start,result) {
       }catch {problems.push('本次离线 Surefire 报告未完整确认全部方法');}
     }
   }
+  for(const c of counts)if(c.todo||c.cancelled||c.skipped!==(c.conditional??0)||
+      result.status===0&&!caseComplete(c))problems.push('用例未执行或出现未登记的跳过 '+c.file);
   return {...step,index,members:files.length,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
     code:result.status,signal:result.signal,error:result.error?.message,processTree:result.processTree,counts,problems};
 }

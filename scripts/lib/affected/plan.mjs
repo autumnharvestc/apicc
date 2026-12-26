@@ -1,4 +1,5 @@
-import {orderChecks} from './batches.mjs';
+import {orderChecks,isTestBatch} from './batches.mjs';
+import {javaCases} from './cases.mjs';
 import {workload,chooseWorkers} from './workers.mjs';
 import { privateSuites } from './acceptance.mjs';
 import { graph, owner, processMembers } from './graph.mjs';
@@ -202,7 +203,7 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     processTests:processMembers(root,files,Object.keys(tests).filter(f=>workload(f)==='ordinary')) };
 }
 
-export function jobs(p) {
+export function jobs(p,preparationOnly=false) {
   const category=file=>p.processTests?.includes(file)?'exclusive':workload(file);
   const result = [];
   const step = (tool, ...args) => result.push({ tool, args });
@@ -257,6 +258,7 @@ export function jobs(p) {
   if (needsServer || selected.includes(runnerE2e)) {
     step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }
+  if(preparationOnly)return result;
   function testBatch(pkg, tests, originalWorkers) {
     if (pkg === 'scripts') {
       if(![2,3].includes(p.orderVersion)) step('node','--test',...tests);
@@ -329,7 +331,33 @@ export function jobs(p) {
       for(let i=0;i<batch.length;i+=limit)testBatch(pkg,batch.slice(i,i+limit));
     for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
-  return [1,2,3].includes(p.orderVersion) ? orderChecks(result,p) : result;
+  if(![1,2,3].includes(p.orderVersion))return result;
+  const ordered=orderChecks(result,p);
+  if(p.orderVersion!==3||!(p.localFailures?.length||p.ciFailures?.length))return ordered;
+  // Reuse the real prerequisite builder for each repair batch. Do not turn
+  // every preceding exclusive setup (Docker, JAR, git) into a dependency.
+  const selectedFirst=new Set([...(p.localFailures??[]),...(p.ciFailures??[])]);
+  const front=new Set();
+  for(const step of ordered.filter(isTestBatch)){
+    const java=step.args.find(a=>a.startsWith('-Dtest='));
+    const files=java?java.slice(7).split(',').map(n=>'server/src/test/java/'+n.replaceAll('.','/')+'.java'):
+      step.args.slice(step.args[0]==='--test'?1:2);
+    if(!files.some(f=>selectedFirst.has(f)||p.tests[f]?.includes('手工补充')))continue;
+    const module=owner(files[0]);
+    if(module!=='scripts') {
+      const needs=jobs({...p,modules:[module],tests:Object.fromEntries(files.map(f=>[f,[]]))},true);
+      for(const req of needs) {
+        const match=ordered.find(s=>!isTestBatch(s)&&s.tool===req.tool&&
+          (JSON.stringify(s.args)===JSON.stringify(req.args)||
+            s.tool==='mvn'&&req.args.at(-1)==='test-compile'&&s.args.at(-1)==='package'));
+        // A changed setup convention must fail conservatively, never lose a gate.
+        if(!match)return ordered;
+        front.add(match);
+      }
+    }
+    front.add(step);
+  }
+  return [...front,...ordered.filter(s=>!front.has(s))];
 }
 
 // Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.
@@ -339,11 +367,14 @@ export function checkJavaReports(root, args, started, counts=[], exit=0) {
     const path = join(root, 'server/target/surefire-reports', 'TEST-' + name + '.xml');
     const stat = statSync(path, {throwIfNoEntry:false});
     if (!stat || stat.mtimeMs < started) return true;
-    const tag = readFileSync(path, 'utf8').match(/<testsuite\b[^>]+>/)?.[0] ?? '';
+    const xml=readFileSync(path,'utf8');
+    const tag = xml.match(/<testsuite\b[^>]+>/)?.[0] ?? '';
     const count = attr => Number(tag.match(new RegExp('\\b' + attr + '="(\\d+)"'))?.[1]);
     const tests=count('tests'),skipped=count('skipped'),failed=count('errors')+count('failures');
     if(!tag.includes('name="' + name + '"') || !(tests>skipped) || !(failed>=0&&failed<=tests-skipped))return true;
-    counts.push({file:'server/src/test/java/'+name.replaceAll('.','/')+'.java',tests,passed:tests-skipped-failed,skipped,failed});
+    const cases=javaCases(xml,name);
+    if(cases.failedCases.length+cases.containerFailures!==failed||cases.passedCases.length!==tests-skipped-failed)return true;
+    counts.push({file:'server/src/test/java/'+name.replaceAll('.','/')+'.java',tests,passed:tests-skipped-failed,skipped,failed,...cases});
     return failed!==0&&exit!==1;
   });
 }
