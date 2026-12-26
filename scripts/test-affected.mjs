@@ -10,15 +10,16 @@ import { heavy, acquire, runChild, isTestBatch } from './lib/affected/batches.mj
 import {dispatch} from './lib/affected/dispatch.mjs';
 import {contained} from './lib/affected/descendants.mjs';
 import {offlineCommand,reviewed} from './lib/affected/adapters.mjs';
+import {safeCompare} from './lib/affected/shadow.mjs';
 import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
-import {repairSet,updateRepairs,forcedChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
+import {repairSet,updateRepairs,forcedChecks,repairChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
 import {proofPlan,product,restore,pinImage,builtImage,checkInputs,needsPrivateRoot} from './lib/affected/proof-plan.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
 import { plan, jobs, documentation } from './lib/affected/plan.mjs';
-import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
+import { bindCandidate, needsBinding, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
 
 import {tools} from './lib/affected/tools.mjs';
 import {preflight,containerProbe} from './lib/affected/acceptance.mjs';
@@ -59,8 +60,9 @@ function importEvidence(current, stored) {
   let report = id && load(join(home, 'runs', id + '.json'));
   if (report?.schemaVersion && !readReport(home,id,false,true)) throw Error('缺少完整凭证');
   if (id && !report) throw Error('未找到验证报告');
-  if (report && !report.clean) {
-    const now=snapshot(root, report.base);
+  if (report && needsBinding(report)) {
+    if(!report.candidate?.inventory)throw Error('旧报告缺少完整内容核证，不能绑定到提交');
+    const now=current.base===report.base?current:snapshot(root, report.base);
     if (report.candidate && (report.branch!==now.branch || !ancestor(root,report.head,now.head) ||
         candidate(now,[]).identity.inventory!==report.candidate.inventory)) throw Error('工作树与原报告不一致');
     report = bindCandidate(report, now, clean(), observed.heads[0]);
@@ -139,6 +141,8 @@ function prepare(current,history,environment,id=randomUUID()) {
   // failing file from the next complete delivery plan.
   const requiredRetests=delivery?Object.keys(events):ciFailures;
   const p=plan({...input,ciFailures:requiredRetests,history:indexHistory(history)});
+  if((repair.required.length||ciFailures.length)&&(input.extra??[]).some(f=>Object.hasOwn(p.pending,f)))
+    p.blocked.push('快速核查不能容纳修复时追加的检查，请按原起点补齐');
   if(repair.attempts.some(a=>a.head!==current.head&&!ancestor(root,a.head,current.head)))
     p.blocked.push('上次失败的提交已不在当前历史，请核实复验来源');
 
@@ -146,12 +150,12 @@ function prepare(current,history,environment,id=randomUUID()) {
   const adapters=reviewed(current,Object.keys(p.tests));
   const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:3,workerPolicy:policyWorkers,adapters});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
-  frozen.clean=clean();
+  frozen.clean=!current.hidden.length&&clean();
   frozen.store=home;
   const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:3,workerPolicy:policyWorkers,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
-    limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
+    hidden:current.hidden,limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
     executed:[],sources:[],invalidated:[],reusedChecks:[]};
   report.borrowed=!!prev && !!(receipt.borrowed||receipt.reusedChecks.some(s=>s.origin!==frozen.identity.worktree));
@@ -160,8 +164,9 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.proofPlan=proofPlan(frozen,checks,id);
   report.repair=repair;
   report.adapters=adapters;
+  report.shadow=safeCompare(root,current.files,p.tests,checks);
   report.stopOnFailure=!!options['stop-on-failure'];
-  report.forcedChecks=forcedChecks(checks,report.proofPlan,[...ciFailures,...repair.required]);
+  report.forcedChecks=repairChecks(report);
   const archive=prior && (verified||!fresh&&allAffected) ? originalRuns(home,prior):[];
   if(delivery&&!fresh) {
     // An independent dev checkpoint can supply signed command candidates,
@@ -192,12 +197,17 @@ function prepare(current,history,environment,id=randomUUID()) {
 }
 function describe(r) {
   log('复用策略',r.policy);
+  for(const f of r.hidden)log('Git 状态未报告内容差异，已补入范围，请重新暂存并核对',f);
   log('基线',r.base,'→',r.head,'分支',r.branch);
   if(r.deliveryBaseline) log(r.scope==='delivery'?'交付全增量':'开发增量','交付基线',r.deliveryBaseline.sha,'CI',r.deliveryBaseline.number,'来源',r.deliveryBaseline.source,'指定起点',r.developmentRef??'默认');
   log('Node',r.environment.node,'pnpm',r.environment.pnpm,'pnpm 子进程 Node',r.environment.pnpmNode);
   if(r.reused) log('增量基于已验证快照',r.reused);
   if(r.forcedChecks.length)log('修复先验命令',r.forcedChecks.map(i=>i+1).join(','),'本地失败',r.repair.required.join(','));
   log('变更',r.changes.length,'个文件，选中',Object.keys(r.tests).length,'个测试文件。模块',r.modules.join(', '));
+  if(r.shadow?.mode==='shadow') {
+    log('依赖旁查 保留',r.shadow.retained.length,'纯类型待复核',r.shadow.review.length,'移除 0');
+    if(options.explain)for(const f of r.shadow.review)log('  纯类型候选，仍执行',f);
+  } else if(r.shadow?.reason)log(r.shadow.reason);
   if(options.explain) {
     for (const f of r.changes) log('  '+f);
     for (const [f,reasons] of Object.entries(r.tests)) {
@@ -572,13 +582,13 @@ async function main(signal) {
   }
   const history=mergeHistory(load(historyPath),{},{});
   const environment=tools(root);
-  const current=options.feedback?snapshot(root,'HEAD',environment):verificationSnapshot(root,options.base,environment,!!options['all-affected']);
   if(options.feedback) {
-    if(options.explain) return importEvidence(current,history);
+    if(options.explain) return importEvidence(snapshot(root,'HEAD',environment),history);
     const lease=await acquire({dir:hostRoot(),tree:hash(root),heavy:false,id:randomUUID(),signal,log});
     try {return importEvidence(snapshot(root,'HEAD',environment),mergeHistory(load(historyPath),{},{}));}
     finally {await lease.close();}
   }
+  const current=verificationSnapshot(root,options.base,environment,!!options['all-affected']);
   const state=prepare(current,history,environment);
   describe(state.report);
   if(options.explain) {

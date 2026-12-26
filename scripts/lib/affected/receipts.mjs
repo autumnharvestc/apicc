@@ -6,7 +6,7 @@ import {readdirSync,realpathSync,existsSync, mkdirSync, readFileSync, renameSync
 import {dirname, join, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {hash,snapshot} from './git.mjs';
+import {hash,snapshot,needsBinding} from './git.mjs';
 import {digest,ancestor,candidate} from './candidate.mjs';
 import {checkDeliveryBaseline,checkpoint,retestHeads,sharedRetests} from './baseline.mjs';
 import {repairToken,repairSet} from './retests.mjs';
@@ -101,14 +101,14 @@ export function externalRuns(current,ids,stores) {
     if(matches.length!==1) throw Error('来源未登记或存在重复 '+id);
     const home=matches[0];
     const full=readReport(home,id,false);
-    if(!full?.clean || !complete(full) || full.quick || full.candidate.repository!==current.repository ||
+    if(needsBinding(full) || !complete(full) || full.quick || full.candidate.repository!==current.repository ||
        full.candidate.worktree!==hash(resolve(home,'../..')) || digest(full.after)!==digest(full.candidate))
       throw Error('来源不完整或无法证明归属 '+id);
     // Keep foreign ancestry strictly complete. A locally salvaged success
     // cannot be laundered through a later delivery or a detached worktree.
     const visited=new Set();
     function checkParent(r) {
-      if(!r || !complete(r)||r.schemaVersion!==3||r.quick||!r.clean||
+      if(!r || !complete(r)||r.schemaVersion!==3||r.quick||needsBinding(r)||
           (r.branch!==current.branch&&r.branch!=='HEAD'&&current.branch!=='HEAD'))
         throw Error('跨树来源含不同分支或不完整证明 '+id);
       if(visited.has(r.id))return;
@@ -118,7 +118,7 @@ export function externalRuns(current,ids,stores) {
     }
     checkParent(full);
     for(const src of [full,...full.sources.map(run=>readReport(home,run,false,true))]) {
-      if(!src?.isolated||!complete(src)||src.quick||!src.clean||src.candidate.repository!==current.repository)continue;
+      if(!src?.isolated||!complete(src)||src.quick||needsBinding(src)||src.candidate.repository!==current.repository)continue;
       if(sources.has(src.id) && digest(sources.get(src.id).source)!==digest(src)) throw Error('来源冲突 '+src.id);
       stores.set(src.id,home);
       sources.set(src.id,{source:src,rows:[...(sources.get(src.id)?.rows??[]),...permittedRows(full,src)]});
@@ -168,6 +168,8 @@ export function reconcile(report) {
   const errors=[], seen=new Set(), paths=new Set();
   if(report.schemaVersion===3 && report.scopeKey!==scopeKey(report))
     errors.push('原始必验清单或命令成员已改变');
+  for(const link of reusedChecks)if(report.forcedChecks?.includes(link.index))
+    errors.push('先验命令必须实际执行 '+(link.index+1));
   for (const result of [...results,...reusedChecks]) {
     const step=checks[result.index];
     if (!step || commandId(step)!==result.commandId || seen.has(result.index) ||
@@ -258,7 +260,7 @@ export function candidatesFor(current,frozen,report,sources) {
     const dev=!foreign && source.scope==='development' && report.scope==='delivery' &&
       !!report.deliveryBaseline && !!source.deliveryBaseline && digest(source.deliveryBaseline)===digest(report.deliveryBaseline) &&
       ancestor(current.root,b.base,a.base) && ancestor(current.root,a.base,a.head);
-    if(foreign ? !source.clean || digest(source.after)!==digest(a) :
+    if(foreign ? needsBinding(source) || digest(source.after)!==digest(a) :
        ((!dev&&(a.base!==b.base || a.commit!==b.commit)) || a.branch!==b.branch ||
        !ancestor(current.root,a.head,b.head) || (a.head!==b.head && !frozen.clean)))continue;
     const from=frozen.stores?.get(source.id)??frozen.store;
@@ -285,7 +287,7 @@ export function candidatesFor(current,frozen,report,sources) {
 }
 export function lookup(row,step,observed,available,report) {
   const command=commandId(step);
-  const same=available.filter(r=>r.commandId===command);
+  const same=report.forcedChecks?.includes(row.index)?[]:available.filter(r=>r.commandId===command);
   const {state,key,reason,match}=decide(row,observed,same);
   const eligible=!!key && same.some(r=>r.input===key);
   const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
@@ -310,7 +312,8 @@ export function evidenceEpoch(home,head,base,deliveryBaseline) {
 export function delivery(root,id,{remote,branch,expected,after=false,round,policy}) {
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,stdio:'pipe'}).trim();
   const home=join(root,'local/affected'), r=readReport(home,id);
-  if(r?.schemaVersion!==3 || !r.clean || !r.coverageComplete || !complete(r)||!permittedReceipt(r,reusePolicy(policy))) throw Error('没有干净候选的完整增量证据');
+  if(r?.schemaVersion!==3 || needsBinding(r) ||
+     !r.coverageComplete || !complete(r)||!permittedReceipt(r,reusePolicy(policy))) throw Error('没有干净候选的完整增量证据');
   if(!/^[a-zA-Z0-9][\w.-]*$/.test(remote) || !git('remote').split(/\r?\n/).includes(remote) ||
       !branch || branch!==r.branch || branch==='HEAD') throw Error('目标远端或分支不匹配');
   if(expected!==null && !/^[0-9a-f]{40}$/.test(expected)) throw Error('需明确原远端提交或新分支');
@@ -322,7 +325,7 @@ export function delivery(root,id,{remote,branch,expected,after=false,round,polic
   const now=snapshot(root,r.candidate.ref,tools(root));
   const path=checkpoint(home,r);
   const baseline=load(path);
-  if(now.head!==r.head || now.branch!==branch || now.commit!==r.candidate.commit ||
+  if(now.hidden.length || now.head!==r.head || now.branch!==branch || now.commit!==r.candidate.commit ||
      git('status','--porcelain') || digest(candidate(now,r.checks).identity)!==digest(r.candidate) ||
      evidenceEpoch(home,now.head,now.base,r.deliveryBaseline)!==r.evidenceEpoch ||
      baseline?.id!==id || !baseline.passed || digest(baseline)!==r.snapshotKey) throw Error('候选或证据已经改变');

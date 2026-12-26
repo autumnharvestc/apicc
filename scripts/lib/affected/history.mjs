@@ -64,8 +64,9 @@ export function evidence(path, files) {
 }
 
 // Bind pre-commit evidence to the exact clean CI candidate without modifying the saved receipt.
+export {needsBinding} from './git.mjs';
 export function bindCandidate(report, candidate, clean, head) {
-  if (candidate.head !== head || !clean || candidate.base !== report.base ||
+  if (candidate.head !== head || !clean || candidate.hidden?.length || candidate.base !== report.base ||
       report.digest !== hash(JSON.stringify(candidate.content))) {
     throw Error('提交前报告无法与 CI 候选对应');
   }

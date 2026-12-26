@@ -10,6 +10,7 @@
 - [实施计划](implementation-plan.md)按依赖安排九批，前六批先在原有工作量上提速。
 - [验收与回退](acceptance.md)对照本机、CI168 和 20 分钟预算，明确计时口径、反例和不得牺牲的条件。
 - [需求清单](requirements.md)、[逐项证据](evidence.md)和[范围摘要](scope.sha256)逐项绑定。本期工作不改写[原专项](../README.md)冻结范围。
+- B7 实测发现等长替换可能不出现在 Git 差异中。[三项追加验收](supplement/requirements.md)及[补充证据](supplement/evidence.md)与 VP-02、VG-05 一同核查，独立冻结，未改变原分母。
 
 ## 复盘到计划的映射
 

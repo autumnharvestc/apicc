@@ -620,3 +620,16 @@ test('an unrelated CPU burst delays admission without losing work or lowering th
     assert.equal(p.scheduling.pending.length,1-started);
   }
 });
+
+test('the CPU resampling allowance is shared by consecutive commands, never reset by a successful launch',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const checks=['a','b'].map(name=>({tool:'mvn',args:[name]}));
+  const p={checks,proofPlan:checks.map(()=>({dependencies:[]})),forcedChecks:[],workerPolicy:{schedule:'auto'},blocked:[]};
+  let attempts=0,started=0;
+  await dispatch(checks,p,async()=>{started++;return {status:0};},{cancelled:()=>false,child:()=>({})},
+    ()=>({cpu:8,free:20*2**30,disk:8*2**30,busy:attempts===50&&!started ? .20 : .98}),async()=>{attempts++});
+  assert.equal(started,1);
+  assert.equal(attempts,60);
+  assert.equal(p.blocked.length,1);
+  assert.deepEqual(p.scheduling.pending,[1]);
+});

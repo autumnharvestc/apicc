@@ -40,6 +40,8 @@ export function orderChecks(checks,plan) {
     const names=files(step);
     if(names.some(f=>plan.localFailures?.includes(f))) return -0.5;
     if(names.some(f=>plan.ciFailures?.includes(f))) return 0;
+    if((plan.localFailures?.length||plan.ciFailures?.length)&&
+       names.some(f=>plan.tests[f]?.includes('手工补充')))return 0.5;
     if(names.some(f=>plan.tests[f]?.some(reason=>reason.startsWith('历史CI')))) return 1;
     if(names.some(f=>processRisk.test(f))) return 2;
     return names.some(f=>diskRisk.test(f))?3:4;

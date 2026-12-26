@@ -73,6 +73,12 @@ export function updateRepairs(home,r) {
   if(before!==JSON.stringify(data.attempts))save(file(home,r),{version:1,scope:data.scope,attempts:data.attempts,last:r.id});
 }
 
+export function repairChecks({checks,proofPlan,ciFailures,repair,extra=[]}) {
+  const required=[...ciFailures,...repair.required];
+  if(required.length)required.push(...extra);
+  return forcedChecks(checks,proofPlan,required);
+}
+
 export function forcedChecks(steps,proof,required) {
   const force=new Set(),missing=new Set(required);
   function add(i) {

@@ -14,13 +14,21 @@ function imports(file, text) {
 
 function packageEntries(root, files) {
   const entries = new Map();
+  const targets=value=>typeof value==='string'?[value]:value&&typeof value==='object'?
+    Object.values(value).flatMap(targets):[];
   for (const file of files.filter(f => /^(?:apps|packages)\/[^/]+\/package\.json$/.test(f))) {
     const manifest = JSON.parse(readFileSync(join(root, file), 'utf8'));
-    for (const [key, value] of Object.entries(manifest.exports ?? {})) {
-      const names = [value?.default, value?.browser?.default, typeof value === 'string' ? value : null];
-      const paths = names.filter(n => n?.startsWith('./dist/')).map(n =>
-        posix.join(owner(file), n.replace('./dist/', 'src/').replace(/\.js$/, '.ts')));
-      if (paths.length) entries.set(manifest.name + key.slice(1), new Set(paths));
+    const published=manifest.exports??{};
+    const byName=Object.keys(published).some(name=>name.startsWith('.'))?published:{'.':published};
+    for (const [key, value] of Object.entries(byName)) {
+      // Union of all applicable targets. A type declaration, browser build
+      // and Node entry can originate in different source modules.
+      const paths=targets(value).filter(n=>n.startsWith('./dist/')||n.startsWith('./src/')).flatMap(n=>{
+        const path=posix.join(owner(file),n.replace('./dist/','src/'));
+        return [path,path.replace(/(?:\.d)?\.(m|c)?(?:js|ts)$/,'.$1ts'),path.replace(/\.js$/,'.tsx')];
+      });
+      const name=manifest.name+key.slice(1);
+      if(paths.length)entries.set(name,new Set([...(entries.get(name)??[]),...paths]));
     }
   }
   return entries;
@@ -96,10 +104,11 @@ export function graph(root, files, changes) {
       }
     }
   }
-  return source => {
+  return (source,omitDirect) => {
     const paths = new Map([[source, [source]]]);
     for (const [path, chain] of paths) {
       for (const next of reverse.get(path) ?? []) {
+        if(path===source&&next===omitDirect)continue;
         if (!paths.has(next)) paths.set(next, [...chain, next]);
       }
     }

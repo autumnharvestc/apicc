@@ -1013,6 +1013,73 @@ test('CI167: webhook cleanup is coupled to transport, the real channel probe and
   }
 });
 
+test('dependency shadow distinguishes type edges and value barrels without trimming history or explicit coverage',async t=>{
+  const {compareImpact}=await import('../lib/affected/shadow.mjs');
+  const root=mkdtempSync(join(tmpdir(),'apicc-impact-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const base='packages/core/tests/',model=base+'model.ts';
+  mkdirSync(join(root,base),{recursive:true});
+  writeFileSync(join(root,model),'export type Foo={}; export const val=1');
+  const sources=[
+    ["// @vitest-environment node\nimport type {Foo} from './model'; import {ok} from '@apicc/core';","type-only"],
+    ["export type {Foo} from './model'","type-only"],
+    ["import {type Foo, val} from './model'","runtime"],
+    ["export * from './model'","star"],
+    ["export {val as other} from './model'","named-export"],
+    ["import type {Foo} from './model'; @Decorate class C {}","uncertain"],
+    ["import('./model')","dynamic"],
+    ["import './model'","side-effect"],
+    ["import type {Foo} from './model'; export * from './model'","star"],
+  ];
+  const tests={},files=[model];
+  for(const [n,[source]] of sources.entries()){
+    const f=base+n+'.test.ts';files.push(f);writeFileSync(join(root,f),source);
+    tests[f]=['依赖 '+model+' → '+f];
+  }
+  tests[files[1]].push('历史CI ← '+model,'手工补充');
+  const check={tool:'pnpm',args:['-C','packages/core','typecheck']};
+  const config='packages/core/tsconfig.json';
+  files.push(config);
+  writeFileSync(join(root,config),'{"include":["src","tests"]}');
+  const shadow=compareImpact(root,files,tests,[check]);
+  assert.deepEqual(shadow.retained,Object.keys(tests));
+  for(const [i,[,expected]] of sources.entries())assert.equal(shadow.byTest[files[i+1]].paths[0].kind,expected);
+  assert.equal(shadow.byTest[files[1]].protected.length,2);
+  assert.deepEqual(shadow.review,[files[2]]);
+  assert.deepEqual(compareImpact(root,files,tests,[]).review,[]);
+  assert.deepEqual(compareImpact(root,files.slice(1),tests,[check]).review,[]);
+  writeFileSync(join(root,config),'{"compilerOptions":{"emitDecoratorMetadata":true},"include":["src","tests"]}');
+  assert.deepEqual(compareImpact(root,files,tests,[check]).review,[]);
+});
+
+test('Java shadow keeps Spring and reflective paths and diagnoses homonyms and comments by package',async t=>{
+  const {compareImpact}=await import('../lib/affected/shadow.mjs');
+  const root=mkdtempSync(join(tmpdir(),'apicc-java-impact-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const model='One.java';
+  writeFileSync(join(root,model),'package a; public class One {}');
+  const cases=[
+    ['package b; // One','comment'],
+    ['package b; import x.One; class T {One target;}','homonym'],
+    ['package b; import a.*; class T {One target;}','wildcard'],
+    ['package b; class T {Class z=Class.forName("a.One");}','reflective'],
+    ['package b; @SpringBootTest class T {One target;}','framework'],
+    ['package a; class T {One target;}','runtime'],
+    ['package b; import a.One; class T {One target;}','runtime'],
+    ['package b; import x.One; class T {a.One target;}','runtime'],
+  ];
+  const tests={};
+  for(const [i,[source]] of cases.entries()){
+    const f='C'+i+'Test.java';writeFileSync(join(root,f),source);
+    tests[f]=['依赖 '+model+' → '+f];
+  }
+  const result=compareImpact(root,[model,...Object.keys(tests)],tests,[]);
+  assert.deepEqual(result.retained,Object.keys(tests));
+  for(const [i,[,expected]] of cases.entries())assert.equal(result.byTest['C'+i+'Test.java'].paths[0].kind,expected);
+  assert.deepEqual(result.review,[]);
+});
+
+
 test('a standalone HTTPS fixture schedules the same single image preparation as SSH',()=>{
   for(const protocols of [['Https'],['Ssh'],['Https','Ssh']]){
     const files=protocols.map(s=>'packages/execution/tests/sourceHost/git'+s+'.test.ts');
@@ -1021,4 +1088,160 @@ test('a standalone HTTPS fixture schedules the same single image preparation as 
     assert.equal(pre.length,1);
     for(const file of files)assert.ok(steps.indexOf(pre[0])<steps.findIndex(s=>s.args.includes(file)));
   }
+});
+
+
+test('CI165 through 167 and three repair waves remain independently selectable across a zero source delta',async()=>{
+  const {members,lookup,commandId,reconcile}=await import('../lib/affected/receipts.mjs');
+  const {relatedFailures,repairChecks}=await import('../lib/affected/retests.mjs');
+  const {proofPlan,decide}=await import('../lib/affected/proof-plan.mjs');
+  const {safeCompare}=await import('../lib/affected/shadow.mjs');
+  const java=name=>'server/src/test/java/com/autumnharvestc/server/'+name+'Test.java';
+  const execution=names=>names.split(' ').map(n=>java('execution/'+n));
+  const ci=['packages/cli/tests/cli-package.test.ts','apps/desktop/tests/renderer/App.test.ts',
+    ...execution('ExecutionRetention NotificationChannelMetadata NotificationProbe ScheduleAdminMetadata ScheduleDisabledLifecycle ScheduledRecovery WebhookTransport')];
+  const first=execution('AgentManagementApi AutomationSchedule ExecutionAgentLoad ExecutionConfig ExecutionDeploymentRestart ExecutionJobsApi ExecutionRetention NotificationChannelMetadata NotificationChannels NotificationDelivery NotificationProbe ProjectAssetsApi');
+  const second=['store/MetadataDurability','store/ProjectRepo','store/TokenRepo','store/WorkspaceRepo',
+    ...'SyncApply SyncCandidateDetail SyncCandidates SyncCheckBlockedPulse SyncCheckCancellation SyncCheckDatabaseClock SyncCheckFixtureTransport SyncCheckOwnershipBoundary'.split(' ').map(n=>'sync/'+n)].map(java);
+  const acceptance=['apps/runner-agent/tests/e2e-server.test.ts','apps/runner-agent/tests/f7d-acceptance.test.ts',
+    'apps/runner-agent/tests/f7f-acceptance.test.ts','packages/cli/tests/f7e-acceptance.test.ts'];
+  const initial=[first,...acceptance.map(f=>[f]),second];
+  const cli='packages/cli/tests/stress-subprocess.test.ts';
+  const files=[...new Set([...ci,...initial.flat(),cli,java('core/Other'),'packages/core/tests/extra.test.ts'])];
+  const input={root:process.cwd(),allAffected:true,files,changes:[],deliveryBaseline:{sha:'base'},ciFailures:ci};
+  const direct=plan({...input,ciFailures:[],deliveryBaseline:undefined,allAffected:false,changes:[cli]});
+  assert.deepEqual(Object.keys(direct.tests),[cli]);
+  assert.deepEqual(relatedFailures([acceptance[1]]),[...acceptance].sort());
+  for(const groups of [[],initial,[[cli]],[[acceptance[0]]]]){
+    const localFailures=relatedFailures(groups.flat());
+    const p=plan({...input,localFailures});
+    const expected=[...new Set([...ci,...groups.flat(),...groups.some(g=>g.includes(acceptance[0]))?acceptance:[]])].sort();
+    assert.deepEqual(Object.keys(p.tests).sort(),expected);
+    assert.deepEqual(p.gaps,[]);
+    const checks=jobs({...p,ciFailures:ci,orderVersion:3,workerPolicy:{schedule:'auto',ordinary:2},
+      repair:{attempts:groups.map(files=>({grouped:true,files}))}});
+    assert.deepEqual(checks.flatMap(members).sort(),expected);
+    if(groups===initial)for(const batch of [first,second])assert.ok(checks.some(s=>members(s).join()===batch.join()));
+    const keys=proofPlan({entries:{},identity:{}},checks);
+    const report={checks,proofPlan:keys,ciFailures:ci,repair:{required:localFailures},limitations:[],
+      tests:p.tests,results:[],reusedChecks:[]};
+    const forced=report.forcedChecks=repairChecks(report);
+    for(const f of expected)assert.equal(forced.filter(i=>members(checks[i]).includes(f)).length,1);
+    const outputs=new Map(keys.map(k=>[k.index,{builtHash:'verified'}]));
+    for(const i of forced){
+      const eligible=decide(keys[i],outputs,[]);
+      const reference={input:eligible.key,index:i,run:'historical',commandId:commandId(checks[i])};
+      assert.equal(lookup(keys[i],checks[i],outputs,[reference],report).state,'execute');
+      report.reusedChecks.push(reference);
+    }
+    assert.ok(reconcile(report).some(e=>e.includes('先验')));
+    assert.ok(reconcile({...report,reusedChecks:[]}).some(e=>e.startsWith('未证测试')));
+    const quick=plan({...input,localFailures,allAffected:false,quick:true,changes:[cli]});
+    for(const f of expected)assert.ok(Object.hasOwn(quick.tests,f)||Object.hasOwn(quick.pending,f));
+    assert.deepEqual(safeCompare(input.root,files,p.tests,checks).retained,expected);
+    const missing=plan({...input,files:files.filter(f=>f!==ci[0])});
+    assert.ok(missing.gaps.some(g=>g.includes(ci[0])));
+  }
+});
+
+
+test('a shorter type-only edge cannot hide value propagation through an alias export',async t=>{
+  const {compareImpact}=await import('../lib/affected/shadow.mjs');
+  const root=mkdtempSync(join(tmpdir(),'apicc-impact-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const base='packages/core/tests/',model=base+'model.ts',barrel=base+'barrel.ts',file=base+'consumer.test.ts';
+  const config='packages/core/tsconfig.json';
+  mkdirSync(join(root,base),{recursive:true});
+  writeFileSync(join(root,config),'{"include":["src","tests"]}');
+  writeFileSync(join(root,model),'export type Foo={}; export const val=1;');
+  writeFileSync(join(root,barrel),"export {val as alias} from './model';");
+  writeFileSync(join(root,file),"import type {Foo} from './model';import {alias} from './barrel';");
+  const files=[model,barrel,file,config];
+  const result=compareImpact(root,files,{[file]:['依赖 '+model+' → '+file]},
+    [{tool:'pnpm',args:['-C','packages/core','typecheck']}]);
+  assert.deepEqual(result.review,[]);
+  assert.deepEqual(result.byTest[file].alternate,[model,barrel,file]);
+  assert.deepEqual(result.retained,[file]);
+  const foreign='packages/bridge/reexport.ts';
+  mkdirSync(join(root,'packages/bridge'));
+  writeFileSync(join(root,foreign),"export {val as alias} from '../core/tests/model';");
+  writeFileSync(join(root,file),"import type {Foo} from './model';import {alias} from '../../bridge/reexport';");
+  const crossing=compareImpact(root,[...files,foreign],{[file]:['依赖 '+model+' → '+file]},
+    [{tool:'pnpm',args:['-C','packages/core','typecheck']}]);
+  assert.deepEqual(crossing.review,[]);
+  assert.deepEqual(crossing.byTest[file].alternate,[model,foreign,file]);
+});
+
+
+test('conditional entry points retain browser, default, nested import, declarations and a deleted target together',async t=>{
+  const {graph}=await import('../lib/affected/graph.mjs');
+  const root=mkdtempSync(join(tmpdir(),'apicc-exports-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const pkg='packages/core', manifest=pkg+'/package.json',consumer='packages/cli/tests/consumer.test.ts';
+  mkdirSync(join(root,pkg,'src'),{recursive:true});
+  mkdirSync(join(root,'packages/cli/tests'),{recursive:true});
+  writeFileSync(join(root,manifest),JSON.stringify({name:'@example/test',exports:{'.':{
+    types:'./dist/contract.d.ts',node:{import:['./dist/node.js','./dist/removed.js']},
+    browser:{default:'./dist/browser.js'},default:'./dist/default.js'}}}));
+  writeFileSync(join(root,consumer),"const load=()=>import('@example/test');");
+  const targets=['default','browser','contract','node','removed'].map(name=>pkg+'/src/'+name+'.ts');
+  for(const file of targets.slice(0,-1))writeFileSync(join(root,file),'export const n=1;');
+  const trace=graph(root,[...targets.slice(0,-1),manifest,consumer],targets);
+  for(const file of targets)assert.ok(trace(file).has(consumer),file);
+});
+
+
+test('explicit additions enter the forced repair phase only while a failure is open',async()=>{
+  const {repairChecks}=await import('../lib/affected/retests.mjs');
+  const first='scripts/tests/affected.test.mjs',added='scripts/tests/requirements.test.mjs';
+  const checks=[first,added].map(f=>({tool:'node',args:['--test',f]}));
+  const report={checks,proofPlan:checks.map(()=>({dependencies:[]})),extra:[added],ciFailures:[],repair:{required:[]}};
+  assert.deepEqual(repairChecks(report),[]);
+  assert.deepEqual(repairChecks({...report,ciFailures:[first]}),[0,1]);
+  assert.deepEqual(repairChecks({...report,repair:{required:[first]}}),[0,1]);
+});
+
+
+test('a stat-cache miss never hides working content, a partial index or an unclean delivery',async t=>{
+  const {needsBinding}=await import('../lib/affected/history.mjs');
+  assert.ok(needsBinding({schemaVersion:3,clean:true}));
+  assert.ok(needsBinding({schemaVersion:2,clean:true}));
+  assert.ok(needsBinding({clean:true,hidden:['x']}));
+  assert.ok(needsBinding({clean:false,hidden:[]}));
+  assert.equal(needsBinding({clean:true,hidden:[]}),false);
+  const {fixture}=await import('./affected-fixture.mjs');
+  const {root,other,file,code,git,put,execute}=fixture(t);
+  const odd='docs/快照 有空格.md';
+  const verbatim='docs/windows.raw';
+  put(verbatim,'unmodified\r\n');
+  put('.gitattributes','*.md text eol=crlf\n');
+  put(odd,'a\n');
+  git('add','.');git('commit','-qm','real file');
+  git('config','core.autocrlf','true');
+  put(odd,'a\r\n');
+  assert.deepEqual(snapshot(root,'HEAD').changes,[]);
+  // Force the same omission on filesystems which track subsecond time or
+  // ctime. The verifier must not trust the stat cache even if status is empty.
+  git('update-index','--assume-unchanged',other,odd);
+  put(other,code.replace("'ok'","'no'"));
+  put(odd,'b\r\n');
+  assert.equal(git('status','--porcelain'),'');
+  const snap=snapshot(root,'HEAD');
+  assert.deepEqual(snap.changes,[other,odd].sort());
+  assert.deepEqual(snap.hidden,[other,odd].sort());
+  assert.throws(()=>bindCandidate({base:snap.base,digest:hash(JSON.stringify(snap.content))},
+    snap,true,snap.head),/CI 候选/);
+  const delivery=execute(['--base','HEAD','--all-affected','--explain'],{replaceBase:true});
+  assert.equal(delivery.clean,false);
+  assert.ok(delivery.tests[other]);
+  rmSync(join(root,odd));
+  assert.ok(snapshot(root,'HEAD').changes.includes(odd));
+  put(odd,'b\r\n');
+  git('update-index','--no-assume-unchanged',other,odd);
+  put(file,code+'// staged');git('add',file);
+  git('update-index','--assume-unchanged',file);
+  put(file,code+'// edited');
+  const partial=snapshot(root,'HEAD');
+  assert.ok(partial.partial.includes(file));
+  assert.ok(plan(partial).blocked.some(s=>s.includes(file)));
 });
