@@ -1,3 +1,4 @@
+import { inspectRunningStress } from "./helpers/stressObservation.js";
 import { beforeAll, afterAll, expect, it } from "vitest";
 import { createServer, type ServerResponse } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
@@ -297,10 +298,11 @@ it("runs bounded case and recovered lifecycle workflow stress on the same actual
 
 // Break caught: authority releases a stress reservation before Linux descendants exit, or an ACK retry reexecutes HTTP.
 it("keeps Linux stress reservations through controlled derating, cancellation, worker exit and lost report ACK", async () => {
-  const treeRecorded = (value: any) => value?.processes?.length === 3
-    && value.processes.map((row: any) => row.role).sort().join(",") === "coordinator,worker,worker"
-    && value.processes.every((row: any) => Number.isSafeInteger(row.pid) && row.pid > 0 && !row.exited
-      && (row.role === "coordinator" || typeof row.birth === "string" && /^[1-9]\d*$/.test(row.birth)));
+  const runningTree = (executionId: string, start: number) =>
+    until(() => inspectRunningStress(
+      seen.slice(start).filter(row => row.path === "/hold-stress-capacity").length,
+      () => ledgerIntent(executionId),
+    ), value => Boolean(value));
   const captureOwnedTree = (intent: any) => {
     const actual = JSON.parse(command("docker", ["exec", name, "node", "--input-type=module", "-e", `import assert from 'node:assert/strict';import {readProcessIdentity,matchesStressWorkerProcess} from './apps/runner-agent/dist/processIdentity.js';const intent=${JSON.stringify(intent)};const scope=${JSON.stringify({ workspaceId: ws, groupId: group, projectId })};const rows=intent.processes;assert.equal(rows.length,3);assert.equal(new Set(rows.map(row=>row.pid)).size,3);assert.equal(new Set(rows.map(row=>row.id)).size,3);assert.deepEqual(rows.map(row=>row.role).sort(),['coordinator','worker','worker']);const coordinator=rows.find(row=>row.role==='coordinator');const result=[];for(const row of rows){const fixed=intent.processIntents.find(value=>value.id===row.id);assert.ok(fixed);assert.deepEqual(row.scope,scope);assert.deepEqual(fixed.scope,scope);assert.equal(row.role,fixed.role);assert.equal(row.epoch,fixed.epoch);assert.equal(row.exited,false);const identity=await readProcessIdentity(row.pid);assert.ok(identity);assert.equal(identity.pid,row.pid);assert.equal(identity.executable,process.execPath);assert.ok(matchesStressWorkerProcess(identity.commandLine,fixed));if(row.role==='worker'){assert.equal(identity.birth,row.birth);assert.equal(identity.parentPid,coordinator.pid);}result.push({id:row.id,role:row.role,scope:row.scope,recordedBirth:row.birth,identity});}console.log(JSON.stringify(result));`]));
     writeFileSync(join(server.root, `stress-owned-processes-${intent.executionId}.json`), JSON.stringify(actual, null, 2));
@@ -323,9 +325,8 @@ it("keeps Linux stress reservations through controlled derating, cancellation, w
   const config = { runConfig: { jobTimeoutMs: 30000, stress: { workerCount: 2, confirmedTargetOrigins: [origin] } } };
   const start = seen.length;
   const first = (await electron([run(fixture.target, "agent", config)])).results[0];
-  const active = await until(async () => ledgerIntent(first.executionId), treeRecorded);
+  const active = await runningTree(first.executionId, start);
   const activeIdentities = captureOwnedTree(active);
-  await until(async () => seen.slice(start).filter(row => row.path === "/hold-stress-capacity").length, count => count === 2);
   const second = (await electron([run(fixture.target, "agent", config)])).results[0];
   const waiting = await until(() => api("GET", `jobs/${second.jobId}`), value => value.state === "queued" && !!value.capacityWaitReason);
   expect((await ledgerIntent(second.executionId))?.processes ?? []).toEqual([]);
@@ -350,8 +351,7 @@ it("keeps Linux stress reservations through controlled derating, cancellation, w
   const faulted = (await electron([run(fixture.target, "agent", config)])).results[0];
   // A registered tree does not yet prove business execution has started. Inject
   // the worker fault only after this invocation has started both requests.
-  const faultProcesses = await until(async () => ledgerIntent(faulted.executionId), value => treeRecorded(value) && value.fact === "started");
-  await until(async () => seen.slice(faultStart).filter(row => row.path === "/hold-stress-capacity").length, count => count === 2);
+  const faultProcesses = await runningTree(faulted.executionId, faultStart);
   const faultIdentities = captureOwnedTree(faultProcesses);
   const worker = faultProcesses.processes.find((row: any) => row.role === "worker");
   command("docker", ["exec", name, "node", "--input-type=module", "-e", `import {readProcessIdentity} from './apps/runner-agent/dist/processIdentity.js';const row=await readProcessIdentity(${worker.pid});if(!row||row.birth!==${JSON.stringify(worker.birth)})throw Error('Owned Linux worker identity changed');process.kill(row.pid,'SIGKILL');`]);

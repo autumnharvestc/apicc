@@ -1,3 +1,4 @@
+import { inspectRunningStress } from "./helpers/stressObservation.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,4 +64,28 @@ it("reports a missing state row immediately after transient contention clears", 
   const read = readLedgerIntent(file, "52");
   writer.exec("COMMIT");
   await expect(read).rejects.toThrow("Ledger state row missing");
+});
+
+it("observes a live stress tree only after two held requests, never during process registration", async () => {
+  const tree = [
+    { role: "coordinator" as const, pid: 1, exited: false },
+    { role: "worker" as const, pid: 2, birth: "220", exited: false },
+    { role: "worker" as const, pid: 3, birth: "330", exited: false },
+  ];
+  const active = { fact: "started", processes: tree };
+  let reads = 0;
+  const read = async () => { reads++; return active; };
+  for (const received of [0, 1, 3]) {
+    await expect(inspectRunningStress(received, read)).rejects.toThrow("two held requests");
+  }
+  expect(reads).toBe(0);
+  await expect(inspectRunningStress(2, read)).resolves.toBe(active);
+  expect(reads).toBe(1);
+  for (const incomplete of [
+    null, { ...active, fact: "uncertain" }, { ...active, processes: tree.slice(0, 2) },
+    ...[{ exited: true }, { birth: "" }, { pid: 0 }, { role: "coordinator" as const }].map(patch =>
+      ({ ...active, processes: tree.map((row, i) => i === 1 ? { ...row, ...patch } : row) })),
+  ]) {
+    await expect(inspectRunningStress(2, async () => incomplete)).rejects.toThrow("live stress tree");
+  }
 });
