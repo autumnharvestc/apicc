@@ -39,6 +39,7 @@ export function orderChecks(checks,plan) {
     if(!isTestBatch(step)) return -1;
     const names=files(step);
     if(names.some(f=>plan.localFailures?.includes(f))) return -0.5;
+    if(names.some(f=>plan.ciFailures?.includes(f)&&plan.newCiFailures?.includes(f))) return -0.25;
     if(names.some(f=>plan.ciFailures?.includes(f))) return 0;
     if((plan.localFailures?.length||plan.ciFailures?.length)&&
        names.some(f=>plan.tests[f]?.includes('手工补充')))return 0.5;

@@ -54,4 +54,4 @@ node scripts/check-requirements.mjs $dir --close
 
 ## CI168 后的提效计划
 
-2026-12-26 · [三次复盘与大范围增量验证计划](verification-performance/README.md)归并交付耗时、失败后先验和单轮成本。P0～P2 共九批，目标为同等覆盖下首次全增量实跑向 20 分钟逼近。当前为规划状态，原有验证与授权规则继续生效。
+2026-12-26 · [三次复盘与大范围增量验证计划](verification-performance/README.md)归并交付耗时、失败后先验和单轮成本。P0～P2 共九批，目标为同等覆盖下首次全增量实跑向 20 分钟逼近。实施、撤销、复验及未决条件见[逐项台账](verification-performance/evidence.md)。双基线和完整门禁授权规则继续生效。

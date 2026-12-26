@@ -134,6 +134,18 @@ function prepare(current,history,environment,id=randomUUID()) {
   const delivery=allAffected&&!!current.deliveryBaseline;
   const relevant=delivery||current.changes.some(f=>!documentation(f));
   const ciFailures=relevant ? relatedFailures(Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f])) : [];
+  // A later CI failure can revoke the entire receipt. Its sealed snapshot
+  // still identifies which event changed, but can never clear a forced check.
+  let newCiFailures=[];
+  if(!verified && ciFailures.length>1 && prior?.passed && prior.ack &&
+      prior.root===root && prior.branch===current.branch && prior.base===current.base) {
+    const historical=receipt||readReport(home,prior.id,false,true);
+    if(historical?.schemaVersion===3 && historical.snapshotKey===digest(prior) &&
+        complete(historical) && ancestor(root,prior.head,current.head)) {
+      const changed=relatedFailures(Object.keys(events).filter(f=>prior.ack[f]!==events[f]));
+      if(changed.length<ciFailures.length)newCiFailures=changed;
+    }
+  }
   const repair=repairSet(home,{...current,environment});
   const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected,localFailures:repair.required};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
@@ -150,12 +162,12 @@ function prepare(current,history,environment,id=randomUUID()) {
   const adapters=reviewed(current,Object.keys(p.tests));
   // Acknowledged interval failures stay in the delivery plan, but cannot
   // delay the outstanding repair behind their own external prerequisites.
-  const checks=jobs({...p,id,repair,ciFailures,orderVersion:3,workerPolicy:policyWorkers,adapters});
+  const checks=jobs({...p,id,repair,ciFailures,newCiFailures,orderVersion:3,workerPolicy:policyWorkers,adapters});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=!current.hidden.length&&clean();
   frozen.store=home;
   const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:3,workerPolicy:policyWorkers,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
-    environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
+    environment,...p,checks,quick,fresh,ciFailures,newCiFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
     caseProof:1,hidden:current.hidden,limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,

@@ -646,6 +646,35 @@ test('CLI repair runs after its builds but before an unrelated database, image, 
   assert.ok(checks.findIndex(s=>s.args.includes(agent))>checks.findIndex(s=>s.tool==='docker'));
   assert.deepEqual(p.requiredRetests,[agent,cli]);
   assert.equal(checks.filter(s=>s.args.includes(agent)).length,1);
+  const revoked=jobs({...p,ciFailures:[agent,cli],newCiFailures:[cli]});
+  assert.deepEqual(revoked,checks,'rechecking the prior failure cannot move its Docker setup before the new failure');
+});
+
+test('new CI feedback precedes an older confirmation even when revocation forces both groups to run again',t=>{
+  const {dir,file,git,put,code,execute,count}=fixture(t);
+  const earlier='scripts/tests/requirements.test.mjs';
+  put(earlier,code);
+  git('add','.');git('commit','-qm','two independent checks');
+  const head=git('rev-parse','HEAD'),log=join(dir,'ci.log');
+  const feedback=(report,failed)=>{
+    writeFileSync(log,'git log -1 --format=%H\n'+head+'\nFAIL '+failed);
+    assert.deepEqual(execute(['--feedback',log,'--report-id',report.id]).selected,[failed]);
+  };
+  const args=['--all-affected'];
+  feedback(execute(args),earlier);
+  const confirmation=execute(args);
+  assert.deepEqual(confirmation.ciFailures,[earlier]);
+  assert.ok(confirmation.checks[0].args.includes(earlier));
+  feedback(confirmation,file);
+  const before=count(),check=execute(args);
+  assert.deepEqual(check.ciFailures.slice().sort(),[earlier,file].sort());
+  assert.deepEqual(check.newCiFailures,[file]);
+  assert.deepEqual(check.forcedChecks,[0,1]);
+  assert.equal(count()-before,2);
+  assert.equal(check.reusedChecks.length,0);
+  assert.ok(check.checks[0].args.includes(file),'new failure must precede the invalidated older check');
+  assert.ok(check.checks[1].args.includes(earlier));
+  assert.deepEqual(check.scheduling.dispatches.map(d=>d.index),[0,1]);
 });
 
 test('an imported CI failure of one acceptance path forces the whole private environment group before unrelated work',t=>{

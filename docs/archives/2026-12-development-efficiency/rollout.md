@@ -1,6 +1,6 @@
 # 开发效能专项实施记录
 
-2026-12-26 · [CI168](https://github.com/autumnharvestc/apicc/actions/runs/51918184699) 已核实同分支提交 `caceb956` 的五个作业全部成功。后续开工按该交付起点及最新同步结果办理。CI164 至 CI168 区间留作[三次复盘对照](verification-performance/assessment.md)。[后续提效九批](verification-performance/implementation-plan.md)仅完成规划，待实施和独立验收。
+2026-12-26 · [CI168](https://github.com/autumnharvestc/apicc/actions/runs/51918184699) 已核实同分支提交 `caceb956` 的五个作业全部成功。后续开工按该交付起点及最新同步结果办理。CI164 至 CI168 区间留作[三次复盘对照](verification-performance/assessment.md)。[后续提效九批](verification-performance/implementation-plan.md)的本地验证与后续自然交付分列在[逐项记录](verification-performance/evidence.md)。
 
 2026-12-26 更新。后续按[双基线](dual-baseline/requirements.md)区分日常增量与交付全增量，历史报告保留原口径。[接入与验证](dual-baseline/evidence.md)记录本分支核对情况。
 
