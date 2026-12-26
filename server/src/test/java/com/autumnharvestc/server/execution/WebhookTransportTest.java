@@ -77,6 +77,53 @@ class WebhookTransportTest {
     @Test void wholeSendDeadlineCancelsATricklingResponseRatherThanRenewingPerRead()throws Exception{
         try(var endpoint=new Endpoint("127.0.0.1",e->{e.sendResponseHeaders(200,100);try{for(int i=0;i<100;i++){e.getResponseBody().write(1);e.getResponseBody().flush();Thread.sleep(30);}}catch(Exception ignored){}finally{e.close();}})){String origin=endpoint.origin("127.0.0.1");try(var transport=new ApacheWebhookTransport(permit(origin,"127.0.0.1/32"))){long started=System.nanoTime();var result=send(transport,origin,new byte[0]);long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);assertThat(elapsed).as("entire operation deadline in milliseconds").isLessThan(1800);assertThat(result.reasonCode()).isEqualTo("timeout");assertThat(result.acknowledged()).isFalse();}}
     }
+    @Test
+    void interruptRestoresCallerFlagAndCancelsAnInFlightLookup() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var result = new AtomicReference<DeliveryResult>();
+        var resolver = new AtomicReference<Thread>();
+        var callerFlag = new AtomicBoolean();
+        try (var endpoint = new Endpoint("127.0.0.1", e -> { e.sendResponseHeaders(204, -1); e.close(); })) {
+            var origin = endpoint.origin("synthetic.invalid");
+            var loopback = InetAddress.getByName("127.0.0.1");
+            try (var transport = new ApacheWebhookTransport(permit(origin, "127.0.0.1/32"), host -> {
+                resolver.set(Thread.currentThread());
+                entered.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException cancelled) {
+                    interrupted.countDown();
+                }
+                // Even a resolver that consumes the interrupt must not dispatch.
+                return new InetAddress[]{loopback};
+            }, channel -> true)) {
+                var caller = Thread.ofPlatform().daemon(true).start(() -> {
+                    result.set(send(transport, origin, new byte[0]));
+                    callerFlag.set(Thread.currentThread().isInterrupted());
+                });
+                try {
+                    assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    caller.interrupt();
+                    caller.join(3000);
+                    assertThat(caller.isAlive()).isFalse();
+                    assertThat(callerFlag).isTrue();
+                    assertThat(result.get().reasonCode()).isEqualTo("timeout");
+                    assertThat(result.get().acknowledged()).isFalse();
+                    assertThat(interrupted.await(3, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                } finally {
+                    release.countDown();
+                    caller.interrupt();
+                    caller.join(3000);
+                }
+            }
+            resolver.get().join(3000);
+            assertThat(resolver.get().isAlive()).isFalse();
+            assertThat(endpoint.count).hasValue(0);
+        }
+    }
+
     @Test void aDnsLookupFinishingAfterDeadlineCannotStartALateConnection()throws Exception{
         try(var endpoint=new Endpoint("127.0.0.1",e->{e.sendResponseHeaders(204,-1);e.close();})){String origin=endpoint.origin("synthetic.invalid");try(var transport=new ApacheWebhookTransport(permit(origin,"127.0.0.1/32"),h->{long end=System.nanoTime()+java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(2500);while(System.nanoTime()<end){java.util.concurrent.locks.LockSupport.parkNanos(10000000);Thread.interrupted();}return new InetAddress[]{InetAddress.getByName("127.0.0.1")};},c->true)){long started=System.nanoTime();var result=send(transport,origin,new byte[0]);assertThat(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)).isLessThan(1800);assertThat(result.reasonCode()).isEqualTo("timeout");Thread.sleep(1800);assertThat(endpoint.count).hasValue(0);}}
     }

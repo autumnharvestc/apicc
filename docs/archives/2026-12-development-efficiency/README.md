@@ -47,3 +47,5 @@ node scripts/check-requirements.mjs $dir --close
 ## 统计约束补项
 
 2026-12-25 确认 S23，B6 增加任务 6D。[统计补项](statistics/requirements.md)新增 8 项 8 路径，合计 140 项 153 路径。两份范围分别冻结并逐项交付。上面的普通检查和关闭检查也对 `$dir/statistics` 运行，见[补项证据](statistics/evidence.md)。
+
+[CI 167 交付增量补充项](ci167-delivery/requirements.md)和[复验记录](ci167-delivery/evidence.md)覆盖新增的通知取消、临时日志清理与测试宿主互通。

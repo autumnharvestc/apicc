@@ -1000,3 +1000,15 @@ test('CI167: the test context budget exercises eviction and every failed notific
   const batch=batches[0].args.find(a=>a.startsWith('-Dtest='));
   for(const path of group) assert.ok(batch.includes(path.split('/').at(-1).slice(0,-5)),path);
 });
+
+test('CI167: webhook cleanup is coupled to transport, the real channel probe and delivery', () => {
+  const root = 'server/src/test/java/com/autumnharvestc/server/execution/';
+  const guard = root+'notifications/WebhookCancellationTest.java';
+  const transport = 'server/src/main/java/com/autumnharvestc/server/execution/notifications/ApacheWebhookTransport.java';
+  for (const change of [transport,guard]) {
+    const p = analyze([change]);
+    assert.deepEqual(p.gaps, []);
+    for (const path of [guard, ...['WebhookTransport','NotificationDelivery','NotificationProbe','ScheduleNotifications']
+      .map(name=>root+name+'Test.java')]) assert.ok(p.tests[path],path);
+  }
+});

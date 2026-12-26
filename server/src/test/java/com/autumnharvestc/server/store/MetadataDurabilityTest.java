@@ -136,19 +136,48 @@ public class MetadataDurabilityTest {
         String javaExecutable=Path.of(System.getProperty("java.home"),"bin",System.getProperty("os.name").startsWith("Windows")?"java.exe":"java").toString();
         String h2=Path.of(org.h2.Driver.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
         var process=new ProcessBuilder(javaExecutable,"--class-path",h2,repo.resolve("apps/runner-agent/tests/helpers/F7dDatabase.java").toString(),root.resolve("helper").toString(),Integer.toString(port),ready.toString())
-            .redirectErrorStream(true).redirectOutput(root.resolve("helper.log").toFile()).start();
-        try {
+            .redirectErrorStream(true).start();
+        // A redirected child file can still be held when JUnit removes @TempDir on Windows.
+        // Keep bounded startup diagnostics in memory and continue draining the pipe.
+        var diagnostics = new java.io.ByteArrayOutputStream();
+        var stopping = new java.util.concurrent.atomic.AtomicBoolean();
+        var readError = new java.util.concurrent.atomic.AtomicReference<java.io.IOException>();
+        var output = Thread.ofVirtual().name("f7d-helper-output").start(() -> {
+            try (var input = process.getInputStream()) {
+                byte[] bytes = new byte[2048];
+                for (int count; (count = input.read(bytes)) != -1; ) {
+                    int remaining = 16 * 1024 - diagnostics.size();
+                    if (remaining > 0) diagnostics.write(bytes, 0, Math.min(remaining, count));
+                }
+            } catch (java.io.IOException closed) {
+                if (!stopping.get()) readError.set(closed);
+            }
+        });
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
             long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
             while(!Files.exists(ready)&&process.isAlive()&&System.nanoTime()<deadline)process.waitFor(10,java.util.concurrent.TimeUnit.MILLISECONDS);
-            assertThat(Files.exists(ready)).as(Files.readString(root.resolve("helper.log"))).isTrue();
+            if (!process.isAlive()) output.join(1000);
+            assertThat(Files.exists(ready)).as("F7d helper readiness: %s",
+                    diagnostics.toString(java.nio.charset.StandardCharsets.UTF_8)).isTrue();
             var lines=Files.readAllLines(ready);
-            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(lines.get(1)+"/sql")).POST(java.net.http.HttpRequest.BodyPublishers.ofString("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='WRITE_DELAY'")).build();
-            var response=java.net.http.HttpClient.newHttpClient().send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
+            var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create(lines.get(1)+"/sql")).timeout(java.time.Duration.ofSeconds(10)).POST(java.net.http.HttpRequest.BodyPublishers.ofString("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME='WRITE_DELAY'")).build();
+            var response=client.send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).isEqualTo(200);
             assertThat(response.body().lines().toList()).isNotEmpty().allMatch("0"::equals);
         } finally {
-            process.destroy();if(!process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS)){process.destroyForcibly();assertThat(process.waitFor(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();}
-            assertThat(process.isAlive()).isFalse();
+            stopping.set(true);
+            try {
+                process.destroy();
+                if (!process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    assertThat(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                }
+                assertThat(process.isAlive()).isFalse();
+            } finally {
+                output.join(5000);
+                assertThat(output.isAlive()).as("F7d helper output drain").isFalse();
+                assertThat(readError.get()).as("F7d helper output read").isNull();
+            }
         }
     }
 
