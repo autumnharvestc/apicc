@@ -604,6 +604,83 @@ test('Node file concurrency is reserved, reduced on pressure, pinned in the comm
   assert.ok(plan({schedule:'serial',node:1},[attempt]).blocked.length);
 });
 
+test('independent Git preflight fails before unrelated compilation and never replaces a repair',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const git='packages/execution/tests/sourceHost/gitHttps.test.ts',cli='packages/cli/tests/stress-subprocess.test.ts';
+  const p={modules:['packages/cli','packages/execution'],changes:[git,cli],tests:{[git]:[],[cli]:[]},
+    orderVersion:3,workerPolicy:{schedule:'auto',ordinary:2},blocked:[],forcedChecks:[]};
+  const original=jobs(p),checks=jobs({...p,earlyGit:true});
+  const pre=s=>s.args[0]==='scripts/prepare-git-fixture.mjs';
+  assert.ok(original.findIndex(pre)>0);
+  assert.equal(checks.findIndex(pre),0);
+  assert.equal(checks.filter(pre).length,1);
+  assert.deepEqual(checks.filter(s=>!pre(s)),original.filter(s=>!pre(s)));
+  const repairs=jobs({...p,earlyGit:true,ciFailures:[cli]});
+  assert.ok(repairs.findIndex(s=>s.args.includes(cli))<repairs.findIndex(pre));
+  const seen=[];
+  const plan={...p,checks,proofPlan:checks.map(()=>({dependencies:[]}))};
+  const failed=await dispatch(checks,plan,async s=>{seen.push(s);return {status:pre(s)?1:0};},
+    {cancelled:()=>false,child:()=>({})},()=>({cpu:8,free:12*2**30,disk:30*2**30,busy:.3}));
+  assert.equal(failed,true);
+  assert.deepEqual(seen,[checks[0]]);
+  assert.equal(plan.scheduling.pending.length,original.length-1);
+});
+
+test('each indirect consumer prepares its own Git image on a clean host, once per plan',()=>{
+  const added=['packages/execution/tests/sourceHost/process.test.ts',
+    'packages/execution/tests/sourceHost/fixtureTopology.test.ts','apps/collaboration-runtime/tests/sync-runtime.test.ts'];
+  for(const selected of [...added.map(f=>[f]),added]){
+    const p={modules:['packages/execution','apps/collaboration-runtime'],changes:selected,
+      tests:Object.fromEntries(selected.map(f=>[f,[]])),orderVersion:3,workerPolicy:{schedule:'auto',ordinary:2},blocked:[]};
+    const pre=s=>s.args[0]==='scripts/prepare-git-fixture.mjs';
+    assert.equal(jobs(p).filter(pre).length,0);
+    const steps=jobs({...p,earlyGit:true});
+    assert.equal(steps.filter(pre).length,1);
+    assert.equal(steps.findIndex(pre),0);
+    for(const name of selected)assert.equal(steps.filter(s=>s.args.includes(name)).length,1);
+  }
+});
+
+test('optional file groups only recover after two stable idle samples within the shared budget',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  for(const env of [{APICC_NODE_TEST_CONCURRENCY:'6'},{APICC_BATCH_GROUP:'ordinary',APICC_BATCH_WORKERS:'2'}]){
+    const cost=Number(env.APICC_NODE_TEST_CONCURRENCY??env.APICC_BATCH_WORKERS);
+    for(const mode of ['recover','sustained','last','cancel','disk','memory','missing']){
+      const checks=[{tool:'node',args:cost===6?['--test','suite']:['scripts/lib/affected/vitest.mjs','pkg','file'],env}];
+      const p={checks,proofPlan:[{dependencies:[]}],forcedChecks:[],workerPolicy:{schedule:'auto'},blocked:[]};
+      let waits=0;const seen=[];
+      const sample=()=>({cpu:16,free:(mode==='memory'?2.5:20)*2**30,disk:(mode==='disk'?0:12)*2**30,
+        busy:mode==='missing'?undefined:((mode==='recover'&&waits>0)||(mode==='last'&&waits===3)) ? 0.3 : 0.99});
+      await dispatch(checks,p,async(s,slot,limit)=>{seen.push(limit);return {status:0};},
+        {cancelled:()=>mode==='cancel'&&waits>0,child:()=>({})},sample,async ms=>{assert.ok(ms>0&&ms<=1000);waits++;});
+      assert.deepEqual(seen,mode==='cancel'||mode==='disk'?[]:[mode==='recover'?cost:1],mode);
+      assert.equal(p.scheduling.capacitySamples,waits);
+      assert.equal(waits,({recover:2,sustained:3,last:3,cancel:1,disk:0,memory:0,missing:0})[mode],mode);
+    }
+  }
+});
+
+test('startup admission cannot restore a single spike past an assigned budget or a hard limit',async()=>{
+  const {startupAdmission}=await import('../lib/affected/dispatch.mjs');
+  const low={busy:.99,free:20*2**30,disk:6*2**30,cpu:16};
+  for(const mode of ['recover','busy','memory','disk','forced','limited','parallel','cancel','expired','exhausted','choppy','late']){
+    const info={capacitySamples:mode==='exhausted'?60:0,capacityWaitMs:mode==='expired'?120000:0,dispatches:mode==='parallel'?[{},{}]:[{}]};
+    let wait=0;
+    const sample=()=>({...low,free:mode==='memory' ? 0.1*2**30 : low.free,disk:mode==='disk'?0:low.disk,
+      busy:mode==='busy'||mode==='late'&&wait<3||mode==='choppy'&&wait===2 ? 0.98 : 0.16});
+    const x=await startupAdmission(6,mode==='limited'?1:6,mode==='forced',low,info,
+      {cancelled:()=>mode==='cancel'&&wait>0},sample,async()=>{wait++;});
+    if(mode==='cancel'){assert.equal(x,null);continue;}
+    assert.equal(x.requested,6);
+    assert.equal(x.blocked,['memory','disk','forced'].includes(mode),mode);
+    if(!x.blocked)assert.equal(x.workers,mode==='recover'?6:1,mode);
+    if(['limited','forced','parallel','expired','exhausted'].includes(mode))assert.equal(wait,0,mode);
+    if(mode==='recover')assert.equal(info.capacitySamples,2);
+    if(['late','busy','choppy'].includes(mode))assert.equal(wait,3);
+  }
+});
+
+
 test('an unrelated CPU burst delays admission without losing work or lowering the reservation',async()=>{
   const {dispatch}=await import('../lib/affected/dispatch.mjs');
   const checks=[{tool:'pnpm',args:['-C','packages/execution','build']}];

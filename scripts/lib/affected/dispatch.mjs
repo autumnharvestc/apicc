@@ -45,6 +45,55 @@ export function dependencyGraph(steps,plan) {
   return graph;
 }
 
+const flexibleStep=step=>step.env?.APICC_BATCH_GROUP==='ordinary'||!!step.env?.APICC_NODE_TEST_CONCURRENCY;
+const halted=lease=>lease.cancelled()||lease.quarantine||lease.paused?.();
+
+// A single busy interval can otherwise serialize an entire multi-file suite.
+// Only reconsider CPU-only pressure while alone. Keep the lower grant unless
+// two consecutive real samples allow the requested concurrency.
+async function confirmCapacity(requested,initial,info,lease,sample,phase,pause) {
+  if(requested<=1||!Number.isFinite(initial.busy)||initial.busy<.9||
+     admit(requested,{...initial,busy:0}).workers<requested)
+    return {sample:initial};
+  const observation={phase,requested,initial,samples:[],recovered:false};
+  (info.pressureChecks??=[]).push(observation);
+  info.firstPressure??=initial;
+  let current=initial,stable=0;
+  while(observation.samples.length<3&&info.capacitySamples<60&&info.capacityWaitMs<120000){
+    if(halted(lease))return null;
+    const start=performance.now();
+    info.capacitySamples++;
+    await pause(Math.min(1000,120000-info.capacityWaitMs));
+    info.capacityWaitMs+=performance.now()-start;
+    if(halted(lease))return null;
+    current=sample();
+    observation.samples.push(current);
+    const grant=admit(requested,current);
+    if(grant.blocked||!Number.isFinite(current.busy)||admit(requested,{...current,busy:0}).workers<requested)break;
+    stable=grant.workers===requested?stable+1:0;
+    if(stable===2){
+      observation.recovered=true;
+      return {sample:current};
+    }
+  }
+  return {sample:current,limit:1};
+}
+
+export async function startupAdmission(requested,budget,forced,initial,info,lease,sample,pause=delay) {
+  const solo=info.dispatches.filter(d=>d.end===undefined).length===1;
+  const check=!forced&&solo&&budget>=requested?
+    await confirmCapacity(requested,initial,info,lease,sample,'startup',pause):{sample:initial};
+  if(!check||halted(lease))return null;
+  const grant={...admit(requested,check.sample,forced),sample:check.sample,requested};
+  const cap=Math.min(budget,check.limit??requested);
+  if(grant.workers>cap){
+    grant.workers=cap;
+    grant.reason=check.limit?'CPU 负载未稳定恢复':'同机并发配额';
+    if(forced)grant.blocked=true;
+  }
+  return grant;
+}
+
 export async function dispatch(steps,plan,execute,lease,sample,pause=delay) {
   const graph=dependencyGraph(steps,plan);
   const pending=new Map(graph),running=new Map(),done=new Set(),errors=[];
@@ -64,18 +113,24 @@ export async function dispatch(steps,plan,execute,lease,sample,pause=delay) {
   info.capacitySamples=0;
   scheduling: while((pending.size&&!stopped)||running.size) {
     try {
-      if(lease.cancelled()||lease.quarantine||lease.paused?.())stopped=true;
+      if(halted(lease))stopped=true;
       if(!stopped&&pending.size){
-        const spec=sample();
+        const waiting=plan.forcedChecks.filter(i=>graph.has(i)&&!done.has(i));
+        const first=pending.values().next().value;
+        const initial=sample();
+        const check=!running.size&&!waiting.length&&flexibleStep(first.step)?
+          await confirmCapacity(first.cost,initial,info,lease,sample,'dispatch',pause):{sample:initial};
+        if(!check||halted(lease)){stopped=true;continue;}
+        const spec=check.sample;
         const ceiling=Math.min(8,Math.max(1,spec.cpu-2));
         const grant=admit(ceiling,spec);
+        if(check.limit)grant.workers=Math.min(grant.workers,check.limit);
         if(grant.blocked){
           plan.blocked.push(grant.reason);
           info.denied=spec;
           stopped=true;
           continue;
         }
-        const waiting=plan.forcedChecks.filter(i=>graph.has(i)&&!done.has(i));
         const ahead=new Set(waiting);
         for(const i of ahead)for(const dep of graph.get(i).deps)ahead.add(dep);
         for(const task of pending.values()){
@@ -83,8 +138,7 @@ export async function dispatch(steps,plan,execute,lease,sample,pause=delay) {
           const live=[...running.values()].map(x=>x.task);
           if(live.length&&(task.exclusive||live.some(x=>x.exclusive||x.locks.some(k=>task.locks.includes(k)))||
             live.reduce((n,x)=>n+x.cost,task.cost)>grant.workers))continue;
-          const flexible=!waiting.length&&(task.step.env?.APICC_BATCH_GROUP==='ordinary'||
-            task.step.env?.APICC_NODE_TEST_CONCURRENCY);
+          const flexible=!waiting.length&&flexibleStep(task.step);
           if(task.cost>grant.workers&&!flexible){
             // Never reserve above capacity. A temporary CPU spike alone can
             // clear. Bound the wait across the whole run and recheck the lease.

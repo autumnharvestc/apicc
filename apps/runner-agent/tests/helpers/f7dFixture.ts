@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type ServerResponse } from 'node:http';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
@@ -10,7 +10,18 @@ import { readBuildIdentity } from '@apicc/execution/buildIdentity';
 import { serverFixture, freePort, until, command, repo } from '../server-fixture.js';
 import { semanticProject, semanticIds, semanticTarget } from '../runtime-semantics.mjs';
 
-export async function f7dFixture(root: string) {
+// The HTTPS proxy and its client run in this event loop. A synchronous Docker
+// setup can postpone idle socket expiry until after the next request is sent.
+export async function f7dFixture(root: string, cancellation: AbortSignal) {
+  const deadline = AbortSignal.any([cancellation, AbortSignal.timeout(120000)]);
+  const prepareDocker = (args: string[]) => {
+    deadline.throwIfAborted();
+    // A command already dispatched must report its result before ownership
+    // can change. Do not abandon a pending volume or container creation.
+    return new Promise<void>((resolve, reject) => {
+      execFile('docker', args, { windowsHide: true }, error => error ? reject(error) : resolve());
+    });
+  };
   const resumeRoot=process.env.APICC_F7D_RESUME_ROOT;
   const previous=resumeRoot?JSON.parse(readFileSync(join(resumeRoot,'context.json'),'utf8')):undefined;
   if(resumeRoot){
@@ -41,14 +52,14 @@ export async function f7dFixture(root: string) {
   const close=async()=>{
     const errors:string[]=[];const attempt=async(action:()=>unknown)=>{try{await action();}catch(error){errors.push(String(error));}};
     for(const response of holds.values())response.end('{"token":"fixed-token"}');holds.clear();
-    let stopped=false,copied=false;
+    let stopped=false,copied=false,neverStarted=false;
     if(container){
       await attempt(()=>command('docker',['stop','--time','30',name]));
-      await attempt(()=>{const state=JSON.parse(command('docker',['inspect','--format','{{json .State}}',name]));if(state.Running)throw Error('Owned agent still running');stopped=true;evidence('agent-stopped',state);});
+      await attempt(()=>{const state=JSON.parse(command('docker',['inspect','--format','{{json .State}}',name]));if(state.Running)throw Error('Owned agent still running');stopped=true;neverStarted=state.Status==='created';evidence('agent-stopped',state);});
       await attempt(()=>{const logs=spawnSync('docker',['logs',name],{encoding:'utf8',windowsHide:true});writeFileSync(join(root,'agent.log'),logs.stdout+'\n'+logs.stderr);if(logs.status!==0)throw Error('Owned agent log collection failed');});
-      if(stopped)await attempt(()=>{command('docker',['cp',name+':/data/execution-ledger.sqlite',join(root,'ledger-stopped.sqlite')]);copied=true;});
+      if(stopped&&!neverStarted)await attempt(()=>{command('docker',['cp',name+':/data/execution-ledger.sqlite',join(root,'ledger-stopped.sqlite')]);copied=true;});
       if(copied)await attempt(()=>{const db=new DatabaseSync(join(root,'ledger-stopped.sqlite'),{readOnly:true});try{const rows=db.prepare('PRAGMA integrity_check').all();record('ledger-integrity',rows);if(JSON.stringify(rows)!=='[{"integrity_check":"ok"}]')throw Error('Stopped ledger integrity failed');}finally{db.close();}});
-      if(stopped&&copied)await attempt(()=>{command('docker',['rm',name]);container=false;});
+      if(stopped&&(neverStarted||copied))await attempt(()=>{command('docker',['rm',name]);container=false;});
     }
     if(volume&&!container)await attempt(()=>{command('docker',['volume','rm',volumeName]);volume=false;});
     await attempt(()=>server?.close());
@@ -98,15 +109,18 @@ export async function f7dFixture(root: string) {
     writeFileSync(join(control.root,'agent-token'),enrolled.agentToken);
     }else copyFileSync(join(previous.fixtureRoot,'agent-token'),join(control.root,'agent-token'));
     writeFileSync(join(control.root,'deployment.json'),JSON.stringify({baseUrl:control.baseUrl+'/api/v1',agentId,tokenFile:'/run/apicc/agent-token',dataDirectory:'/data',trustedCaFile:'/run/apicc/control-ca.pem',bootstrapConfig:{...defaultAgentConfig,minFreeDiskBytes:1}}));
-    command('docker',['volume','create',volumeName]);volume=true;
-    command('docker',['create','--init','--name',name,'--mount',`type=volume,source=${volumeName},target=/data`,...['deployment.json','agent-token','control-ca.pem'].flatMap(file=>['--mount',`type=bind,source=${join(control.root,file)},target=/run/apicc/${file},readonly`]),process.env.APICC_F7D_IMAGE!]);container=true;
+    await prepareDocker(['volume','create',volumeName]);volume=true;
+    await prepareDocker(['create','--init','--name',name,'--mount',`type=volume,source=${volumeName},target=/data`,...['deployment.json','agent-token','control-ca.pem'].flatMap(file=>['--mount',`type=bind,source=${join(control.root,file)},target=/run/apicc/${file},readonly`]),process.env.APICC_F7D_IMAGE!]);container=true;
     if(resumeRoot){
-      command('docker',['cp',join(resumeRoot,'ledger-stopped.sqlite'),name+':/data/execution-ledger.sqlite']);
-      command('docker',['run','--rm','--name',name+'-ledger-init','--user','root','--entrypoint','chown','--mount',`type=volume,source=${volumeName},target=/data`,process.env.APICC_F7D_IMAGE!,'node:node','/data/execution-ledger.sqlite']);
+      await prepareDocker(['cp',join(resumeRoot,'ledger-stopped.sqlite'),name+':/data/execution-ledger.sqlite']);
+      await prepareDocker(['run','--rm','--name',name+'-ledger-init','--user','root','--entrypoint','chown','--mount',`type=volume,source=${volumeName},target=/data`,process.env.APICC_F7D_IMAGE!,'node:node','/data/execution-ledger.sqlite']);
     }
+    deadline.throwIfAborted();
     const previousSession=previous?(await api('GET',`agents/${agentId}`)).runtime?.sessionId:undefined;
-    command('docker',['start',name]);
+    await prepareDocker(['start',name]);
+    deadline.throwIfAborted();
     const registered=await until(()=>api('GET',`agents/${agentId}`),value=>value.runtime&&value.runtime.sessionId!==previousSession&&value.status==='applied'&&value.runtime.configuration.appliedConfigVersion===value.configVersion);
+    deadline.throwIfAborted();
     evidence('new-agent-session',{previous:previousSession??null,current:registered.runtime.sessionId,container:name});
     const identity=await readBuildIdentity();if(registered.runtime.coreBuildId!==identity.coreBuildId||registered.runtime.scriptApiId!==identity.scriptApiId||registered.runtime.runtimeCompatibilityId!==runtimeCompatibilityIdForRuntime('22.19.0','12.4.254.21-node.29',identity.scriptApiId))throw Error('Same-candidate runtime identity mismatch');
     if(!previous)await api('PUT',projectPath+'/credentials/synthetic-credential',{expectedVersion:'0',value:'f7d-synthetic-secret-v1'});

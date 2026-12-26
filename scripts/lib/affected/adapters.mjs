@@ -37,8 +37,8 @@ export const javaStep=step=>step.tool==='mvn'&&step.args.at(-1)==='test'&&
 // Qualification is a review decision, distinct from the byte-exact cache
 // key. A change in code, helper, test, dependency lock or setup revokes it.
 const reviewedInputs={
-  sdk:'128505475188ff888d6daaee427b1e7c26ce8b0058190a1de3e9ede646dd7bcc',
-  core:'513dbd40508eaf3e905f2694ec9c58b06c1e25d2efd5ade64f7ea6a20704c578',
+  sdk:'cdb67b55328f21f57ab68c93b2b2f6aedcca843ab508a25b570da632c5581f66',
+  core:'6ed04aa61b3b1066e24f2f1c1e84c010599affb507c9816801bdc5ec1d2c57d7',
   java:'fc2d53da66f4c230f68f5a2d3ea06f90173f824f2b0dd90722aa0ac27d095655',
 };
 export function reviewStamp({root,files},scope) {

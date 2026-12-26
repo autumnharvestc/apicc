@@ -234,6 +234,13 @@ export function jobs(p,preparationOnly=false) {
   }
   if (boundary) need(runtime);
   if (collaborationProbe) need(viewer);
+  const gitFixture=selected.some(f =>
+    (/(?:gitHttps|gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/')) ||
+    (p.earlyGit && (f==='apps/collaboration-runtime/tests/sync-runtime.test.ts' ||
+      /^packages\/execution\/tests\/sourceHost\/(?:fixtureTopology|process)\.test\.ts$/.test(f))));
+  // The fixture pulls its own image, independent of all workspace outputs.
+  // Retain the old position for historical reports reconstructed by feedback.
+  if (gitFixture && p.earlyGit) step('node','scripts/prepare-git-fixture.mjs');
   for (const pkg of dependencies.keys()) {
     if (build.has(pkg)) pnpm(pkg, 'build');
     if (touched.has(pkg) && !['scripts', 'server', admin, viewer].includes(pkg)) pnpm(pkg, 'typecheck');
@@ -250,7 +257,7 @@ export function jobs(p,preparationOnly=false) {
   const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
   if (needsServer) step('mvn', ...mvn, `-Dapicc.build.directory=../local/affected/acceptance/${p.id ?? 'preview'}/maven`, '-DskipTests', 'package');
   else if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
-  if (selected.some(f => /(?:gitHttps|gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
+  if (gitFixture && !p.earlyGit) {
     step('node', 'scripts/prepare-git-fixture.mjs');
   }
   // Keep each worktree's candidate separate from CI and manual acceptance images.

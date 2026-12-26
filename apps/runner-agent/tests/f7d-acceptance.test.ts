@@ -2,6 +2,7 @@ import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { f7dFixture } from './helpers/f7dFixture.js';
+import { fixtureStartup } from './helpers/fixtureStartup.js';
 import { until, command } from './server-fixture.js';
 import { createOnlineSession } from '../../desktop/src/main/online/session.js';
 import { createOnlineClient } from '../../desktop/src/main/online/client.js';
@@ -14,6 +15,7 @@ import { semanticProject } from './runtime-semantics.mjs';
 // Existing correct behavior is baseline, not manufactured RED.
 describe.runIf(Boolean(process.env.APICC_F7D_ROOT))('F7d one serial private candidate',()=>{
   let f:Awaited<ReturnType<typeof f7dFixture>>;
+  const startup=fixtureStartup(signal=>f7dFixture(process.env.APICC_F7D_ROOT!,signal));
   let session:ReturnType<typeof createOnlineSession>;
   let healthy=true;
   const plans:any[]=[];
@@ -29,14 +31,14 @@ describe.runIf(Boolean(process.env.APICC_F7D_ROOT))('F7d one serial private cand
   async function archived(id:string){const occurrence=await jobFor(id);const job=await until(()=>f.api('GET','jobs/'+occurrence.jobId),row=>row.state==='ended'&&row.executionReleased&&row.reportState==='archived');return {occurrence,job,report:await f.api('GET','jobs/'+job.jobId+'/report')};}
   const checked=(name:string,action:()=>Promise<void>)=>async()=>{try{await action();f.evidence(name,{passed:true,targetRequests:f.targetRequests.length});}catch(error){healthy=false;f.evidence(name,{passed:false,error:String(error)});throw error;}};
   beforeAll(async()=>{
-    f=await f7dFixture(process.env.APICC_F7D_ROOT!);
+    f=await startup.start();
     session=createOnlineSession({createClient:(baseUrl,hooks)=>createOnlineClient({baseUrl,fetch:f.server.trustedFetch,onUnauthorized:hooks.onUnauthorized}),tokenStore:{save(){},load(){return null;},clear(){}}});
     await session.login({baseUrl:f.context.baseUrl,username:f.context.username,password:f.context.password});session.openWorkspace({workspaceId:f.ws,name:'F7d synthetic',myRole:'OWNER'});
     if(!process.env.APICC_F7D_RESUME_ROOT)await f.db('CREATE TRIGGER f7d_after_job_insert AFTER INSERT ON execution_jobs FOR EACH ROW CALL \'F7dDatabase$AfterJobInsert\'');
     f.evidence('baseline-db-time',{epoch:await f.db('SELECT APICC_SCHEDULER_EPOCH_MILLIS()'),databasePid:f.context.databasePid,javaPid:f.server.serverPid()});
   },120000);
   afterAll(async()=>{
-    if(!f)return;
+    if(!f)return startup.closePending();
     try{
       if(healthy&&process.env.APICC_F7D_HOLD_FOR_UI==='1'){
         await f.prepareUiProfile();

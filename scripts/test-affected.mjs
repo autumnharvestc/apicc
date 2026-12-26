@@ -7,7 +7,7 @@ import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
 import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} from './lib/affected/baseline.mjs';
 import { heavy, acquire, runChild, isTestBatch } from './lib/affected/batches.mjs';
-import {dispatch} from './lib/affected/dispatch.mjs';
+import {dispatch,startupAdmission} from './lib/affected/dispatch.mjs';
 import {contained} from './lib/affected/descendants.mjs';
 import {offlineCommand,reviewed} from './lib/affected/adapters.mjs';
 import {safeCompare} from './lib/affected/shadow.mjs';
@@ -23,7 +23,7 @@ import { bindCandidate, needsBinding, evidence, feedback, historyKey, indexHisto
 
 import {tools} from './lib/affected/tools.mjs';
 import {preflight,containerProbe} from './lib/affected/acceptance.mjs';
-import {workerPolicy,resourceMonitor,admit} from './lib/affected/workers.mjs';
+import {workerPolicy,resourceMonitor} from './lib/affected/workers.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -162,11 +162,12 @@ function prepare(current,history,environment,id=randomUUID()) {
   const adapters=reviewed(current,Object.keys(p.tests));
   // Acknowledged interval failures stay in the delivery plan, but cannot
   // delay the outstanding repair behind their own external prerequisites.
-  const checks=jobs({...p,id,repair,ciFailures,newCiFailures,orderVersion:3,workerPolicy:policyWorkers,adapters});
+  const ordering={earlyGit:true,orderVersion:3,workerPolicy:policyWorkers};
+  const checks=jobs({...p,id,repair,ciFailures,newCiFailures,...ordering,adapters});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=!current.hidden.length&&clean();
   frozen.store=home;
-  const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:3,workerPolicy:policyWorkers,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
+  const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,...ordering,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,newCiFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
     caseProof:1,hidden:current.hidden,limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
@@ -379,13 +380,8 @@ async function execute(state,lease) {
       const requested=Number(step.env?.APICC_BATCH_WORKERS??nodeBudget);
       let admission;
       if(requested) {
-        const sample=resources();
-        admission={...admit(requested,sample,r.forcedChecks.includes(index)),sample,requested};
-        if(admission.workers>budget){
-          admission.workers=budget;
-          admission.reason='同机并发配额';
-          if(r.forcedChecks.includes(index))admission.blocked=true;
-        }
+        admission=await startupAdmission(requested,budget,r.forcedChecks.includes(index),resources(),r.scheduling,lease,resources);
+        if(!admission)return {status:0,stop:true};
         decision.admission=admission;
         if(admission.blocked) {
           r.blocked.push(admission.reason);

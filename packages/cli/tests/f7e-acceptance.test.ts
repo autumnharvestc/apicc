@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { f7dFixture } from '../../../apps/runner-agent/tests/helpers/f7dFixture.js';
+import { fixtureStartup } from '../../../apps/runner-agent/tests/helpers/fixtureStartup.js';
 import { until, command, repo } from '../../../apps/runner-agent/tests/server-fixture.js';
 import { semanticProject } from '../../../apps/runner-agent/tests/runtime-semantics.mjs';
 import { loginMcpProfile } from '../src/mcp/profiles.js';
@@ -14,6 +15,7 @@ import { loginMcpProfile } from '../src/mcp/profiles.js';
 describe.runIf(Boolean(process.env.APICC_F7E_ROOT))('F7e same-candidate Java / Linux agent / SDK stdio', () => {
   const root = resolve(process.env.APICC_F7E_ROOT ?? 'unused-f7e-fixture');
   let f: Awaited<ReturnType<typeof f7dFixture>>;
+  const startup = fixtureStartup(signal => f7dFixture(root, signal));
   let ordinal = 0;
   const clients = new Set<{ close(): Promise<void> }>();
   const data = (value: any): any => value.structuredContent?.data;
@@ -60,12 +62,12 @@ describe.runIf(Boolean(process.env.APICC_F7E_ROOT))('F7e same-candidate Java / L
     mkdirSync(root, { recursive: true });
     process.env.APICC_F7D_JAR = process.env.APICC_F7E_JAR;
     process.env.APICC_F7D_IMAGE = process.env.APICC_F7E_IMAGE;
-    f = await f7dFixture(root);
+    f = await startup.start();
     f.record('candidate-image', JSON.parse(command('docker', ['image', 'inspect', process.env.APICC_F7E_IMAGE!, '--format', '{{json .}}'])));
     f.record('candidate-jar', { path: process.env.APICC_F7E_JAR, runtimeIdentity: f.identity });
   }, 120000);
   afterAll(async () => {
-    if (!f) return;
+    if (!f) return startup.closePending();
     try {
       for (const client of [...clients]) await client.close();
       if (process.env.APICC_F7E_HOLD_FOR_UI === '1') {
