@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ProjectLocator, WorkflowLocator } from "../../../src/shared/locations.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";

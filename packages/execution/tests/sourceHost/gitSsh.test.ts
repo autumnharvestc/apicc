@@ -4,13 +4,21 @@ import { join, isAbsolute } from "node:path";
 import { createServer, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import { installGitApplication, holdGitSource, observeOwnedPeerReset } from "./git-application.js";
+import { preparePair } from "./live-pair.js";
 import { withPausedUpload, gitReaderFixture } from "./git-reader-fixture.js";
 import type { SourceMaterialLease } from "../../src/source-host/types.js";
 
 let application: Awaited<ReturnType<typeof installGitApplication>>;
 let held: Awaited<ReturnType<typeof holdGitSource>>;
-beforeAll(async () => { application = await installGitApplication(); held = await holdGitSource(); if (process.platform === "win32") await held.fixture.positiveWindowsControls(["ssh"]); else await held.fixture.positiveControls(["ssh"]); }, 30000);
-afterAll(async () => { await held?.close(); await application?.close(); });
+let release: (() => Promise<void>) | undefined;
+beforeAll(async () => {
+  const pair = preparePair(installGitApplication, holdGitSource);
+  release = pair.close;
+  ({ app: application, source: held } = await pair.ready);
+  if (process.platform === "win32") await held.fixture.positiveWindowsControls(["ssh"]);
+  else await held.fixture.positiveControls(["ssh"]);
+}, 30000);
+afterAll(async () => { await release?.(); });
 const objects = {
   sha1: { kind: "git", objectFormat: "sha1", commitOid: "f9fbd710b4a0772621ad5c76fb5393938a67b8e2", blobOid: "f77ca262872d149b637048a2aa365bc8794cd8db", rawSha256: "6dc57b202bb79a3f2c1d12dcb9a52e8cfd13f8fc3ba1cc76f5e372779ad48cce" },
   sha256: { kind: "git", objectFormat: "sha256", commitOid: "5676e6ffaca4b6d841a76fa19e918e3e718f7e3ee241c6c1f5de618a2c662eb2", blobOid: "25c556ea9234296a727d63dc4eb6f56cf4b4c2f90274dec965897933d8d3b4b0", rawSha256: "6dc57b202bb79a3f2c1d12dcb9a52e8cfd13f8fc3ba1cc76f5e372779ad48cce" },

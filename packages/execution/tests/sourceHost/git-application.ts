@@ -23,6 +23,16 @@ export async function holdGitSource() {
 /** Explicit test application install; runtime imports only adjacent built resources. */
 export async function installGitApplication() {
   const directory = await mkdtemp(join(tmpdir(), "apicc-git-application-"));
+  const close = () => rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  try { return await installAt(directory, close); }
+  catch (error) {
+    try { await close(); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "Git application installation and cleanup failed"); }
+    throw error;
+  }
+}
+
+async function installAt(directory: string, close: () => Promise<void>) {
   const source = fileURLToPath(new URL("../../src/source-host/", import.meta.url));
   for (const name of await readdir(source)) if (name.endsWith(".ts")) await writeFile(join(directory, name.slice(0, -3) + ".js"), ts.transpileModule(await readFile(join(source, name), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
   await writeFile(join(directory, "package.json"), '{"type":"module"}');
@@ -31,5 +41,5 @@ export async function installGitApplication() {
   const api = await import(/* @vite-ignore */ pathToFileURL(join(directory, "index.js")).href) as typeof import("../../src/source-host/index.js");
   const processApi = await import(/* @vite-ignore */ pathToFileURL(join(directory, "process.js")).href) as typeof import("../../src/source-host/process.js");
   const toolApi = await import(/* @vite-ignore */ pathToFileURL(join(directory, "tools.js")).href) as typeof import("../../src/source-host/tools.js");
-  return { directory, api, processApi, toolApi, close: () => rm(directory, { recursive: true, force: true }) };
+  return { directory, api, processApi, toolApi, close };
 }

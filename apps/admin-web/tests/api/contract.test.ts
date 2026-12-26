@@ -1,3 +1,4 @@
+// @vitest-environment node
 // M4-A 任务 1：管理面契约 schema 测试——fixture 逐字取自 M3 规格 §3 API 契约表格
 // （`2026-09-03-apicc-m3-collab-design.md`，含五次修订中管理面相关的 projects.path
 // 修订与 ACL DELETE 修订），验证 parse 往返（parse(fixture) 深等于 fixture）与非法形状拒绝。

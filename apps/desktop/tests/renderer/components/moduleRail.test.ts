@@ -60,16 +60,18 @@ describe("ModuleRail（M8 图标导航栏）", () => {
     expect(wrapper.emitted("update:view")![0]).toEqual(["envs"]);
   });
 
-  it("门控：未打开工作区时工作区级模块禁用；已解析的在线项目开放业务模块", () => {
+  it("门控：未打开工作区时工作区级模块禁用；已解析的在线项目开放业务模块", async () => {
     const closed = mountRail("api", { workspaceOpened: false, onlineActive: false, apiSelected: false });
     expect(closed.find('[data-testid="rail-run"]').attributes("disabled")).toBeDefined();
     const online = mountRail("api", { workspaceOpened: true, onlineActive: true, apiSelected: true });
     expect(online.get('[data-testid="rail-api"]').attributes("disabled")).toBeUndefined();
     expect(online.get('[data-testid="rail-run"]').attributes("disabled")).toBeDefined();
-    const formal = mountRail("api", { workspaceOpened: false, onlineActive: true, apiSelected: false, onlineProjectAvailable: true });
+    await online.setProps({ gate: { workspaceOpened: false, onlineActive: true, apiSelected: false, onlineProjectAvailable: true } });
     for (const v of ["api", "run", "wf", "test", "envs"]) {
-      expect(formal.find(`[data-testid="rail-${v}"]`).attributes("disabled")).toBeUndefined();
+      expect(online.get(`[data-testid="rail-${v}"]`).attributes("disabled")).toBeUndefined();
     }
+    await online.setProps({ gate: { workspaceOpened: false, onlineActive: false, apiSelected: false } });
+    expect(online.get('[data-testid="rail-run"]').attributes("disabled")).toBeDefined();
   });
 });
 

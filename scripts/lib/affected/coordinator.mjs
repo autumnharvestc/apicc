@@ -17,7 +17,11 @@ function exists(pid) {
   if(!Number.isSafeInteger(pid)||pid<1)return true;
   try {process.kill(pid,0);return true;} catch(e) {return e.code!=='ESRCH';}
 }
-const conflicts=(a,b)=>a.tree===b.tree || a.heavy&&b.heavy;
+export const conflicts=(a,b)=>a.tree===b.tree || a.heavy&&b.heavy;
+export function leaseDecision(ticket,now,alive) {
+  if(ticket.state==='quarantine'||!(now-ticket.heartbeat>30000)||alive(ticket.pid))return 'keep';
+  return ticket.child||ticket.starting||Object.keys(ticket.children??{}).length?'quarantine':'abandon';
+}
 const blocked=(message,status='blocked')=>Object.assign(Error(message),{queueStatus:status});
 async function guard(dir,change) {
   const gate=join(dir,'gate');
@@ -38,12 +42,12 @@ function tickets(dir) {
     const v=read(file);
     if(!validId(v.id)||name!==v.id+'.ticket'||!Number.isSafeInteger(v.sequence)||!v.tree||
        !['waiting','running','quarantine','publishing'].includes(v.state)||typeof v.heavy!=='boolean') throw blocked('排队记录损坏');
-    if(v.state!=='quarantine'&&Date.now()-v.heartbeat>30000&&!exists(v.pid)) {
-      if(v.child || v.starting || Object.keys(v.children??{}).length) {
-        // A detached descendant or cleanup might still be running. Never steal that slot.
-        v.state='quarantine';
-        write(file,v);
-      } else { renameSync(file,file+'.abandoned'); continue; }
+    const action=leaseDecision(v,Date.now(),exists);
+    if(action==='abandon') {renameSync(file,file+'.abandoned');continue;}
+    if(action==='quarantine') {
+      // A detached descendant or cleanup might still be running. Never steal that slot.
+      v.state='quarantine';
+      write(file,v);
     }
     active.push(v);
   }

@@ -3,6 +3,10 @@ package com.autumnharvestc.server.collaboration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -14,7 +18,34 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** Real policy reads; literal spec values, independent old authority controls, no policy/RPC mocks. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Execution(ExecutionMode.SAME_THREAD)
 class CollaborationPolicyTest extends CollaborationApiFixture {
+    // Only these two identities are immutable across cases. Membership,
+    // overrides and revisions always belong to a newly created workspace.
+    // The administrator is revoked in a race test and must never be shared.
+    private Actor projectReader;
+    private Actor plainReader;
+
+    @BeforeAll void prepareReadOnlyIdentities() throws Exception {
+        projectReader=actor();
+        plainReader=actor();
+    }
+
+    @Test void sharedIdentitiesNeverCarryPermissionsAcrossScopes() throws Exception {
+        var first=policyFixture();
+        var second=policyFixture();
+        assertEquals(first.projectAdmin().id(),second.projectAdmin().id());
+        assertEquals(first.viewer().id(),second.viewer().id());
+        assertNotEquals(first.admin().id(),second.admin().id());
+        assertNotEquals(first.owner().id(),second.owner().id());
+        assertNotEquals(first.workspace(),second.workspace());
+        assertNotEquals(first.project(),second.project());
+        acl(first,first.projectAdmin(),"NONE",1);
+        oldAuthority(first.projectAdmin(),first.scope(true),403,"forbidden");
+        oldAuthority(first.projectAdmin(),second.scope(true),200,null);
+        read(second.projectAdmin(),second.scope(true));
+    }
     @Test void t10LegalLongDefaultIsInsideAdvertisedHardRange()throws Exception {
         bindPolicy(Map.of("defaults.max-share-duration-ms",31_536_000_000L));
         var f=policyFixture();
@@ -54,7 +85,7 @@ class CollaborationPolicyTest extends CollaborationApiFixture {
         String scope(boolean projectScope){return "/api/v1/workspaces/"+workspace+(projectScope?"/projects/"+project:"");}
     }
     PolicyFixture policyFixture()throws Exception {
-        var owner=actor();var admin=actor();var projectAdmin=actor();var viewer=actor();
+        var owner=actor();var admin=actor();var projectAdmin=projectReader;var viewer=plainReader;
         String ws=body(request(owner.token(),post("/api/v1/workspaces"),Map.of("name","T6 policy "+owner.id())).andExpect(status().isCreated())).path("id").asText();
         String group=body(request(owner.token(),post("/api/v1/workspaces/"+ws+"/groups"),Map.of("name","Policy")).andExpect(status().isCreated())).path("id").asText();
         String project=project(owner,ws,group);

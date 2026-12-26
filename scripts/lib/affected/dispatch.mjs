@@ -1,5 +1,6 @@
 import {isTestBatch} from './batches.mjs';
 import {admit} from './workers.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
 
 // Unclassified commands are barriers. JVM batches write a shared target;
 // read-only renderer groups use separate Vitest processes with result caching
@@ -17,6 +18,8 @@ function resources(step,serial) {
   if(!serial && step.tool==='mvn'&&isTestBatch(step)&&
     !/Restart|Lifecycle|Timeout|Webhook|Worker|[pP]rocess|Real|Stress/.test(step.args.join(' ')))
     return {cost:2,locks:['server/target','database']};
+  if(step.args[0]==='--test'&&step.env?.APICC_NODE_TEST_CONCURRENCY)
+    return {cost:Number(step.env.APICC_NODE_TEST_CONCURRENCY),exclusive:true,locks:[]};
   return {cost:step.tool==='mvn'?2:1,exclusive:true,locks:[]};
 }
 
@@ -42,7 +45,7 @@ export function dependencyGraph(steps,plan) {
   return graph;
 }
 
-export async function dispatch(steps,plan,execute,lease,sample) {
+export async function dispatch(steps,plan,execute,lease,sample,pause=delay) {
   const graph=dependencyGraph(steps,plan);
   const pending=new Map(graph),running=new Map(),done=new Set(),errors=[];
   const info=plan.scheduling={peak:0,peakCost:0,dispatches:[],mode:plan.stopOnFailure?'stop':plan.forcedChecks.length?'repair':'collect'};
@@ -57,12 +60,15 @@ export async function dispatch(steps,plan,execute,lease,sample) {
     info.peak=Math.max(info.peak,running.size);
     info.peakCost=Math.max(info.peakCost,[...running.values()].reduce((n,v)=>n+v.task.cost,0));
   };
-  while((pending.size&&!stopped)||running.size) {
+  info.capacityWaitMs=0;
+  info.capacitySamples=0;
+  scheduling: while((pending.size&&!stopped)||running.size) {
     try {
       if(lease.cancelled()||lease.quarantine||lease.paused?.())stopped=true;
       if(!stopped&&pending.size){
         const spec=sample();
-        const grant=admit(Math.min(8,Math.max(1,spec.cpu-2)),spec);
+        const ceiling=Math.min(8,Math.max(1,spec.cpu-2));
+        const grant=admit(ceiling,spec);
         if(grant.blocked){
           plan.blocked.push(grant.reason);
           info.denied=spec;
@@ -77,8 +83,20 @@ export async function dispatch(steps,plan,execute,lease,sample) {
           const live=[...running.values()].map(x=>x.task);
           if(live.length&&(task.exclusive||live.some(x=>x.exclusive||x.locks.some(k=>task.locks.includes(k)))||
             live.reduce((n,x)=>n+x.cost,task.cost)>grant.workers))continue;
-          const flexible=!waiting.length&&task.step.env?.APICC_BATCH_GROUP==='ordinary';
+          const flexible=!waiting.length&&(task.step.env?.APICC_BATCH_GROUP==='ordinary'||
+            task.step.env?.APICC_NODE_TEST_CONCURRENCY);
           if(task.cost>grant.workers&&!flexible){
+            // Never reserve above capacity. A temporary CPU spike alone can
+            // clear. Bound the wait across the whole run and recheck the lease.
+            if(!running.size&&Number.isFinite(spec.busy)&&spec.busy>=.9&&info.capacitySamples<60&&
+                info.capacityWaitMs<120000&&admit(ceiling,{...spec,busy:0}).workers>=task.cost) {
+              const start=performance.now();
+              info.capacitySamples++;
+              info.firstPressure??=spec;
+              await pause(Math.min(2000,120000-info.capacityWaitMs));
+              info.capacityWaitMs+=performance.now()-start;
+              continue scheduling;
+            }
             plan.blocked.push('资源预算不足以维持原并发或进程隔离');
             info.denied=spec;
             stopped=true;

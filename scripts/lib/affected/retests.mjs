@@ -24,7 +24,7 @@ export function relatedFailures(files) {
 
 export function repairVerified(row,attempt) {
   if(row.admission && row.admission.workers!==row.admission.requested ||
-     attempt.workers && row.admission?.workers!==attempt.workers)return false;
+     (attempt.grouped||row.args[0]!=='--test')&&attempt.workers&&row.admission?.workers!==attempt.workers)return false;
   if(!success(row)||!attempt.files.every(f=>members(row).includes(f))||
       attempt.grouped&&JSON.stringify(members(row))!==JSON.stringify(attempt.files))return false;
   if(row.tool==='mvn'&&!row.counts.length)return false;

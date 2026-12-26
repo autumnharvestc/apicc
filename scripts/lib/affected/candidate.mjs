@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {installed,placeInstalled} from './installed.mjs';
 import {closedMaven,reviewed,javaInputs,javaStep,mountJava} from './adapters.mjs';
-import {hash,withoutGit} from './git.mjs';
+import {hash,withoutGit,indexModes} from './git.mjs';
 
 export const digest = data => hash(JSON.stringify(data));
 export const ancestor = (root, parent, head) => {
@@ -30,7 +30,7 @@ export function inventory(root, prefix='', entries={}) {
 }
 export function manifest(current) {
   const {root,files}=current;
-  const modes=new Map(execFileSync('git',['ls-files','-s','-z'],{cwd:root,windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024})
+  const modes=current[indexModes]??new Map(execFileSync('git',['ls-files','-s','-z'],{cwd:root,windowsHide:true,encoding:'utf8',maxBuffer:64*1024*1024})
     .split('\0').map(line=>[line.slice(line.indexOf('\t')+1),line.slice(0,6)]));
   const entries={}, restrictions=[];
   for (const file of files) {

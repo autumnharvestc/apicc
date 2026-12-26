@@ -17,7 +17,7 @@ export function workerFact(info,worker) {
   return {pid,thread,begin,end,node};
 }
 
-export function runtimeStep(root,home,id,step,index) {
+export function runtimeStep(root,home,id,step,index,limit=step.env?.APICC_NODE_TEST_CONCURRENCY) {
   if (step.tool==='docker' && step.args[0]==='build') {
     mkdirSync(join(home,'runs'),{recursive:true});
     const iid=join(home,'runs',id+'-'+index+'.iid');
@@ -26,7 +26,8 @@ export function runtimeStep(root,home,id,step,index) {
   if (step.args[0]!=='--test') return step;
   const out=join(home,'runs',id+'-'+index+'.ndjson');
   const reporter=pathToFileURL(join(root,'scripts/lib/affected/node-reporter.mjs')).href;
-  return {...step, args:['--test','--test-reporter=spec','--test-reporter-destination=stdout',
+  return {...step, args:['--test',...limit?['--test-concurrency='+limit]:[],
+    '--test-reporter=spec','--test-reporter-destination=stdout',
     '--test-reporter='+reporter,'--test-reporter-destination='+out,...step.args.slice(1)],out};
 }
 export function observation(root,step,runtime,index,start,result) {

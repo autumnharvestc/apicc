@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { GitSourceFixture } from "./git-fixture.mjs";
 import { createGitHttpAdapter, type GitHttpAdapterOptions } from "../../src/source-host/gitCredentials.js";
 import { installGitApplication, holdGitSource, observeOwnedPeerReset } from "./git-application.js";
+import { preparePair } from "./live-pair.js";
 import { withPausedUpload, gitReaderFixture, prepareGitFixtureNetwork } from "./git-reader-fixture.js";
 
 const fixedCommit = "f9fbd710b4a0772621ad5c76fb5393938a67b8e2";
@@ -18,8 +19,14 @@ const rawText = "openapi: 3.0.3\ninfo:\n  title: Owned fixture\n  version: 1.0.0
 const token = "1".repeat(64);
 let application: Awaited<ReturnType<typeof installGitApplication>>;
 let heldSource: Awaited<ReturnType<typeof holdGitSource>>;
-beforeAll(async () => { application = await installGitApplication(); heldSource = await holdGitSource(); expect(await directAdvertisement(heldSource.fixture)).toContain(fixedCommit); }, 30000);
-afterAll(async () => { await heldSource?.close(); await application?.close(); });
+let release: (() => Promise<void>) | undefined;
+beforeAll(async () => {
+  const pair = preparePair(installGitApplication, holdGitSource);
+  release = pair.close;
+  ({ app: application, source: heldSource } = await pair.ready);
+  expect(await directAdvertisement(heldSource.fixture)).toContain(fixedCommit);
+}, 30000);
+afterAll(async () => { await release?.(); });
 const tools = process.platform === "win32" ? { gitPath: "D:/env/Git/cmd/git.exe", sshPath: "C:/Windows/System32/OpenSSH/ssh.exe" } : { gitPath: "/usr/bin/git", sshPath: "/usr/bin/ssh" };
 const adapterOptions = (f: GitSourceFixture, changes: Partial<GitHttpAdapterOptions> = {}): GitHttpAdapterOptions => ({ repositoryUrl: new URL(f.httpsUrl), address: { address: f.address, family: 4 }, targetTLS: { ca: f.caPem, rejectUnauthorized: true, servername: "owned.git.test" }, headers: { authorization: "Basic b3duZWQ6c3ludGhldGlj" }, token, signal: new AbortController().signal, connectTimeoutMs: 1000, deadlineAtMs: Date.now() + 15000, ...changes });
 async function directAdvertisement(f: GitSourceFixture, format: "sha1" | "sha256" = "sha1"): Promise<string> {

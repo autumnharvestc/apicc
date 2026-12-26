@@ -500,7 +500,8 @@ test('one desktop test with concurrent build prerequisites reserves the heavy ho
   assert.equal(scheduler.heavy(plan),true);
   let started=0;
   await dispatch(steps,plan,async()=>{started++;return {status:0};},{cancelled:()=>false,child:()=>({})},
-    ()=>({cpu:8,free:20*2**30,disk:8*2**30,busy:.98}));
+    ()=>({cpu:8,free:20*2**30,disk:8*2**30,busy:.98}),async()=>{});
+  assert.equal(plan.scheduling.capacitySamples,60);
   assert.equal(started,0);
   assert.equal(plan.blocked.length,1);
 });
@@ -518,6 +519,21 @@ test('a renderer or API helper that starts real processes cannot borrow the ordi
   writeFileSync(join(root,other),'export const value=1');
   const {processMembers}=await import('../lib/affected/graph.mjs');
   assert.deepEqual(processMembers(root,[caller,helper,other],[caller,other]),[caller]);
+});
+
+
+test('heartbeat boundary and queue conflicts have an exhaustive deterministic matrix',async()=>{
+  const {leaseDecision,conflicts}=await import('../lib/affected/coordinator.mjs');
+  for(const delta of [-1,0,29999,30000,30001])
+    for(const running of [false,true])
+      for(const state of ['running','waiting','publishing','quarantine'])
+        for(const refs of [{},{starting:true},{child:10},{children:{9:{child:23}}}]){
+          const old=delta>30000&&!running&&state!=='quarantine';
+          const expected=old?(Object.keys(refs).length?'quarantine':'abandon'):'keep';
+          assert.equal(leaseDecision({state,...refs,heartbeat:101},101+delta,()=>running),expected);
+        }
+  for(const same of [false,true])for(const a of [false,true])for(const b of [false,true])
+    assert.equal(conflicts({tree:'left',heavy:a},{tree:same?'left':'right',heavy:b}),same||a&&b);
 });
 
 
@@ -549,4 +565,58 @@ test('supervision retains the owner when runChild exits zero but cannot prove jo
   assert.ok(paused&&dirty&&result.unconfirmed);
   assert.equal(await scheduler.supervisedChecks([{}],()=>result,slot),true);
   assert.equal(dirty,true);
+});
+
+
+test('Node file concurrency is reserved, reduced on pressure, pinned in the command, and one in serial mode',async()=>{
+  const {runtimeStep}=await import('../lib/affected/execution.mjs');
+  const {workerPolicy}=await import('../lib/affected/workers.mjs');
+  const {commandId,members}=await import('../lib/affected/receipts.mjs');
+  const {dependencyGraph}=await import('../lib/affected/dispatch.mjs');
+  const files=['affected','affected-delivery','affected-metrics'].map(f=>'scripts/tests/'+f+'.test.mjs');
+  const plan=(policy,attempts=[])=>{
+    const p={modules:['scripts'],changes:files,tests:Object.fromEntries(files.map(f=>[f,[]])),
+      blocked:[],repair:{attempts},orderVersion:3,workerPolicy:policy};
+    p.checks=jobs(p);
+    p.proofPlan=p.checks.map(()=>({dependencies:[]}));
+    return p;
+  };
+  const parallel=plan({schedule:'auto',node:6});
+  const serial=plan(workerPolicy({APICC_AFFECTED_SCHEDULE:'serial'}));
+  const a=parallel.checks[0],b=serial.checks[0];
+  assert.equal(a.env?.APICC_NODE_TEST_CONCURRENCY,'3');
+  assert.equal(b.env?.APICC_NODE_TEST_CONCURRENCY,'1');
+  assert.notEqual(commandId(a),commandId(b));
+  assert.deepEqual(members(a).sort(),files.sort());
+  assert.equal(dependencyGraph([a],parallel).get(0).cost,3);
+  assert.equal(scheduler.heavy({...parallel,reusedChecks:[]}),true);
+  assert.equal(scheduler.heavy({...parallel,reusedChecks:[{index:0}]}),false);
+  assert.equal(dependencyGraph([b],serial).get(0).cost,1);
+  assert.ok(runtimeStep('.',tmpdir(),'trial',a,0,2).args.includes('--test-concurrency=2'));
+  assert.ok(runtimeStep('.',tmpdir(),'trial',b,0).args.includes('--test-concurrency=1'));
+  const attempt={grouped:true,files,workers:2};
+  const known={grouped:false,files:files.slice(0,2),workers:1};
+  assert.equal(plan({schedule:'auto',node:6},[known]).checks[0].env.APICC_NODE_TEST_CONCURRENCY,'1');
+  const single=plan({schedule:'auto',node:6},[{...known,files:[files[0]],workers:3}]);
+  assert.equal(single.checks[0].env.APICC_NODE_TEST_CONCURRENCY,'1');
+  assert.deepEqual(single.blocked,[]);
+  assert.equal(plan({schedule:'auto',node:6},[attempt]).checks[0].env.APICC_NODE_TEST_CONCURRENCY,'2');
+  assert.ok(plan({schedule:'serial',node:1},[attempt]).blocked.length);
+});
+
+test('an unrelated CPU burst delays admission without losing work or lowering the reservation',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const checks=[{tool:'pnpm',args:['-C','packages/execution','build']}];
+  const sample=busy=>({cpu:8,free:20*2**30,disk:8*2**30,busy});
+  for(const kind of ['resume','cancel','lowDisk','unknown','quarantine']) {
+    let pauses=0,started=0;
+    const p={checks,proofPlan:[{dependencies:[]}],forcedChecks:[],workerPolicy:{schedule:'auto'},blocked:[]};
+    const slot={cancelled:()=>kind==='cancel'&&pauses>0,child:()=>({})};
+    await dispatch(checks,p,async(s,child,cost)=>{assert.equal(cost,2);started++;return {status:0};},slot,
+      ()=>kind==='lowDisk'?{...sample(.99),disk:0}:kind==='unknown'?sample(undefined):sample(pauses ? .25 : .99),
+      async ms=>{assert.ok(ms>0);pauses++;if(kind==='quarantine')slot.quarantine=true;});
+    assert.equal(pauses,['lowDisk','unknown'].includes(kind)?0:1);
+    assert.equal(started,kind==='resume'?1:0);
+    assert.equal(p.scheduling.pending.length,1-started);
+  }
 });

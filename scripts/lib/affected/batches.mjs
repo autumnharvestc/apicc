@@ -23,6 +23,8 @@ const processRisk=/runner-agent|privateServer|f7[defg]-acceptance|e2e-server|git
 const diskRisk=/create-plugin|cli-package|platform-artifact|workspace|asset|export|import|report|admin-web|online\/local|syncCheck|fileSystem|directory/i;
 export function heavy(report) {
   if(report.checks.length===report.reusedChecks.length) return false;
+  if(report.checks.some((s,i)=>Number(s.env?.APICC_NODE_TEST_CONCURRENCY)>1&&
+      !report.reusedChecks.some(r=>r.index===i)))return true;
   if(report.workerPolicy?.schedule==='auto'&&report.checks.length>1&&
       (report.checks.some(s=>s.tool==='pnpm')||report.checks.filter(isTestBatch).length>1))return true;
   const files=Object.keys({...report.tests,...report.pending});
@@ -77,7 +79,7 @@ export async function runChild(launch,lease,family) {
     try {await lease.update({child:proc.pid,starting:false,...family?.receipt?{receipt:family.receipt}:{}});}
     catch(cause) {error??=cause;lease.pause?.();}
   }
-  const confirm=proc.pid&&lease.pause&&!family?.receipt?track(proc.pid,lease):undefined;
+  const confirm=proc.pid&&lease.pause&&!family?.receipt?track(proc.pid,lease,family?.subreaper):undefined;
   const exit=await closed;
   if(proc.pid&&family?.receipt)try {
     const {total,pids,active}=settledFamily(family.receipt,proc.pid,exit.status);

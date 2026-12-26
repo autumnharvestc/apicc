@@ -1012,3 +1012,13 @@ test('CI167: webhook cleanup is coupled to transport, the real channel probe and
       .map(name=>root+name+'Test.java')]) assert.ok(p.tests[path],path);
   }
 });
+
+test('a standalone HTTPS fixture schedules the same single image preparation as SSH',()=>{
+  for(const protocols of [['Https'],['Ssh'],['Https','Ssh']]){
+    const files=protocols.map(s=>'packages/execution/tests/sourceHost/git'+s+'.test.ts');
+    const steps=jobs({changes:files,tests:Object.fromEntries(files.map(f=>[f,[]])),modules:['packages/execution']});
+    const pre=steps.filter(s=>s.args[0]==='scripts/prepare-git-fixture.mjs');
+    assert.equal(pre.length,1);
+    for(const file of files)assert.ok(steps.indexOf(pre[0])<steps.findIndex(s=>s.args.includes(file)));
+  }
+});

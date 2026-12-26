@@ -249,7 +249,7 @@ export function jobs(p) {
   const mvn = ['-s', 'server/.mvn/settings.xml', '-f', 'server/pom.xml'];
   if (needsServer) step('mvn', ...mvn, `-Dapicc.build.directory=../local/affected/acceptance/${p.id ?? 'preview'}/maven`, '-DskipTests', 'package');
   else if (touched.has('server')) step('mvn', ...mvn, 'test-compile');
-  if (selected.some(f => /(?:gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
+  if (selected.some(f => /(?:gitHttps|gitSsh|f7g-acceptance|SyncCheckFixtureTransportTest)\./.test(f) && !f.startsWith('scripts/'))) {
     step('node', 'scripts/prepare-git-fixture.mjs');
   }
   // Keep each worktree's candidate separate from CI and manual acceptance images.
@@ -262,7 +262,15 @@ export function jobs(p) {
       if(![2,3].includes(p.orderVersion)) step('node','--test',...tests);
       else {
         for(const group of [tests.filter(f=>f.endsWith('/requirements.test.mjs')), tests.filter(f=>!f.endsWith('/requirements.test.mjs'))]) {
-          if(group.length) step('node','--test',...group);
+          if(!group.length)continue;
+          step('node','--test',...group);
+          // Reports without a Node budget predate admission of inner file
+          // processes. Reconstruct those commands without upgrading their key.
+          if(p.orderVersion===3&&p.workerPolicy?.node) {
+            const max=Math.min(group.length,p.workerPolicy.node);
+            if(originalWorkers>max)p.blocked.push('原失败并发度高于当前限制，请按原运行条件复核');
+            result.at(-1).env={APICC_NODE_TEST_CONCURRENCY:String(originalWorkers||max)};
+          }
         }
       }
     }
@@ -303,7 +311,10 @@ export function jobs(p) {
       if(!files.length)continue;
       if(a.grouped&&files.length!==a.files.length)
         p.blocked.push('复验组成员缺失或相互重叠，请核对原批次 '+a.run);
-      testBatch(pkg,files,a.workers);
+      // A localized Node failure may contain fewer files than the original
+      // allocation. Keep opaque cohorts and every other runner intact.
+      const known=pkg==='scripts'&&!a.grouped&&p.workerPolicy?.node;
+      testBatch(pkg,files,known?Math.min(files.length,a.workers??1,p.workerPolicy.node):a.workers);
       for(const f of files)remaining.delete(f);
     }
     const rest=[...remaining];

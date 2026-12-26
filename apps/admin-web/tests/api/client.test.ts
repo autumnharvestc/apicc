@@ -1,3 +1,4 @@
+// @vitest-environment node
 // M4-A 任务 1：adminClient 测试——注入假 fetch 钉住请求拼装（方法/路径/JSON 体/Authorization 头/
 // 查询串）与错误归一（HTTP 按 status+{code,message}；body 非 JSON → protocol_error；
 // 网络层 → network_error；401 → 会话失效回调，登录自身 401 不触发——裁定④同 desktop 语义）。

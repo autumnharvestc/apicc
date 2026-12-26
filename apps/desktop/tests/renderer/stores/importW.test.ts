@@ -1,5 +1,5 @@
-// @vitest-environment jsdom
-// 注：pinia/vue 响应式需要 DOM 环境，渲染层 store 测试用文件级 pragma 指定 jsdom。
+// @vitest-environment node
+// 只验证响应式状态和内存工作区，组件交互仍由 jsdom 用例验证。
 import { describe, expect, it } from "vitest";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";

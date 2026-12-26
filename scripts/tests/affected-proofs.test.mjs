@@ -554,6 +554,31 @@ test('default planning leaves the JVM cohort intact until the offline pilot is e
 });
 
 
+test('one stage inventory preserves raw names, rename, partial staging and conflict refusal',async t=>{
+  const {root,base,git,put}=fixture(t);
+  const {indexModes,hash}=await import('../lib/affected/git.mjs');
+  const name='名字 with spaces.md';
+  put(name,'stage');
+  git('add',name);
+  put(name,'working');
+  const state=snapshot(root,base);
+  assert.deepEqual(state.partial,[name]);
+  assert.equal(state[indexModes].get(name),'100644');
+  assert.equal(state.index,hash(git('ls-files','-s','-z')));
+  assert.ok(state.files.includes(name));
+  assert.ok(!JSON.stringify(state).includes('indexModes'));
+  git('commit','-qam','parent');
+  git('checkout','-qb','other');
+  put(name,'remote');
+  git('commit','-qam','other');
+  git('checkout','-q','feature');
+  put(name,'different');
+  git('commit','-qam','different');
+  assert.throws(()=>git('merge','other'));
+  assert.throws(()=>snapshot(root,base),/合并冲突/);
+});
+
+
 test('offline eligibility requires the complete four-method report with every successful name exactly once',async()=>{
   const {checkOfflineXML}=await import('../lib/affected/adapters.mjs');
   const name='com.autumnharvestc.server.core.RoleEnumsTest';

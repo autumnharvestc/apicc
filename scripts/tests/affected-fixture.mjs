@@ -18,8 +18,8 @@ export function fixture(t) {
   const git=(...args)=>execFileSync('git',args,{cwd:root, env:gitEnv, encoding:'utf8',windowsHide:true}).trim();
   const put=(p,s)=>{mkdirSync(dirname(join(root,p)),{recursive:true});writeFileSync(join(root,p),s);};
   git('init','-q','-b','feature');
-  git('config','user.name','Fixture');git('config','user.email','test@example.test');
-  git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
+  writeFileSync(join(root,'.git/config'),'\n[user]\n name = Fixture\n email = test@example.test\n'+
+    '[commit]\n gpgsign = false\n[core]\n autocrlf = false\n',{flag:'a'});
   put('.gitignore','local/\nnode_modules/\n');
   for(const path of ['scripts/lib/affected','scripts/test-affected.mjs','scripts/test-affected.ps1']) {
     cpSync(join(repo,path),join(root,path),{recursive:true});

@@ -351,7 +351,8 @@ async function execute(state,lease) {
       }
       let runtime=runtimeStep(cwd,home,id,step,index);
       if(privateInput&&step.tool==='mvn')runtime=offlineCommand(runtime,frozen,cwd);
-      const requested=Number(step.env?.APICC_BATCH_WORKERS);
+      const nodeBudget=step.env?.APICC_NODE_TEST_CONCURRENCY;
+      const requested=Number(step.env?.APICC_BATCH_WORKERS??nodeBudget);
       let admission;
       if(requested) {
         const sample=resources();
@@ -366,7 +367,7 @@ async function execute(state,lease) {
           r.blocked.push(admission.reason);
           return {status:0,stop:true};
         }
-        runtime={...runtime,env:{...runtime.env,APICC_BATCH_WORKERS:String(admission.workers)}};
+        if(!nodeBudget)runtime={...runtime,env:{...runtime.env,APICC_BATCH_WORKERS:String(admission.workers)}};
       }
       const tag=step.env?.APICC_RUNNER_E2E_IMAGE??step.env?.APICC_AFFECTED_ACCEPTANCE_IMAGE;
       if(tag) {
@@ -380,7 +381,7 @@ async function execute(state,lease) {
       const script=privateInput&&step.args[0]==='--test'?isolate(current,frozen,step):undefined;
       let result;
       try {
-        if(script)runtime=runtimeStep(script.cwd,home,id,step,index);
+        if(script||nodeBudget)runtime=runtimeStep(script?.cwd??cwd,home,id,step,index,admission?.workers);
         result=await run(runtime.tool,runtime.args,false,runtime.env,script?.cwd??cwd,slot);
       } finally {
         if(slot.dirty())lease.quarantine=true;

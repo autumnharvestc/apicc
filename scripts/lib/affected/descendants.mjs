@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {readFileSync,readdirSync,unlinkSync} from 'node:fs';
+import {readFileSync,readdirSync,unlinkSync,existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -11,7 +11,29 @@ export function contained(tool,args,observe=false) {
     return {tool:'pwsh',receipt,args:['-NoProfile','-NonInteractive','-File',
       join(import.meta.dirname,'family.ps1'),Buffer.from(JSON.stringify({tool,args,receipt})).toString('base64')]};
   }
-  if(process.platform==='linux')return {tool:'python3',args:['-c',`
+  // The project's slim Linux gate already ships Perl with syscall.ph but
+  // no Python. Require the same kernel subreaper and ECHILD guarantee here;
+  // a snapshot of /proc cannot prove exit during concurrent adoption.
+  if(process.platform==='linux'&&!existsSync('/usr/bin/python3')&&existsSync('/usr/bin/perl'))
+    return {subreaper:true,tool:'/usr/bin/perl',args:['-e',`
+use strict;
+use POSIX qw(WNOHANG);
+use Errno qw(ECHILD EINTR);
+use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
+eval {require 'syscall.ph'; 1} or exit 197;
+exit 197 unless defined &SYS_prctl && syscall(&SYS_prctl, 36, 1, 0, 0, 0) == 0;
+my $status = system { $ARGV[0] } @ARGV;
+my $deadline = clock_gettime(CLOCK_MONOTONIC) + 30;
+while (1) {
+    my $pid = waitpid(-1, WNOHANG);
+    last if $pid == -1 && $! == ECHILD;
+    exit 197 if $pid == -1 && $! != EINTR;
+    exit 197 if clock_gettime(CLOCK_MONOTONIC) > $deadline;
+    sleep(0.04) if $pid == 0;
+}
+exit (($status < 0 || ($status & 127)) ? 197 : ($status >> 8));
+`,'--',tool,...args]};
+  if(process.platform==='linux')return {subreaper:true,tool:'python3',args:['-c',`
 import ctypes, os, subprocess, sys, time
 if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
     sys.exit(197)
@@ -81,17 +103,18 @@ const exists=pid=>{
 
 // Only track identities observed below our own launcher. PID reuse or
 // uncertain ownership blocks release. This observer never terminates a PID.
-export function track(root,slot) {
+export function track(root,slot,subreaper=false) {
   const seen=new Set([root]);
   let pending,fault;
   const observe=async()=>{
-    let frontier=[...seen];
+    const sample=new Set([root]);
+    let frontier=[root];
     while(frontier.length){
-      frontier=(await childrenOf(frontier)).filter(pid=>!seen.has(pid));
-      for(const pid of frontier)seen.add(pid);
-      if(seen.size>256)throw Error('子进程观测超过上限');
+      frontier=(await childrenOf(frontier)).filter(pid=>!sample.has(pid));
+      for(const pid of frontier){seen.add(pid);sample.add(pid);}
+      if(sample.size>256)throw Error('子进程观测超过上限');
     }
-    await slot.update({descendants:[...seen].slice(1),child:root});
+    await slot.update({descendants:[...sample].slice(1),child:root});
   };
   const timer=setInterval(()=>{
     if(!pending&&!fault)pending=observe().catch(e=>{fault=e;slot.pause();}).finally(()=>{pending=undefined;});
@@ -102,7 +125,9 @@ export function track(root,slot) {
     await pending;
     if(fault)throw fault;
     if(process.platform==='win32')await observe();
-    if((process.platform!=='win32'&&exists(-root))||[...seen].some(exists))
+    // A native subreaper waits for ECHILD. Its sampled PID history can
+    // include recycled values and must never be used to kill other tasks.
+    if((process.platform!=='win32'&&exists(-root))||!subreaper&&[...seen].some(exists))
       throw Error('子进程树退出尚未核实，保留隔离现场');
     return [...seen].slice(1);
   };
