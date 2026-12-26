@@ -983,3 +983,20 @@ test('the sync subprocess fixture selects rollback, retention, check and schedul
   }
   assert.deepEqual(p.gaps, []);
 });
+
+test('CI167: the test context budget exercises eviction and every failed notification or scheduler class', () => {
+  const p = analyze(['server/src/test/resources/spring.properties']);
+  const root = 'server/src/test/java/com/autumnharvestc/server/';
+  const failed = ['NotificationChannelMetadata', 'ScheduleAdminMetadata', 'WebhookTransport',
+    'ScheduleDisabledLifecycle', 'ScheduledRecovery', 'NotificationProbe', 'ExecutionRetention'];
+  const group = [root+'TestContextRetentionTest.java',...failed.map(name=>root+'execution/'+name+'Test.java')];
+  for (const path of group) assert.ok(p.tests[path],path);
+  const scheduler = analyze(['server/src/main/java/com/autumnharvestc/server/execution/scheduling/ScheduleService.java']);
+  assert.ok(scheduler.tests[root+'execution/ScheduleAdminMetadataTest.java']);
+  assert.deepEqual(p.gaps, []);
+  assert.deepEqual(p.blocked, []);
+  const batches = jobs({...p,orderVersion:2}).filter(c=>c.tool==='mvn'&&c.args.some(a=>a.startsWith('-Dtest=')));
+  assert.equal(batches.length,1);
+  const batch=batches[0].args.find(a=>a.startsWith('-Dtest='));
+  for(const path of group) assert.ok(batch.includes(path.split('/').at(-1).slice(0,-5)),path);
+});

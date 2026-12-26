@@ -12,6 +12,12 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  rule('服务端测试上下文淘汰与调度通知同进程复验', /^server\/src\/test\/resources\/spring\.properties$/,
+    java('TestContextRetention'),
+    ...['NotificationChannelMetadata','ScheduleAdminMetadata','WebhookTransport','ScheduleDisabledLifecycle',
+      'ScheduledRecovery','NotificationProbe','ExecutionRetention'].map(name=>java('execution/'+name))),
+  rule('调度接口的工作区与项目管理元数据', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/execution\/scheduling\/Schedule\w+\.java$/,
+    java('execution/ScheduleAdminMetadata')),
   rule('发布包说明', /^(?:packages\/(?:cli\/platform-sdk|plugin-sdk)\/README\.md|examples\/plugin-sdk-v1\/.*\.md)$/, 'packages/cli/tests/cli-package.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),
   rule('代理部署说明', /^apps\/runner-agent\/README\.md$/, 'apps/runner-agent/tests/e2e-server.test.ts'),
   rule('夹具前提', /^packages\/execution\/tests\/sourceHost\/git-fixture-prerequisites\.md$/, 'packages/execution/tests/sourceHost/process.test.ts'),

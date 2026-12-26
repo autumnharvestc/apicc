@@ -2,7 +2,7 @@
 
 2026-12-25 · 基线 `5db6d367`，来自 `feature/improve-261213`。三轮评估、技术设计、计划和验收标准已归档，B1 至 B6 已在专项树实施。B7 已提供回退与复评，原会话已在 [CI 165 首轮修复](ci165/requirements.md)接入，性能与自然对照仍按[实测记录](ci165/evidence.md)区分。B5 起采用[本分支规则](../../../AGENTS.md#验证与推送约定)，未集成工作树仍用自身版本。本专题不授权推送、合并或本地全量。详见[实施记录](rollout.md)。
 
-2026-12-26 起采用[开发与交付双基线](dual-baseline/requirements.md)。[复核证据](dual-baseline/evidence.md)记录连续失败时的交付范围。
+2026-12-26 起采用[开发与交付双基线](dual-baseline/requirements.md)。[复核证据](dual-baseline/evidence.md)记录连续失败时的交付范围。[CI 167 服务端回归](ci167/requirements.md)及[定向证据](ci167/evidence.md)记录首轮跨失败交付核查。
 
 ## 阅读顺序
 
