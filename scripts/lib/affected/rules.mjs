@@ -204,7 +204,7 @@ export const rules = [
   { ...rule('桌面私有变量与压测进程', /^(?:apps\/desktop\/src\/main\/(?:privateVariables|online\/(?:stressProcess|stressChild))|packages\/core\/src\/credentials\/privateVariables)\.ts$/,
     desktop('main/online/execution'),desktop('main/privateVariables'),panel('EnvPanel'),core('privateVariables')),quickPriority:true },
   rule('需求追踪', /^scripts\/check-requirements\.mjs$/, 'scripts/tests/requirements.test.mjs'),
-  rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.|affected-(?:metrics|delivery)\.mjs$)/, 'scripts/tests/affected.test.mjs',
+  rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.|affected-(?:metrics|delivery|baseline)\.mjs$)/, 'scripts/tests/affected.test.mjs',
     'scripts/tests/affected-delivery.test.mjs','scripts/tests/affected-receipts.test.mjs','scripts/tests/affected-scheduling.test.mjs','scripts/tests/affected-proofs.test.mjs','scripts/tests/affected-metrics.test.mjs'),
   rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs'),
   { ...rule('Windows 来源进程打包探针', /^(?:apps\/desktop\/scripts\/(?:smoke-dir\.mjs|source-host-package-probe\.(?:mjs|d\.mts))|packages\/execution\/(?:scripts\/build-source-host-resources\.mjs|src\/source-host\/(?:owned-process\.cs|(?:process|tools)\.ts)))$/,

@@ -121,9 +121,18 @@ export function finishEpochs(db,r) {
     }
   }
 }
-export function revoke(home,report,heads=[]) {
+export function recordFailures(db,branch,head,files,legacy=false) {
+  if(!branch||!files.length)return;
+  db.ciRetests??={};
+  const byHead=db.ciRetests[hash(branch)]??={};
+  const markers=byHead[head]??={};
+  for(const f of files)if(!legacy||!Object.hasOwn(markers,f)) markers[f]=randomUUID();
+}
+
+export function revoke(home,report,heads=[],failures=[]) {
   if(!report?.proofPlan&&!heads.length) return;
   change(home,db=>{
+    if(report&&heads.includes(report.head))recordFailures(db,report.branch,report.head,failures);
     const keys=report?.proofPlan ? report.proofPlan.map((_,i)=>slot(report,i)):
       [...new Set([db.rows,db.links??{}].flatMap(map=>Object.keys(map).filter(k=>heads.includes(map[k].head))))];
     for(const key of keys) {

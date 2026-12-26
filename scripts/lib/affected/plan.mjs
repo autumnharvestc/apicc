@@ -72,7 +72,7 @@ const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/doc
 // Project documentation can be read by packaged examples. Keep it in the plan.
 export const documentation = f => /^(?:docs\/|LICENSE$|(?:[^/]+|deploy\/[^/]+\/README|server\/README)\.md$)/i.test(f);
 
-export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false}) {
+export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], partial = [], quick = false, allAffected = false,deliveryBaseline}) {
   const present = new Set(files);
   const importerTests = [sdk+'/tests/contracts.test.ts',cli+'/tests/cli-package.test.ts'];
   const importer = allAffected && !quick && base && importerTests.every(f=>present.has(f)) &&
@@ -144,7 +144,7 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     }
     if (!hit) gaps.push('未识别关联测试 ' + file);
   }
-  if (changes.length > skipped.length) for (const file of ciFailures) {
+  if (changes.length > skipped.length || (allAffected&&deliveryBaseline)) for (const file of ciFailures) {
     if (!present.has(file) || !isTest(file)) gaps.push('CI 失败用例已删除或改名，需核对替代覆盖 ' + file);
     else add(file, 'CI 失败复验');
   }

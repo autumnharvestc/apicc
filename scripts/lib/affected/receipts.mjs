@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {hash,snapshot} from './git.mjs';
 import {digest,ancestor,candidate} from './candidate.mjs';
+import {checkDeliveryBaseline,checkpoint,retestHeads,sharedRetests} from './baseline.mjs';
 
 export const validId = id => typeof id==='string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(id);
 export const load = f=>existsSync(f)?JSON.parse(readFileSync(f,'utf8')):undefined;
@@ -237,9 +238,11 @@ export function lookup(row,step,observed,available,report) {
   return decision;
 }
 
-export function evidenceEpoch(home,head,base) {
-  return digest(['history.json','feedback.json',...[head,base].flatMap(h=>['ci-events-'+h+'.json','ci-retest-'+h+'.json'])]
-    .map(f=>load(join(home,f))));
+export function evidenceEpoch(home,head,base,deliveryBaseline) {
+  const heads=deliveryBaseline?retestHeads(home,head,base,deliveryBaseline):[head,base];
+  const records=['history.json','feedback.json',...heads.flatMap(h=>['ci-events-'+h+'.json','ci-retest-'+h+'.json'])]
+    .map(f=>load(join(home,f)));
+  return digest([...records,...sharedRetests(home,heads,deliveryBaseline)]);
 }
 
 // Explicitly called by the person doing a delivery. Never pushes or changes refs.
@@ -250,19 +253,22 @@ export function delivery(root,id,{remote,branch,expected,after=false,round,polic
   if(!/^[a-zA-Z0-9][\w.-]*$/.test(remote) || !git('remote').split(/\r?\n/).includes(remote) ||
       !branch || branch!==r.branch || branch==='HEAD') throw Error('目标远端或分支不匹配');
   if(expected!==null && !/^[0-9a-f]{40}$/.test(expected)) throw Error('需明确原远端提交或新分支');
+  checkDeliveryBaseline(root,r,remote);
   const ref='refs/heads/'+branch;
   const actual=git('ls-remote','--refs',remote,ref).split(/\s+/)[0]||null;
   const now=snapshot(root,r.candidate.ref,tools(root));
-  const baseline=load(join(home,hash(branch+now.base)+'.json'));
+  const path=checkpoint(home,r);
+  const baseline=load(path);
   if(now.head!==r.head || now.branch!==branch || now.commit!==r.candidate.commit ||
      git('status','--porcelain') || digest(candidate(now,r.checks).identity)!==digest(r.candidate) ||
-     evidenceEpoch(home,now.head,now.base)!==r.evidenceEpoch ||
+     evidenceEpoch(home,now.head,now.base,r.deliveryBaseline)!==r.evidenceEpoch ||
      baseline?.id!==id || !baseline.passed || digest(baseline)!==r.snapshotKey) throw Error('候选或证据已经改变');
   if(actual!==(after?r.head:expected) || (!after&&actual&&!ancestor(root,actual,r.head))) throw Error('远端分支已变化或尚未送达');
   change(home,db=>{
+    checkDeliveryBaseline(root,r,remote);
     if(!r.results.every(item=>live(db,id,item)) || !r.reusedChecks.every(link=>activeLink(home,link,db)) ||
-       digest(load(join(home,hash(branch+now.base)+'.json')))!==r.snapshotKey ||
-       evidenceEpoch(home,now.head,now.base)!==r.evidenceEpoch || !readReport(home,id))
+       digest(load(path))!==r.snapshotKey ||
+       evidenceEpoch(home,now.head,now.base,r.deliveryBaseline)!==r.evidenceEpoch || !readReport(home,id))
       throw Error('交付复核期间来源已改变');
   },true);
   if(after && validId(round) && !['0','off','false'].includes(process.env.APICC_METRICS?.toLowerCase())) {

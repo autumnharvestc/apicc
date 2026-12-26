@@ -41,11 +41,11 @@ export function fixture(t) {
   git('add','.');git('commit','-qm','base');
   const base=git('rev-parse','HEAD');
   put(file,code);
-  function execute(args, {cwd=root,ps=false,exit=0,env={}}={}) {
+  function execute(args, {cwd=root,ps=false,exit=0,env={},replaceBase=false}={}) {
     const childEnv={...gitEnv,...env};
     for(const key of ['NODE_TEST_CONTEXT','GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','APICC_AFFECTED_RUN'])delete childEnv[key];
     const result=spawnSync(ps?'pwsh':process.execPath,ps?['-NoProfile','-Command',"& ./scripts/test-affected.ps1 -Json -Base "+base+" "+args+"; exit $LASTEXITCODE"]:
-      ['scripts/test-affected.mjs','--json','--base',base,...args],{env:childEnv,cwd,encoding:'utf8',windowsHide:true,timeout:110000,maxBuffer:1e7});
+      ['scripts/test-affected.mjs','--json',...replaceBase?[]:['--base',base],...args],{env:childEnv,cwd,encoding:'utf8',windowsHide:true,timeout:110000,maxBuffer:1e7});
     assert.equal(result.status,exit, String(result.error??'')+result.stderr.slice(-1300)+result.stdout.slice(-300));
     return exit===1&&!result.stdout ? result.stderr : JSON.parse(result.stdout);
   }

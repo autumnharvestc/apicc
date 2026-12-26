@@ -1,3 +1,4 @@
+import {verifiedHead} from './retests.mjs';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -114,31 +115,31 @@ export function feedback(observed, report, links = []) {
   const reusedFailures=selected.filter(f=>report.reusedChecks?.some(item=>members(report.checks[item.index]).includes(f)));
   const origins=Object.fromEntries(reusedFailures.map(f=>[f,report.reusedChecks.find(item=>members(report.checks[item.index]).includes(f)).run]));
   return { heads, failures, typeErrors, unresolved, selected, pending, omitted, reusedFailures, origins, corrections, priorities, reportStatus:report?.status,
-    coverageFiles:Object.keys(observed.coverage).length, compared:!!report };
+    coverageFiles:Object.keys(observed.coverage).length, compared:!!report, branch:report?.branch };
 }
 
 // A failed file needs a recheck even when there is no verified causal source link.
-// Limit that obligation to a repair based on this exact commit, never an arbitrary ancestor.
-function verifiedHead(info) {
-  if (info?.compared === true && ['passed', 'covered', 'incomplete'].includes(info.reportStatus) &&
-      info.heads?.length === 1 && sha.test(info.heads[0]) && Array.isArray(info.failures)) return info.heads[0];
-}
-
-export function ciRetests({head, base}, receipts) {
+// A registered delivery also includes failures on its intervening commits.
+export function ciRetests({head,base,ciHeads,branch}, receipts) {
+  const eligible=new Set(ciHeads??[head,base]);
   const tests = new Set();
   for (const info of receipts) {
     const commit = verifiedHead(info);
-    if (commit && (commit === head || commit === base)) for (const file of info.failures) tests.add(file);
+    if (commit && eligible.has(commit) && (!info.branch || info.branch===branch))
+      for (const file of info.failures) tests.add(file);
   }
   return [...tests].sort();
 }
 
-const retestPath = (home, head) => join(home, 'ci-retest-' + head + '.json');
+// Keep older unscoped feedback readable without writing new cross-branch obligations.
+const retestPath = (home, head, branch) => join(home, 'ci-retest-' + head + (branch ? '-'+hash(branch) : '') + '.json');
 export const historyKey = (history, failures) => hash(JSON.stringify([history, failures]));
 
 export function loadCiRetests(home, current, load) {
-  const commits = new Set([current.head, current.base]);
-  const receipts = [...commits].map(head => load(retestPath(home, head)));
+  const commits = new Set(current.ciHeads??[current.head, current.base]);
+  const receipts = [...commits].flatMap(head => [
+    load(retestPath(home,head)), current.branch && load(retestPath(home,head,current.branch)),
+  ]);
   return ciRetests(current, [load(join(home, 'feedback.json')), ...receipts]);
 }
 
@@ -156,9 +157,10 @@ export function saveCiFeedback(home, info, load, save) {
   for (const receipt of [load(latest), info]) {
     const head = verifiedHead(receipt);
     if (!head || !receipt.failures.length) continue;
-    const path = retestPath(home, head);
-    const failures = ciRetests({head}, [load(path), receipt]);
-    save(path, {heads:[head], compared:true, reportStatus:receipt.reportStatus, failures});
+    const {branch}=receipt;
+    const path = retestPath(home,head,branch);
+    const failures = ciRetests({head,branch}, [load(path), receipt]);
+    save(path, {heads:[head], branch, compared:true, reportStatus:receipt.reportStatus, failures});
   }
   save(latest, info);
 }

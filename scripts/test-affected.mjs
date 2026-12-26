@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
+import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} from './lib/affected/baseline.mjs';
 import { heavy, acquire, runChild, supervisedChecks } from './lib/affected/batches.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
@@ -56,7 +57,7 @@ function importEvidence(current, stored) {
   const empty = !info.coverageFiles && !info.failures.length && !info.typeErrors.length && !info.unresolved.length;
   if (!options.explain && !empty) {
     mkdirSync(home, {recursive:true});
-    if(info.failures.length||info.typeErrors.length||info.unresolved.length) revoke(home,report,info.heads);
+    if(info.failures.length||info.typeErrors.length||info.unresolved.length) revoke(home,report,info.heads,info.failures);
     save(historyPath, mergeHistory(stored, observed.coverage, info.corrections, info.priorities));
     saveCiFeedback(home, info, load, save);
   }
@@ -87,15 +88,18 @@ function clean() {
 }
 const startedAt=Date.now();
 function obligations(current) {
-  const list=loadCiRetests(home,current,load);
-  const events=[...new Set([current.head,current.base])].map(h=>load(join(home,'ci-events-'+h+'.json')));
-  return Object.fromEntries(list.map(f=>[f,digest(events.map(e=>e?.[f]??null))]));
+  const pin=options['all-affected']?current.deliveryBaseline:undefined;
+  const ciHeads=retestHeads(home,current.head,current.base,pin);
+  const shared=sharedRetests(home,ciHeads,pin);
+  const list=new Set([...loadCiRetests(home,{...current,ciHeads},load),...shared.flatMap(Object.keys)]);
+  const events=[...ciHeads.map(h=>load(join(home,'ci-events-'+h+'.json'))),...shared];
+  return Object.fromEntries([...list].sort().map(f=>[f,digest(events.flatMap(e=>e?.[f]?[e[f]]:[]))]));
 }
 function prepare(current,history,environment,id=randomUUID()) {
   const policy=reusePolicy(options['reuse-policy']);
   const allAffected=!!options['all-affected'], fresh=!!options.fresh||policy==='off', quick=!!options.quick;
   const reviewedInfrastructure=options['reviewed-infrastructure'];
-  const baseline=join(home,hash(current.branch+current.base)+'.json');
+  const baseline=checkpoint(home,{...current,allAffected});
   let prior;
   try { prior=load(baseline); } catch { log('历史快照损坏，按原范围检查'); }
   const receipt=prior?.passed && readReport(home,prior.id,!allAffected);
@@ -107,18 +111,23 @@ function prepare(current,history,environment,id=randomUUID()) {
   const prev=verified && !fresh && !allAffected && policy!=='candidate' ? prior : undefined;
   const changes=delta(current,prev,!!prev);
   const events=obligations(current);
-  const relevant=current.changes.some(f=>!documentation(f));
+  const delivery=allAffected&&!!current.deliveryBaseline;
+  const relevant=delivery||current.changes.some(f=>!documentation(f));
   const ciFailures=relevant ? Object.keys(events).filter(f=>!verified || prior.ack?.[f]!==events[f]) : [];
   const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
-  const p=plan({...input,ciFailures,history:indexHistory(history)});
+  // A local acknowledgement can allow reuse, but must not drop a previously
+  // failing file from the next complete delivery plan.
+  const requiredRetests=delivery?Object.keys(events):ciFailures;
+  const p=plan({...input,ciFailures:requiredRetests,history:indexHistory(history)});
 
-  const checks=jobs({...p,id,ciFailures,orderVersion:2});
+  const checks=jobs({...p,id,ciFailures:requiredRetests,orderVersion:2});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
   const report={schemaVersion:2,orderVersion:2,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
-    environment,...p,checks,quick,fresh,ciFailures,events,extra:options.extra??[],candidate:frozen.identity,
+    environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
+    scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
     limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
     status:'planned',passed:false,coverageComplete:false,results:[],reused:prev?.id,
     executed:[],sources:[],invalidated:[],reusedChecks:[]};
@@ -126,6 +135,14 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
   report.proofPlan=proofPlan(frozen,checks,id);
   const archive=verified ? originalRuns(home,prior):[];
+  if(delivery&&!fresh&&!ciFailures.length) {
+    // An independent dev checkpoint can supply signed command candidates,
+    // never the delivery scope, an acknowledgement, or a successful receipt.
+    let dev;
+    try { dev=load(checkpoint(home,current)); } catch { log('开发快照损坏，不沿用开发凭证'); }
+    if(dev?.passed&&readReport(home,dev.id,false)?.snapshotKey===digest(dev))
+      archive.push(...originalRuns(home,dev));
+  }
   frozen.stores=new Map();
   report.requestedSources=options['source-run']??[];
   const imported=externalRuns(current,report.requestedSources,frozen.stores);
@@ -145,6 +162,7 @@ function prepare(current,history,environment,id=randomUUID()) {
 function describe(r) {
   log('复用策略',r.policy);
   log('基线',r.base,'→',r.head,'分支',r.branch);
+  if(r.deliveryBaseline) log(r.scope==='delivery'?'交付全增量':'开发增量','交付基线',r.deliveryBaseline.sha,'CI',r.deliveryBaseline.number,'来源',r.deliveryBaseline.source,'指定起点',r.developmentRef??'默认');
   log('Node',r.environment.node,'pnpm',r.environment.pnpm,'pnpm 子进程 Node',r.environment.pnpmNode);
   if(r.reused) log('增量基于已验证快照',r.reused);
   log('变更',r.changes.length,'个文件，选中',Object.keys(r.tests).length,'个测试文件。模块',r.modules.join(', '));
@@ -197,11 +215,11 @@ async function execute(state,lease) {
       uncountedFailures:r.results.filter(s=>r.failedChecks.includes(s.index+1)&&(!s.counts.length||s.counts.length!==s.members)).length};
     r.finishedAt=Date.now();
     r.elapsedMs=r.finishedAt-r.startedAt;
-    if(next) { r.snapshotKey=digest(next); r.evidenceEpoch=evidenceEpoch(home,r.head,r.base); }
+    if(next) { r.snapshotKey=digest(next); r.evidenceEpoch=evidenceEpoch(home,r.head,r.base,r.deliveryBaseline); }
     const write=()=>{
       if(newHistory && next) {
         save(historyPath,newHistory);
-        r.evidenceEpoch=evidenceEpoch(home,r.head,r.base);
+        r.evidenceEpoch=evidenceEpoch(home,r.head,r.base,r.deliveryBaseline);
       }
       save(output,r);
       seal(home,r);
@@ -209,6 +227,8 @@ async function execute(state,lease) {
       if(!cancel) save(join(home,'latest.json'),r);
     };
     const guarded=()=>change(home,db=>{
+      if(next&&(digest(readBaseline(root,r.branch)??null)!==digest(r.deliveryBaseline??null)||
+          digest(obligations(current))!==digest(r.events))) throw Error('发布前交付基线或失败复验已变化');
       finishEpochs(db,r);
       r.confirmedReuse=r.reusedChecks.filter(link=>activeLink(home,link,db)).map(link=>link.index);
       if(next && r.confirmedReuse.length!==r.reusedChecks.length)throw Error('发布前来源失效');
@@ -316,7 +336,7 @@ async function execute(state,lease) {
   }
   if(failed) return finish('failed',1);
   if(lease.cancelled()) return finish(lease.cancelled(),2);
-  const after=snapshot(root,options.base,tools(root));
+  const after=verificationSnapshot(root,options.base,tools(root),r.allAffected);
   r.after=candidate(after,checks).identity;
   if(digest(frozen.identity)!==digest(r.after) || digest(current)!==digest(after) ||
     digest(r.events)!==digest(obligations(after))) return finish('changed-during-run',2);
@@ -332,7 +352,7 @@ async function execute(state,lease) {
   r.coverageFiles=Object.keys(fresh);
   const next=mergeHistory(history,fresh,{});
   newHistory=next;
-  const updated=plan({...input,ciFailures:r.ciFailures,history:indexHistory(next)});
+  const updated=plan({...input,ciFailures:r.requiredRetests,history:indexHistory(next)});
   for(const file of Object.keys(updated.tests)) if(!Object.hasOwn(r.tests,file)) r.gaps.push('历史新增必验 '+file);
   if(r.gaps.length) return finish('incomplete',2);
   const {files,...snapshotState}=current;
@@ -355,7 +375,9 @@ async function scheduled(initial,signal) {
     // A waiter can observe a partially changed history or a late failure.
     // Acquire before trusting any success, even on an apparently empty queue.
     const env=tools(root);
-    const next=snapshot(root,options.base,env);
+    const next=verificationSnapshot(root,options.base,env,report.allAffected);
+    if(digest(next.deliveryBaseline??null)!==digest(current.deliveryBaseline??null))
+      throw Object.assign(Error('排队期间交付基线发生变化'),{queueStatus:'changed-during-run'});
     const state=prepare(next,mergeHistory(load(historyPath),{},{}),env,report.id);
     const replay=digest(report.checks)===digest(state.report.checks)?state.frozen:candidate(next,report.checks);
     if(digest(replay.identity)!==digest(initial.frozen.identity))
@@ -392,7 +414,7 @@ async function main(signal) {
   }
   const history=mergeHistory(load(historyPath),{},{});
   const environment=tools(root);
-  const current=snapshot(root,options.feedback?'HEAD':options.base,environment);
+  const current=options.feedback?snapshot(root,'HEAD',environment):verificationSnapshot(root,options.base,environment,!!options['all-affected']);
   if(options.feedback) {
     if(options.explain) return importEvidence(current,history);
     const lease=await acquire({dir:hostRoot(),tree:hash(root),heavy:false,id:randomUUID(),signal,log});
