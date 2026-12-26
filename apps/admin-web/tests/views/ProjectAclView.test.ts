@@ -6,7 +6,7 @@
 // 直达 URL 挂载（replaceState 到 ACL 路径）；antd 传送门走 body 作用域查询 + waitForBody 轮询；
 // a-select 经组件实例事件驱动（desktop 先例）；候选 debounce 用 until 真实定时器轮询（同 MembersView）；
 // 候选搜索失败 → candidatesError 就地上屏（acl-candidates-error，双通道口径，终审 Important 1）。
-import { describe, expect, it, beforeAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import { createAdminClient } from "../../src/api/client.js";
@@ -77,6 +77,9 @@ it('cancelling a role change leaves the open capability draft visible and does n
   const cancel=document.querySelector<HTMLButtonElement>('[data-testid="leave-cancel"]');
   expect(cancel).toBeTruthy();
   cancel!.click();await flushPromises();
+  await vi.waitFor(()=>expect(document.querySelector('[data-testid="leave-cancel"]')).toBeNull());
+  expect(wrapper.get('[data-testid=acl-capability-editor] .section-title').text()).toContain('u-2');
+  expect(antdSelect(wrapper,'acl-project-select').props("value")).toBe('p-2');
   expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
   expect((wrapper.get(input).element as HTMLSelectElement).value).toBe('deny');
 });

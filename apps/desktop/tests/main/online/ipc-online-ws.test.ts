@@ -209,6 +209,45 @@ describe("online:migrate:scan / online:migrate:write（裁定 D 本地面）", (
 });
 
 describe("本地/在线并存（裁定 E 互斥退役，计划 C 任务 2）：ws:create / ws:open 不再关闭在线会话", () => {
+  it.each(["logout", "expired"])("在线登录和 %s 后保留本地工作区身份和项目，重新读取不发网络请求", async (action) => {
+    const dir = mkdtempSync(join(tmpdir(), "apicc-coexist-"));
+    try {
+      let expired = false;
+      const { deps, calls } = setup(url => {
+        if (url.endsWith("/auth/login")) return json(200, { token: "tok", expiresAt: "2036-01-01T00:00:00Z", user: USER });
+        if (url.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+        if (expired) return json(401, { code: "token_expired", message: "登录已过期" });
+        return json(200, TREE);
+      });
+      await deps.handle("ws:create", {}, dir, "本地并存");
+      const local = await deps.handle("tree:get", {});
+      const group = local.children?.[0];
+      if (group?.kind !== "group") throw new Error("本地分组未建立");
+      await deps.handle("node:create", {}, { kind: "project", parent: group.locator, name: "本地项目" });
+      const before = structuredClone(await deps.handle("tree:get", {}));
+      expect(before).toMatchObject({ kind: "root", children: [{ kind: "group",
+        children: [{ kind: "project", label: "本地项目" }] }] });
+      expect(calls).toHaveLength(0);
+      await loginAndOpen(deps);
+      const signedIn = calls.length;
+      expect(await deps.handle("tree:get", {})).toEqual(before);
+      expect(calls).toHaveLength(signedIn);
+      if (action === "expired") {
+        expired = true;
+        await expect(deps.handle("online:me", {})).rejects.toMatchObject({ message: "登录已过期" });
+      } else {
+        await deps.handle("online:logout", {});
+        expect(calls.at(-1)).toMatchObject({ method: "POST", url: expect.stringMatching(/\/auth\/logout$/) });
+      }
+      const end = calls.length;
+      await expect(deps.handle("online:me", {})).rejects.toThrow(/^online-not-signed-in$/);
+      expect(await deps.handle("tree:get", {})).toEqual(before);
+      expect(calls).toHaveLength(end);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
   it("ws:create 成功路径：在线工作区原样驻留（tree:view 仍放行）——本地/在线互不驱逐", async () => {
     const dir = mkdtempSync(join(tmpdir(), "apicc-coexist-"));
     const other = mkdtempSync(join(tmpdir(), "apicc-coexist-"));

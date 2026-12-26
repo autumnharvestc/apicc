@@ -7,7 +7,7 @@
 // 切换工作区复位添加行输入与候选（终审 Important 2）、输入框 Enter 直提（终审 Important 3）。
 // 直达 URL 挂载（history.replaceState 到成员路径）；antd 传送门元素走 body 作用域查询；
 // a-select 经组件实例 update:value/change 事件驱动（desktop OnlineLoginDialog.test 先例）。
-import { describe, expect, it, beforeAll, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper, type VueWrapper } from "@vue/test-utils";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import { createAdminClient } from "../../src/api/client.js";
@@ -82,6 +82,8 @@ it('cancelling a role change leaves the open capability draft visible and does n
   const cancel=document.querySelector<HTMLButtonElement>('[data-testid="leave-cancel"]');
   expect(cancel).toBeTruthy();
   cancel!.click();await flushPromises();
+  await vi.waitFor(()=>expect(document.querySelector('[data-testid="leave-cancel"]')).toBeNull());
+  expect(wrapper.get('[data-testid=member-capability-editor] .section-title').text()).toContain('u-2');
   expect(calls.filter(c=>c.method!=='GET')).toHaveLength(0);
   expect((wrapper.get(input).element as HTMLSelectElement).value).toBe('deny');
 });

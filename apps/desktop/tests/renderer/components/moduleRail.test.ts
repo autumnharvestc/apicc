@@ -60,7 +60,16 @@ describe("ModuleRail（M8 图标导航栏）", () => {
     expect(wrapper.emitted("update:view")![0]).toEqual(["envs"]);
   });
 
-  it("门控：未打开工作区时工作区级模块禁用；已解析的在线项目开放业务模块", async () => {
+  it("已解析的在线项目首次打开时，各模块立即可用", async () => {
+    const formal = mountRail("api", { workspaceOpened: false, onlineActive: true, apiSelected: false, onlineProjectAvailable: true });
+    for (const v of ["api", "run", "wf", "test", "envs"]) {
+      expect(formal.get(`[data-testid="rail-${v}"]`).attributes("disabled")).toBeUndefined();
+    }
+    await formal.get('[data-testid="rail-run"]').trigger("click");
+    expect(formal.emitted("update:view")).toEqual([["run"]]);
+  });
+
+  it("未解析的在线项目切换到已解析状态，再退出时按当前项目控制模块", async () => {
     const closed = mountRail("api", { workspaceOpened: false, onlineActive: false, apiSelected: false });
     expect(closed.find('[data-testid="rail-run"]').attributes("disabled")).toBeDefined();
     const online = mountRail("api", { workspaceOpened: true, onlineActive: true, apiSelected: true });
