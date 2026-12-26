@@ -1,4 +1,4 @@
-import { affectedWorkers } from './workers.mjs';
+import { affectedWorkers,workerPolicy } from './workers.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
@@ -46,7 +46,8 @@ export function snapshot(root, ref, tools = {}) {
   const packaged=process.env.APICC_RUNNER_E2E_PACKAGED_EXE;
   const setup=packaged?[packaged,existsSync(packaged)?hash(readFileSync(packaged)):null]:null;
   const environment = hash(JSON.stringify([process.platform, process.arch, process.execPath, process.version, tools,setup,
-    process.env.NODE_OPTIONS, process.env.JAVA_HOME, process.env.CI, affectedWorkers(process.env), config.map(f => [f, digest(f)])]));
+    process.env.NODE_OPTIONS, process.env.JAVA_HOME, process.env.CI, affectedWorkers(process.env),workerPolicy(process.env),
+    process.env.APICC_RUNNER_E2E_HOST,config.map(f => [f, digest(f)])]));
   // Staged-only bytes cannot be certified by tests executed against a different worktree.
   const unstaged = new Set(list('diff', '--name-only', '--no-renames', '-z', '--'));
   const partial = list('diff', '--cached', '--name-only', '--no-renames', '-z', '--').filter(f => unstaged.has(f) || untracked.includes(f));

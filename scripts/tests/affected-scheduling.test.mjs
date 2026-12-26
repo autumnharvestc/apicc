@@ -278,3 +278,50 @@ test('runner preflight requires a fresh callback from the pinned container and a
   await assert.rejects(preflight(image,async()=>({status:1}),'127.0.0.1'),/互通/);
   await assert.rejects(preflight('moving-tag',probe,'127.0.0.1'),/镜像/);
 });
+
+
+test('resource class partitions ordinary UI, real stress and unknown tests without moving case ownership',async()=>{
+  const {workerPolicy,chooseWorkers,workload}=await import('../lib/affected/workers.mjs');
+  const ui='apps/desktop/tests/renderer/components/a.test.ts';
+  const heavy='apps/desktop/tests/main/online/execution.test.ts';
+  const unknown='apps/desktop/tests/future/x.test.ts';
+  const files=[ui,heavy,unknown];
+  const policy=workerPolicy({});
+  const p={modules:['apps/desktop'],changes:files,tests:Object.fromEntries(files.map(f=>[f,[]])),orderVersion:3,workerPolicy:policy};
+  const checks=jobs(p).filter(s=>s.args[0]==='scripts/lib/affected/vitest.mjs');
+  assert.deepEqual(checks.flatMap(s=>s.args.slice(2)).sort(),files.sort());
+  assert.equal(checks.find(s=>s.args.includes(heavy)).env.APICC_BATCH_WORKERS,'1');
+  assert.equal(checks.find(s=>s.args.includes(ui)).env.APICC_BATCH_WORKERS,'2');
+  assert.equal(checks.find(s=>s.args.includes(unknown)).env.APICC_BATCH_WORKERS,'1');
+  assert.equal(workload('packages/cli/tests/stress-subprocess.test.ts'),'exclusive');
+  assert.equal(workload('packages/execution/tests/sourceHost/gitSsh.test.ts'),'exclusive');
+  for(const env of [{APICC_AFFECTED_VITEST_WORKERS:'1'},{VITEST_MAX_WORKERS:'1'},{APICC_AFFECTED_SCHEDULE:'serial'}])
+    assert.equal(chooseWorkers('ordinary',workerPolicy(env)),1);
+  const cap=workerPolicy({APICC_AFFECTED_ORDINARY_WORKERS:'4'});
+  assert.equal(chooseWorkers('ordinary',cap),4);
+  assert.equal(chooseWorkers('exclusive',cap),1);
+  assert.throws(()=>workerPolicy({APICC_AFFECTED_ORDINARY_WORKERS:'99'}));
+});
+
+test('admission reacts to memory, processor and disk pressure without disabling work',async()=>{
+  const {admit}=await import('../lib/affected/workers.mjs');
+  const ample={cpu:16,free:12*2**30,disk:50*2**30,busy:0.15};
+  assert.equal(admit(4,ample).workers,4);
+  for(const patch of [{busy:0.98},{cpu:1},{free:900*2**20},{disk:600*2**20},{free:null}]){
+    const result=admit(4,{...ample,...patch});
+    assert.ok(result.reason);
+    assert.ok(result.workers<=1);
+  }
+  assert.equal(admit(2,{...ample,disk:0}).blocked,true);
+});
+
+test('a downshift cannot close a previous two-worker regression or create a conflicting one-worker record',async()=>{
+  const {admit,configureWorkers}=await import('../lib/affected/workers.mjs');
+  assert.equal(admit(2,{free:2**30,cpu:8,disk:3*2**30,busy:0.95},true).blocked,true);
+  assert.equal(admit(2,{free:12*2**30,cpu:8,disk:3*2**30,busy:0.3},true).workers,2);
+  assert.equal(configureWorkers({APICC_AFFECTED_SCHEDULE:'serial'}),1);
+  const file='packages/execution/tests/sourceHost/gitHttps.test.ts';
+  const subject={checks:[{tool:'node',args:['scripts/lib/affected/vitest.mjs','packages/execution',file],
+    env:{APICC_BATCH_GROUP:'exclusive'}}],reusedChecks:[],tests:{[file]:[]}};
+  assert.equal(scheduler.heavy(subject),true);
+});

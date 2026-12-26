@@ -23,6 +23,8 @@ export function relatedFailures(files) {
 }
 
 export function repairVerified(row,attempt) {
+  if(row.admission && row.admission.workers!==row.admission.requested ||
+     attempt.workers && row.admission?.workers!==attempt.workers)return false;
   if(!success(row)||!attempt.files.every(f=>members(row).includes(f))||
       attempt.grouped&&JSON.stringify(members(row))!==JSON.stringify(attempt.files))return false;
   if(row.tool==='mvn'&&!row.counts.length)return false;
@@ -58,7 +60,7 @@ export function updateRepairs(home,r) {
     const exact=ordinaryFailure(row)&&row.args[0]==='--test';
     const files=exact?row.counts.filter(c=>c.failed>0).map(c=>c.file):batch;
     data.attempts.push({run:r.id,head:r.head,environment:context(r),index:row.index,files,
-      batch,grouped:!exact,failedAt:row.endedAt});
+      batch,grouped:!exact,workers:row.admission?.workers,failedAt:row.endedAt});
   }
   if(!r.quick&&['passed','covered'].includes(r.status)) {
     data.attempts=data.attempts.filter(a=>{

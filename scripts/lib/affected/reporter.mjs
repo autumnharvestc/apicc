@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 
 export default class AffectedReporter {
   onInit(ctx) {
+    this.workerLimit=ctx.config.maxWorkers;
     const root = resolve(ctx.config.root, '../..');
     this.root = root;
     for (const project of ctx.projects) {
@@ -29,7 +30,7 @@ export default class AffectedReporter {
       skipped:states.filter(s=>s==='skipped'||s==='pending').length,
       conditional:cases.filter((c,i)=>states[i]==='skipped'&&optional.has(c.name)).length};
     writeFileSync(join(out, id + '.result.json'), JSON.stringify({
-      counts,node:process.version,
+      counts,node:process.version,workerLimit:this.workerLimit,
       version:1, head:process.env.APICC_AFFECTED_HEAD, run:process.env.APICC_AFFECTED_RUN, test, status:module.state(),
     }));
   }

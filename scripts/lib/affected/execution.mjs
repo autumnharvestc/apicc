@@ -37,7 +37,9 @@ export function observation(root,step,runtime,index,start,result) {
         const info=JSON.parse(readFileSync(join(root,'local/affected/observations',hash(f)+'.result.json'),'utf8'));
         if(info.run!==process.env.APICC_AFFECTED_RUN||info.head!==process.env.APICC_AFFECTED_HEAD||info.test!==f||
           !['passed','failed','skipped'].every(k=>Number.isSafeInteger(info.counts?.[k])&&info.counts[k]>=0))throw Error('incomplete');
-        counts.push({file:f,...info.counts,node:info.node});
+        if(runtime.env?.APICC_BATCH_WORKERS&&Number(runtime.env.APICC_BATCH_WORKERS)!==info.workerLimit)
+          throw Error('工作进程设置与子进程记录不符');
+        counts.push({file:f,...info.counts,node:info.node,workers:info.workerLimit});
         if(result.status===1 && info.status==='failed' && info.counts.failed>0)continue;
         if(info.status!=='passed'||!info.counts.passed||info.counts.failed)throw Error('incomplete');
       }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}

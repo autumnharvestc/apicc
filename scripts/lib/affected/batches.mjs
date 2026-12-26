@@ -24,7 +24,7 @@ export function heavy(report) {
   if(report.checks.length===report.reusedChecks.length) return false;
   const files=Object.keys({...report.tests,...report.pending});
   return report.allAffected || files.length>40 || files.filter(f=>f.endsWith('.java')).length>12 ||
-    files.some(f=>processRisk.test(f)) || report.checks.some(s=>s.tool==='docker'||s.args.includes('scripts/prepare-git-fixture.mjs'));
+    files.some(f=>processRisk.test(f)) || report.checks.some(s=>s.tool==='docker'||s.env?.APICC_BATCH_GROUP==='exclusive'||s.args.includes('scripts/prepare-git-fixture.mjs'));
 }
 export function orderChecks(checks,plan) {
   const files=step=>step.args.find(a=>a.startsWith('-Dtest='))?.slice(7).split(',').map(

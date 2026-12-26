@@ -1,4 +1,5 @@
 import {orderChecks} from './batches.mjs';
+import {workload,chooseWorkers} from './workers.mjs';
 import { privateSuites } from './acceptance.mjs';
 import { graph, owner } from './graph.mjs';
 import { hash } from './git.mjs';
@@ -254,9 +255,9 @@ export function jobs(p) {
   if (needsServer || selected.includes(runnerE2e)) {
     step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }
-  function testBatch(pkg, tests) {
+  function testBatch(pkg, tests, originalWorkers) {
     if (pkg === 'scripts') {
-      if(p.orderVersion!==2) step('node','--test',...tests);
+      if(![2,3].includes(p.orderVersion)) step('node','--test',...tests);
       else {
         for(const group of [tests.filter(f=>f.endsWith('/requirements.test.mjs')), tests.filter(f=>!f.endsWith('/requirements.test.mjs'))]) {
           if(group.length) step('node','--test',...group);
@@ -268,6 +269,14 @@ export function jobs(p) {
       step('mvn', ...mvn, '-Dtest=' + classes.join(','), '-Dsurefire.failIfNoSpecifiedTests=true', 'test');
     } else {
       const env = {};
+      if(p.orderVersion===3) {
+        const groups=new Set(tests.map(workload));
+        const group=groups.size===1?workload(tests[0]):'exclusive';
+        const max=chooseWorkers(group,p.workerPolicy);
+        if(originalWorkers>max)p.blocked.push('原失败并发度高于当前限制，请按原运行条件复核');
+        env.APICC_BATCH_WORKERS=String(originalWorkers||max);
+        env.APICC_BATCH_GROUP=group;
+      }
       if (tests.includes(runnerE2e)) {
         env.APICC_RUNNER_E2E_IMAGE = image;
         env.APICC_RUNNER_E2E_JAR = '';
@@ -292,14 +301,21 @@ export function jobs(p) {
       if(!files.length)continue;
       if(a.grouped&&files.length!==a.files.length)
         p.blocked.push('复验组成员缺失或相互重叠，请核对原批次 '+a.run);
-      testBatch(pkg,files);
+      testBatch(pkg,files,a.workers);
       for(const f of files)remaining.delete(f);
     }
     const rest=[...remaining];
-    for (let i = 0; i < rest.length; i += limit) testBatch(pkg, rest.slice(i, i + limit));
+    const groups=new Map();
+    for(const f of rest) {
+      const group=p.orderVersion===3&&p.workerPolicy.schedule!=='serial'&&f.endsWith('.test.ts')?workload(f):'default';
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(f);
+    }
+    for(const batch of groups.values())
+      for(let i=0;i<batch.length;i+=limit)testBatch(pkg,batch.slice(i,i+limit));
     for (const file of selected) if (owner(file) === pkg && isolated(file)) testBatch(pkg, [file]);
   }
-  return [1,2].includes(p.orderVersion) ? orderChecks(result,p) : result;
+  return [1,2,3].includes(p.orderVersion) ? orderChecks(result,p) : result;
 }
 
 // Surefire's failIfNoSpecifiedTests does not catch one unresolved class in a list of several.

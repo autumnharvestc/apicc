@@ -19,6 +19,7 @@ import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRete
 
 import {tools} from './lib/affected/tools.mjs';
 import {preflight,containerProbe} from './lib/affected/acceptance.mjs';
+import {workerPolicy,resourceMonitor,admit} from './lib/affected/workers.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const home = join(root, 'local/affected');
@@ -94,6 +95,7 @@ function clean() {
   return result.status === 0 && !result.stdout.trim();
 }
 const startedAt=Date.now();
+const resources=resourceMonitor(root);
 function obligations(current) {
   const pin=options['all-affected']?current.deliveryBaseline:undefined;
   const ciHeads=retestHeads(home,current.head,current.base,pin);
@@ -111,7 +113,8 @@ function prepare(current,history,environment,id=randomUUID()) {
   try { prior=load(baseline); } catch { log('历史快照损坏，按原范围检查'); }
   const receipt=prior?.passed && readReport(home,prior.id,!allAffected);
   const probe=receipt && candidate(current,receipt.checks);
-  const verified=receipt?.schemaVersion===3 && permittedReceipt(receipt,policy) && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
+  const verified=receipt?.schemaVersion===3 && !receipt.results.some(x=>x.admission&&x.admission.requested!==x.admission.workers) &&
+    permittedReceipt(receipt,policy) && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
     !probe.mandatory && complete(receipt) && receipt.snapshotKey===digest(prior) &&
     ancestor(root,prior.head,current.head) && prior.root===root && prior.environment===current.environment &&
     prior.commit===current.commit && prior.history===historyKey(history,[]);
@@ -131,11 +134,12 @@ function prepare(current,history,environment,id=randomUUID()) {
   if(repair.attempts.some(a=>a.head!==current.head&&!ancestor(root,a.head,current.head)))
     p.blocked.push('上次失败的提交已不在当前历史，请核实复验来源');
 
-  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:2});
+  const policyWorkers=workerPolicy(process.env);
+  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:3,workerPolicy:policyWorkers});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
-  const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:2,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
+  const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:3,workerPolicy:policyWorkers,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
     limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
@@ -310,6 +314,18 @@ async function execute(state,lease) {
         return {status:0};
       }
       let runtime=runtimeStep(cwd,home,id,step,index);
+      const requested=Number(step.env?.APICC_BATCH_WORKERS);
+      let admission;
+      if(requested) {
+        const sample=resources();
+        admission={...admit(requested,sample,r.forcedChecks.includes(index)),sample,requested};
+        decision.admission=admission;
+        if(admission.blocked) {
+          r.blocked.push(admission.reason);
+          return {status:0,stop:true};
+        }
+        runtime={...runtime,env:{...runtime.env,APICC_BATCH_WORKERS:String(admission.workers)}};
+      }
       const tag=step.env?.APICC_RUNNER_E2E_IMAGE??step.env?.APICC_AFFECTED_ACCEPTANCE_IMAGE;
       if(tag) {
         runtime=pinImage(runtime,imageId,imageFor(tag));
@@ -328,6 +344,7 @@ async function execute(state,lease) {
         try {script?.close();} catch(e) {lease.quarantine=true;throw e;}
       }
       const record=observation(cwd,step,runtime,index,start,result);
+      if(admission)record.admission=admission;
       record.input=decision.input;
       record.epoch=epoch;
       const succeeded=result.status===0&&!result.signal&&!result.error;
@@ -366,7 +383,8 @@ async function execute(state,lease) {
         if(files.length&&!repairVerified(record,{files}))record.problems.push('复验缺少有效执行或发生未允许的跳过');
       }
       actual.set(index,record);
-      record.portable=succeeded && !record.problems.length && privateInput && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
+      record.portable=succeeded && !record.problems.length && privateInput && !!record.input &&
+        (!admission||admission.workers===requested)&&!record.counts.some(c=>c.skipped||c.todo);
       r.results.push(record);
       if(result.status!==0||record.problems.length) {
         updateRepairs(home,{...r,results:[record]});
@@ -384,6 +402,7 @@ async function execute(state,lease) {
   } finally {
     try {isolated?.close();} catch(e) {lease.quarantine=true;throw e;}
   }
+  if(r.blocked.length)return finish(failed?'failed':'blocked',failed?1:2);
   if(failed) {
     const ordinary=r.results.every(x=>!x.error&&!x.signal&&(x.code===0||isTestBatch(x)&&ordinaryFailure(x)));
     if(ordinary&&!r.quick&&!r.gaps.length&&!lease.cancelled()&&(r.reusedChecks.length||r.results.some(x=>x.portable))) {
