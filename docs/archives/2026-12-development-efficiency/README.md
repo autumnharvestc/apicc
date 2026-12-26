@@ -51,3 +51,7 @@ node scripts/check-requirements.mjs $dir --close
 [CI 167 交付增量补充项](ci167-delivery/requirements.md)和[复验记录](ci167-delivery/evidence.md)覆盖新增的通知取消、临时日志清理与测试宿主互通。
 
 后续复验单列[真实子进程与账本观察](ci167-observer/requirements.md)及[实测结果](ci167-observer/evidence.md)。
+
+## CI168 后的提效计划
+
+2026-12-26 · [三次复盘与大范围增量验证计划](verification-performance/README.md)归并交付耗时、失败后先验和单轮成本。P0～P2 共九批，目标为同等覆盖下首次全增量实跑向 20 分钟逼近。当前为规划状态，原有验证与授权规则继续生效。
