@@ -4,6 +4,18 @@ import {pathToFileURL} from 'node:url';
 import {hash} from './git.mjs';
 import {checkJavaReports} from './plan.mjs';
 import {members,commandId} from './receipts.mjs';
+import {checkOfflineXML} from './adapters.mjs';
+
+export function workerFact(info,worker) {
+  if(!worker||worker.test!==info.test||worker.run!==info.run||worker.head!==info.head||
+     !worker.run||!worker.head||worker.node!==info.node||worker.node!==process.version||
+     !Number.isSafeInteger(worker.pid)||worker.pid<1||!Number.isSafeInteger(info.coordinator)||
+     !Number.isSafeInteger(worker.thread)||worker.thread<0||worker.pid===info.coordinator&&!worker.thread||
+     !Number.isSafeInteger(worker.begin)||!Number.isSafeInteger(worker.end)||worker.end<worker.begin||
+     !Array.isArray(worker.sources))throw Error('缺少对应的 Vitest 工作进程观测');
+  const {pid,thread,begin,end,node}=worker;
+  return {pid,thread,begin,end,node};
+}
 
 export function runtimeStep(root,home,id,step,index) {
   if (step.tool==='docker' && step.args[0]==='build') {
@@ -39,7 +51,11 @@ export function observation(root,step,runtime,index,start,result) {
           !['passed','failed','skipped'].every(k=>Number.isSafeInteger(info.counts?.[k])&&info.counts[k]>=0))throw Error('incomplete');
         if(runtime.env?.APICC_BATCH_WORKERS&&Number(runtime.env.APICC_BATCH_WORKERS)!==info.workerLimit)
           throw Error('工作进程设置与子进程记录不符');
-        counts.push({file:f,...info.counts,node:info.node,workers:info.workerLimit});
+        let worker;
+        try {
+          worker=workerFact(info,JSON.parse(readFileSync(join(root,'local/affected/observations',hash(f)+'.json'),'utf8')));
+        } catch { /* Never eligible for proof without an independent observation. */ }
+        counts.push({file:f,...info.counts,node:info.node,workerLimit:info.workerLimit,worker});
         if(result.status===1 && info.status==='failed' && info.counts.failed>0)continue;
         if(info.status!=='passed'||!info.counts.passed||info.counts.failed)throw Error('incomplete');
       }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}
@@ -47,6 +63,14 @@ export function observation(root,step,runtime,index,start,result) {
   }
   if (step.tool==='mvn') {
     for (const name of checkJavaReports(root,step.args,start,counts,result.status)) problems.push('未找到本轮实际执行的 Surefire 报告 '+name);
+    if(runtime.logicalArgs&&result.status===0) {
+      try {
+        const path=join(root,'server/target/surefire-reports/TEST-com.autumnharvestc.server.core.RoleEnumsTest.xml');
+        const names=checkOfflineXML(readFileSync(path,'utf8'));
+        if(counts.length!==1||counts[0].passed!==names.length)throw Error('不符');
+        counts[0].methods=names;
+      }catch {problems.push('本次离线 Surefire 报告未完整确认全部方法');}
+    }
   }
   return {...step,index,members:files.length,commandId:commandId(step),startedAt:start,endedAt:Date.now(),ms:Date.now()-start,
     code:result.status,signal:result.signal,error:result.error?.message,processTree:result.processTree,counts,problems};

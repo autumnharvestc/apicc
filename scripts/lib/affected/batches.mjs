@@ -46,6 +46,7 @@ export function orderChecks(checks,plan) {
 }
 
 async function confirmExit(result,lease) {
+  if(result.unconfirmed)return false;
   const neverStarted=result.error&&result.started===false;
   const exited=!result.signal&&Number.isInteger(result.status)&&result.status>=0&&result.status<128;
   if(!neverStarted&&!exited) return false;

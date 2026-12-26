@@ -249,14 +249,17 @@ export function candidatesFor(current,frozen,report,sources) {
   for(const {source,rows:allowed} of [...sources].sort((a,b)=>rank(a)-rank(b))) {
     const a=source.candidate,b=frozen.identity;
     if(source.quick || source.schemaVersion!==3 || !a || a.repository!==b.repository ||
-       a.runtime!==b.runtime || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
+       !a.host || a.host!==b.host || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
     const foreign=a.worktree!==b.worktree;
     if(foreign&&(report.policy!=='normal'||!complete(source)||!source.isolated))continue;
     if(report.policy==='candidate' && !complete(source))continue;
     if(report.policy==='candidate' && (source.planKey!==report.planKey||a.inventory!==b.inventory||
         source.reusedChecks.length||source.results.length!==report.checks.length))continue;
+    const dev=!foreign && source.scope==='development' && report.scope==='delivery' &&
+      !!report.deliveryBaseline && !!source.deliveryBaseline && digest(source.deliveryBaseline)===digest(report.deliveryBaseline) &&
+      ancestor(current.root,b.base,a.base) && ancestor(current.root,a.base,a.head);
     if(foreign ? !source.clean || digest(source.after)!==digest(a) :
-       (a.base!==b.base || a.commit!==b.commit || a.branch!==b.branch ||
+       ((!dev&&(a.base!==b.base || a.commit!==b.commit)) || a.branch!==b.branch ||
        !ancestor(current.root,a.head,b.head) || (a.head!==b.head && !frozen.clean)))continue;
     const from=frozen.stores?.get(source.id)??frozen.store;
     let db;

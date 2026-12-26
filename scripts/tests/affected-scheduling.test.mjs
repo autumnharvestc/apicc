@@ -536,3 +536,17 @@ test('native job accounting survives PID recycling and missing or conflicting pr
   assert.deepEqual(settledFamily(receipt,101,0),proof);
   assert.equal(existsSync(receipt),false);
 });
+
+
+test('supervision retains the owner when runChild exits zero but cannot prove job cleanup',async()=>{
+  let paused=false,dirty=false;
+  const slot={cancelled:()=>false,dirty:()=>dirty,pause:()=>{paused=true;},
+    update:async mark=>{dirty=!!(mark.starting||mark.child);}};
+  const never=join(tmpdir(),'apicc-absent-'+randomUUID());
+  const result=await scheduler.runChild(
+    ()=>spawn(process.execPath,['-e','process.exitCode=0'],{windowsHide:true}),slot,{receipt:never});
+  assert.equal(result.status,0);
+  assert.ok(paused&&dirty&&result.unconfirmed);
+  assert.equal(await scheduler.supervisedChecks([{}],()=>result,slot),true);
+  assert.equal(dirty,true);
+});

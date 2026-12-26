@@ -309,7 +309,8 @@ export function jobs(p) {
     const rest=[...remaining];
     const groups=new Map();
     for(const f of rest) {
-      const group=p.orderVersion===3&&p.workerPolicy.schedule!=='serial'&&f.endsWith('.test.ts')?category(f):'default';
+      const group=Array.isArray(p.adapters)&&p.adapters.includes(f)&&p.workerPolicy.schedule!=='serial'?'closed':
+        p.orderVersion===3&&p.workerPolicy.schedule!=='serial'&&f.endsWith('.test.ts')?category(f):'default';
       if(!groups.has(group))groups.set(group,[]);
       groups.get(group).push(f);
     }

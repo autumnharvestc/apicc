@@ -521,3 +521,73 @@ test('one real failure does not conceal missing or cancelled members',async()=>{
     assert.equal(ordinaryFailure({...row,...patch}),false);
   }
 });
+
+test('only closed Maven and Vitest lists may use registered inputs, not shared processes',async()=>{
+  const {closedMaven,closedVitest}=await import('../lib/affected/adapters.mjs');
+  assert.ok(closedMaven('server/src/test/java/com/autumnharvestc/server/core/RoleEnumsTest.java'));
+  assert.ok(!closedMaven('server/src/test/java/com/autumnharvestc/server/execution/WebhookTransportTest.java'));
+  assert.ok(!closedMaven('sample/RoleEnumsTest.java'));
+  assert.ok(closedVitest('packages/plugin-sdk/tests/contracts.test.ts'));
+  assert.ok(!closedVitest('apps/runner-agent/tests/e2e-server.test.ts'));
+});
+
+
+test('an unreviewed replacement of a qualified suite never receives its proof eligibility',async t=>{
+  const {root,put,base}=fixture(t);
+  const role='server/src/test/java/com/autumnharvestc/server/core/RoleEnumsTest.java';
+  const sdk='packages/plugin-sdk/tests/contracts.test.ts';
+  put(role,'class RoleEnumsTest {String value = System.getenv("FEATURE");}');
+  put(sdk,"import './external-service';");
+  const {reviewed}=await import('../lib/affected/adapters.mjs');
+  assert.deepEqual(reviewed(snapshot(root,base),[role,sdk],true),[]);
+});
+
+test('default planning leaves the JVM cohort intact until the offline pilot is enabled and reviewed',async()=>{
+  const {jobs}=await import('../lib/affected/plan.mjs');
+  const role='server/src/test/java/com/autumnharvestc/server/core/RoleEnumsTest.java';
+  const other='server/src/test/java/com/autumnharvestc/server/core/GroupTest.java';
+  const p={tests:{[role]:[],[other]:[]},changes:[],orderVersion:3,workerPolicy:{schedule:'auto',ordinary:2},
+    modules:['server'],ciFailures:[],history:{},priority:{},extra:[],adapters:[]};
+  const batches=p=>jobs(p).filter(s=>s.tool==='mvn'&&s.args.at(-1)==='test');
+  assert.equal(batches(p).length,1);
+  assert.equal(batches({...p,adapters:[role]}).length,2);
+});
+
+
+test('offline eligibility requires the complete four-method report with every successful name exactly once',async()=>{
+  const {checkOfflineXML}=await import('../lib/affected/adapters.mjs');
+  const name='com.autumnharvestc.server.core.RoleEnumsTest';
+  const methods=['roleRoundTripsAllValues','aclRoleRoundTripsAllValues','fromDbNullReturnsNull','fromDbUnknownValueFails'];
+  const open='<testsuite name="'+name+'" tests="4" errors="0" skipped="0" failures="0">';
+  const tags=methods.map(method=>'<testcase classname="'+name+'" name="'+method+'"/>');
+  const valid=open+tags.join('')+'</testsuite>';
+  assert.deepEqual(checkOfflineXML(valid),[...methods].sort());
+  for(const bad of [open.slice(0,-1)+'/>',valid.slice(0,-1),valid.replace('tests="4"','tests="1"'),
+      valid.replace(tags[1],tags[0]),valid.replace(tags[2],''),valid.replace(tags[0],tags[0].replace('/>','><error/></testcase>')),
+      valid.replace(tags[1],'<!--'+tags[1]+'-->'),valid.replace(name,'Other'),valid.replace(tags[1],tags[1].replace(name,'Other'))])
+    assert.throws(()=>checkOfflineXML(bad));
+});
+
+test('the worker side has to confirm the file, runtime and run independently of the configured maximum',async()=>{
+  const {workerFact}=await import('../lib/affected/execution.mjs');
+  const info={test:'packages/core/tests/a.test.ts',head:'head',run:'one',node:process.version,workerLimit:2,coordinator:100};
+  const worker={...info,pid:200,thread:0,begin:50,end:90,sources:[]};
+  assert.deepEqual(workerFact(info,worker),{pid:200,thread:0,begin:50,end:90,node:process.version});
+  for(const patch of [{run:'old'},{head:'old'},{test:'other'},{node:'v1'},{pid:0},{end:0},{thread:-1},{pid:100},{sources:null}])
+    assert.throws(()=>workerFact(info,{...worker,...patch}));
+  assert.throws(()=>workerFact(info,undefined));
+});
+
+
+test('a proved mixed consumer checks real upstream bytes without preparing a second installation',async()=>{
+  const {needsPrivateRoot}=await import('../lib/affected/proof-plan.mjs');
+  const step={tool:'mvn',args:['test']};
+  const frozen={isolatedIndexes:[2]};
+  const row={index:2,dependencies:[0,1]};
+  assert.equal(needsPrivateRoot(step,row,frozen,'reuse'),false);
+  assert.equal(needsPrivateRoot(step,row,frozen,'execute'),true);
+  assert.equal(needsPrivateRoot(step,row,{isolatedIndexes:[1,2]},'reuse'),true);
+  assert.equal(needsPrivateRoot(step,row,{isolatedIndexes:[]},'execute'),false);
+  assert.equal(needsPrivateRoot({args:['--test']},row,frozen,'execute'),false);
+  assert.equal(needsPrivateRoot(step,{...row,output:'dist'},frozen,'reuse'),true);
+});

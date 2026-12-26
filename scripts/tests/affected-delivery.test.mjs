@@ -204,3 +204,22 @@ test('delivery guard binds a clean checked HEAD and a remote observation without
   git('commit','-qam','moved');
   assert.throws(()=>guard({after:true}),/候选/);
 });
+
+test('delivery re-proves an independent command across a newer development base but never inherits its scope',async t=>{
+  const {root,git,file,base,code,put,execute,count}=tracked(t);
+  const {syncBaseline}=await import('../lib/affected/baseline.mjs');
+  await syncBaseline(root,actions([push(base,164)]));
+  git('add',file);git('commit','-qm','stacked');
+  const devBase=git('rev-parse','HEAD');
+  put('scripts/tests/requirements.test.mjs',code);
+  const dev=execute(['--base',devBase],{replaceBase:true});
+  assert.equal(dev.results.length,1);
+  git('add','.');git('commit','-qm','next');
+  const delivery=execute(['--all-affected']);
+  assert.equal(delivery.base,base);
+  assert.equal(delivery.checks.length,2);
+  assert.equal(delivery.reusedChecks.length,1);
+  assert.equal(delivery.reusedChecks[0].run,dev.id);
+  assert.equal(count(),2);
+  assert.equal(receipts.complete(delivery),true);
+});

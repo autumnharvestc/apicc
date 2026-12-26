@@ -42,8 +42,10 @@ export function proofPlan(frozen,checks,run) {
       return false;
     });
     const semantic=logicalCommand(step,run);
-    const key=digest([2,scope,frozen.identity.runtime,semantic.tool,semantic.args,semantic.env]);
-    return {index,key,dependencies:deps,output:outputDir(step),fileCount:scope.length};
+    const adapter=step.tool==='mvn'?'maven':step.args[0]==='--test'?'node':'vitest';
+    const key=digest([3,scope,frozen.identity.host??frozen.identity.runtime,frozen.adapters?.[adapter],
+      semantic.tool,semantic.args,semantic.env]);
+    return {index,key,adapter,dependencies:deps,output:outputDir(step),fileCount:scope.length};
   });
 }
 
@@ -65,6 +67,13 @@ export function restore(from,to,fact) {
   } finally {rmSync(tmp,{force:true,recursive:true});}
 }
 
+// A late hit on a mixed consumer still has to verify the producer in the
+// real checkout. No private repository or installation is needed for it.
+export function needsPrivateRoot(step,row,frozen,state) {
+  if(!frozen.isolatedIndexes.includes(row.index)||step.args[0]==='--test')return false;
+  return state!=='reuse'||!!row.output||row.dependencies.some(i=>frozen.isolatedIndexes.includes(i));
+}
+
 export function checkInputs(root,row,plan,actual) {
   for(const index of row.dependencies) {
     const output=plan[index].output;
@@ -77,7 +86,7 @@ export function checkInputs(root,row,plan,actual) {
 
 export function decide(row,executions,records) {
   if(row.dependencies.some(i=>!executions.has(i))) return {state:'pending',reason:'先核对前置产物'};
-  const upstream=row.dependencies.map(i=>executions.get(i)?.product?.hash);
+  const upstream=row.dependencies.map(i=>executions.get(i)?.product?.hash??executions.get(i)?.builtHash);
   // A real checkout can run a build without archiving its output. There is
   // nothing left to wait for, but no safe input key for borrowing or lending.
   if(upstream.some(v=>!v)) return {state:'execute',reason:'前置产物缺少独立凭证，需实际执行'};

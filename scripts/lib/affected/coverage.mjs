@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { relative, resolve, join, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
+import {threadId} from 'node:worker_threads';
+const begin=Date.now();
 
 const root = resolve(process.cwd(), '../..');
 function relativePath(file) {
@@ -39,7 +41,7 @@ afterAll(async () => {
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, id + '.json'), JSON.stringify({
       version:1, head:process.env.APICC_AFFECTED_HEAD, run:process.env.APICC_AFFECTED_RUN,
-      node:process.version, test, sources:[...hits].sort(),
+      node:process.version, pid:process.pid,thread:threadId,begin,end:Date.now(),test,sources:[...hits].sort(),
     }));
   } catch (error) {
     console.warn('[affected] 未取得执行覆盖', error.message);

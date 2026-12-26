@@ -9,12 +9,13 @@ import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} 
 import { heavy, acquire, runChild, isTestBatch } from './lib/affected/batches.mjs';
 import {dispatch} from './lib/affected/dispatch.mjs';
 import {contained} from './lib/affected/descendants.mjs';
+import {offlineCommand,reviewed} from './lib/affected/adapters.mjs';
 import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
 import {repairSet,updateRepairs,forcedChecks,repairToken,repairVerified} from './lib/affected/retests.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
-import {proofPlan,product,restore,pinImage,builtImage,checkInputs} from './lib/affected/proof-plan.mjs';
+import {proofPlan,product,restore,pinImage,builtImage,checkInputs,needsPrivateRoot} from './lib/affected/proof-plan.mjs';
 import { observation, runtimeStep } from './lib/affected/execution.mjs';
 import { plan, jobs, documentation } from './lib/affected/plan.mjs';
 import { bindCandidate, evidence, feedback, historyKey, indexHistory, loadCiRetests, mergeHistory, saveCiFeedback } from './lib/affected/history.mjs';
@@ -49,6 +50,7 @@ function run(tool,args,capture=false,env={},cwd=root,lease) {
   return lease ? runChild(launch,lease,child) : launch();
 }
 const historyPath = join(home, 'history.json');
+const developmentProof=r=>join(home,'development',digest([r.branch,r.deliveryBaseline?.sha])+'.json');
 function importEvidence(current, stored) {
   const observed = evidence(options.feedback, current.files);
   if (observed.heads.length > 1) throw Error('请按提交分别导入 CI 证据');
@@ -141,7 +143,8 @@ function prepare(current,history,environment,id=randomUUID()) {
     p.blocked.push('上次失败的提交已不在当前历史，请核实复验来源');
 
   const policyWorkers=workerPolicy(process.env);
-  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:3,workerPolicy:policyWorkers});
+  const adapters=reviewed(current,Object.keys(p.tests));
+  const checks=jobs({...p,id,repair,ciFailures:requiredRetests,orderVersion:3,workerPolicy:policyWorkers,adapters});
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
@@ -156,16 +159,20 @@ function prepare(current,history,environment,id=randomUUID()) {
   report.scopeKey=scopeKey(report);
   report.proofPlan=proofPlan(frozen,checks,id);
   report.repair=repair;
+  report.adapters=adapters;
   report.stopOnFailure=!!options['stop-on-failure'];
   report.forcedChecks=forcedChecks(checks,report.proofPlan,[...ciFailures,...repair.required]);
   const archive=prior && (verified||!fresh&&allAffected) ? originalRuns(home,prior):[];
   if(delivery&&!fresh) {
     // An independent dev checkpoint can supply signed command candidates,
     // never the delivery scope, an acknowledgement, or a successful receipt.
-    let dev;
-    try { dev=load(checkpoint(home,current)); } catch { log('开发快照损坏，不沿用开发凭证'); }
-    if(dev?.passed&&readReport(home,dev.id,false)?.snapshotKey===digest(dev))
-      archive.push(...originalRuns(home,dev));
+    for(const path of [checkpoint(home,current),developmentProof(report)]) {
+      let dev;
+      try {dev=load(path);}catch{log('开发快照损坏，不沿用开发凭证');continue;}
+      if(dev?.passed&&validId(dev.id)&&!archive.some(x=>x.source.id===dev.id)&&
+        readReport(home,dev.id,false,true)?.snapshotKey===digest(dev))
+        archive.push(...originalRuns(home,dev));
+    }
   }
   frozen.stores=new Map();
   report.requestedSources=options['source-run']??[];
@@ -256,6 +263,7 @@ async function execute(state,lease) {
       save(output,r);
       seal(home,r);
       if(next) save(baseline,next);
+      if(next&&!r.allAffected&&r.deliveryBaseline)save(developmentProof(r),next);
       if(!cancel) save(join(home,'latest.json'),r);
     };
     const guarded=()=>change(home,db=>{
@@ -300,19 +308,36 @@ async function execute(state,lease) {
   const actual=new Map(r.reusedChecks.map(x=>[x.index,x]));
   try {
     for(const link of r.reusedChecks) retain(home,frozen.stores.get(link.run),link);
-    if(privateSteps.some(s=>s.args[0]!=='--test'))isolated=isolate(current,frozen);
-    const isolatedRoot=isolated?.cwd??root;
-    if(isolated) for(const item of r.reusedChecks.filter(x=>x.product)) {
-      const target=join(isolatedRoot,r.proofPlan[item.index].output);
-      restore(artifactDir(home,item.run,item.sourceIndex),target,item.product);
-    }
+    let isolatedRoot=root;
+    const materialize=()=>{
+      if(isolated)return isolatedRoot;
+      const start=Date.now();
+      isolated=isolate(current,frozen);
+      isolatedRoot=isolated.cwd;
+      for(const item of r.reusedChecks.filter(x=>x.product)) {
+        const target=join(isolatedRoot,r.proofPlan[item.index].output);
+        restore(artifactDir(home,item.run,item.sourceIndex),target,item.product);
+      }
+      r.materializedAt=Date.now();
+      r.materializeMs=r.materializedAt-start;
+      return isolatedRoot;
+    };
     failed=await dispatch(todo,r,async (step,slot,budget)=>{
       const index=checks.indexOf(step);
       const privateInput=frozen.isolatedIndexes.includes(index);
-      const cwd=privateInput?isolatedRoot:root;
       const row=r.proofPlan[index];
-      checkInputs(cwd,row,r.proofPlan,actual);
       const decision=lookup(row,step,actual,state.available,r);
+      const cwd=needsPrivateRoot(step,row,frozen,decision.state)?materialize():root;
+      if(cwd!==root)for(const dep of row.dependencies){
+        if(frozen.isolatedIndexes.includes(dep))continue;
+        const output=r.proofPlan[dep].output;
+        const target=join(cwd,output);
+        const from=join(root,output);
+        const fact=product(from);
+        if(actual.get(dep)?.builtHash!==fact.hash)throw Error('混合计划制品来源已变化');
+        if(!existsSync(target))restore(from,target,fact);
+      }
+      checkInputs(cwd,row,r.proofPlan,actual);
       decision.decidedAt=Date.now();
       r.decisions[index]=decision;
       if(decision.state==='reuse') {
@@ -325,6 +350,7 @@ async function execute(state,lease) {
         return {status:0};
       }
       let runtime=runtimeStep(cwd,home,id,step,index);
+      if(privateInput&&step.tool==='mvn')runtime=offlineCommand(runtime,frozen,cwd);
       const requested=Number(step.env?.APICC_BATCH_WORKERS);
       let admission;
       if(requested) {
@@ -365,6 +391,7 @@ async function execute(state,lease) {
         if(script&&lease.quarantine)(r.retainedRoots??=[]).push(script.cwd);
       }
       const record=observation(cwd,step,runtime,index,start,result);
+      if(runtime.logicalArgs)record.offline={args:runtime.logicalArgs,identity:frozen.java.version};
       try {checkInputs(cwd,row,r.proofPlan,actual);}
       catch(e) {record.problems.push(e.message);record.error=e.message;result.error=e;}
       if(admission)record.admission=admission;
@@ -417,7 +444,8 @@ async function execute(state,lease) {
       }
       actual.set(index,record);
       record.portable=succeeded && !record.problems.length && privateInput && !!record.input &&
-        (!admission||admission.workers===requested)&&!record.counts.some(c=>c.skipped||c.todo);
+        (!admission||admission.workers===requested)&&!record.counts.some(c=>c.skipped||c.todo)&&
+        (step.args[0]!=='scripts/lib/affected/vitest.mjs'||record.counts.every(c=>c.worker));
       r.results.push(record);
       if(result.status!==0||record.problems.length) {
         updateRepairs(home,{...r,results:[record]});
@@ -429,8 +457,10 @@ async function execute(state,lease) {
       return result;
     },lease,resources);
     if(todo.length&&!failed&&!r.blocked.length&&!lease.cancelled()){
-      const dependencies=r.proofPlan.flatMap(x=>x.output?[x.index]:[]);
-      checkInputs(isolatedRoot,{dependencies},r.proofPlan,actual);
+      for(const row of r.proofPlan.filter(x=>x.output)){
+        const dir=frozen.isolatedIndexes.includes(row.index)?isolatedRoot:root;
+        checkInputs(dir,{dependencies:[row.index]},r.proofPlan,actual);
+      }
     }
     for(const dir of new Set(r.isolated?[isolatedRoot]:[root,isolatedRoot])) {
       const observed=join(dir,'local/affected/observations');
