@@ -56,8 +56,9 @@ export function nodeLibraries(root) {
 }
 export function candidate(current, checks) {
   const {entries,restrictions}=manifest(current);
-  const nodeOnly=checks.length>0 && checks.every(s=>s.tool==='node'&&s.args[0]==='--test' &&
-    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery|-scheduling|-proofs|-metrics)?|requirements|ci-stage)\.test\.mjs$/.test(f)));
+  const nodeIndexes=checks.flatMap((s,i)=>s.tool==='node'&&s.args[0]==='--test' &&
+    s.args.slice(1).every(f=>/^scripts\/tests\/(affected(?:-receipts|-delivery|-scheduling|-proofs|-metrics)?|requirements|ci-stage)\.test\.mjs$/.test(f))?[i]:[]);
+  const nodeOnly=nodeIndexes.length>0 && nodeIndexes.length===checks.length;
   let libs=[],packages;
   const scoped=new Set();
   const packageOnly=checks.length>0 && checks.every(s=>{
@@ -72,9 +73,10 @@ export function candidate(current, checks) {
     scoped.add(s.args[1]);
     return true;
   });
-  if (nodeOnly) {
+  if (nodeIndexes.length) {
     try { libs=nodeLibraries(current.root); }
     catch { restrictions.push('不能确认安装依赖'); }
+    if(!nodeOnly) restrictions.push('当前命令没有独立输入快照');
   } else if (packageOnly) {
     try { packages=installed(current.root,scoped); }
     catch(e) {restrictions.push('安装目录无法独立冻结，按原树验证');}
@@ -90,7 +92,8 @@ export function candidate(current, checks) {
     head:current.head,tree:current.tree,index:current.index,branch:current.branch,base:current.base,
     ref:current.ref,commit:current.commit, inventory:digest(entries)};
   const mandatory=restrictions.some(r=>r!=='当前命令没有独立输入快照');
-  return {entries,libs,packages,restrictions,identity,mandatory};
+  const isolatedIndexes=mandatory?[]:packageOnly?checks.map((_,i)=>i):nodeIndexes;
+  return {entries,libs,packages,restrictions,identity,mandatory,isolatedIndexes};
 }
 export function deposit(source, target, entries) {
   for (const [file,[x,h]] of Object.entries(entries)) {
@@ -102,11 +105,17 @@ export function deposit(source, target, entries) {
     chmodSync(dest,x?0o555:0o444);
   }
 }
-export function isolate(current, frozen) {
+export function scriptInput(step,file) {
+  const independent=step.args[0]==='--test' && step.args.slice(1).every(f=>
+    /^scripts\/tests\/(?:requirements|affected-[\w-]+)\.test\.mjs$/.test(f));
+  return !independent || !file.startsWith('scripts/tests/') || !file.endsWith('.test.mjs') || step.args.includes(file);
+}
+export function isolate(current, frozen, script) {
   const cwd=mkdtempSync(join(tmpdir(),'apicc-verify-'));
   const close=()=>rmSync(cwd,{recursive:true,force:true,maxRetries:4});
   try {
-    deposit(current.root,cwd,frozen.entries);
+    const entries=script?Object.fromEntries(Object.entries(frozen.entries).filter(([f])=>scriptInput(script,f))):frozen.entries;
+    deposit(current.root,cwd,entries);
     if(frozen.packages) placeInstalled(current.root,cwd,frozen.packages);
     for (const {pkg,source,entries} of frozen.libs) deposit(source,join(cwd,pkg),entries);
     // Provide the exact file list used by scripts that inspect their own checkout.

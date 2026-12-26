@@ -6,7 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { snapshot, delta, hash, withoutGit } from './lib/affected/git.mjs';
 import {hostRoot} from './lib/affected/host.mjs';
 import {checkpoint,retestHeads,sharedRetests,verificationSnapshot,readBaseline} from './lib/affected/baseline.mjs';
-import { heavy, acquire, runChild, supervisedChecks } from './lib/affected/batches.mjs';
+import { heavy, acquire, runChild, supervisedChecks, isTestBatch } from './lib/affected/batches.mjs';
+import {sourceRow,ordinaryFailure,scopeKey} from './lib/affected/receipts.mjs';
 import { candidate, digest, isolate, ancestor } from './lib/affected/candidate.mjs';
 import {begin,change,finishEpochs,revoke} from './lib/affected/lineage.mjs';
 import { reusePolicy,permittedReceipt,activeLink,externalRuns,retain,validLink,artifactDir,evidenceEpoch, commandId, load, save, seal, readReport, reportPath, complete, reconcile, originalRuns, candidatesFor, lookup, validId } from './lib/affected/receipts.mjs';
@@ -104,7 +105,7 @@ function prepare(current,history,environment,id=randomUUID()) {
   try { prior=load(baseline); } catch { log('历史快照损坏，按原范围检查'); }
   const receipt=prior?.passed && readReport(home,prior.id,!allAffected);
   const probe=receipt && candidate(current,receipt.checks);
-  const verified=receipt && permittedReceipt(receipt,policy) && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
+  const verified=receipt?.schemaVersion===3 && permittedReceipt(receipt,policy) && !receipt.quick && probe.identity.runtime===receipt.candidate.runtime &&
     !probe.mandatory && complete(receipt) && receipt.snapshotKey===digest(prior) &&
     ancestor(root,prior.head,current.head) && prior.root===root && prior.environment===current.environment &&
     prior.commit===current.commit && prior.history===historyKey(history,[]);
@@ -125,7 +126,7 @@ function prepare(current,history,environment,id=randomUUID()) {
   const frozen=receipt && digest(receipt.checks)===digest(checks)?probe:candidate(current,checks);
   frozen.clean=clean();
   frozen.store=home;
-  const report={schemaVersion:2,orderVersion:2,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
+  const report={schemaVersion:3,commandProofVersion:1,isolatedIndexes:frozen.isolatedIndexes,orderVersion:2,id,policy,startedAt,head:current.head,base:current.base,branch:current.branch,
     environment,...p,checks,quick,fresh,ciFailures,requiredRetests,events,extra:options.extra??[],candidate:frozen.identity,
     scope:delivery?'delivery':'development',deliveryBaseline:current.deliveryBaseline,developmentRef:options.base,
     limitations:frozen.restrictions,clean:frozen.clean,digest:digest(current.content),
@@ -133,8 +134,9 @@ function prepare(current,history,environment,id=randomUUID()) {
     executed:[],sources:[],invalidated:[],reusedChecks:[]};
   report.borrowed=!!prev && !!(receipt.borrowed||receipt.reusedChecks.some(s=>s.origin!==frozen.identity.worktree));
   report.planKey=digest([checks.map(commandId),Object.keys(p.tests).sort(),p.reviewDigest]);
+  report.scopeKey=scopeKey(report);
   report.proofPlan=proofPlan(frozen,checks,id);
-  const archive=verified ? originalRuns(home,prior):[];
+  const archive=verified || prior?.passed===false && !fresh && allAffected ? originalRuns(home,prior):[];
   if(delivery&&!fresh&&!ciFailures.length) {
     // An independent dev checkpoint can supply signed command candidates,
     // never the delivery scope, an acknowledgement, or a successful receipt.
@@ -198,6 +200,7 @@ async function execute(state,lease) {
     const cancel=lease.cancelled();
     if(cancel) {
       r.abort=cancel;
+      delete r.independent;
       if(code!==1) { status=cancel;code=2; }
       next=undefined;
     }
@@ -256,10 +259,11 @@ async function execute(state,lease) {
   save(output,r);
   const todo=checks.filter((s,i)=>!r.reusedChecks.some(x=>x.index===i));
   for(const link of r.reusedChecks) retain(home,frozen.stores.get(link.run),link);
-  const isolated=todo.length && !frozen.restrictions.length ? isolate(current,frozen) : undefined;
-  r.isolated=!!isolated;
+  const privateSteps=todo.filter(step=>frozen.isolatedIndexes.includes(checks.indexOf(step)));
+  const isolated=privateSteps.some(s=>s.args[0]!=='--test')?isolate(current,frozen):undefined;
+  r.isolated=!!privateSteps.length && !frozen.restrictions.length;
   r.initialDecisions=structuredClone(r.decisions);
-  const cwd=isolated?.cwd??root;
+  const isolatedRoot=isolated?.cwd??root;
   let failed=false,observations={},imageId,jar;
   const jarFolder=join(home,'acceptance',id,'maven');
   const imageFor=tag=>{
@@ -269,11 +273,13 @@ async function execute(state,lease) {
   const actual=new Map(r.reusedChecks.map(x=>[x.index,x]));
   try {
     if(isolated) for(const item of r.reusedChecks.filter(x=>x.product)) {
-      const target=join(cwd,r.proofPlan[item.index].output);
+      const target=join(isolatedRoot,r.proofPlan[item.index].output);
       restore(artifactDir(home,item.run,item.sourceIndex),target,item.product);
     }
     failed=await supervisedChecks(todo,async step=>{
       const index=checks.indexOf(step);
+      const privateInput=frozen.isolatedIndexes.includes(index);
+      const cwd=privateInput?isolatedRoot:root;
       const row=r.proofPlan[index];
       const decision=lookup(row,step,actual,state.available,r);
       decision.decidedAt=Date.now();
@@ -297,7 +303,14 @@ async function execute(state,lease) {
       const epoch=reservations.get(index)??begin(home,r,[index]).get(index);
       log('[执行]',index+1,step.tool,...step.args);
       const start=Date.now();
-      const result=await run(runtime.tool,runtime.args,false,runtime.env,cwd,lease);
+      const script=privateInput&&step.args[0]==='--test'?isolate(current,frozen,step):undefined;
+      let result;
+      try {
+        if(script)runtime=runtimeStep(script.cwd,home,id,step,index);
+        result=await run(runtime.tool,runtime.args,false,runtime.env,script?.cwd??cwd,lease);
+      } finally {
+        try {script?.close();} catch(e) {lease.quarantine=true;throw e;}
+      }
       const record=observation(cwd,step,runtime,index,start,result);
       record.input=decision.input;
       record.epoch=epoch;
@@ -311,7 +324,7 @@ async function execute(state,lease) {
         jar=product(jarFolder,'jar');
         record.jarDigest=jar.hash;
       }
-      if(succeeded && row.output && isolated) {
+      if(succeeded && row.output && privateInput) {
         const folder=join(cwd,row.output);
         try {
           record.product=product(folder);
@@ -322,19 +335,32 @@ async function execute(state,lease) {
         }
       }
       actual.set(index,record);
-      record.portable=succeeded && !record.problems.length && !!isolated && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
+      record.portable=succeeded && !record.problems.length && privateInput && !!record.input && !record.counts.some(c=>c.skipped||c.todo);
       r.results.push(record);
       for(const problem of record.problems) { log(problem); r.gaps.push(problem); }
       save(output,r);
       if(result.error) log(result.error.message);
       return result;
     },lease);
-    const observed=join(cwd,'local/affected/observations');
-    if(existsSync(observed)) observations=evidence(observed,current.files).coverage;
+    for(const dir of new Set(r.isolated?[isolatedRoot]:[root,isolatedRoot])) {
+      const observed=join(dir,'local/affected/observations');
+      if(existsSync(observed)) Object.assign(observations,evidence(observed,current.files).coverage);
+    }
   } finally {
     try {isolated?.close();} catch(e) {lease.quarantine=true;throw e;}
   }
-  if(failed) return finish('failed',1);
+  if(failed) {
+    const ordinary=r.results.every(x=>!x.error&&!x.signal&&(x.code===0||isTestBatch(x)&&ordinaryFailure(x)));
+    if(ordinary&&!r.quick&&!r.gaps.length&&!lease.cancelled()&&(r.reusedChecks.length||r.results.some(x=>x.portable))) {
+      const after=verificationSnapshot(root,options.base,tools(root),r.allAffected);
+      r.after=candidate(after,checks).identity;
+      if(digest(frozen.identity)===digest(r.after)&&digest(current)===digest(after)&&
+          digest(r.events)===digest(obligations(after))) {
+        r.independent=r.results.filter(x=>x.portable).map(x=>x.index);
+      }
+    }
+    return finish('failed',1);
+  }
   if(lease.cancelled()) return finish(lease.cancelled(),2);
   const after=verificationSnapshot(root,options.base,tools(root),r.allAffected);
   r.after=candidate(after,checks).identity;
@@ -342,7 +368,7 @@ async function execute(state,lease) {
     digest(r.events)!==digest(obligations(after))) return finish('changed-during-run',2);
   for(const link of r.reusedChecks) {
     const source=readReport(home,link.run,false,true);
-    if(!source || !complete(source) || !validLink(home,link,source.results))
+    if(!source || !sourceRow(source,link.sourceIndex) || !validLink(home,link,source.results))
       r.gaps.push('来源已失效 '+link.run);
   }
   r.gaps.push(...reconcile(r));

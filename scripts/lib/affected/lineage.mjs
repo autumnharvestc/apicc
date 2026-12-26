@@ -106,7 +106,7 @@ export function finishEpochs(db,r) {
       if(r.status==='covered'||r.passed) throw Error('新验证已取代本轮凭证');
       continue;
     }
-    record.state=r.passed||r.status==='covered'?'verified':r.status;
+    record.state=r.passed||r.status==='covered'||r.independent?.includes(row.index)?'verified':r.status;
     record.input=row.input;
   }
   for(const row of Object.values(db.rows)) {

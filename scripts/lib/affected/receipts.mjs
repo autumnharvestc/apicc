@@ -32,7 +32,7 @@ function sealed(home,id) {
     const file=existsSync(reportPath(home,id))?reportPath(home,id):importPath(home,id), proof=proofPath(home,id);
     if (!exact(file) || !exact(proof)) return;
     const value=load(file), mark=load(proof);
-    if (mark?.version===1 && mark.id===id && value?.schemaVersion===2 &&
+    if (mark?.version===1 && mark.id===id && [2,3].includes(value?.schemaVersion) &&
         value.id===id && digest(value)===mark.sha256) return value;
   } catch { /* An absent or damaged receipt can never supply evidence. */ }
 }
@@ -74,7 +74,7 @@ function resolveProof(home,id,verifyProducts,seen,cache,db,replaced=new Map()) {
   if(verifyProducts && !report.results.every(item=>filesPresent(home,id,item))) return;
   for(const link of report.reusedChecks) {
     const source=link.run!==id && resolveProof(home,link.run,false,path,cache,db);
-    if(!source || !source.isolated || source.quick || !complete(source) ||
+    if(!source || !sourceRow(source,link.sourceIndex) ||
        !validLink(home,link,source.results,verifyProducts) ||
        (db&&!live(db,link.run,source.results.find(r=>r.index===link.sourceIndex)))) return;
   }
@@ -103,6 +103,19 @@ export function externalRuns(current,ids,stores) {
     if(!full?.clean || !complete(full) || full.quick || full.candidate.repository!==current.repository ||
        full.candidate.worktree!==hash(resolve(home,'../..')) || digest(full.after)!==digest(full.candidate))
       throw Error('来源不完整或无法证明归属 '+id);
+    // Keep foreign ancestry strictly complete. A locally salvaged success
+    // cannot be laundered through a later delivery or a detached worktree.
+    const visited=new Set();
+    function checkParent(r) {
+      if(!r || !complete(r)||r.schemaVersion!==3||r.quick||!r.clean||
+          (r.branch!==current.branch&&r.branch!=='HEAD'&&current.branch!=='HEAD'))
+        throw Error('跨树来源含不同分支或不完整证明 '+id);
+      if(visited.has(r.id))return;
+      visited.add(r.id);
+      for(const parent of [...r.sources,...r.reused?[r.reused]:[]])
+        checkParent(readReport(home,parent,false,true));
+    }
+    checkParent(full);
     for(const src of [full,...full.sources.map(run=>readReport(home,run,false,true))]) {
       if(!src?.isolated||!complete(src)||src.quick||!src.clean||src.candidate.repository!==current.repository)continue;
       if(sources.has(src.id) && digest(sources.get(src.id).source)!==digest(src)) throw Error('来源冲突 '+src.id);
@@ -152,6 +165,8 @@ export const success = result=>result?.code===0 && !result.signal && !result.err
 export function reconcile(report) {
   const {checks,results,reusedChecks}=report;
   const errors=[], seen=new Set(), paths=new Set();
+  if(report.schemaVersion===3 && report.scopeKey!==scopeKey(report))
+    errors.push('原始必验清单或命令成员已改变');
   for (const result of [...results,...reusedChecks]) {
     const step=checks[result.index];
     if (!step || commandId(step)!==result.commandId || seen.has(result.index) ||
@@ -169,18 +184,45 @@ export function reconcile(report) {
   for (const f of Object.keys(report.tests)) if (!paths.has(f)) errors.push('未证测试 '+f);
   return errors;
 }
+export function scopeKey(report) {
+  return digest([report.base,report.scope,report.deliveryBaseline,report.extra,report.requiredRetests,
+    Object.keys(report.tests).sort(),report.checks.map(step=>[commandId(step),members(step)])]);
+}
 export function complete(report) {
-  return report?.schemaVersion===2 && report.checks?.length>0 &&
+  return [2,3].includes(report?.schemaVersion) && report.checks?.length>0 &&
     ((report.status==='passed' && report.passed===true && !report.reusedChecks.length) ||
     (report.status==='covered' && report.coverageComplete===true && report.passed===false && report.reusedChecks.length>0)) &&
     !report.blocked.length && !report.gaps.length && !Object.keys(report.pending).length && !reconcile(report).length;
+}
+export function ordinaryFailure(row) {
+  if(row.code!==1||row.error||row.signal||row.problems.length)return false;
+  const files=members(row);
+  return files.length>0 && row.counts.length===files.length && files.every(file=>{
+    const hits=row.counts.filter(c=>c.file===file);
+    return hits.length===1&&!hits[0].cancelled&&hits[0].passed+hits[0].failed>0;
+  })&&row.counts.some(c=>c.failed>0);
+}
+// An independent result is never a checkpoint. Only a finalized ordinary
+// test failure with a stable snapshot may leave individual commands behind.
+export function sourceRow(report,index) {
+  if(!report || report.quick || report.abort || report.blocked.length || report.gaps.length) return false;
+  if(report.schemaVersion===2)return report.isolated && complete(report);
+  if(complete(report))return report.isolated || report.isolatedIndexes?.includes(index);
+  if(report.status!=='failed'||report.commandProofVersion!==1||!report.independent?.includes(index)||
+      !report.isolatedIndexes.includes(index)||digest(report.after)!==digest(report.candidate)) return false;
+  const row=report.results.find(x=>x.index===index);
+  return success(row)&&row.portable&&row.input&&row.commandId===commandId(report.checks[index])&&
+    row.commandId===commandId(row)&&row.counts.length===row.members&&
+    row.counts.every(c=>c.passed>0&&!c.skipped&&!c.todo&&!c.failed&&!c.cancelled);
 }
 // Look through an already checked reference, always recording the original execution.
 // No partial proof, guessed input or fallback to an older success after a failure.
 export function originalRuns(home,prior) {
   const previous=prior && readReport(home,prior.id,false);
-  if(!previous || !complete(previous) || previous.quick) return [];
-  return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(r=>r?.isolated&&complete(r)).map(source=>({source,rows:permittedRows(previous,source)}));
+  if(!previous || previous.quick || previous.schemaVersion!==3 || (!complete(previous)&&!previous.independent)) return [];
+  return [previous,...previous.sources.map(id=>readReport(home,id,false,true))].filter(Boolean)
+    .map(source=>({source,rows:permittedRows(previous,source).filter(r=>sourceRow(source,r.index))}))
+    .filter(item=>item.rows.length);
 }
 // A matching input with inconsistent independently sealed facts is not
 // resolved by ordering. A third vote cannot undo an earlier conflict.
@@ -197,16 +239,17 @@ export function unambiguous(records,conflicts=new Set()) {
 }
 export function candidatesFor(current,frozen,report,sources) {
   if (report.policy==='off' || !report.allAffected || report.quick || report.fresh || report.blocked.length ||
-      report.gaps.length || frozen.restrictions.length || report.ciFailures.length) return [];
+      report.gaps.length || frozen.mandatory || report.ciFailures.length) return [];
   const records=[], conflicts=new Set();
   const rank=({source:{candidate:a}})=>a?.worktree!==frozen.identity.worktree?2:
     a.inventory===frozen.identity.inventory?0:1;
   for(const {source,rows:allowed} of [...sources].sort((a,b)=>rank(a)-rank(b))) {
     const a=source.candidate,b=frozen.identity;
-    if(!source.isolated || source.quick || !complete(source) || !a || a.repository!==b.repository ||
+    if(source.quick || source.schemaVersion!==3 || !a || a.repository!==b.repository ||
        a.runtime!==b.runtime || !source.proofPlan || source.reviewDigest!==report.reviewDigest) continue;
     const foreign=a.worktree!==b.worktree;
-    if(foreign&&report.policy!=='normal')continue;
+    if(foreign&&(report.policy!=='normal'||!complete(source)||!source.isolated))continue;
+    if(report.policy==='candidate' && !complete(source))continue;
     if(report.policy==='candidate' && (source.planKey!==report.planKey||a.inventory!==b.inventory||
         source.reusedChecks.length||source.results.length!==report.checks.length))continue;
     if(foreign ? !source.clean || digest(source.after)!==digest(a) :
@@ -215,10 +258,10 @@ export function candidatesFor(current,frozen,report,sources) {
     const from=frozen.stores?.get(source.id)??frozen.store;
     const db=epochs(from);
     for(const r of allowed) {
-      if(!success(r)||!r.input||!r.portable) continue;
+      if(!sourceRow(source,r.index)||!success(r)||!r.input||!r.portable) continue;
       if(!live(db,source.id,r)||!filesPresent(from,source.id,r)) continue;
       const i=report.checks.findIndex(step=>commandId(step)===r.commandId);
-      if(i<0 || !canBorrow(db,report,i)) continue;
+      if(i<0 || !frozen.isolatedIndexes.includes(i) || !canBorrow(db,report,i)) continue;
       records.push({...r,run:source.id,origin:a.worktree,inventory:a.inventory,planKey:source.planKey});
     }
   }
@@ -234,7 +277,11 @@ export function lookup(row,step,observed,available,report) {
   const eligible=!!key && same.some(r=>r.input===key);
   const decision={index:row.index,commandId:command,state,input:key,reason,eligible,previous:same.length>0};
   if(match) Object.assign(decision,{run:match.run,origin:match.origin,planKey:match.planKey,inventory:match.inventory,epoch:match.epoch,sourceIndex:match.index,endedAt:match.endedAt,product:match.product});
-  else decision.reason=report.fresh?'强制刷新':report.ciFailures.length?'CI 失败需要复验':report.limitations[0]??reason;
+  else {
+    decision.reasons=[...report.fresh?['强制刷新']:[],...report.ciFailures.length?['CI 失败需要复验']:[],
+      ...report.isolatedIndexes?.includes(row.index)?[]:report.limitations,reason];
+    decision.reason=decision.reasons[0];
+  }
   return decision;
 }
 
@@ -249,7 +296,7 @@ export function evidenceEpoch(home,head,base,deliveryBaseline) {
 export function delivery(root,id,{remote,branch,expected,after=false,round,policy}) {
   const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true,stdio:'pipe'}).trim();
   const home=join(root,'local/affected'), r=readReport(home,id);
-  if(!r || !r.clean || !r.coverageComplete || !complete(r)||!permittedReceipt(r,reusePolicy(policy))) throw Error('没有干净候选的完整增量证据');
+  if(r?.schemaVersion!==3 || !r.clean || !r.coverageComplete || !complete(r)||!permittedReceipt(r,reusePolicy(policy))) throw Error('没有干净候选的完整增量证据');
   if(!/^[a-zA-Z0-9][\w.-]*$/.test(remote) || !git('remote').split(/\r?\n/).includes(remote) ||
       !branch || branch!==r.branch || branch==='HEAD') throw Error('目标远端或分支不匹配');
   if(expected!==null && !/^[0-9a-f]{40}$/.test(expected)) throw Error('需明确原远端提交或新分支');

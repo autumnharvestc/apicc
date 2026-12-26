@@ -225,6 +225,9 @@ test('explicit cross-tree receipts require one registered source, equal inputs a
   const a=run(root);
   assert.equal(run(b,'--explain').reusedChecks.length,0);
   const ref=['--source-run',a.id];
+  git('-C',b,'switch','-qc','other');
+  assert.match(execute(['--all-affected','--explain',...ref],{cwd:b,exit:1}),/不同分支/);
+  git('-C',b,'switch','-q','--detach');
   assert.equal(run(b,...ref,'--explain').reusedChecks.length,1);
   const target=run(b,...ref);
   assert.equal(target.status,'covered');
@@ -401,9 +404,9 @@ test('candidate policy forbids subset reuse even if one whole command still matc
 });
 
 test('ordinary deltas cannot hide borrowed ancestry from a tightened policy or later revocation',t=>{
-  const {root,b,git,execute,run,code}=three(t);
+  const {c,b,git,execute,run,code}=three(t);
   git('-C',b,'switch','-qc','work');
-  const a=run(root);
+  const a=run(c);
   const borrowed=run(b,'--source-run',a.id);
   assert.equal(borrowed.status,'covered');
   writeFileSync(join(b,'scripts/tests/requirements.test.mjs'),code);
@@ -412,7 +415,7 @@ test('ordinary deltas cannot hide borrowed ancestry from a tightened policy or l
   assert.equal(delta.results.length,1);
   assert.equal(execute(['--explain'],{cwd:b}).checks.length,0);
   assert.equal(execute(['--explain','--reuse-policy','local'],{cwd:b}).checks.length,2);
-  execute(['--fresh'],{cwd:root});
+  execute(['--fresh'],{cwd:c});
   assert.equal(execute(['--explain'],{cwd:b}).checks.length,2);
 });
 
@@ -452,4 +455,69 @@ test('an apparent hit with conflicting products or case counts cannot decide by 
   assert.deepEqual(unambiguous([a,b,other]),[a,other]);
   assert.deepEqual(unambiguous([a,{...b,product:{...a.product,hash:'y'}},a,other]),[other]);
   assert.deepEqual(unambiguous([a,{...b,counts:[{passed:2}]}]),[]);
+});
+
+test('isolated successes survive an unrelated ordinary failure without promoting the failed report',t=>{
+  const {execute,put,root,code,file,count}=fixture(t);
+  const other='scripts/tests/requirements.test.mjs';
+  put(other,"import test from 'node:test';test('broken',()=>{throw Error('unrelated')})");
+  const first=execute(['--all-affected'],{exit:1});
+  assert.equal(first.status,'failed');
+  assert.equal(first.coverageComplete,false);
+  assert.equal(count(),1);
+  const repeated=execute(['--all-affected'],{exit:1});
+  assert.deepEqual(repeated.reusedChecks.map(c=>c.run),[first.id]);
+  put(other,code);
+  const fixed=execute(['--all-affected']);
+  assert.equal(fixed.status,'covered');
+  assert.deepEqual(fixed.reusedChecks.map(c=>c.run),[first.id]);
+  assert.deepEqual(fixed.results.map(r=>r.args[1]),[other]);
+  assert.equal(count(),2);
+  const read=id=>JSON.parse(readFileSync(join(root,'local/affected/runs',id+'.json')));
+  assert.equal(read(first.id).status,'failed');
+  assert.equal(execute(['--all-affected']).results.length,0);
+  assert.equal(execute(['--all-affected','--fresh']).results.length,2);
+  put(file,code+'// modified');
+  assert.equal(execute(['--all-affected','--reuse-policy','off']).results.length,2);
+});
+
+test('mixed plans retain only commands with controlled isolated inputs',t=>{
+  const {root,base,file}=fixture(t);
+  const steps=[{tool:'node',args:['--test',file]},{tool:'node',args:['--test','scripts/tests/external.test.mjs']}];
+  const frozen=candidate(snapshot(root,base),steps);
+  assert.deepEqual(frozen.isolatedIndexes,[0]);
+  assert.ok(frozen.restrictions.length);
+  assert.equal(frozen.mandatory,false);
+});
+
+test('changing a helper remains a runtime input even for an independent script',()=>{
+  const step={tool:'node',args:['--test','scripts/tests/requirements.test.mjs']};
+  const key=h=>proof.proofPlan({identity:{runtime:'same'},entries:{'scripts/tests/helper.mjs':h}},[step])[0].key;
+  assert.notEqual(key('passed'),key('would fail'));
+});
+
+test('mixed checkout keeps real HEAD for an unregistered group and freezes its independent sibling',t=>{
+  const {put,execute,code}=fixture(t);
+  put('scripts/tests/requirements.test.mjs',code);
+  put('scripts/tests/read-head.test.mjs',"import test from 'node:test'; import {execFileSync} from 'node:child_process';test('head',()=>execFileSync('git',['rev-parse','HEAD']));");
+  const original=execute(['--all-affected']);
+  assert.deepEqual(original.isolatedIndexes,[0]);
+  const next=execute(['--all-affected']);
+  assert.equal(next.reusedChecks.length,1);
+  assert.equal(next.reusedChecks[0].index,0);
+  assert.equal(next.results[0].index,1);
+});
+
+
+test('one real failure does not conceal missing or cancelled members',async()=>{
+  const {ordinaryFailure}=await import('../lib/affected/receipts.mjs');
+  const a='scripts/tests/a.test.mjs', b='scripts/tests/b.test.mjs';
+  const row={code:1,tool:'node',args:['--test',a,b],problems:[],
+    counts:[{file:a,failed:1,passed:0},{file:b,failed:0,passed:2}]};
+  assert.ok(ordinaryFailure(row));
+  for(const patch of [{counts:row.counts.slice(0,1)},{signal:'SIGINT'}, {error:'EIO'},
+    {counts:[row.counts[0],row.counts[0]]},{counts:[row.counts[0],{...row.counts[1],cancelled:1}]},
+    {counts:[row.counts[0],{file:b,failed:0,passed:0}]},{problems:['missing evidence']}]){
+    assert.equal(ordinaryFailure({...row,...patch}),false);
+  }
 });

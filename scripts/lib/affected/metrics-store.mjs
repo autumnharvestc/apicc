@@ -96,7 +96,7 @@ function validate(data) {
 
 // Counts here are observations, never credentials for verification.
 export function observed(r) {
-  ensure(r.schemaVersion===2&&uuid(r.id)&&small(r.results)&&small(r.checks)&&small(r.decisions)&&small(r.reusedChecks));
+  ensure([2,3].includes(r.schemaVersion)&&uuid(r.id)&&small(r.results)&&small(r.checks)&&small(r.decisions)&&small(r.reusedChecks));
   ensure(r.notRunChecks===undefined||small(r.notRunChecks)&&r.notRunChecks.every(natural));
   ensure(r.confirmedReuse===undefined||small(r.confirmedReuse)&&r.confirmedReuse.every(natural));
   if(r.confirmedReuse!==undefined) {

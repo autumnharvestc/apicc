@@ -1,6 +1,6 @@
 # 大范围增量验证提效与可靠性
 
-2026-12-26 · `feature/improve-261213` · 基线 `caceb956`（CI168） · **复盘和计划已归档，待实施**
+2026-12-26 · `feature/improve-261213` · 基线 `caceb956`（CI168） · **分批实施中，按逐项证据判断状态**
 
 **目标是让本机大范围交付全增量的首次实跑向 20 分钟逼近。** 参照值 98 分 20 秒来自第四次交付验证，全部实跑、无抵扣，未控制缓存冷热。保留验证范围、反例、真实执行和完整对账。修复确认、有效复用及同候选核证单独计量。先前的单轮 45～60 分钟估计不再作为目标。
 
@@ -32,7 +32,7 @@
 
 ## 与当前机制的关系
 
-继续沿用[双基线](../dual-baseline/requirements.md)、[验证说明](../../../affected-verification.md)、[原专项验收](../acceptance.md)和[统计限制](../statistics/requirements.md)。只在相应批次通过独审和真实验证后切换默认行为。现行混合计划、失败来源及并发限制仍有效。原始材料保留在本机，仓库只收录可分享的核对结论。计划不授权全量、推送、合并或任何额外性能跑分。
+继续沿用[双基线](../dual-baseline/requirements.md)、[验证说明](../../../affected-verification.md)、[原专项验收](../acceptance.md)和[统计限制](../statistics/requirements.md)。按已通过独审和真实验证的批次切换行为。原始材料保留在本机，仓库只收录可分享的核对结论。计划不授权全量、推送、合并或任何额外性能跑分。
 
 ```powershell
 $dir = 'docs/archives/2026-12-development-efficiency/verification-performance'

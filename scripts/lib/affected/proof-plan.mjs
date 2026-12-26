@@ -1,6 +1,6 @@
 import {readFileSync,existsSync, mkdirSync, renameSync, mkdtempSync, rmSync} from 'node:fs';
 import {dirname,join} from 'node:path';
-import {digest,inventory,deposit} from './candidate.mjs';
+import {digest,inventory,deposit,scriptInput} from './candidate.mjs';
 
 const core='packages/core',sdk='packages/plugin-sdk',execution='packages/execution';
 const roots=new Map([
@@ -25,13 +25,11 @@ export function proofPlan(frozen,checks,run) {
   return checks.map((step,index)=>{
     const pkg=pkgOf(step);
     const targets=roots.has(pkg)?[pkg,...roots.get(pkg)]:null;
-    const deps=checks.slice(0,index).flatMap((s,i)=>outputDir(s)&&(!targets||targets.includes(pkgOf(s)))?[i]:[]);
+    const deps=step.args[0]==='--test' ? [] : checks.slice(0,index).flatMap((s,i)=>outputDir(s)&&(!targets||targets.includes(pkgOf(s)))?[i]:[]);
     const scope=all.filter(([file])=>{
-      // Node proof and scheduler fixtures use only the scripts copied by their harness.
-      if(step.args[0]==='--test'&&step.args.slice(1).every(f=>/^scripts\/tests\/affected-[\w-]+\.test\.mjs$/.test(f)))
-        return !file.endsWith('.test.mjs')||step.args.includes(file);
-      if(step.args[0]==='--test'&&step.args.length===2&&step.args[1]==='scripts/tests/requirements.test.mjs')
-        return !file.startsWith('scripts/tests/')||step.args.includes(file);
+      // Keep helpers and imported fixtures. Omitted siblings are never placed
+      // in the isolated checkout, so an import cannot silently bypass the key.
+      if(step.args[0]==='--test') return scriptInput(step,file);
       if(!targets) return true;
       const owner=file.split('/').slice(0,2).join('/');
       // An unregistered workspace or a test with dynamic imports gets the full manifest.

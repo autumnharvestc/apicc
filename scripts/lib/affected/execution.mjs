@@ -26,7 +26,8 @@ export function observation(root,step,runtime,index,start,result) {
     } catch { problems.push('无法确认 Node 测试结果'); }
     for(const f of files){
       const rows=counts.filter(c=>c.file===f);
-      if(rows.length!==1 || !(rows[0].passed>0) || rows[0].failed || rows[0].cancelled)
+      if(rows.length!==1 || rows[0].cancelled ||
+          !(result.status===1 && rows[0].failed>0) && (!(rows[0].passed>0) || rows[0].failed))
         problems.push('没有本轮成功且实际执行的 Node 测试 '+f);
     }
   }
@@ -37,6 +38,7 @@ export function observation(root,step,runtime,index,start,result) {
         if(info.run!==process.env.APICC_AFFECTED_RUN||info.head!==process.env.APICC_AFFECTED_HEAD||info.test!==f||
           !['passed','failed','skipped'].every(k=>Number.isSafeInteger(info.counts?.[k])&&info.counts[k]>=0))throw Error('incomplete');
         counts.push({file:f,...info.counts,node:info.node});
+        if(result.status===1 && info.status==='failed' && info.counts.failed>0)continue;
         if(info.status!=='passed'||!info.counts.passed||info.counts.failed)throw Error('incomplete');
       }catch{problems.push('无法确认本次 Vitest 实跑 '+f);}
     }
