@@ -437,6 +437,7 @@ export function projectDebugResult(input: {
   startedAt: string;
   finishedAt: string;
   failureKind?: DebugResult["failureKind"];
+  scriptStage?: DebugResult["scriptStage"];
   error?: unknown;
   errorName?: string;
 }): DebugResult {
@@ -489,6 +490,7 @@ export function projectDebugResult(input: {
       : { console: [] }),
     warnings,
     ...(input.failureKind === undefined ? firstFailureKind(outcomes) : { failureKind: input.failureKind }),
+    ...(input.scriptStage === undefined ? {} : { scriptStage: input.scriptStage }),
     ...(errorText === undefined ? {} : { error: errorText }),
     ...(errorName === undefined ? {} : { errorName }),
   };

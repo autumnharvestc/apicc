@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { boundedJson, createPager } from "../src/mcp/pagination.js";
 import { projectReportPage, retainedReportSchema } from "../src/mcp/reportSections.js";
 import { textDetail } from "../src/automation/toolResult.js";
+import { conclusion } from "../src/automation/runCommands.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createMcpLocalExecutionHost } from "../src/mcp/localExecution.js";
 import { createOwnedLocalRuns, safeRunFailure } from "../src/mcp/ownedRuns.js";
@@ -47,6 +48,38 @@ it("D02 retains ordered trusted script metadata without console text, script con
     expect(f.requests).toHaveLength(1);
   }finally{await host.close();await f.close();}
 },15000);
+
+it.each(["pre", "post"] as const)("RA-03 surfaces a module %s failure separately in live and retained runs", async phase => {
+  const f = await localCaseExecutionFixture({ configureProject(project) {
+    project.collections[0]![phase === "pre" ? "preOperations" : "postOperations"] =
+      [{ type: "script", id: "module-error", content: 'throw new Error("sensitive-synthetic-error")' }];
+  } });
+  const host = createMcpExecutionHost({source:f.source, privateRoot:f.privateRoot, localProfile:"trusted-core-script"});
+  try {
+    f.release();
+    const ticket = await host.prepare(f.input, signal());
+    const run = await host.start({ ticketId: ticket.ticketId, intentId: "module-error-" + phase }, signal());
+    await vi.waitFor(async () => expect((await f.source.getRun(run.runId, signal())).state).toBe("ended"), {timeout: 8000});
+    const requests = phase === "pre" ? 0 : 1;
+    for (const archived of [false, true]) {
+      if (archived) await host.close();
+      const view = await f.source.getRun(run.runId, signal(), f.input.projectId);
+      expect(view.verdict).toBe("failed");
+      const result = await f.source.getReport(run.runId, {}, signal(), f.input.projectId);
+      expect(conclusion(result, view.verdict)).toBe("failed");
+      const summary = projectReportPage(result, { section:"summary" }, createPager());
+      expect(summary.items[0]).toMatchObject({ verdict:"failed", failureKind:"script", scriptStage:"module-" + phase, passed:requests, failed:0 });
+      expect(textDetail(summary)).toContain(phase === "pre" ? "模块前置脚本失败" : "模块后置脚本失败");
+      const failures = projectReportPage(result, { section:"failures" }, createPager());
+      expect(failures.items).toEqual([expect.objectContaining({failureKind:"script", scriptStage:"module-" + phase})]);
+      expect(JSON.stringify({summary, failures})).not.toContain("sensitive-synthetic-error");
+      const rows = projectReportPage(result, {section:"rows"}, createPager());
+      expect(rows.items).toHaveLength(requests);
+      if (requests) expect(rows.items[0]).toMatchObject({passed:true});
+      expect(f.requests).toHaveLength(requests);
+    }
+  } finally { await host.close(); await f.close(); }
+}, 20000);
 
 it("B03 keeps a confirmed debug abort distinct from its failed request counter in live and retained runs", async () => {
   const f = await localCaseExecutionFixture();

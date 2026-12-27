@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { writeFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { StressPlanSchema } from "@apicc/core/schema";
@@ -414,6 +416,53 @@ describe("RunView", () => {
     expect(wrapper.emitted('collaboration')).toEqual([[{kind:'debug',historyId:'40000000-0000-4000-8000-000000000020',project:project.locator,owner:{sourceKind:'asset',mode:'case',case:expect.objectContaining({scope:'base'})}}]]);
     expect(debugStart).toHaveBeenCalledTimes(1);
     expect(editor.activeKey).toBe(before);
+  });
+
+  it("U-01 rechecks external data after launch preview and blocks a final file swap inside the host", async () => {
+    const { wrapper, api, workspace, project } = await mountRunView();
+    const store = wrapper.props("testing");
+    const root = workspace.root;
+    const choice = (await api.listTestingAssets({root,project:project.locator})).cases[0]!;
+    const detail = await api.apiGet(choice.locator);
+    detail.api.cases[0]!.dataDriver = { sourcePath: "suite.csv", format: "csv" };
+    await api.apiSave(choice.locator, detail.api, detail.sourceApiRevision);
+    await store.activate(root, project.locator);
+    await store.newSuite("CSV"); store.suite!.selection = { kind: "query" }; await store.save();
+    await workspace.refresh(); await flushPromises();
+    const file = join(root, "suite.csv");
+    const rows = (values:string) => writeFileSync(file, "name\n" + values);
+    rows("alpha");
+    const execute = api.runSuite.bind(api);
+    const run = vi.spyOn(api, "runSuite").mockImplementationOnce(input => { rows("beta\ngamma"); return execute(input); });
+    await wrapper.get('[data-testid="launch-kind"]').setValue("suite");
+    await chooseModule(wrapper, store.suite!.id);
+    const button = wrapper.get('[data-testid="run-btn"]');
+    await vi.waitFor(() => expect(wrapper.text()).toContain("预计最多执行 1 次"));
+    for (const data of ["alpha\nbeta", "beta\nalpha"]) {
+      rows(data);
+      await button.trigger("click");
+      await vi.waitFor(() => expect(button.attributes("disabled")).toBeUndefined());
+      expect(wrapper.text()).toContain("请核对更新后的预览");
+      expect(wrapper.text()).toContain("预计最多执行 2 次");
+      expect(run).not.toHaveBeenCalled();
+    }
+    await button.trigger("click");
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(button.attributes("disabled")).toBeUndefined());
+    expect(wrapper.text()).toContain("请核对更新后的预览");
+    expect(await api.runsList()).toHaveLength(0);
+    unlinkSync(file);
+    await button.trigger("click");
+    await vi.waitFor(() => expect(wrapper.text()).toContain("无法读取"));
+    expect(button.attributes("disabled")).toBeDefined();
+    rows("alpha\nbeta");
+    await wrapper.get('[data-testid="suite-preview-retry"]').trigger("click");
+    await vi.waitFor(() => expect(button.attributes("disabled")).toBeUndefined());
+    expect(await api.runsList()).toHaveLength(0);
+    await button.trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(true));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(await api.runsList()).toMatchObject([{ kind: "suite", total: 2 }]);
   });
 
   it("previews and launches a saved suite while keeping another suite draft intact", async () => {

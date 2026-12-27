@@ -87,6 +87,31 @@ class ScheduleOccurrencesTest extends OccurrenceFixture {
             else{var old=config.getFirst();jdbc.update("UPDATE execution_configs SET version=?,config_json=?,applied_version=?,pending_fields_json=?,restart_fields_json=? WHERE scope_type='schedule-ws' AND scope_id=?",old.get(0),old.get(1),old.get(2),old.get(3),old.get(4),Long.valueOf(f.ws()));}
         }
     }
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(ints={60,61})
+    void elapsedPausedOnceCannotBeEnabledOrChangeVersion(int seconds)throws Exception {
+        var f=fixture();String id=createPausedOnce(f),url=f.url()+"/schedules/"+id;
+        now(origin.plusSeconds(seconds));
+        member(f,put(url),Map.of("expectedVersion","1","enabled",true)).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("schedule-no-future-trigger"));
+        member(f,get(url),Map.of()).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
+            .andExpect(jsonPath("$.version").value("1")).andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty());
+        assertThat(occurrences.scan("elapsed")).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_schedule_occurrences WHERE schedule_id=?",Long.class,Long.valueOf(id))).isZero();
+    }
+    @Test void missedOnceCannotBeRearmedByChangingRuleTypeOrByRollingBackTheClock()throws Exception {
+        var f=fixture();String id=once(f),url=f.url()+"/schedules/"+id;
+        now(origin.plusSeconds(71));assertThat(occurrences.scan("missed")).isEmpty();
+        now(origin.plusSeconds(59));
+        member(f,put(url),Map.of("expectedVersion","2","enabled",true)).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("schedule-no-future-trigger"));
+        var cron=Map.of("kind","cron","expression","0 * * * * *","timeZone","Asia/Shanghai","dstOverlap","first");
+        member(f,put(url),Map.of("expectedVersion","2","rule",cron,"enabled",true)).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("schedule-enable-separately"));
+        member(f,put(url),Map.of("expectedVersion","2","rule",cron)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty())
+            .andExpect(jsonPath("$.evaluatedThroughUtc").value("2035-01-01T00:01:11Z"));
+        now(origin.plusSeconds(120));assertThat(occurrences.scan("still-paused")).isEmpty();
+    }
     @Test void aRevisionCannotRecreateTheSameUtcIdentityEvenAfterClockRollback()throws Exception {
         var f=fixture();String id=once(f);now(origin.plusSeconds(60));occurrences.scan("revision-one");now(origin.plusSeconds(59));
         member(f,put(f.url()+"/schedules/"+id),Map.of("expectedVersion","2","policies",Map.of("lateToleranceMs",10000,"misfire","skip","catchupWindowMs",600000,"overlap","skip","queueTimeoutMs",300000))).andExpect(status().isOk());now(origin.plusSeconds(60));assertThat(occurrences.scan("revision-two")).isEmpty();assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_schedule_occurrences WHERE schedule_id=?",Long.class,Long.valueOf(id))).isEqualTo(1);

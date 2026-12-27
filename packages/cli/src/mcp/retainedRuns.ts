@@ -35,7 +35,15 @@ const failureSchema = z.object({
     "job-timeout", "local-preparation-failed", "local-execution-failed", "local-run-cancelled"]),
   executionFact: z.enum(["not-started", "uncertain"]),
 }).strict();
-const columns = "id,started,finished,revision,expires,archive,taskKind,targetKey,verdict";
+// Older debug receipts derived "passed" from request counts alone. Preserve the
+// original row, but do not expose an unverified positive to a new reader. Use
+// only the typed script event if the legacy payload still records a failure.
+const columns = `id,started,finished,revision,expires,archive,taskKind,targetKey,
+  CASE WHEN taskKind='debug' AND verdictVersion IS NULL AND (verdict IS NULL OR verdict='passed')
+    THEN CASE WHEN json_valid(payload) THEN CASE WHEN EXISTS (
+      SELECT 1 FROM json_each(payload, '$.summary.items[0].scriptEvents') e
+      WHERE e.type='object' AND e.value ->> '$.code'='script-failed'
+    ) THEN 'failed' END END ELSE verdict END AS verdict`;
 const view = (entry: unknown, projectId: string): McpRun => {
   const row = schema.parse(entry);
   return { verdict:row.verdict??undefined,kind:row.taskKind??undefined,targetKey:row.targetKey??undefined,runId: row.id, reportId: "result:" + row.id, projectId, location: { kind: "local" },
@@ -83,6 +91,7 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
       const fields=db.prepare("PRAGMA table_info(runs)").all();
       if(!fields.some(x=>x.name==="taskKind"))db.exec("ALTER TABLE runs ADD COLUMN taskKind TEXT");
       if(!fields.some(x=>x.name==="verdict"))db.exec("ALTER TABLE runs ADD COLUMN verdict TEXT");
+      if(!fields.some(x=>x.name==="verdictVersion"))db.exec("ALTER TABLE runs ADD COLUMN verdictVersion INTEGER");
       if(!fields.some(x=>x.name==="targetKey"))db.exec("ALTER TABLE runs ADD COLUMN targetKey TEXT");
       if (db.prepare("SELECT 1 FROM runs WHERE scope<>? LIMIT 1").get(scope)) throw new Error();
       db.prepare("UPDATE runs SET archive='expired',payload=NULL,bytes=0 WHERE expires<=? AND payload IS NOT NULL").run(Date.now());
@@ -126,7 +135,7 @@ export function localHistory(source: McpSource, preferenceKey: string, contractI
         } catch { archive = "expired"; }
       }
       transact(true, db => {
-        const update = db.prepare("UPDATE runs SET finished=?,archive=?,expires=?,payload=?,bytes=?,verdict=?," +
+        const update = db.prepare("UPDATE runs SET finished=?,archive=?,expires=?,payload=?,bytes=?,verdict=?,verdictVersion=1," +
           "sequence=(SELECT coalesce(max(sequence),0)+1 FROM runs) WHERE id=? AND finished IS NULL");
         if (update.run(run.finishedAt!, archive, expires, payload, payload ? Buffer.byteLength(payload) : 0, schema.shape.verdict.parse(run.verdict)??null, run.runId).changes !== 1) throw new Error();
         const entries = db.prepare("SELECT id,bytes FROM runs WHERE payload IS NOT NULL ORDER BY sequence DESC").all();

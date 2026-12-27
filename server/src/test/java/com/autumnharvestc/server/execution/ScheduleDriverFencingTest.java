@@ -63,9 +63,12 @@ class ScheduleDriverFencingTest extends OccurrenceFixture {
         assertThat(jdbc.queryForObject("SELECT state FROM execution_schedule_occurrences WHERE id=?",String.class,Long.valueOf(claim.id()))).isEqualTo("submitted");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE project_id=?",Long.class,Long.valueOf(f.project()))).isEqualTo(1);
     }
-    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"lease","owner","generation","disabled","revision","disable-enable","terminal","barrier","deadline"})
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"lease","owner","generation","disabled","revision","disable-enable","disable-elapsed-once","terminal","barrier","deadline"})
     void staleClaimCannotCreateOrLinkAnyJob(String change)throws Exception {
-        var f=fixture();String id=once(f);now(origin.plusSeconds(60));var claim=occurrences.scan("owner").getFirst();
+        var f=fixture();
+        // Exercise a real disable/re-enable barrier on a schedule with a future occurrence.
+        String id="disable-enable".equals(change)?cron(f,"catch-up-one",300000):once(f);
+        now(origin.plusSeconds(60));var claim=occurrences.scan("owner").getFirst();
         switch(change){
             case "lease"->now(origin.plusSeconds(90));case "deadline"->now(origin.plusSeconds(360));
             case "owner"->claim=new com.autumnharvestc.server.execution.scheduling.ScheduleOccurrenceService.Claim(claim.id(),"other",claim.generation(),claim.revision(),claim.cancellationVersion(),claim.leaseUntilUtc());
@@ -74,6 +77,15 @@ class ScheduleDriverFencingTest extends OccurrenceFixture {
             case "disabled"->control.change(new com.autumnharvestc.server.execution.scheduling.ScheduleControlService.Update("disabled","1"));
             case "revision"->member(f,put(f.url()+"/schedules/"+id),Map.of("expectedVersion","2","rule",Map.of("kind","once","atUtc","2035-01-01T00:02:00Z","timeZone","Asia/Shanghai"))).andExpect(status().isOk());
             case "disable-enable"->{member(f,put(f.url()+"/schedules/"+id),Map.of("expectedVersion","2","enabled",false)).andExpect(status().isOk());member(f,put(f.url()+"/schedules/"+id),Map.of("expectedVersion","3","enabled",true)).andExpect(status().isOk());}
+            case "disable-elapsed-once"->{
+                var url=f.url()+"/schedules/"+id;
+                member(f,put(url),Map.of("expectedVersion","2","enabled",false)).andExpect(status().isOk());
+                member(f,put(url),Map.of("expectedVersion","3","enabled",true))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("schedule-no-future-trigger"));
+                member(f,get(url),Map.of()).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value("3")).andExpect(jsonPath("$.enabled").value(false))
+                    .andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty());
+            }
             case "terminal"->jdbc.update("UPDATE execution_schedule_occurrences SET state='expired' WHERE id=?",Long.valueOf(claim.id()));
         }
         assertThat(occurrences.submit(claim,context->originalJob(f,context))).isEmpty();assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE project_id=?",Long.class,Long.valueOf(f.project()))).isZero();

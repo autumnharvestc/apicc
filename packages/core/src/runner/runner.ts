@@ -37,6 +37,7 @@ export class CollectionRunError extends Error {
     message: string,
     public readonly partialResult: RunResult,
     public readonly failureKind: CaseOutcome["failureKind"] = "script",
+    public readonly scriptStage?: `${"module" | "folder"}-${"pre" | "post"}`,
   ) {
     super(message);
     this.name = "CollectionRunError";
@@ -190,6 +191,7 @@ export class CollectionRunner {
       if (!opts.debugConsole && pending) opts.observeContainerConsole?.(pending.snapshot(), {});
       pending = undefined;
     };
+    let scriptStage: CollectionRunError["scriptStage"];
     const runOperations = (scope: "module" | "folder", phase: "pre" | "post", ops: readonly DeepReadonly<Operation>[]): void => {
       if (this.deps.timeouts.signal?.aborted) return;
       const operationResolver = createResolver(envVars, collection.variables, privateLayer(project.variables,selectedRun.credentialBindings));
@@ -200,11 +202,13 @@ export class CollectionRunner {
         const context = this.buildContext(operationResolver, envVars, undefined, undefined, persisted, persistedSnapshot, extractionState);
         const target = phase === "post" && pending === undefined ? last : undefined;
         const capture = target?.capture ?? (pending ??= reserve());
+        scriptStage = `${scope}-${phase}`;
         if (!capture) engine!.run(operation.content, context);
         else {
           try { capture.script(engine!, operation.content, context, phase, scope); }
           finally { if (target && !opts.debugConsole) Object.assign(target.execution, capture.snapshot()); }
         }
+        scriptStage = undefined;
       }
     };
 
@@ -356,7 +360,7 @@ export class CollectionRunner {
       runOperations("module", "post", collection.postOperations);
     } catch (e) {
       if (e instanceof CollectionRunError) throw e;
-      throw new CollectionRunError(scriptDiagnostic(e instanceof Error ? e.message : String(e)), partialResult(), "script");
+      throw new CollectionRunError(scriptDiagnostic(e instanceof Error ? e.message : String(e)), partialResult(), "script", scriptStage);
     } finally { flushUnattached(); }
 
     const result: RunResult = {

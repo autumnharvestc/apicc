@@ -295,7 +295,9 @@ it("only the originating sender can stop a module and a zero-failure stop remain
     const job = deps.handle("run:collection", owner, identity);
     const denied = deps.handle("run:collection-cancel", {sender:{}}, identity);
     const stopped = deps.handle("run:collection-cancel", owner, identity);
+    expect(deps.hasActiveModule()).toBe(true);
     const [report, foreign, accepted] = await Promise.all([job,denied,stopped]);
+    expect(deps.hasActiveModule()).toBe(false);
     expect(foreign).toBe(false);
     expect(accepted).toBe(true);
     expect(report).toMatchObject({moduleStopped:true,total:0,failed:0});

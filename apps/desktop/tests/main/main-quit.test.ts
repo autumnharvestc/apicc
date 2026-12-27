@@ -608,3 +608,22 @@ it('rechecks active local stress runs after the renderer responds, even without 
   await settle();
   expect(win.destroy).toHaveBeenCalledOnce();
 });
+
+it("RA-02 refuses to destroy the window if a module is active after an asynchronous quit check", async () => {
+  const { win, closeListeners, reply } = stubWindow();
+  const blocked = vi.fn(), confirmDiscard = vi.fn(async () => true);
+  let active = false;
+  attachQuitGuard(win, { confirmDiscard, hasActiveModule: () => active, notifyActiveModule: blocked });
+  fireClose(closeListeners);
+  active = true;
+  reply(false);
+  await settle();
+  expect(blocked).toHaveBeenCalledOnce();
+  expect(win.destroy).not.toHaveBeenCalled();
+  expect(confirmDiscard).not.toHaveBeenCalled();
+  active = false;
+  fireClose(closeListeners);
+  reply(false);
+  await settle();
+  expect(win.destroy).toHaveBeenCalledOnce();
+});

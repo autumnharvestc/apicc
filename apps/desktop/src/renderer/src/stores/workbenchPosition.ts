@@ -1,11 +1,13 @@
-import { computed, inject, reactive, type ComputedRef, type InjectionKey } from "vue";
+import { computed, inject, reactive, ref, type Ref, type ComputedRef, type InjectionKey } from "vue";
 import type { SwitchView, ApiSubView } from "../viewSwitch.js";
 import type { NotificationPosition } from "./onlineSchedules.js";
 import type { LaunchKind } from "../execution/launch.js";
 
 export type RecordPosition = { jobId: string; executionId: string; agentId: string } | { runId: string };
 
-export function newWorkbenchPosition() {
+export type PendingLocalLaunch = { kind: LaunchKind; id: string; token: string; name:string; environment?:string; started:number; stopping:boolean };
+
+export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch | null> = ref(null)) {
   return reactive({
     view: "api" as SwitchView,
     apiSubView: "debug" as ApiSubView,
@@ -43,7 +45,7 @@ export function newWorkbenchPosition() {
     scheduleDetailScroll: 0,
     notification: null as NotificationPosition | null,
     launchSearch: "",
-    pendingLocalLaunch: null as { kind: LaunchKind; id: string; token: string; name:string; environment?:string; started:number; stopping:boolean } | null,
+    pendingLocalLaunch,
     sessionCases: [] as import("../../../shared/types.js").CaseRunRecord[],
     recordQuery: "", recordFilter: "", recordKind: "", recordLocation: "", recordFrom:"", recordTo:"",
     launchTarget: null as { kind: LaunchKind; id: string } | null,

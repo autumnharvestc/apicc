@@ -23,6 +23,38 @@ class ScheduledJobsTest extends OccurrenceFixture {
             .as("a due claim must produce one original job").isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT state FROM execution_schedule_occurrences WHERE schedule_id=?",String.class,Long.valueOf(schedule))).isEqualTo("submitted");
     }
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void reschedulingAnEndedOnceRequiresSeparateActivationOfTheSavedVersion(boolean activate)throws Exception {
+        var f=fixture();String id=once(f),url=f.url()+"/schedules/"+id;
+        now(origin.plusSeconds(60));clock.set(origin.plusSeconds(60));
+        var first=occurrences.scan("original").getFirst();
+        member(f,get(url),Map.of()).andExpect(status().isOk()).andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty());
+        // The claim still has to pass the submission fence after the cursor is exhausted.
+        String job=scheduledSubmission.submit(first).orElseThrow().jobId();
+        now(origin.plusSeconds(360));clock.set(origin.plusSeconds(360));beat(f,1,1);
+        assertThat(state(job)).isEqualTo("ended");
+
+        var next=origin.plusSeconds(420);
+        var rule=Map.of("kind","once","atUtc",next.toString(),"timeZone","Asia/Shanghai");
+        member(f,put(url),Map.of("expectedVersion","2","rule",rule)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.version").value("3")).andExpect(jsonPath("$.revision").value("2"))
+            .andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty())
+            .andExpect(jsonPath("$.lastAdmittedPlannedAtUtc").value("2035-01-01T00:01:00Z"));
+        member(f,put(url),Map.of("expectedVersion","2","enabled",true)).andExpect(status().isConflict());
+        if(activate){
+            member(f,put(url),Map.of("expectedVersion","3","enabled",true)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nextPlannedAtUtc").value(next.toString()));
+            member(f,put(url),Map.of("expectedVersion","3","enabled",true)).andExpect(status().isConflict());
+        }
+        now(next);clock.set(next);
+        var driver=new EmbeddedScheduleDriver(occurrences,scheduledSubmission,"after-restart");
+        driver.tick();driver.tick();
+        assertThat(jdbc.queryForList("SELECT schedule_revision FROM execution_jobs WHERE schedule_id=? ORDER BY schedule_revision",
+            Long.class,Long.valueOf(id))).isEqualTo(activate?List.of(1L,2L):List.of(1L));
+        var history=body(member(f,get(url+"/history"),Map.of()).andExpect(status().isOk()));
+        assertThat(history.path("items")).hasSize(activate?2:1);
+        assertThat(history.path("evaluationStatus").asText()).isEqualTo(activate?"finished":"paused");
+    }
     @Test void manualIntentCannotAcquireScheduledOrigin()throws Exception {
         var f=fixture();String id=once(f);now(origin.plusSeconds(60));var claim=occurrences.scan("collision").getFirst();var request=fixedRequest(id,claim);
         var manual=originalJobs.submit(scheduleUsers.findByUsername("admin").orElseThrow(),f.ws(),f.project(),request);

@@ -337,6 +337,7 @@ export async function runDebugExecution(
     finishedAt: new Date().toISOString(),
     ...(containerFailure === undefined ? {} : {
       failureKind: containerFailure.failureKind,
+      scriptStage: containerFailure.scriptStage,
       error: containerFailure.message,
       errorName: containerFailure.name,
     }),

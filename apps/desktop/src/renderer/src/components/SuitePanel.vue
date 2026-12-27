@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RevisionLink from "./RevisionLink.vue";
+import OnlineTestingDraftNotice from "./OnlineTestingDraftNotice.vue";
 import { useReportGuard } from "../ai/reportGuard.js";
 import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCircleOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
@@ -15,7 +16,7 @@ import type { EvidenceIdentity } from "@apicc/core";
 import { reportEntryEvidence } from "@apicc/core/report/units";
 import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
-import { useLaunchMessages } from "../execution/launchMessages.js";
+import { launchError, useLaunchMessages } from "../execution/launchMessages.js";
 function runOverrides() {
   const id = props.projectEnvironment?.value;
   if (id && !props.projectEnvironment?.options.some(option => option.key === id)) throw new Error(t('environmentShortcut.unavailable'));
@@ -26,6 +27,12 @@ const props = defineProps<{ externalStatus?: {runId: string; state: string; prev
 const { t, te } = useI18n(); const allowDraft = ref(false); const error = ref("");
 const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const launchLabel = useLaunchMessages();
+const suiteError = computed(() => {
+  const message = error.value || props.testing.error;
+  if (message === "workbenchPosition.unavailable" || message === "onlineTesting.saveBlocked") return t(message);
+  return /run-launch-(preview-changed|preview-required|source-unavailable)/.test(message)
+    ? launchError(message, launchLabel) : message;
+});
 onBeforeUnmount(() => props.testing.invalidatePreview());
 const onlinePreview = ref<ReturnType<NonNullable<typeof props.externalPreview>>>();
 async function preview() {
@@ -74,7 +81,7 @@ const previewEnvironment = computed(() => {
 const resultCount = computed(() => props.testing.result?.result.suite?.total ?? props.testing.result?.result.total ?? 0);
 const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.root, props.testing.view?.context.project, suite.value?.id]));
 watch(resourceKey, () => { showChoices.value = false; allowDraft.value = false; error.value = ""; errorIsTyped.value = false; });
-watch([resourceKey, allowDraft, () => props.testing.dirty, () => props.testing.view?.context.revision,
+watch([resourceKey, allowDraft, () => props.testing.evidenceMode, () => props.testing.dirty, () => props.testing.view?.context.revision,
   () => props.projectEnvironment?.value, () => props.environmentId, () => JSON.stringify(suite.value)], () => {
   onlinePreview.value = undefined;
   props.testing.invalidatePreview();
@@ -83,7 +90,14 @@ watch(() => props.testing.saveFailure, (failure) => { if (!failure && errorIsTyp
 async function attempt(operation: () => unknown | Promise<unknown>) {
   const key = resourceKey.value;
   try { await operation(); if (key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
-  catch (failure) { if (key === resourceKey.value) { error.value = String(failure).includes("suite-execution-limit") ? t("quality.suiteLimit") : String(failure).includes("suite-data-unavailable") ? t("quality.emptySource") : diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
+  catch (failure) {
+    if (key !== resourceKey.value) return;
+    error.value = String(failure).includes("version_conflict")
+      ? props.testing.error === "onlineTesting.saveBlocked" ? "" : t("onlineTesting.changed")
+      : String(failure).includes("suite-execution-limit") ? t("quality.suiteLimit")
+      : String(failure).includes("suite-data-unavailable") ? t("quality.emptySource") : diskErrorMessage(failure, t);
+    errorIsTyped.value = failure instanceof LocalWorkspaceError;
+  }
 }
 function field(key: string, value: unknown) { if (!props.testing.readOnly && suite.value) Object.assign(suite.value, { [key]: value }); }
 function mode(value: string) { props.testing.switchSelection(value === "query" ? "query" : "explicit"); }
@@ -207,19 +221,20 @@ function analyzeReport() {
       <button v-if="externalStatus" class="ghost-action" type="button" data-testid="suite-open-record"
         @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
       <div class="asset-actions">
-        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="!!conflicts.length || testing.dirty || testing.running || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
-        <button class="run-suite primary" data-testid="suite-run" :disabled="!!conflicts.length || !!externalRunIssue || testing.dirty || testing.running || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
+        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="!!conflicts.length || testing.dirty || testing.running || testing.previewing || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
+        <button class="run-suite primary" data-testid="suite-run" :disabled="!!conflicts.length || !!externalRunIssue || testing.dirty || testing.running || testing.previewing || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
           <LoadingOutlined v-if="testing.currentSuiteRunning ?? testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
         </button>
         <button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" class="cancel-run" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button>
         <RevisionLink kind="suite" :asset-id="suite.id" />
-        <button class="save-asset" :class="{ dirty: testing.dirty }" data-testid="suite-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict" @click="attempt(() => testing.save())">{{ t('testAssets.saveSuite') }}</button>
+        <button class="save-asset" :class="{ dirty: testing.dirty }" data-testid="suite-save" :disabled="testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict" @click="attempt(() => testing.save())">{{ t(testing.detached ? 'onlineTesting.saveSuite' : 'testAssets.saveSuite') }}</button>
         <ActionMenu test-id="suite-more" :label="t('requestWorkbench.more')" :items="[{key:'clear',label:t('testAssets.clear')},
           {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.running || !!testing.diskConflict,danger:true}]"
           @select="key => attempt(() => key === 'clear' ? testing.select('suite','') : testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div>
     </header>
-    <p v-if="error || testing.error" role="alert" class="error">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>
+    <OnlineTestingDraftNotice v-if="testing.online" :testing="testing" kind="suite" />
+    <p v-if="error || testing.error" role="alert" class="error">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : suiteError }}</p>
     <div v-if="!suite" class="empty-state">
       <FileOutlined />
       <h2>{{ t('testAssets.pickSuite') }}</h2>

@@ -111,26 +111,35 @@ async function change(ctx:OperationContext,input:z.infer<typeof create>|z.infer<
   if(editing){
     const changed=input.execution||input.rule||input.name||input.policies||input.notifications;
     if(changed&&input.enabled!==undefined||!changed&&input.enabled===undefined)throw new Error("schedule-invalid");
+    if(input.enabled&&prior?.rule.kind==="once"){
+      const at=Date.parse(prior.rule.atUtc);
+      if(at<=Date.now()||prior.evaluatedThroughUtc&&at<=Date.parse(prior.evaluatedThroughUtc)||
+        prior.lastAdmittedPlannedAtUtc&&at<=Date.parse(prior.lastAdmittedPlannedAtUtc))throw new Error("schedule-no-future-trigger");
+    }
     if(input.notifications&&prior?.notifications.channelIds.length)throw new Error("schedule-has-external-channels");
   }
   if(input.confirmation&&input.execution&&!input.execution.snapshotId)throw new Error("confirmation-required");
   const sealed=input.execution?await execution(ctx,c,input.execution):undefined;
+  const changedOnce=prior&&input.rule&&(prior.rule.kind==="once"
+    ? input.rule.kind!=="once"||input.rule.atUtc!==prior.rule.atUtc||input.rule.timeZone!==prior.rule.timeZone
+    : input.rule.kind==="once");
+  const enabled=editing?(changedOnce?false:input.enabled):undefined;
   const basic={...(input.name&&{name:input.name}),...(input.rule&&{rule:input.rule}),...(input.policies&&{policies:input.policies}),
     ...(input.notifications&&{notifications:{...input.notifications,channelIds:[]}})};
   const payload=editing?ScheduleUpdateSchema.parse({...basic,expectedVersion:input.expectedVersion,
-    ...(input.enabled!==undefined&&{enabled:input.enabled}),...(sealed&&{execution:sealed,refreshExecution:true})}):
+    ...(enabled!==undefined&&{enabled}),...(sealed&&{execution:sealed,refreshExecution:true})}):
     ScheduleSaveSchema.parse({policies:{},notifications:{inApp:true,eventKinds:["failed","abnormal","expired","paused"],channelIds:[]},
       ...basic,execution:sealed});
   const challenge=confirmation(ctx,"schedule",[prior?.id,payload]);
   if(!input.confirmation)return {state:"preview",confirmation:challenge,scheduleId:prior?.id,
-    enabled:editing?input.enabled??prior?.enabled:false,rule:payload.rule??prior?.rule,name:payload.name??prior?.name,
+    enabled:enabled??prior?.enabled??false,rule:payload.rule??prior?.rule,name:payload.name??prior?.name,
     ...binding(sealed??prior!.execution),expectedVersion:prior?.version,
     ...(sealed&&{credentials:sealed.materials.credentials,attachments:sealed.materials.attachments})};
   confirmed(challenge,input.confirmation);
   ctx.onDispatch?.({});
   const saved=editing?await c.scheduling.update(c.scope,input.scheduleId,ScheduleUpdateSchema.parse(payload),ctx.signal):
     await c.scheduling.save(c.scope,ScheduleSaveSchema.parse(payload),ctx.signal);
-  if(!editing&&saved.enabled||editing&&input.enabled!==undefined&&saved.enabled!==input.enabled||
+  if(!editing&&saved.enabled||enabled!==undefined&&saved.enabled!==enabled||
     sealed&&sealed.snapshotId!==saved.execution.snapshotId)throw new Error("schedule-conflict");
   return info(saved);
 }

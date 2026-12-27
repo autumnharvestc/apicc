@@ -11,7 +11,9 @@ type Section = { state: State; items: Iterable<Item> };
 const sections = ["summary", "failures", "rows", "nodes", "evidence"] as const;
 // A private receipt keeps only measured values, stable UUIDs and enumerated states.
 // In particular, even bounded assertion messages can repeat a response body.
-const safeString = z.union([z.string().uuid(), z.enum(["debug", "suite", "workflow", "collection", "stress",
+const scriptStage = z.enum(["module-pre", "module-post", "folder-pre", "folder-post"]);
+const failureKind = z.enum(["transport", "http", "script", "assertion", "extraction", "config", "aborted"]);
+const safeString = z.union([z.string().uuid(), scriptStage, z.enum(["debug", "suite", "workflow", "collection", "stress",
   "passed", "failed", "aborted", "skipped", "omitted", "collected", "not-collected", "responded", "entered",
   "prepared", "headers-received", "node-start", "node-end", "node-failure", "recovered", "transport", "assertion",
   "config", "status", "not-retained", "sensitive-selector", "source-omitted", "script", "http", "extraction", "incomplete", "no-data"])]);
@@ -99,9 +101,33 @@ function* entries(items: readonly object[], keys: string): Generator<Item> {
   for (const [index, item] of items.entries()) yield { index, ...fields(item, keys) };
 }
 
+// Legacy private history has no source locator or stage. Use only the recorded facts.
+type DebugFacts = Pick<DebugResult, "failureKind" | "error" | "scriptStage"> & {
+  run: Pick<DebugResult["run"], "total" | "failed" | "passed" | "skipped">;
+  outcomes: ReadonlyArray<Pick<DebugOutcome, "passed" | "skipped" | "failureKind">>;
+};
+
 /** A cancelled exchange contributes to run.failed. Preserve the explicit outcome as well. */
-export function debugAborted(report: DebugResult) {
-  return report.failureKind === "aborted" || report.outcomes.some(row => row.failureKind === "aborted");
+export function debugVerdict(report: DebugFacts) {
+  if (report.failureKind === "aborted" || report.outcomes.some(row => row.failureKind === "aborted")) return "aborted";
+  if (report.failureKind || report.error || report.scriptStage || report.run.failed ||
+      report.outcomes.some(row => !row.passed && !row.skipped)) return "failed";
+  if (report.run.total > 0 && !report.run.skipped && report.run.total === report.run.passed &&
+      report.outcomes.length === report.run.total && report.outcomes.every(row => row.passed && !row.skipped)) return "passed";
+}
+
+/** Container errors do not change the result of any completed request. Never retain exception strings. */
+export function debugSummary(report: DebugFacts) {
+  const verdict = debugVerdict(report);
+  const stage = scriptStage.safeParse(report.scriptStage).data;
+  const kind = failureKind.safeParse(report.failureKind).data;
+  return { ...(verdict && { verdict }), ...(kind && { failureKind: kind }), ...(stage && { scriptStage: stage }) };
+}
+
+function* debugFailures(report: DebugResult, owner: string): Generator<Item> {
+  if (report.scriptStage || report.error || (report.failureKind && !report.outcomes.some(row => !row.passed && !row.skipped)))
+    yield { kind: "debug", ...debugSummary(report) };
+  yield* outcomes(report.outcomes, "failures", owner, report.sourceProjectRevision);
 }
 
 function scriptMetadata(report: DebugResult) {
@@ -125,7 +151,8 @@ function sectionOf(report: AiReadableReport, section: ReportSection, owner: stri
   const available = (items: Iterable<Item>, partial = false): Section => ({ items, state: partial ? "omitted" : "collected" });
   const absent: Section = { state: "not-collected", items: [] };
   if ("outcomes" in report && "sourceProjectRevision" in report) {
-    if (section === "summary") return available([{ kind: "debug", ...(debugAborted(report) && {verdict:"aborted"}),
+    if (section === "failures") return available(debugFailures(report, owner));
+    if (section === "summary") return available([{ kind: "debug", ...debugSummary(report),
       ...fields(report.run, "total passed failed skipped"), ...scriptMetadata(report),
       ...fields(report, "startedAt finishedAt exchangeTotal omittedExchangeCount failureCode") }]);
     if (section === "nodes") return absent;

@@ -6,7 +6,7 @@ import { testingWorkflows, testingEnvironments, stressLinks, suiteCaseChoices } 
 import { shallowReactive, watch } from "vue";
 import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
-import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow } from "@apicc/core";
+import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow, DatasetAsset, SuiteAsset } from "@apicc/core";
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
 import type { ApiccApi, ApiDetail, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
 import type { TestingAssets, TestingContext } from "../../../shared/testing.js";
@@ -134,7 +134,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     credentialRemove: async input => CredentialMutationResultSchema.parse(await credentialAction("remove", input.ref, undefined, input.expectedVersion, true)),
   };
   function testingView(): TestingAssets {
-    const applied = project(), latest = execution.latestView?.project;
+    const applied = execution.confirmedProject() ?? project(), latest = execution.latestView?.problems.length ? null : execution.latestView?.project;
     const datasetIds = latest && new Set(latest.datasets?.map(asset => asset.id));
     const suiteIds = latest && new Set(latest.suites?.map(asset => asset.id));
     return {
@@ -146,6 +146,31 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       workflows: testingWorkflows(applied),
       cases: suiteCaseChoices(applied, locator()), stressLinks:stressLinks(applied),
     };
+  }
+  async function writeTestingAsset(input: TestingContext, where: ProjectLocator, list: "datasets" | "suites", id: string,
+    asset?: DatasetAsset | SuiteAsset, create = false) {
+    assertDatasetContext(input);
+    assertApiScope(where);
+    if (readOnly() || execution.projectAccessLost || !execution.visible) throw new Error("online-project-read-only");
+    if (asset && asset.id !== id) throw new Error("online-session-changed");
+    if (input.revision !== execution.view?.assets.version || execution.hasProjectUpdates) throw new Error("version_conflict");
+    // Only edit the accepted project. Never promote an unrelated whole-project draft
+    // or append an update to an object that has already been removed.
+    const draft = clone(confirmed());
+    const items: (DatasetAsset | SuiteAsset)[] = draft[list] ??= [];
+    const index = items.findIndex(item => item.id === id);
+    if (create !== (index < 0)) throw new Error("version_conflict");
+    if (!asset) items.splice(index, 1);
+    else if (create) items.push(asset);
+    else items[index] = asset;
+    try { await execution.saveProject(ContractProjectSchema.parse(draft), "api-buffer"); }
+    catch (error) {
+      if (input.root === editorRoot() && /version_conflict|forbidden|online-project-access-lost/.test(String(error)))
+        await execution.checkForUpdates();
+      throw error;
+    }
+    if (input.root !== editorRoot() || execution.projectAccessLost) throw new Error("online-session-changed");
+    return testingView();
   }
   // Reuse the draft identity across retries. A write may have succeeded even
   // if the user switched projects before its acknowledgement arrived.
@@ -242,9 +267,11 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       throw new Error("online-editor-operation-unavailable");
     },
     listTestingAssets: async () => testingView(), assertionOperators: () => api.assertionOperators(),
-    saveDataset: async input => { assertDatasetContext(input.context); const asset = DatasetAssetSchema.parse(input.asset); await change(draft => { draft.datasets = [...(draft.datasets ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
-    saveSuite: async input => { assertDatasetContext(input.context); const asset = SuiteAssetSchema.parse(input.asset); await change(draft => { draft.suites = [...(draft.suites ?? []).filter(item => item.id !== asset.id), asset]; }); return testingView(); },
-    deleteTestingAsset: async input => { assertDatasetContext(input.context); const target = input.target; await change(draft => { if (target.kind === "dataset") draft.datasets = draft.datasets?.filter(item => item.id !== target.locator.datasetId); else draft.suites = draft.suites?.filter(item => item.id !== target.locator.suiteId); }); return testingView(); },
+    saveDataset: input => writeTestingAsset(input.context, input.locator, "datasets", input.locator.datasetId, DatasetAssetSchema.parse(input.asset), input.create),
+    saveSuite: input => writeTestingAsset(input.context, input.locator, "suites", input.locator.suiteId, SuiteAssetSchema.parse(input.asset), input.create),
+    deleteTestingAsset: ({ context, target }) => target.kind === "dataset"
+      ? writeTestingAsset(context, target.locator, "datasets", target.locator.datasetId)
+      : writeTestingAsset(context, target.locator, "suites", target.locator.suiteId),
     wfList: async () => project().workflows.map(workflow => ({ consumers: workflowUsages(project(), workflow.id), id: workflow.id, name: workflow.name, status: workflow.status, locator: { ...locator(), workflowId: workflow.id } })),
     wfGet: async where => { const workflow = project().workflows.find(item => item.id === where.workflowId); if (!workflow) throw new Error("workflow-not-found"); return { workflow: clone(workflow), locator: where }; },
     wfCreate: async input => {
@@ -441,7 +468,8 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     return drafts;
   }
   const envs = useEnvsStore(bridge, getContext);
-  const testing = createTestingStore(bridge, { retainDrafts:true, confirmDiscard, getActive: () => execution.project ? { ...getContext(), project: locator() } : null });
+  const testing = createTestingStore(bridge, { retainDrafts:true, onlineView: testingView, confirmDiscard,
+    getActive: () => execution.project && !execution.projectAccessLost ? { ...getContext(), project: locator() } : null });
   const workflowDesign = useWorkflowDesignStore(bridge, getContext); const wfList = useWfListStore(bridge, getContext);
   const editor = useEditorStore(bridge, getContext); const cases = useCasesStore(bridge, editor);
   const scopes = new Map<string, { context: OnlineExecutionContext; project: ProjectLocator }>();
@@ -493,14 +521,8 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     const tree = toTreeNode(facade()); if (tree.kind === "root") workspace.tree = tree;
     const reportCurrentError = (error: Error) => { if (root === editorRoot()) execution.error = error.message; };
     void envs.load(locator()).catch(reportCurrentError);
-    void testing.activate(root, locator(), readOnly(), true).then(async () => {
-      if (root !== editorRoot() || !testing.view) return;
-      if (!testing.dirty && testing.view.context.revision !== execution.view?.assets.version) await testing.refresh();
-      else if (previous && previous[4] !== next[4]) {
-        // A recovered directory change may leave the server version pending. Keep dirty suite edits.
-        testing.view.collections = displayCollections(project()).map(({id,name}) => ({id,name}));
-        await testing.refreshCases();
-      }
+    void testing.activate(root, locator(), readOnly(), true).then(() => {
+      if (root === editorRoot()) testing.reconcileOnline();
     }).catch(reportCurrentError);
     void wfList.load(root, locator()).catch(reportCurrentError);
   }, { immediate: true });
@@ -530,6 +552,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   // Compare the accepted view with the saved editor baseline, never the working copy.
   const stopRevision = watch(() => execution.view, view => {
     if (!view?.project || !execution.project || view.problems.length || execution.projectAccessLost) return;
+    if (view.assets.version !== testing.view?.context.revision) testing.reconcileOnline();
     const root = editorRoot();
     for (const session of Object.values(editor.sessions)) {
       if (session.root !== root || session.sourceApiRevision === view.assets.manifestHash) continue;

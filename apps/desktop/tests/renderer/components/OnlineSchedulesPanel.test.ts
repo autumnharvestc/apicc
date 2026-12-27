@@ -15,12 +15,12 @@ import { OnlineJobSchema } from '../../../src/shared/online/execution.js';
 import { ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
 
 enableAutoUnmount(afterEach);
-function projectFixture(saved = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history') {
+function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history') {
   const calls: Array<Record<string, any>> = [];
   const executionCalls: Array<Record<string, any>> = [];
   let statusGate: Promise<void> | undefined; let mismatchJob = false;
   let listNext: string | null = null;
-  let historyPaging = false; let options = scheduleOptions(); let savedRow = scheduleView();
+  let historyPaging = false; let options = scheduleOptions(); let savedRow = typeof saved === 'boolean' ? scheduleView() : saved;
   let detailGate: Promise<void> | undefined;
   let previewGate: Promise<void> | undefined; let prepareGate: Promise<void> | undefined;
   let previewNotices = ['schedule-min-interval']; let dstGapHistory = false;
@@ -167,6 +167,8 @@ it('shows an explicit empty result when server preview has no future trigger', a
     f.online.schedules.previewResult = { ...f.online.schedules.previewResult!, candidates: [], notices: [] };
     await flushPromises();
     expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('没有后续触发时间');
+    expect(f.view.get('[data-testid="schedule-risk-confirm"]').attributes('disabled')).toBeDefined();
+    expect(f.view.get('.risk').text()).toContain('未来');
     f.i18n.global.locale.value = 'en'; await flushPromises();
     expect(f.view.get('[data-testid="schedule-preview-results"]').text()).toContain('No future trigger times');
     expect(f.view.get('[data-testid="schedule-update"]').text()).toBe('Save');
@@ -508,6 +510,73 @@ it.each([['draft', '请先保存项目草稿'], ['local', '仅本机材料不能
     expect(save.attributes('disabled')).toBeDefined();
     expect(f.calls.filter(c => c.operation === 'prepare' || c.operation === 'save')).toEqual([]);
   } finally { f.execution.setVisible(false); }
+});
+
+it('saves an ended one-time schedule paused and only enables the new version after confirmation', async () => {
+  const ended = { ...scheduleView(), enabled: true, rule: { kind: 'once' as const, atUtc: '2020-01-01T00:00:00Z', timeZone: 'Asia/Shanghai' },
+    evaluatedThroughUtc: '2020-01-01T00:00:00Z', lastAdmittedPlannedAtUtc: '2020-01-01T00:00:00Z' };
+  const f = projectFixture(ended);
+  try {
+    await inspectSaved(f);
+    expect(f.view.get('.plan-state').text()).toBe('已结束');
+    const at = f.view.get<HTMLInputElement>('[data-testid="schedule-at"]');
+    const future = '2035-05-01T00:00:00.123456789Z';
+    await at.setValue(future);
+    await f.view.get('[data-testid="schedule-discard"]').trigger('click');
+    expect(at.element.value).toBe(ended.rule.atUtc);
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(0);
+    await at.setValue(future);
+    expect(f.view.get('[data-testid="schedule-update"]').text()).toContain('暂停');
+    await f.view.get('[data-testid="schedule-update"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update').map(c => c.input)).toEqual([
+      { expectedVersion: ended.version, enabled: false, rule: { ...ended.rule, atUtc: future } },
+    ]);
+    expect(f.view.get('.plan-state').text()).toBe('已暂停');
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeDefined();
+    await f.view.get('[data-testid="schedule-risk-confirm"]').setValue(true);
+    await f.view.get('[data-testid="schedule-enable"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update').map(c => c.input).slice(1)).toEqual([
+      { expectedVersion: '9007199254740996', enabled: true },
+    ]);
+  } finally { f.execution.setVisible(false); }
+});
+
+it('shows the same one-time completion in a refreshed list and an open detail without losing edits', async () => {
+  const row = { ...scheduleView(), enabled: true, nextPlannedAtUtc: '2035-01-01T00:00:00.123456789Z' };
+  const f = projectFixture(row);
+  try {
+    await inspectSaved(f);
+    const name = f.view.get<HTMLInputElement>('[data-testid="schedule-name"]');
+    await name.setValue('In progress');
+    Object.assign(row, { nextPlannedAtUtc: null, evaluatedThroughUtc: row.nextPlannedAtUtc, lastAdmittedPlannedAtUtc: row.nextPlannedAtUtc });
+    await f.online.schedules.load(f.context); await flushPromises();
+    expect(f.view.get('[data-testid="schedule-open"]').text()).toContain('已结束');
+    expect(f.view.get('.plan-state').text()).toBe('已结束');
+    expect(name.element.value).toBe('In progress');
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(0);
+  } finally { f.execution.setVisible(false); }
+});
+
+it('expires a one-time confirmation while the panel stays open and blocks a past instant on reload', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  vi.setSystemTime(new Date('2035-01-01T00:00:00Z'));
+  const f = projectFixture(true);
+  try {
+    await inspectSaved(f);
+    const risk = f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]');
+    await risk.setValue(true);
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000); await flushPromises();
+    expect(risk.element.checked).toBe(false);
+    expect(risk.attributes('disabled')).toBeDefined();
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeDefined();
+    expect(f.view.get('.risk').text()).toContain('未来');
+    f.i18n.global.locale.value = 'en';
+    await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises();
+    expect(f.view.get('.risk').text()).toContain('future');
+    expect(f.view.get('[data-testid="schedule-risk-confirm"]').attributes('disabled')).toBeDefined();
+    expect(f.calls.filter(c => c.operation === 'update')).toHaveLength(0);
+  } finally { f.execution.setVisible(false); vi.useRealTimers(); }
 });
 
 it('saves name and notifications only, preserving the untouched nanosecond rule and decimal version', async () => {

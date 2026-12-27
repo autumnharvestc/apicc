@@ -23,6 +23,10 @@ const messages = {
     accepted: "Task submitted to agent.", finished: "Run finished.", inspect: "View this run", cancel: "Cancel", submitting: "Sending task…",
     confirmAnother: "The outcome of submission {id} is unknown. This target may already be running. Start a separate new task? Cancel to keep the original submission.",
     "prior-submission": "The original submission is selected. View this run to check its status.",
+    "preview-required": "Review the external data preview, then run the suite to confirm.",
+    "source-unavailable": "Cannot read the selected local data file. Restore the file, then preview again.",
+    finishTask: "Cancel the active task or wait for it to finish before quitting.",
+    stopDeclined: "The task did not accept cancellation. Check its status and try again.",
     sourceChanged: "The execution context changed. Launch again to confirm the target.",
   },
   "zh-CN": {
@@ -47,6 +51,10 @@ const messages = {
     planEnvironment: "目标指定", inputs: "运行输入", required: "必填", missingInput: "请输入 {name}。",
     data: "数据集", noData: "无", loading: "正在读取已保存的执行范围…", busy: "任务正在发起或执行…",
     accepted: "任务已提交至代理。", finished: "运行已结束。", inspect: "查看本次运行", cancel: "取消", submitting: "正在提交任务…",
+    "preview-required": "请核对外接数据的预览，再次点击运行以确认。",
+    "source-unavailable": "无法读取所选本地数据文件，请还原文件后重新预览。",
+    finishTask: "请先取消正在运行的任务或等待任务结束，再退出应用。",
+    stopDeclined: "任务未接受取消请求，请核对状态后重试。",
     sourceChanged: "执行上下文已变化，请再次发起以确认目标。",
   },
 };

@@ -98,7 +98,16 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
         store.recheckOptions = false;
         authorityLoaded = true;
         const page = SchedulePageSchema.parse(await api.onlineScheduling({ operation: 'list', context, limit: 25 }));
-        if (listCurrent()) { store.items = page.items; store.nextBeforeId = page.nextBeforeId; }
+        if (listCurrent()) {
+          store.items = page.items; store.nextBeforeId = page.nextBeforeId;
+          // Consuming a one-time trigger advances the cursor without changing the edit version.
+          const selected = store.selected;
+          if (selected?.rule.kind === 'once' && selected.nextPlannedAtUtc) {
+            const finished = page.items.find(item => item.id === selected.id && item.version === selected.version &&
+              item.workspaceId === selected.workspaceId && item.projectId === selected.projectId && !item.nextPlannedAtUtc && item.evaluatedThroughUtc);
+            if (finished) store.selected = finished;
+          }
+        }
       } catch (error) { if (current(token, context) && (authorityLoaded ? request === listSequence : authority === optionsSequence)) store.error = error instanceof Error ? error.message : String(error); }
     },
     async loadMore() {

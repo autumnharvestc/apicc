@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { resolveOwnedProcessHelper } from "../../src/source-host/tools.js";
 import { buildSourceHostResources } from "../../scripts/build-source-host-resources.mjs";
-import { mkdtemp, mkdir, readFile, writeFile, copyFile, readdir, rm, access } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, copyFile, readdir, rm, access, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -58,11 +58,21 @@ it("builds the native resource and copies source with artifact integrity metadat
   } else expect(await access(join(directory, "owned-process.exe")).then(() => true, () => false)).toBe(false);
 }));
 
-it("the actual execution build emits the application helper resource", async () => {
-  await exec(process.execPath, ["--run", "build"], { cwd: join(root, "packages/execution"), windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 60000 });
-  const resourcePath = join(root, "packages/execution/dist/source-host", process.platform === "win32" ? "owned-process.exe" : "owned-process.cs");
-  expect(await access(resourcePath).then(() => true, () => false)).toBe(true);
-}, 60000);
+it("the actual execution build emits the application helper resource", async () => withDirectory(async directory => {
+  // Start without dist. Rebuilding the Windows helper in the checkout would change
+  // the bytes consumed by other tests and let stale files mask a broken build.
+  await isolatedIdentityTree(directory);
+  const cwd = join(directory, "packages/execution");
+  await symlink(join(root, "packages/execution/node_modules"), join(cwd, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  await exec(process.execPath, ["--run", "build"], { cwd, windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 60000 });
+  const resources = join(cwd, "dist/source-host");
+  expect(await readFile(join(resources, "owned-process.cs"))).toEqual(await readFile(join(root, sourcePath)));
+  if (process.platform === "win32") {
+    const exe = await readFile(join(resources, "owned-process.exe"));
+    expect(exe.subarray(0, 2).toString()).toBe("MZ");
+    expect(JSON.parse(await readFile(join(resources, "owned-process.resource.json"), "utf8")).executableSha256).toBe(digest(exe));
+  }
+}), 60000);
 
 async function isolatedIdentityTree(directory: string) {
   const manifest = JSON.parse(await readFile(join(root, "packages/execution/build-identity-sources.json"), "utf8"));

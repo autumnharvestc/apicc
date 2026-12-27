@@ -4,10 +4,10 @@ import WorkflowScope from "./WorkflowScope.vue";
 import { inject, computed, ref, shallowRef, watch, onBeforeUnmount } from "vue";
 import { useI18n } from "vue-i18n";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
-import type { JsonValue, SavedStressPlan, SuitePreview, Workflow } from "@apicc/core";
+import type { JsonValue, SavedStressPlan, Workflow } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import type { CollectionLaunchPreview } from "../../../shared/collection-launch.js";
-import type { SuiteInvocation, TestingAssets } from "../../../shared/testing.js";
+import type { LocalSuitePreview, SuiteInvocation, TestingAssets } from "../../../shared/testing.js";
 import type { LocalLaunchProps } from "../execution/localLaunch.js";
 import type { CollaborationLocalSource } from "../../../shared/online/collaboration.js";
 import { buildSavedCaseInvocation, type LaunchKind } from "../execution/launch.js";
@@ -27,7 +27,7 @@ const position = useWorkbenchPosition(() => scope.value);
 const kind = computed<LaunchKind>({ get: () => position.value.launchTarget?.kind ?? "module", set: kind => { position.value.launchSearch = ""; position.value.launchTarget = { kind, id: "" }; } });
 const selected = computed({ get: () => position.value.launchTarget?.id ?? "", set: id => { position.value.launchTarget = { kind: kind.value, id }; } });
 const catalog = shallowRef<TestingAssets | null>(null), plans = shallowRef<SavedStressPlan[]>([]);
-const collection = shallowRef<CollectionLaunchPreview>(), suitePreview = shallowRef<SuitePreview & { dataDigest?: string }>(), workflow = shallowRef<Workflow>();
+const collection = shallowRef<CollectionLaunchPreview>(), suitePreview = shallowRef<LocalSuitePreview>(), workflow = shallowRef<Workflow>();
 const readError = ref(""), previewError = ref(""), notice = ref("");
 const loading = ref(false), reading = ref(false), starting = ref(false), refresh = ref(0);
 const allowDraft = ref(false), inputs = shallowRef<Record<string, JsonValue>>(), inputsValid = ref(false);
@@ -109,7 +109,7 @@ function suiteInput(): SuiteInvocation {
     invocationId: crypto.randomUUID(), evidenceMode: props.testing.evidenceMode,
     overrides: { allowDraft: allowDraft.value, ...(props.environmentId ? { environmentId: props.environmentId } : {}) } };
 }
-watch([kind, selected, () => props.environmentId, allowDraft, catalog], async () => {
+watch([kind, selected, () => props.environmentId, allowDraft, () => props.testing.evidenceMode, catalog], async () => {
   const read = ++previewRead, data = catalog.value;
   collection.value = undefined; workflow.value = undefined; suitePreview.value = undefined; previewError.value = "";
   if (!data) { reading.value = false; return; }
@@ -227,8 +227,8 @@ async function start(confirmOrigin = false) {
       const input = suiteInput(), before = suitePreview.value;
       const actual = await props.api.previewSuite(input);
       if (!stillSelected() || captured !== intent.value || reason.value) return;
-      if (JSON.stringify(actual) !== JSON.stringify(before)) { changed(); return; }
-      const result = await props.testing.run(input.overrides, { context, suiteId: suite.value.id, expectedDataDigest: actual.dataDigest });
+      if (suitePreview.value !== before || JSON.stringify(actual) !== JSON.stringify(before)) { changed(); return; }
+      const result = await props.testing.run(input.overrides, { context, suiteId: suite.value.id, preview: before });
       file = result?.archiveFile;
       if (result) feedback = verdictText(result.result.suite?.verdict);
     } else if (workflow.value) {
@@ -258,7 +258,10 @@ async function start(confirmOrigin = false) {
       const pending = ownerPosition.pendingLocalLaunch;
       if (pending?.token === token && pending.kind === 'stress' && pending.stopping && /\bNETWORK_PREPARATION_ABORTED\b/.test(String(error))) {
         notice.value = verdictText('cancelled');
-      } else if (/run-launch-preview-changed|revision-conflict|root\/revision changed/.test(String(error))) changed();
+      } else if (suite.value && String(error).includes("run-launch-source-unavailable")) {
+        suitePreview.value = undefined;
+        previewError.value = label("source-unavailable");
+      } else if (/run-launch-preview-(changed|required)|revision-conflict|root\/revision changed/.test(String(error))) changed();
       else { notice.value = launchError(error, label); props.reportError(error); }
     }
   } finally {
@@ -326,6 +329,7 @@ async function cancel() {
       </div>
     </section>
     <template #actions>
+      <button v-if="suite && previewError" type="button" class="launch-secondary" data-testid="suite-preview-retry" :disabled="busy || loading || reading" @click="refresh++">{{ t("quality.scope") }}</button>
       <button v-if="lastResult" type="button" class="launch-secondary" data-testid="launch-share-result" @click="emit('collaboration', lastResult)">{{ t("collaboration.publishToProject") }}</button>
       <button v-if="debugHistoryId" type="button" class="launch-secondary" data-testid="launch-open-debug" @click="emit('open-debug-record', debugHistoryId)">{{ label("inspect") }}</button>
       <button v-if="archive" type="button" class="launch-secondary" data-testid="launch-open-record" @click="emit('records', archive)">{{ label('inspect') }}</button>

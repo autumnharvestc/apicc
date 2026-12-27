@@ -5,7 +5,7 @@ import type { McpExecutionLimits, McpRunHandle } from "./execution.js";
 import type { McpSource, McpRun, McpRunFailure } from "./source.js";
 import { registerOwnedRunReader } from "./executionCapabilities.js";
 import { ownedReport } from "./reports.js";
-import { debugAborted } from "./reportSections.js";
+import { debugVerdict } from "./reportSections.js";
 import { boundedJson } from "./pagination.js";
 import { bindPrivateRoot, localHistory } from "./retainedRuns.js";
 
@@ -48,10 +48,7 @@ export function ordinaryVerdict(report: AiReadableReport) {
     if (verdict==="passed"||verdict==="failed"||verdict==="aborted") return verdict;
     return report.moduleStopped ? "aborted" : report.failed ? "failed" : report.passed ? "passed" : undefined;
   }
-  if ("run" in report) {
-    if (debugAborted(report)) return "aborted";
-    return report.run.failed ? "failed" : report.run.passed ? "passed" : undefined;
-  }
+  if ("run" in report) return debugVerdict(report);
 }
 
 export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimits = {}, privateRoot?: string) {
@@ -168,10 +165,12 @@ export function createOwnedLocalRuns(source: McpSource, limits: McpExecutionLimi
         if (privateRoot && run.preferenceKey) {
           try {
             const native = outputOf(payload);
-            const report = run.payload && native ? readableReport(native, run.contractProjectId) : undefined;
-            if (report) run.view.verdict = ordinaryVerdict(report);
+            // Keep the verified terminal fact even when the detail exceeds the byte
+            // quota or another completion has already displaced this run.
+            const report = native ? readableReport(native, run.contractProjectId) : undefined;
+            if (report && run.view.verdict !== "cancelled") run.view.verdict = ordinaryVerdict(report);
             const failure = "executionFact" in payload ? payload : undefined;
-            localHistory(source, run.preferenceKey, run.contractProjectId, limits).settle(run.view, report, failure);
+            localHistory(source, run.preferenceKey, run.contractProjectId, limits).settle(run.view, run.payload ? report : undefined, failure);
             if (limits.localRetentionMs === 0) run.view.reportState = "not-retained";
           } catch { run.view.reportState = "not-retained"; }
         }

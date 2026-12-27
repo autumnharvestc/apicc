@@ -8,7 +8,7 @@ import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
 import {catalog,resolveTarget,apis,caseId,selectionFacts,type CatalogItem} from "./catalog.js";
 import {projectReference} from "./scope.js";
 import {fixedBinding,reservations} from "./reservations.js";
-import {conclusion} from "./runCommands.js";
+import {conclusion,resultStatus} from "./runCommands.js";
 import {runTargetKey} from "./runQuery.js";
 import type {Operation,OperationContext as Ctx} from "./operations.js";
 
@@ -127,9 +127,12 @@ async function readResult(c:Ctx,runId:string) {
   if(run.projectId!==c.project.projectId)throw Error("project-scope-mismatch");
   if(run.state==="ended"&&run.verdict==="cancelled")return {runId:run.runId,reportId:run.reportId,status:"cancelled"};
   if(run.state!=="ended"||run.reportState==="pending")return {runId:run.runId,status:run.state==="unknown"?"unknown":"accepted"};
+  if(run.location?.kind==="local" && (run.reportState==="expired" || run.reportState==="not-retained")) {
+    return {runId:run.runId,reportId:run.reportId,reportState:run.reportState,status:resultStatus(run.verdict)};
+  }
   const report=await c.source.getReport(run.runId,{},c.signal,c.project.projectId,c.project.groupId);
   if(projectReference(c.source,report.project)!==projectReference(c.source,c.project))throw Error("project-scope-mismatch");
-  return {runId:run.runId,reportId:report.reportId,status:conclusion(report,run.verdict)};
+  return {runId:run.runId,reportId:report.reportId,reportState:run.reportState,status:conclusion(report,run.verdict)};
 }
 async function view(c:Ctx,id:string){
   const record=cliBatch(c).batch(id);

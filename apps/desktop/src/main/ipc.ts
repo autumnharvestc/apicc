@@ -1574,5 +1574,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     }
   }
 
-  return { handle, handleTransport, pluginsRuntime, hasActiveStress: () => stress.isActive() || !!onlineExecution?.hasActiveLocalStress(), stopMocks: () => mockManager.stopAll(), stopSynchronization: () => synchronization?.close() ?? Promise.resolve(), stopOnlineExecutions: () => onlineExecution?.close() ?? Promise.resolve() };
+  return { handle, handleTransport, pluginsRuntime,
+    hasActiveModule: () => collectionsInFlight.size > 0,
+    hasActiveStress: () => stress.isActive() || !!onlineExecution?.hasActiveLocalStress(), stopMocks: () => mockManager.stopAll(), stopSynchronization: () => synchronization?.close() ?? Promise.resolve(), stopOnlineExecutions: () => onlineExecution?.close() ?? Promise.resolve() };
 }

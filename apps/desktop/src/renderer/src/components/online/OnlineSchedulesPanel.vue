@@ -65,10 +65,37 @@ const savedSummary = computed(() => {
   const rule = row.rule.kind === 'once' ? row.rule.atUtc : row.rule.expression;
   return { name, agent, env, rule, targetId: tx.kind === 'workflow' ? tx.workflowId : tx.kind === 'suite' ? tx.suiteId : '', zone: row.rule.timeZone, next: row.nextPlannedAtUtc };
 });
-const canEnable = computed(() => canManage.value && !props.schedules.busy && !snapshotChanged.value &&
+const reschedulingOnce = computed(() => {
+  const old = props.schedules.selected?.rule;
+  if (!old || !ruleTouched.value) return false;
+  return old.kind === 'once' ? ruleMode.value !== 'once' || old.atUtc !== atUtc.value || old.timeZone !== zone.value
+    : ruleMode.value === 'once';
+});
+const onceDeadline = computed(() => {
+  const row = props.schedules.selected;
+  return row && !row.enabled && row.rule.kind === 'once' ? Date.parse(row.rule.atUtc) : null;
+});
+const elapsed = ref(false);
+watch(onceDeadline, (deadline, _, cleanup) => {
+  let timer: ReturnType<typeof setTimeout>;
+  function check() {
+    const remaining = deadline === null ? Infinity : deadline - Date.now();
+    elapsed.value = remaining <= 0;
+    if (deadline !== null && remaining > 0) timer = setTimeout(check, Math.min(remaining, 2_147_483_647));
+  }
+  check();
+  cleanup(() => clearTimeout(timer));
+}, { immediate: true });
+const noNext = computed(() => elapsed.value || props.schedules.previewResult?.candidates.length === 0 ||
+  !!props.schedules.selected && scheduleStatus(props.schedules.selected) === 'ended');
+watch(noNext, blocked => { if (blocked) riskConfirmed.value = false; }, { flush: 'sync' });
+const canEnable = computed(() => canManage.value && !props.schedules.busy && !snapshotChanged.value && !noNext.value &&
   !editorDirty.value && !draftConflict.value && !props.schedules.refreshCandidate && !!props.schedules.selected && !props.schedules.selected.enabled && !!props.schedules.options?.schedulerAvailable);
 function enableSaved() {
-  if (canEnable.value && riskConfirmed.value) return props.schedules.update({enabled:true});
+  if (onceDeadline.value !== null && onceDeadline.value <= Date.now()) elapsed.value = true;
+  if (!canEnable.value || !riskConfirmed.value) return;
+  riskConfirmed.value = false;
+  return props.schedules.update({enabled:true});
 }
 function rememberForm() { if (!initializing && formOwner) props.schedules.writeEditorDraft({ ...formOwner, baseline: baseline.value, baselineValues: copy(baselineValues), values: values() }, editorDirty.value); }
 watch(Object.values(formFields), rememberForm, { deep: true, flush: 'sync' });
@@ -270,6 +297,7 @@ async function update() {
   const patch: Omit<ScheduleUpdate, 'expectedVersion'> = {};
   if (name.value !== row.name) patch.name = name.value;
   if (ruleTouched.value) patch.rule = rule();
+  if (reschedulingOnce.value) patch.enabled = false;
   const p = policies(); if (JSON.stringify(p) !== JSON.stringify(row.policies)) patch.policies = p;
   const n = notifications(); if (JSON.stringify(n) !== JSON.stringify(row.notifications)) patch.notifications = n;
   const owner = formOwner && JSON.stringify([formOwner.context, formOwner.id]); submittingOwner = owner;
@@ -330,9 +358,10 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
           <label>{{ t('scheduleEditor.zone') }}<input v-model="zone" data-testid="schedule-zone" /></label>
           <template v-if="ruleMode === 'daily' || ruleMode === 'weekly'"><input v-model="clockTime" data-testid="schedule-time" type="time" :aria-label="t('scheduleHistory.planned')" /><select v-if="ruleMode === 'weekly'" v-model="weekday" data-testid="schedule-weekday" :aria-label="t('scheduleEditor.weekday')"><option v-for="day in ['MON','TUE','WED','THU','FRI','SAT','SUN']" :key="day" :value="day">{{ t('scheduleEditor.days.' + day) }}</option></select></template>
           <label v-if="ruleMode === 'cron'">{{ t('scheduleEditor.cron') }}<input v-model="cron" data-testid="schedule-cron" /></label>
-          <label v-if="ruleMode === 'once'">{{ t('scheduleEditor.atUtc') }}<input v-model="atUtc" data-testid="schedule-at" placeholder="2035-01-01T00:00:00.000Z" /></label>
+          <label v-if="ruleMode === 'once'" class="once-instant">{{ t('scheduleEditor.atUtc') }}<input v-model="atUtc" data-testid="schedule-at" placeholder="2035-01-01T00:00:00.000Z" /></label>
           <details v-if="ruleMode !== 'once'" class="dst"><summary>{{ t('scheduleEditor.dst') }}</summary><label>{{ t('scheduleEditor.dst') }}<select v-model="dstOverlap"><option value="first">{{ t('scheduleEditor.first') }}</option><option value="both">{{ t('scheduleEditor.both') }}</option></select></label></details>
         </fieldset>
+        <p v-if="reschedulingOnce" role="status">{{ t('scheduleEditor.rescheduleHint') }}</p>
         <button data-testid="schedule-preview" @click="previewRule">{{ t('scheduleEditor.preview') }}</button>
         <p v-if="schedules.requiresPreview && canManage" role="status">{{ locText('已保留规则草稿。请重新预览触发时间后再保存。', 'Your rule draft was kept. Preview the run times again before saving.') }}</p>
         <section v-if="schedules.previewResult" ref="previewPanel" class="plan-preview" data-testid="schedule-preview-results">
@@ -362,9 +391,9 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
             <div>{{ savedSummary.env || t('runImprovements.unavailable') }} · {{ savedSummary.agent || t('runImprovements.unavailable') }}</div>
             <details><summary>{{ t('scheduleOriginal.fingerprint') }}</summary><code>{{ savedSummary.targetId }} · {{ schedules.selected.execution.agentId }}</code></details>
             <div>{{ savedSummary.rule }} · {{ savedSummary.zone }}</div>
-            <div v-if="savedSummary.next || (!editorDirty && schedules.previewResult?.candidates[0])">{{ t('runImprovements.next') }} · {{ savedSummary.next || schedules.previewResult?.candidates[0]?.plannedAtUtc }} UTC</div>
-            <button v-if="!savedSummary.next && !editorDirty && !draftConflict && !schedules.previewResult" type="button" @click="previewRule">{{ t("runImprovements.previewSaved") }}</button>
-            <span v-if="!savedSummary.next && !editorDirty && !draftConflict && schedules.previewResult && !schedules.previewResult.candidates.length">{{ t("runImprovements.noNext") }}</span>
+            <div v-if="savedSummary.next || (!noNext && !editorDirty && schedules.previewResult?.candidates[0])">{{ t('runImprovements.next') }} · {{ savedSummary.next || schedules.previewResult?.candidates[0]?.plannedAtUtc }} UTC</div>
+            <button v-if="!noNext && !savedSummary.next && !editorDirty && !draftConflict && !schedules.previewResult" type="button" @click="previewRule">{{ t("runImprovements.previewSaved") }}</button>
+            <p v-if="!savedSummary.next && !editorDirty && !draftConflict && noNext" role="status">{{ t("scheduleCodes.schedule-no-future-trigger") }}</p>
           </div>
           <template v-if="!schedules.selected.enabled">
             <p v-if="editorDirty" role="status">{{ t('runImprovements.saveFirst') }}</p><p>{{ t('scheduleEditor.riskHint') }}</p><p>{{ t('scheduleEditor.scriptRisk') }}</p><label><input v-model="riskConfirmed" :disabled="!canEnable" type="checkbox" data-testid="schedule-risk-confirm" />{{ t('scheduleEditor.confirmRisk') }}</label><button data-testid="schedule-enable" :disabled="!canEnable || !riskConfirmed" @click="enableSaved">{{ t('scheduleEditor.enable') }}</button>
@@ -400,7 +429,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <span v-if="draftConflict" role="alert">{{ t('scheduleCodes.version_conflict') }}</span>
         <button v-if="editorDirty || draftConflict || schedules.refreshCandidate" data-testid="schedule-discard" :disabled="schedules.busy" @click="discardForm">{{ t('common.cancel') }}</button>
         <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || schedules.requiresPreview || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
-        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || schedules.requiresPreview || snapshotChanged || draftConflict" @click="action(update)">{{ t('runRecords.saveSettings') }}</button>
+        <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || schedules.requiresPreview || snapshotChanged || draftConflict" @click="action(update)">{{ t(reschedulingOnce ? 'scheduleEditor.saveAndPause' : 'runRecords.saveSettings') }}</button>
           <button class="primary" :disabled="!canManage || schedules.busy || (!schedules.selected.enabled && snapshotChanged)" data-testid="schedule-action-options" @click="showPlanActions">{{ t(schedules.selected.enabled ? 'scheduleEditor.pauseOptions' : 'scheduleEditor.enableOptions') }}</button></template>
       </footer>
       </template>
@@ -441,4 +470,6 @@ dl { display:grid; grid-template-columns:minmax(90px,28%) minmax(0,1fr); gap:5px
 .plan-heading,.plan-actions { flex:none; }
 .plan-preview ol { display:flex; flex-wrap:wrap; gap:7px 12px; padding-left:0; list-style:none; margin:4px 0; }
 .trigger-rule .dst { font-size:12px; color:var(--text-muted); }
+.trigger-rule .once-instant { max-width:100%; flex-wrap:wrap; }
+.once-instant input { width:34ch; font-family:monospace; }
 </style>

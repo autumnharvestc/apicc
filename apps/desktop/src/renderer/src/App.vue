@@ -19,7 +19,7 @@ import { hasOnlinePlanEdits, planEdits } from "./stores/onlinePlanDrafts.js";
 import { useLayerFocus } from "./stores/layerFocus.js";
 import { placeKey, useNavigation, type Place, type DraftLink } from "./stores/navigation.js";
 import { clearReports, reportAvailable, reportForWorkflow } from "./stores/navigationReports.js";
-import { newWorkbenchPosition, workbenchPositionKey } from "./stores/workbenchPosition.js";
+import { newWorkbenchPosition, workbenchPositionKey, type PendingLocalLaunch } from "./stores/workbenchPosition.js";
 import { EllipsisOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -684,6 +684,19 @@ onMounted(async () => {
 const SUB_VIEWS: ApiSubView[] = API_SUB_VIEWS;
 // 项目模块保持原状态；主页/项目页面选择只由 tabs.selectedPage 控制。
 const positions = new Map<string, { owner: string; position: ReturnType<typeof newWorkbenchPosition> }>();
+// The invocation belongs to the project, not its disposable tab or editor drafts.
+type LocalTask = { root: string; project: ProjectLocator; name: string; launch: PendingLocalLaunch };
+const localTasks = reactive(new Map<string, LocalTask>());
+function taskSlot(root: string, project: ProjectLocator, name: string) {
+  const key = projectSessionKey(root, project);
+  return computed<PendingLocalLaunch | null>({
+    get: () => localTasks.get(key)?.launch ?? null,
+    set(launch) {
+      if (launch) localTasks.set(key, { root, project: { ...project }, name, launch });
+      else localTasks.delete(key);
+    },
+  });
+}
 const homePosition = newWorkbenchPosition();
 const position = computed(() => {
   const tab = tabs.activeTab;
@@ -693,7 +706,9 @@ const position = computed(() => {
       tab.workspaceRef.workspaceId, online.sessions[tab.workspaceRef.workspaceId]?.projects.find(row => row.id === tab.projectId)?.groupId, tab.projectId]);
   const existing = positions.get(tab.tabId);
   if (existing?.owner === owner) return existing.position;
-  const position = newWorkbenchPosition();
+  const position = newWorkbenchPosition(isLocalProjectTab(tab)
+    ? taskSlot(tab.workspaceRef.dir, tab.projectLocator, tab.projectName) : undefined);
+  if (position.pendingLocalLaunch) position.runPane = "records";
   positions.set(tab.tabId, { owner, position });
   return position;
 });
@@ -830,6 +845,25 @@ watch(activeLocalProjectTab, tab => {
 }, { immediate: true, flush: "sync" });
 const retainedLocalProjectTab = computed(() => isLocalProjectTab(tabs.contextTab) ? tabs.contextTab : null);
 const isHome = computed(() => tabs.selectedPage.kind === "home");
+const backgroundTasks = computed(() => [...localTasks.values()].filter(task =>
+  task.launch.kind !== "stress" && (isHome.value || view.value !== "run" || task.launch.token !== position.value.pendingLocalLaunch?.token)));
+async function showBackgroundTask(task: LocalTask) {
+  await tabs.openProjectTab({ kind: "local", dir: task.root }, { locator: task.project, name: task.name });
+  if (position.value.pendingLocalLaunch?.token !== task.launch.token) return;
+  position.value.runPane = "records";
+  selectModule("run");
+}
+async function cancelBackgroundModule(task: LocalTask) {
+  const { launch } = task;
+  if (launch.stopping || launch.kind !== "module" || localTasks.get(projectSessionKey(task.root, task.project)) !== task) return;
+  launch.stopping = true;
+  try {
+    if (!await run.cancelCollection(task.root, launch.token)) throw new Error(launchLabel("stopDeclined"));
+  } catch (error) {
+    launch.stopping = false;
+    if (localTasks.get(projectSessionKey(task.root, task.project)) === task) reportError(error);
+  }
+}
 const activeOnlineProjectTab = computed(() => {
   const tab = tabs.activeTab;
   return tab && "projectId" in tab ? tab : null;
@@ -1879,6 +1913,7 @@ function onRequestTabCloseCancel() { finishRequestTabClose(false); }
 // 槽 dirty + workflowDesign 单会话 + online 各驻留会话任一缓冲槽 dirty（遍历全表，任务 4
 // 移交口径；判定先例同 editorDirty/projectHasDrafts 的快照比对）。
 function aggregateHasDrafts(): boolean {
+  if (localTasks.size) return true;
   const stressState = onlineAssetsView.value?.stressState;
   if (stressState?.dirty || stressState?.saving) return true;
   if (tabs.tabs.some(tab => tabs.projectHasDrafts(tab.tabId) || tabs.projectSaving(tab.tabId))) return true;
@@ -1905,6 +1940,11 @@ function aggregateHasDrafts(): boolean {
 const closeReview = ref<{tabId?:string}>();
 let continuingExit = false;
 apicc.onDirtyCheck(aggregateHasDrafts, dirty => {
+  if (localTasks.size) {
+    continuingExit = false;
+    reportError(new Error(launchLabel("finishTask")));
+    return "still-reviewing";
+  }
   if (continuingExit) {
     continuingExit=false;
     if (!tabs.tabs.some(tab=>tabs.projectSaving(tab.tabId))) return "continue-review";
@@ -3936,12 +3976,14 @@ const unsaved = computed<DraftLink[]>(() => {
   const tests = currentTesting.value, asset = tests.dataset ?? tests.suite;
   if (tests.current && asset && tests.dirty) {
     const pane = tests.dataset ? "datasets" : "suites";
+    const conflict = tests.diskConflict || tests.onlineConflict || tests.detached;
     result.push({ key:pane+":"+asset.id, place:{ view:"test", pane, id:asset.id, title:asset.name || t("nav."+pane) },
-      status:status(tests.busy, tests.diskConflict, tests.saveFailure), blocked:tests.busy || !!tests.diskConflict, discard:() => tests.discard() });
+      status:status(tests.busy, conflict, tests.saveFailure), blocked:tests.busy || !!conflict || tests.projectReadOnly, discard:() => tests.discard() });
   }
   if (tests.current) for (const other of tests.otherDrafts()) {
     const pane = other.kind === "dataset" ? "datasets" : "suites";
     result.push({ key:pane+":"+other.asset.id, place:{ view:"test", pane, id:other.asset.id, title:other.asset.name || t("nav."+pane) },
+      status:status(false, other.detached), blocked:other.detached || tests.projectReadOnly,
       discard:() => tests.discardDraft(other.key) });
   }
   const edit = currentEditor.value, group = currentCases.value;
@@ -4065,6 +4107,12 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :index="travel.index.value + (originIndex >= 0 ? 1 : 0)" :dirty="dirtyPlace" @go="historyGo" />
         </template>
       </TopBar>
+      <div v-for="task in backgroundTasks" :key="task.launch.token" role="status" class="background-task" data-testid="background-run">
+        <span :title="[task.name, task.launch.name].join(' · ')">{{ task.name }} · {{ launchLabel(task.launch.kind) }} · {{ task.launch.name }}</span>
+        <strong>{{ t(task.launch.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>
+        <button type="button" data-testid="background-run-open" @click="showBackgroundTask(task).catch(reportError)">{{ launchLabel("inspect") }}</button>
+        <button v-if="task.launch.kind === 'module'" type="button" data-testid="background-run-cancel" :disabled="task.launch.stopping || !run.running" @click="cancelBackgroundModule(task)">{{ launchLabel("cancel") }}</button>
+      </div>
       <button v-if="backgroundStress && (backgroundStress !== stress || view !== 'test' || !testStressOpen)"
         data-testid="background-stress" class="background-stress" @click="showBackgroundStress().catch(reportError)">
         {{ t('stressTrust.background', { project: workspace.findProject(backgroundStress.planOwner!.scope)?.label }) }}
@@ -4646,6 +4694,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
 body:has([data-testid="app-root"][inert]) .ant-modal-root:not(:has([data-testid="online-body"], [data-testid="online-logout-impact"])) {
   display: none !important;
 }
+.background-task { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--accent-weak); padding: 5px 12px; font-size: 13px; }
+.background-task span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.background-task strong, .background-task button { flex: none; }
+.background-task button { color: var(--accent); background: var(--control-bg); border: 1px solid var(--accent-border); border-radius: var(--radius-sm, 6px); padding: 3px 9px; cursor: pointer; }
+.background-task button:disabled { opacity: .55; cursor: default; }
 .background-stress { color: var(--ant-color-primary, #2857d7); background: var(--ant-color-primary-bg, #edf4ff); cursor: pointer; border: none; padding: 5px 12px; }
 .exit-impact { max-height: min(240px, 48vh); overflow: auto; overflow-wrap: anywhere; }
 .online-context-unavailable { padding: 16px; }

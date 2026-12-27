@@ -289,6 +289,7 @@ export const DebugResultSchema = z.object({
   ...consoleFields,
   warnings: z.array(z.string()),
   failureKind: OutcomeFailureSchema.optional(),
+  scriptStage: z.enum(["module-pre", "module-post", "folder-pre", "folder-post"]).optional(),
   error: z.string().optional(),
   errorName: z.string().optional(),
 }).strict();

@@ -152,13 +152,16 @@ function expectIsolatedVuRequests(requests: typeof seen) {
   }
 }
 
+// The child host has a 15 s deadline. Include process startup and collection in
+// the harness budget, without changing the request deadline under test (15 ms).
+const workerTestBudgetMs = 20_000;
 it.each([1, 2])("runs real case/data/Cookie isolation with %i workers and reprojects the private marker union", async workerCount => {
   const before = seen.length; const value = await callWorkers(workerCount);
   expect(value).toMatchObject({ kind: "stress", result: { formatVersion: 2, iterations: { completed: 4 }, requests: { started: 4, completed: 4 }, verdict: { passed: true } } });
   const requests = seen.slice(before);
   expectIsolatedVuRequests(requests);
   expect(JSON.stringify(value)).not.toMatch(/credential-private|cookie-private-/);
-});
+}, workerTestBudgetMs);
 
 it.each([1, 2])("keeps case/data/Cookie isolation with asymmetric VU completion in %i workers", async workerCount => {
   const before = seen.length; fastVuRequests = 0;
@@ -178,17 +181,17 @@ it.each([1, 2])("keeps case/data/Cookie isolation with asymmetric VU completion 
     expectIsolatedVuRequests(requests);
     expect(JSON.stringify(value)).not.toMatch(/credential-private|cookie-private-/);
   } finally { await cleanup(); }
-});
+}, workerTestBudgetMs);
 
 it.each([1, 2])("applies the fixed request override to real workflow/lifecycle leaves with %i workers", async workerCount => {
   const before = seen.length; const value = await callWorkers(workerCount, true, true);
   expect(value).toMatchObject({ kind: "stress", result: { iterations: { started: 0 }, lifecycle: expect.arrayContaining([{ role: "setup", state: "failed", failureKind: "transport", durationMs: expect.any(Number), vuId: null }]), verdict: { passed: false } } });
   expect(seen.length - before).toBe(4); // Two dataset rows in setup, two in the always-run teardown.
-});
+}, workerTestBudgetMs);
 it.each([1, 2])("applies the fixed request override inside %i real case workers", async workerCount => {
   const value = await callWorkers(workerCount, false, true);
   expect(value).toMatchObject({ kind: "stress", result: { requests: { started: 4 }, failures: { transport: 4 }, iterations: { failed: 4 }, verdict: { passed: false } } });
-});
+}, workerTestBudgetMs);
 
 it("returns a safe not-started stress failure when fixed credentials are unavailable", async () => {
   const { prepared } = fixture(); const before = seen.length;

@@ -18,6 +18,26 @@ function language() { const { i18n } = createI18nInstance(); i18n.global.locale.
 const legacy = () => computeReport([{ requestStarted: true, requestCompleted: true, requestTimeMs: 10, status: 200, ok: true }], { concurrency: 1, startedAt: 0, finishedAt: 1000 });
 
 describe('P3b stress presentation', () => {
+  it("puts earlier sends and replay risk above a blocked report, including history", async () => {
+    const report = stressV2Report(), i18n = language();
+    report.safety = { targetOrigins: [{ origin: "https://second.test", confirmation: "rejected", policy: "target_confirmation_required" }] };
+    const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
+    const warning = view.get('[data-testid="stress-blocked-target"]');
+    expect(warning.text()).toContain("https://second.test");
+    expect(warning.text()).toContain("已发起 1 次 HTTP 交换");
+    expect(warning.text()).toContain("可能重复写入");
+    const old = legacy();
+    old.safety = report.safety;
+    old.endpoints = [{ collectionId:"orders", apiId:"create", latency:report.latency,
+      requests:report.requests, errors:[], caseFailures:0, ungroupedFailures:0 }];
+    await view.setProps({ report: old });
+    expect(warning.text()).toContain("已发起 1 个逻辑请求");
+    expect(warning.text()).not.toContain("1 次 HTTP 交换");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(warning.text()).toContain("may repeat writes");
+    await view.setProps({ report: stressV2Report() });
+    expect(view.find('[data-testid="stress-blocked-target"]').exists()).toBe(false);
+  });
   it("shows bounded sample context, translated trial labels and the actual log after reopening", async () => {
     const report = stressV2Report(), i18n = language();
     report.consoleSamples = { limit: 2, omitted: 4, samples: [{ vuId: "1", iterationId: "2",

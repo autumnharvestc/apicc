@@ -165,7 +165,7 @@ export async function runSingleNode(
       caseSelection: { apiId, caseId: caseDef.id, scope: caseDef.scope, folderIds: location.folders.map((folder) => folder.id) },
     });
   } catch (error) {
-    if (error instanceof CollectionRunError) throw new CollectionRunError(error.message, actualResult(error.partialResult), error.failureKind);
+    if (error instanceof CollectionRunError) throw new CollectionRunError(error.message, actualResult(error.partialResult), error.failureKind, error.scriptStage);
     throw error;
   }
   if (result.cases.length !== actual.length) {

@@ -13,6 +13,7 @@ import {
 } from "@apicc/core";
 import { createSession, sameName } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
+import { readScopedStressRun } from "../../src/main/runs.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import {
   findApi,
@@ -96,6 +97,61 @@ async function setupStress(configure?: (api: ApiAsset) => void) {
 }
 
 describe("formal Session transactions", () => {
+  it.each([[303, "POST"], [307, "POST"], [308, "GET"]] as const)(
+    "archives a blocked %i redirect without replaying %s, then permits a separate authorized run",
+    async (status, method) => {
+      const received: string[] = [];
+      const listen = async (location?: string) => {
+        const server = createServer((request, response) => {
+          received.push(request.method + " " + request.url);
+          request.resume();
+          if (location) response.writeHead(status, { location });
+          response.end("{}");
+        });
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject).listen(0, "127.0.0.1", () => resolve());
+        });
+        temporaryRoots.push(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("No test port");
+        return "http://127.0.0.1:" + address.port;
+      };
+      const second = await listen(), first = await listen(second + "/final");
+      const { s } = await setupStress(api => {
+        Object.assign(api.contract.request, { baseUrl: first, method, path: "/initial" });
+        api.cases[0]!.requestSettingsOverride = { followRedirects: true, maxRedirects: 2 };
+      });
+      const controller = createStressController(s);
+      const plan = StressPlanSchema.parse({ formatVersion: 1,
+        target: { kind: "case", collectionId: apiLocator.collectionId, apiId: apiLocator.apiId, caseId: IDS.sharedCase },
+        load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+      const run = (origins: string[], id: number) => controller.run({ kind: "plan", root: s.root!, projectLocator, plan,
+        invocationId: uuid(id), confirmedTargetOrigins: origins });
+      await expect(run([], 911)).rejects.toMatchObject({ code: "target_confirmation_required", targetOrigin: first });
+      expect(received).toEqual([]);
+      const stopped = await run([first], 912);
+      expect(received).toEqual([method + " /initial"]);
+      expect(stopped.report.verdict.passed).toBe(false);
+      expect(stopped.report.completeness.execution.complete).toBe(false);
+      expect(stopped.report.safety?.targetOrigins).toContainEqual(expect.objectContaining({ origin: second, confirmation: "rejected" }));
+      const reopen = () => readScopedStressRun(s.root!, projectLocator, stopped.file!);
+      expect(reopen()).toMatchObject({ runId: stopped.runId, httpExchanges: { started: 1 } });
+      expect(received).toHaveLength(1);
+      const restarted = await run([first, second], 913);
+      expect(restarted.runId).not.toBe(stopped.runId);
+      expect(received).toEqual([method + " /initial", method + " /initial", (status === 303 ? "GET" : method) + " /final"]);
+      expect(restarted.report.verdict.passed).toBe(true);
+      expect(reopen()).toMatchObject({ runId: stopped.runId, verdict: { passed: false } });
+      if (status === 303) {
+        const legacy = await controller.run({ locator: apiLocator, caseId: IDS.sharedCase, concurrency: 1,
+          maxIterations: 1, confirmedTargetOrigins: [first] });
+        expect(legacy.file).toBeTruthy();
+        expect(legacy.report.safety?.targetOrigins).toContainEqual(expect.objectContaining({ origin: second, confirmation: "rejected" }));
+        expect(legacy.report.verdict?.passed).toBe(false);
+        expect(received.slice(3)).toEqual(["POST /initial"]);
+      }
+    });
+
   it("preserves a partial key run instead of offering a replay when a later dynamic origin needs approval", async () => {
     const { s } = await setupStress(api => {
       const create = api.cases[0]!;

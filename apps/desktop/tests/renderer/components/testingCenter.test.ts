@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
@@ -262,6 +262,71 @@ describe("current project testing center", () => {
     store.view!.readOnly = true; await flushPromises();
     expect(panel.get('button[aria-label="Delete row 1"]').attributes('disabled')).toBeDefined();
   });
+  it.each([false, true])("U-01 binds a file-backed test preview to its exact data, options and owner (readonly=%s)", async readOnly => {
+    const sent: string[] = [];
+    const { store, api, root, apiLocator, mountSuite, i18n } = await testingCenter({
+      name: "suite-file", canHandle: () => true, close: async () => {},
+      execute: async request => {
+        sent.push(new URL(request.url).pathname);
+        return { status: 200, headers: {}, bodyText: "", timeMs: 1 };
+      },
+    });
+    const file = join(root, "cases.csv");
+    const rows = (values: string) => writeFileSync(file, "name\n" + values);
+    const detail = await api.apiGet(apiLocator);
+    detail.api.contract.request.path = "/{{name}}";
+    detail.api.cases[0]!.dataDriver = { sourcePath: "cases.csv", format: "csv" };
+    await api.apiSave(apiLocator, detail.api, detail.sourceApiRevision);
+    await store.refresh();
+    await store.newSuite("CSV");
+    store.suite!.selection = { kind: "query" };
+    await store.save();
+    const definition = (await api.apiGet(apiLocator)).api;
+    store.view!.readOnly = readOnly;
+    i18n.global.locale.value = "zh-CN";
+    const panel = mountSuite(), run = panel.get('[data-testid="suite-run"]');
+    const preview = panel.get('[data-testid="suite-preview"]');
+    rows("alpha");
+    await preview.trigger("click");
+    await vi.waitFor(() => expect(store.preview?.plannedExecutions).toBe(1));
+    const before = store.preview!;
+    const invoke = vi.spyOn(api, "runSuite");
+    for (const values of ["alpha\nbeta", "beta\nalpha", "beta\ngamma"]) {
+      const digest = store.preview!.dataDigest;
+      rows(values);
+      await run.trigger("click");
+      await vi.waitFor(() => {
+        expect(store.running).toBe(false);
+        expect(store.preview?.plannedExecutions).toBe(2);
+        expect(store.preview!.dataDigest).not.toBe(digest);
+      });
+      expect(panel.get('[role="alert"]').text()).toContain("请核对更新后的预览");
+      expect(sent).toEqual([]);
+      expect(await api.runsList()).toHaveLength(0);
+    }
+    expect(invoke.mock.calls[0]![0]).toMatchObject({ expectedDataDigest: before.dataDigest, expectedPreviewDigest: before.previewDigest });
+    const input = invoke.mock.calls.at(-1)![0];
+    const current = store.preview!;
+    await expect(api.runSuite({ ...input, expectedDataDigest: current.dataDigest, expectedPreviewDigest: current.previewDigest,
+      overrides: { ...input.overrides, allowDraft: true } })).rejects.toThrow("run-launch-preview-changed");
+    await expect(api.runSuite({ ...input, expectedDataDigest: undefined, expectedPreviewDigest: undefined })).rejects.toThrow("run-launch-preview-required");
+    unlinkSync(file);
+    await run.trigger("click");
+    await vi.waitFor(() => expect(panel.get('[role="alert"]').text()).toContain("无法读取"));
+    expect(panel.text()).not.toContain("run-launch-");
+    expect(store.preview).toBeNull();
+    expect(sent).toEqual([]);
+    expect(await api.runsList()).toHaveLength(0);
+    rows("beta\nalpha");
+    await preview.trigger("click");
+    await vi.waitFor(() => expect(store.preview?.plannedExecutions).toBe(2));
+    await Promise.all([run.trigger("click"), run.trigger("click")]);
+    await vi.waitFor(() => expect(store.result?.archiveFile).toBeTruthy());
+    expect(sent).toEqual(["/beta", "/alpha"]);
+    expect((await api.apiGet(apiLocator)).api).toEqual(definition);
+    expect(await api.runsList()).toMatchObject([{ file: store.result!.archiveFile, kind: "suite", total: 2 }]);
+  });
+
   it("P3c presents suite preview facts and moves named entries without translating business names", async () => {
     const { store, mountSuite, i18n } = await testingCenter(); i18n.global.locale.value = 'en';
     await store.newSuite('ordered');

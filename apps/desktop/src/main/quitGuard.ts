@@ -34,6 +34,8 @@ export interface QuitGuardWindow {
 export interface QuitGuardDeps {
   /** 原生确认对话框：true = 确认丢弃退出。 */
   confirmDiscard: () => Promise<boolean>;
+  hasActiveModule?: () => boolean;
+  notifyActiveModule?: () => Promise<void> | void;
   hasActiveStress?: () => boolean;
   notifyActiveStress?: () => Promise<void> | void;
   /**
@@ -99,6 +101,12 @@ export function attachQuitGuard(win: QuitGuardWindow, deps: QuitGuardDeps): void
         const canClose = dirty===false || dirty==="resolved-review" ||
           ((dirty===true || dirty==="continue-review") && await deps.confirmDiscard());
         // Check again after asynchronous prompts. No await between the last check and destroy.
+        // The renderer normally surfaces the running task. Also guard timeouts and a
+        // launch racing a discard prompt so the window outlives the module archive.
+        if (canClose && deps.hasActiveModule?.()) {
+          await deps.notifyActiveModule?.();
+          return;
+        }
         const destroy = canClose && !deps.hasActiveStress?.();
         if (!destroy && deps.hasActiveStress?.()) await deps.notifyActiveStress?.();
         if (destroy) {

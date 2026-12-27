@@ -172,6 +172,9 @@ const violationRows = computed(() => (report.value?.verdict?.violations ?? []).m
 })));
 const failureRows = computed(() => Object.entries(report.value?.failures ?? {}).filter(([, count]) => count > 0).map(([kind, count]) => ({ kind: t(`stress.failure.${kind}`), count })));
 const safetyRows = computed(() => report.value?.safety?.targetOrigins ?? []);
+const rejectedTarget = computed(() => props.report?.safety?.targetOrigins.find(row => row.confirmation === "rejected"));
+const sentBeforeBlock = computed(() => v2.value?.phases.reduce((count, phase) => count + phase.httpExchanges.started, 0));
+const startedRequests = computed(() => report.value?.endpoints?.reduce((count, row) => count + row.requests.started, 0));
 const safetyRun = computed(() => report.value?.safety?.run);
 const generator = computed(() => report.value?.generator);
 const eligibleCompletedAttempts = computed(() => report.value?.eligibleCompletedAttempts ?? report.value?.measurementWindow?.eligibleCompletedAttempts ?? report.value?.totalRequests ?? 0);
@@ -320,6 +323,12 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 
 <template>
   <section v-if="v2 || report" ref="reportRoot" class="stress-report" data-testid="stress-report">
+    <div v-if="rejectedTarget" class="blocked-target" role="status" data-testid="stress-blocked-target">
+      <strong>{{ safetyDecision(rejectedTarget.policy) }} · {{ rejectedTarget.origin }}</strong>
+      <span v-if="sentBeforeBlock">{{ t('stressTrust.sentBeforeBlock', { count: sentBeforeBlock }) }}</span>
+      <span v-else-if="startedRequests">{{ t('stressTrust.startedRequests', { count: startedRequests }) }}</span>
+      <span>{{ t('stressTrust.blockedRun') }}</span>
+    </div>
     <StressScenarioReport v-if="v2?.plan.scenarios?.[0]?.schedule && v2.scenarios" :report="v2" />
     <section class="conclusion" data-testid="stress-conclusion">
       <header class="conclusion-head">
@@ -675,6 +684,7 @@ tbody tr:hover td { background: var(--hover); }
 .failure-counts { display: flex; flex-wrap: wrap; gap: 6px 20px; }
 .failure-counts span { font-size: 12px; }
 .safety ul { padding-left: 20px; }
+.blocked-target { display: grid; gap: 4px; border: 1px solid var(--warn-border); border-radius: var(--radius-md, 8px); padding: 10px 12px; background: var(--warn-weak); overflow-wrap: anywhere; }
 .safety li { margin: 10px 0; }
 .safety, .generator, .violations { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); min-width: 0; overflow: auto; }
 .safety, .generator, .violations { font-size: 12px; }

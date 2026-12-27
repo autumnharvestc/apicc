@@ -99,7 +99,7 @@ async function setup(externalSharingAllowed=true,attachments=[attachment]){
     return perform(operation,{source,signal:new AbortController().signal,privateRoot:f.home,registry:createDefaultRegistry(),
       remote:!cli,cli,readSecret,allowWrite:true,allowRun:true,allowStress:true},{projectId:"3"},input);
   };
-  return {run,access,calls};
+  return {run,access,calls,schedule};
 }
 it("E01 rechecks role changes, distinguishes duplicate member names and exposes a job's signed-in origin",async()=>{
   const f=await setup();
@@ -291,6 +291,22 @@ it("E06 calendar preview, explicit activation, version checks and history retain
   expect(await run("schedule-history",{scheduleId:"8"})).toMatchObject({scheduleId:"8",evaluationStatus:"paused"});
   await expect(run("schedule-save",{name:"未授权",enabled:true,rule:listing.items[0].rule})).rejects.toThrow();
   expect(calls.some(c=>c.path.includes("/jobs")||c.path.includes("execution-snapshots"))).toBe(false);
+});
+it.each([false,true])("E06 one-time rescheduling previews and sends a paused revision for CLI=%s",async cli=>{
+  const {run,calls,schedule}=await setup();
+  Object.assign(schedule,{enabled:true,pausedReasonCode:null,lastAdmittedPlannedAtUtc:schedule.rule.atUtc,evaluatedThroughUtc:schedule.rule.atUtc});
+  const patch={scheduleId:"8",expectedVersion:"3",rule:{...schedule.rule,atUtc:"2035-01-01T00:00:00Z"}};
+  const preview=await run("schedule-update",patch,cli);
+  expect(preview).toMatchObject({enabled:false,rule:patch.rule});
+  expect(calls.some(c=>c.method==="PUT")).toBe(false);
+  expect(await run("schedule-update",{...patch,confirmation:preview.confirmation},cli)).toMatchObject({enabled:false,version:"4"});
+  expect(calls.filter(c=>c.method==="PUT").map(c=>c.body)).toEqual([{expectedVersion:"3",enabled:false,rule:patch.rule}]);
+});
+it("E06 a past schedule cannot be previewed as enabled or dispatched",async()=>{
+  const {run,calls,schedule}=await setup();
+  schedule.rule.atUtc="2020-01-01T00:00:00Z";
+  await expect(run("schedule-update",{scheduleId:"8",expectedVersion:"3",enabled:true})).rejects.toThrow("schedule-no-future-trigger");
+  expect(calls.some(c=>c.method==="PUT")).toBe(false);
 });
 it("E06 notifications project scope and mark-read operate only on the original event",async()=>{
   const {run,calls}=await setup();

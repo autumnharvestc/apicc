@@ -943,6 +943,54 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
   });
 
   // Catches leaf entries receiving no shared AI store from the actual composition root.
+  it("RA-02 keeps the same cancellable module after closing and reopening its project", async () => {
+    const registration = vi.spyOn(failingApi, "onDirtyCheck");
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const submit = vi.spyOn(failingApi, "runCollection").mockImplementation(async input => {
+      await pending;
+      return { ...collaborationRunFixture(), collectionId: input.locator.collectionId, moduleStopped: true };
+    });
+    const cancel = vi.spyOn(failingApi, "cancelCollection").mockResolvedValueOnce(false).mockResolvedValue(true);
+    try {
+      const wrapper = await mountApp();
+      const [dirty, review] = registration.mock.calls.at(-1)!;
+      await openLocalDir(wrapper); await clickApiAndWait(wrapper);
+      await wrapper.get('[data-testid="rail-run"]').trigger("click"); await flushPromises();
+      await wrapper.get('[data-testid="run-btn"]').trigger("click");
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const { locator, invocationId } = submit.mock.calls[0]![0];
+      const tabs = wrapper.findComponent(ProjectTabs).props("tabs");
+      const name = tabs.activeTab!.projectName;
+      expect(wrapper.get('[data-testid="launch-cancel"]').text()).toBe("取消");
+      await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+      await vi.waitFor(() => expect(tabs.tabs).toHaveLength(0));
+      expect(wrapper.get('[data-testid="background-run"]').text()).toContain(name);
+      expect(wrapper.get('[data-testid="background-run"]').text()).toContain("模块用例");
+      expect(review?.(dirty())).toBe("still-reviewing");
+      await wrapper.get('[data-testid="background-run-cancel"]').trigger("click"); await flushPromises();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith({locator, invocationId});
+      expect(wrapper.get('[data-testid="background-run-cancel"]').attributes("disabled")).toBeUndefined();
+      await wrapper.get('[data-testid="background-run-open"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="active-run"]').text()).toContain("模块用例"));
+      expect(wrapper.find('[data-testid="background-run"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="pending-record"]').text()).toContain("模块用例");
+      const button = wrapper.get('[data-testid="launch-cancel"]');
+      await Promise.all([button.trigger("click"), button.trigger("click")]); await flushPromises();
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect(cancel).toHaveBeenLastCalledWith({locator, invocationId});
+      expect(wrapper.find('[data-testid="launch-cancel"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="active-run"]').text()).toContain("停止");
+      expect(submit).toHaveBeenCalledOnce();
+      finish();
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="active-run"]').exists()).toBe(false));
+      expect(wrapper.find('[data-testid="pending-record"]').exists()).toBe(false);
+      expect(dirty()).toBe(false);
+    } finally {
+      finish(); await flushPromises(); registration.mockRestore(); submit.mockRestore(); cancel.mockRestore();
+    }
+  });
+
   it('T11 passes the same AI store to actual local case and run report entries', async () => {
     const wrapper = await mountApp(); await openLocalDir(wrapper); await clickApiAndWait(wrapper);
     const ai = wrapper.findComponent(AiSuggestionsDrawer).props('ai');

@@ -6,6 +6,7 @@ import {z} from "zod";
 import {catalog} from "./catalog.js";
 import type {Operation,OperationContext} from "./operations.js";
 import {projectReference} from "./scope.js";
+import {debugSummary} from "../mcp/reportSections.js";
 import {resumeRuns} from "./pages.js";
 import {stressVault} from "./stressVault.js";
 import {runFilters} from "./runQuery.js";
@@ -68,7 +69,7 @@ export const historyOperations:Operation[]=[
       if(!record)throw Error("target-unavailable");
       const {runId,mode,startedAt,finishedAt,run,outcomes,exchangeTotal}=record.result;
       return {projectRef:projectReference(c.source,c.project),assetRef,historyId,origin:"private-debug",runId,mode,
-        startedAt,finishedAt,passed:run.passed,failed:run.failed,exchangeTotal,items:outcomes.map(r=>({
+        startedAt,finishedAt,...debugSummary(record.result),passed:run.passed,failed:run.failed,exchangeTotal,items:outcomes.map(r=>({
           name:redactAiText(r.caseName),passed:r.passed,assertions:r.assertions.map(a=>({pass:a.pass}))}))};
     }},
   {name:"history-delete",access:"write",localOnly:true,noRemote:true,input:select,description:"仅清理指定接口或用例的一条本机私有调试历史",

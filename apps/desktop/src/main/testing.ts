@@ -3,6 +3,7 @@ import { workflowArchive } from "./workflowArchive.js";
 import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
 import { writeRunScope } from "./runs.js";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { CollectionRunner, WorkflowRunner, createEventBus, createHttpSession, testDataSelectionsForRequests, resolveExecutionEnvironment, selectEffectiveCases, type CredentialRequestSelection, type RunResult } from "@apicc/core";
 import { EvidenceInvocationSchema, testingWorkflows, testingEnvironments, type EvidenceInvocation } from "../shared/testing.js";
 import { DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema, TestingReadInputSchema, stressLinks, suiteCaseChoices, type TestingApi, type TestingAssets, type SuiteInvocation } from "../shared/testing.js";
@@ -42,11 +43,19 @@ export function createTestingController(session: ReturnType<typeof createSession
     let plan = resolveSuitePlan(snapshot, input.locator.suiteId, input.overrides);
     const data = await prepareTestData(snapshot, plan.selections, { workspaceRoot: input.context.root });
     ensureCurrent();
+    if (data.sources.some(source => source.kind === "file" && source.diagnostics.some(issue => issue.code === "DATA_READ_FAILED"))) {
+      throw new Error("run-launch-source-unavailable");
+    }
     const preview = validateSuiteData(plan, data);
     const registry = await registrySource();
     ensureCurrent();
     plan = validateSuiteExecution(snapshot, plan, registry);
-    return { snapshot, plan, data, preview, registry, ensureCurrent };
+    // The data hash alone cannot distinguish two suites, environments or options
+    // using the same selected cases. Only the per-click invocation ID can vary.
+    const previewDigest = createHash("sha256").update(JSON.stringify([
+      input.context, input.locator, input.evidenceMode, plan, data.digest,
+    ])).digest("hex");
+    return { snapshot, plan, data, preview, previewDigest, registry, ensureCurrent };
   }
   const api: TestingApi = {
     inspectEvidence,
@@ -76,7 +85,10 @@ export function createTestingController(session: ReturnType<typeof createSession
       if (!dataset) throw new Error("Dataset not found");
       return exportDatasetContent(dataset, input.format);
     },
-    async previewSuite(raw) { const prepared = await prepare(SuiteInvocationSchema.parse(raw)); return { ...plain(prepared.preview), dataDigest: prepared.data.digest }; },
+    async previewSuite(raw) {
+      const { preview, data, previewDigest } = await prepare(SuiteInvocationSchema.parse(raw));
+      return { ...plain(preview), dataDigest: data.digest, previewDigest };
+    },
     runSuite: (input) => runSuite(input),
     cancelSuite: (input) => cancelSuite(input),
   };
@@ -88,8 +100,12 @@ export function createTestingController(session: ReturnType<typeof createSession
     active.set(input.invocationId, { owner, input, abort });
     let boundary = createExecutionOutputBoundary([]);
     try {
-      const { snapshot, plan, data, registry, ensureCurrent } = await prepare(input);
-      if (input.expectedDataDigest && input.expectedDataDigest !== data.digest) throw new Error("run-launch-preview-changed");
+      const { snapshot, plan, data, previewDigest, registry, ensureCurrent } = await prepare(input);
+      if (data.sources.some(source => source.kind === "file") && (!input.expectedDataDigest || !input.expectedPreviewDigest)) {
+        throw new Error("run-launch-preview-required");
+      }
+      if ((input.expectedDataDigest && input.expectedDataDigest !== data.digest)
+        || (input.expectedPreviewDigest && input.expectedPreviewDigest !== previewDigest)) throw new Error("run-launch-preview-changed");
       if (abort.signal.aborted) throw new Error("Suite invocation cancelled");
       const prepared = await credentials.prepareRunForRequests(input.context.project, snapshot, suiteCaseRequests(snapshot, plan), { workspaceRoot: input.context.root, environmentId: plan.environmentId, signal: abort.signal });
       boundary = createExecutionOutputBoundary(prepared.markers);

@@ -30,6 +30,7 @@ process.env.APP_ROOT = join(__dirname);
 // 手动关窗由守卫消费并复位标志，不继承退出意图（darwin 红点关窗保持「无窗驻留」习惯）。
 let quitRequested = false;
 let hasActiveStress = () => false;
+let hasActiveModule = () => false;
 let stopDesktopMocks: (() => Promise<void>) | undefined;
 let mockShutdown: Promise<void> | undefined;
 let bypassNextBeforeQuit = false;
@@ -39,7 +40,8 @@ function beforeQuit(event: Electron.Event) {
     bypassNextBeforeQuit = false;
     return;
   }
-  if (!stopDesktopMocks) return;
+  // Let the window guard keep the running module and its services intact.
+  if (!stopDesktopMocks || hasActiveModule()) return;
   event.preventDefault();
   if (mockShutdown) return;
   const shutdown = Promise.resolve().then(() => stopDesktopMocks!());
@@ -152,6 +154,15 @@ function createWindow(): BrowserWindow {
   // （点红关窗=同一确认流程）；window-all-closed 既有行为不变（非 darwin 才 quit）。
   // 挂在 createWindow 内：darwin activate 重建的窗口同样被守卫。
   attachQuitGuard(win, {
+    hasActiveModule: () => hasActiveModule(),
+    notifyActiveModule: async () => {
+      const zh = app.getLocale().startsWith("zh");
+      await dialog.showMessageBox(win, {
+        type: "info", message: zh ? "模块用例正在运行" : "Module cases are running",
+        detail: zh ? "请先取消任务或等待运行结束，再退出应用。" : "Cancel the task or wait for it to finish before quitting.",
+        buttons: [zh ? "返回" : "Back"],
+      });
+    },
     hasActiveStress: () => hasActiveStress(),
     notifyActiveStress: async () => {
       await dialog.showMessageBox(win, {
@@ -292,6 +303,7 @@ async function startDesktop() {
       : createDesktopDebugHistoryStore({ appDataDirectory: app.getPath('appData'), partition: 'online' }),
   });
   hasActiveStress = deps.hasActiveStress;
+  hasActiveModule = deps.hasActiveModule;
   stopDesktopMocks = async () => { await Promise.allSettled([deps.stopMocks(), deps.stopOnlineExecutions(), deps.stopSynchronization()]); };
   for (const channel of Object.values(IpcChannel)) {
     // Preserve Electron's actual sender object through this boundary: the debugger binds

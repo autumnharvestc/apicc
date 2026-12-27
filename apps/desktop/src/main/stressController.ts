@@ -167,12 +167,14 @@ export function createStressControllerWithHost(
       const registry = await (deps.registry?.() ?? Promise.resolve(createDefaultRegistry()));
       const policy = snapshot.project.stressPolicy;
       let safetyFailure: StressSafetyError | undefined;
+      let networkStarted = false;
       const runner = new StressRunner({
         runId, onProgress,
         evidenceIdentity: { projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: env?.id, dataDigest: prepared.run.preparedTestData?.digest },
         evidenceMarkers: prepared.markers,
         createGeneratorCollector: deps.createGeneratorCollector,
         onSample: (sample) => {
+          if (sample.requestStarted) networkStarted = true;
           const target = sample.safety;
           if (!safetyFailure && target?.confirmation === "rejected" && target.policy !== "none") {
             safetyFailure = new StressSafetyError(
@@ -200,6 +202,7 @@ export function createStressControllerWithHost(
               scriptEngine: registry.getScriptEngine("javascript")!,
               workspaceRoot: root,
               requestGate: context?.requestGate,
+              observeHttp(event) { if (event.type === "request") networkStarted = true; },
               httpSession,
               createManagedClient: () => deps.createManagedClient
                 ? deps.createManagedClient(workerId, captured.connectionMode ?? "pooled")
@@ -243,7 +246,9 @@ export function createStressControllerWithHost(
             connectionMode: captured.connectionMode ?? "pooled",
           },
         }));
-        if (safetyFailure) throw safetyFailure;
+        // A confirmation response causes a fresh invocation in the renderer.
+        // Once a hop was sent we must return the first run, including its failure.
+        if (safetyFailure && !networkStarted) throw safetyFailure;
         return persist(root, projectLocator, api.contract.id, report, boundary);
       } catch (error) {
         if (error instanceof StressSafetyError) {
@@ -302,10 +307,10 @@ export function createStressControllerWithHost(
         const result = await runStressPlan(execution, { ...host, runId, clock, gate, metrics: createStressAccumulator(compiled.metricPlan, runId), evidence, signal: controller.signal, onProgress });
         const report = input.trial ? { ...result, load: { ...result.load, trial: true as const } } : result;
         const rejected = gate.audit?.().targetOrigins.find((target) => target.confirmation === "rejected");
-        // Confirmation retries start the plan from scratch. Never replay successful
-        // creates when a later origin is blocked. Persist the partial report instead.
-        const partialKeyRun = !!result.load.keyPool && result.phases.some(p => p.requests.started > 0 || p.httpExchanges.started > 0);
-        if (rejected && !partialKeyRun) {
+        // A redirect, another VU or even a warmup can have reached the network
+        // before a later target is blocked. Only an unsent plan can ask to retry.
+        const started = result.phases.some(p => p.requests.started > 0 || p.httpExchanges.started > 0);
+        if (rejected && !started) {
           const code = (["invalid_target_origin", "target_confirmation_required", "target_denied", "concurrency_policy_exceeded", "max_rps_policy_exceeded", "invalid_stress_policy"] as const).find((value) => value === rejected.policy);
           if (code) throw new StressSafetyError(code, "压测目标需要本次确认或被项目策略拒绝", rejected.origin);
         }

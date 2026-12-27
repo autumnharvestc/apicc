@@ -25,6 +25,13 @@ function brief(item:unknown) {
 // Both representations derive exclusively from the caller's already sanitised business result.
 export function textDetail(data:Record<string,unknown>){
   const lines=[brief(data),stressText(data),aiText(data)];
+  function describeScript(item: Record<string, unknown> | undefined) {
+    if (item?.failureKind !== "script") return;
+    const stage = item.scriptStage;
+    lines.push(stage === "module-pre" ? "模块前置脚本失败" : stage === "module-post" ? "模块后置脚本失败" :
+      stage === "folder-pre" ? "文件夹前置脚本失败" : stage === "folder-post" ? "文件夹后置脚本失败" : "脚本执行失败");
+  }
+  describeScript(data);
   const clean=(v:unknown)=>typeof v==="string"?v.replace(/[\u0000-\u001f]/g," "):"";
   if(data.permissions&&typeof data.permissions==="object"&&Array.isArray(data.locations)){
     const flags=data.permissions as Record<string,unknown>;
@@ -46,6 +53,7 @@ export function textDetail(data:Record<string,unknown>){
     lines.push("已核对原编辑输入 "+data.reviewedProposalId+"，本次生成独立草稿。");
   if(Array.isArray(data.items)) for(const item of data.items) {
     lines.push(brief(item));
+    describeScript(item);
     const code=item?.assertion?.code;
     const evidence=item?.evidence;
     if(typeof code==="string" && /^ASSERTION_(MISSING|LIMIT|CONFIG|FAILED)$/.test(code)){

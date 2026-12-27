@@ -804,6 +804,7 @@ describe("Core debug service", () => {
     expect(result.run.total).toBe(0);
     expect(result.failureKind).toBe("script");
     expect(result.error).toContain("synthetic-container-failure");
+    expect(result.scriptStage).toBe("module-pre");
   });
 
   it("preserves completed outcomes when a collection post-operation fails", async () => {
@@ -817,6 +818,18 @@ describe("Core debug service", () => {
     expect(result.outcomes[0]?.passed).toBe(true);
     expect(result.failureKind).toBe("script");
     expect(result.error).toContain("synthetic-post-failure");
+    expect(result.scriptStage).toBe("module-post");
+  });
+
+  it.each(["pre", "post"] as const)("keeps the folder %s stage independent from completed rows", async phase => {
+    const project = createContractExecutionProject(baseUrl);
+    const folder = project.collections[0]!.folders[0]!.folders[0]!;
+    folder[phase === "pre" ? "preOperations" : "postOperations"] =
+      [{ id: "failed-folder", type: "script", content: 'throw Error("synthetic-folder")' }];
+    const { plan, run } = execution(project);
+    const result = await runDebugExecution(plan, run, { registry: createDefaultRegistry(), credentialMarkers: [] });
+    expect(result).toMatchObject({ failureKind: "script", scriptStage: "folder-" + phase,
+      run: { total: phase === "pre" ? 0 : 1, failed: 0 } });
   });
 
   it("collects a legacy HTTP plugin response without inventing final request bytes or headers", async () => {

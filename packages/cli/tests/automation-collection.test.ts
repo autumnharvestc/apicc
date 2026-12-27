@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import { createDefaultRegistry, fileStorage, listContractWorkspaceDefinitionFiles, type ContractProject } from "@apicc/core";
 import { catalog } from "../src/automation/catalog.js";
 import { collectionOperations } from "../src/automation/collection.js";
@@ -97,6 +100,40 @@ it("T01 stops an in-flight first child by its accepted id and does not submit th
     expect(f.counts.submissions).toBe(1);
   }finally{resume();await f.close();}
 });
+
+it("RA-10 reads a verified local verdict after detail expiry but never trusts legacy green counters",async()=>{
+  const f=await localCaseExecutionFixture();
+  f.release();
+  const registry=createDefaultRegistry(),workspace=f.workspaceRoot,privateRoot=f.privateRoot;
+  const source=await createMcpSource({workspace,privateRoot,registry});
+  const options={registry,source,workspace,privateRoot,remote:false,allowRun:true,signal:signal()};
+  const ref={projectRef:projectReference(source,await source.readProject(f.input.projectId,options.signal))};
+  const action=(name:string,input:Record<string,unknown>)=>perform(collectionOperations.find(op=>op.name===name)!,options,ref,input);
+  try {
+    const start=await action("collection-preview",{scopeRef:ref.projectRef,location:{kind:"local"},recursive:true});
+    const {ticketId,binding}=start;
+    const done=await action("collection-execute",{ticketId,binding,intentId:"expired-detail"});
+    expect(done).toMatchObject({status:"succeeded",items:[{status:"succeeded",reportState:"archived"}]});
+    const dir=join(privateRoot,"local-results-v1");
+    const file=join(dir,readdirSync(dir).find(f=>f.endsWith(".sqlite"))!);
+    const sqlite:typeof import("node:sqlite")=createRequire(import.meta.url)("node:sqlite");
+    function update(sql:string){
+      const db=new sqlite.DatabaseSync(file);
+      try { db.exec(sql); } finally { db.close(); }
+    }
+    const query=()=>action("collection-status",{ticketId});
+    update("UPDATE runs SET expires=1");
+    expect(await query()).toMatchObject({status:"succeeded",items:[{status:"succeeded",reportState:"expired"}]});
+    update("UPDATE runs SET verdict='failed'");
+    expect(await query()).toMatchObject({status:"failed",items:[{status:"failed",reportState:"expired"}]});
+    update("UPDATE runs SET verdict='passed',verdictVersion=NULL");
+    expect(await query()).toMatchObject({status:"unknown",items:[{status:"unknown"}]});
+    update(`UPDATE runs SET archive='archived',expires=NULL,payload='{"summary":{"items":[{"scriptEvents":[{"code":"script-failed"}]}]}}'`);
+    const id=(done.items as {runId:string}[])[0]!.runId;
+    expect(await source.getRun(id,options.signal,f.input.projectId)).toMatchObject({verdict:"failed"});
+    expect(f.requests).toHaveLength(1);
+  } finally {await source.close();await f.close();}
+},30000);
 
 it("B05 invalidates stale selections, never replaces a failed case by name and leaves its old report intact",async()=>{
   const f=await localCaseExecutionFixture({configureProject(project){

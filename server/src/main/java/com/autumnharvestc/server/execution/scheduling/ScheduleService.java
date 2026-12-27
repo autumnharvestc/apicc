@@ -49,8 +49,15 @@ public class ScheduleService {
         if(reauthorized)agents.requireProject(caller,ws,project,true);
         var save=new ScheduleDtos.Save(input.name()==null?old.name():input.name(),input.rule()==null?old.rule():input.rule(),input.policies()==null?old.policies():input.policies(),input.execution()==null?old.execution():input.execution(),input.notifications()==null?old.notifications():input.notifications());
         automation.changed(id(schedule),reauthorized,save.notifications().channelIds());
-        boolean revised=reauthorized||refreshed||!save.rule().equals(old.rule())||!save.policies().equals(old.policies());
-        boolean enabled=input.enabled()==null?old.enabled():input.enabled();long subject=reauthorized?caller.id():id(old.subjectUserId());
+        boolean ruleChanged=!save.rule().equals(old.rule());
+        boolean revised=reauthorized||refreshed||ruleChanged||!save.policies().equals(old.policies());
+        // An exhausted once still needs enabled for its outstanding submission fence.
+        // That authority never transfers to a different instant or to a recurring rule.
+        boolean needsActivation=ruleChanged&&(old.rule() instanceof ScheduleDtos.OnceRule||save.rule() instanceof ScheduleDtos.OnceRule);
+        if(needsActivation&&Boolean.TRUE.equals(input.enabled()))
+            throw error(org.springframework.http.HttpStatus.BAD_REQUEST,"schedule-enable-separately","请先保存为暂停计划，核对新版本后单独启用");
+        boolean enabled=input.enabled()==null?old.enabled()&&!needsActivation:input.enabled();
+        long subject=reauthorized?caller.id():id(old.subjectUserId());
         // Revocation keeps old choices; it must not require restoring an unavailable
         // channel, subject or a now-lowered execution policy. New choices stay strict.
         boolean purePause=Boolean.FALSE.equals(input.enabled())&&!refreshed&&!reauthorized&&input.name()==null&&input.rule()==null&&input.policies()==null&&(input.notifications()==null||input.notifications().equals(old.notifications()));
@@ -64,8 +71,12 @@ public class ScheduleService {
         String next=old.nextPlannedAtUtc();
         if(!enabled)next=null;else if(revised||Boolean.TRUE.equals(input.enabled())){
             var after=time.now();if(old.evaluatedThroughUtc()!=null&&java.time.Instant.parse(old.evaluatedThroughUtc()).isAfter(after))after=java.time.Instant.parse(old.evaluatedThroughUtc());if(old.lastAdmittedPlannedAtUtc()!=null&&java.time.Instant.parse(old.lastAdmittedPlannedAtUtc()).isAfter(after))after=java.time.Instant.parse(old.lastAdmittedPlannedAtUtc());
-            repo.startEvaluationAt(id(schedule),after);
-            var effective=(java.util.Map<?,?>)policies.effective(id(ws),id(project)).get("effective");var candidates=calculator.preview(save.rule(),after,((Number)effective.get("minIntervalMs")).longValue(),properties.getEvaluationMaxCandidates()).candidates();next=candidates.isEmpty()?null:candidates.getFirst().plannedAtUtc();
+            var effective=(java.util.Map<?,?>)policies.effective(id(ws),id(project)).get("effective");
+            var candidates=calculator.preview(save.rule(),after,((Number)effective.get("minIntervalMs")).longValue(),properties.getEvaluationMaxCandidates()).candidates();
+            if(candidates.isEmpty()&&Boolean.TRUE.equals(input.enabled()))
+                throw error(org.springframework.http.HttpStatus.BAD_REQUEST,"schedule-no-future-trigger","没有可用的后续触发时间，请改为未来时刻并保存后再启用");
+            next=candidates.isEmpty()?null:candidates.getFirst().plannedAtUtc();
+            if(next!=null)repo.startEvaluationAt(id(schedule),after);
         }
         repo.update(old,save,subject,revised,enabled,cancellation,next,snapshotVersion,manifestHash);repo.cancelInvalidated(id(schedule),time.now());audit.audit(caller.id(),reauthorized?"schedule.reauthorize":"schedule.update","schedule",id(schedule),version(old.version())+1);return repo.require(id(ws),id(project),id(schedule),false);
     }

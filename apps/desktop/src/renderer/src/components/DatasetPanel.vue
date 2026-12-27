@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RevisionLink from "./RevisionLink.vue";
+import OnlineTestingDraftNotice from "./OnlineTestingDraftNotice.vue";
 import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
 import { computed, ref, watch, inject, nextTick } from "vue";
@@ -138,7 +139,13 @@ watch(() => [dataset.value, props.testing.invalidCells, props.testing.pendingDat
 async function attempt(operation: () => unknown | Promise<unknown>) {
   const key = resourceKey.value, request = ++actionSequence;
   try { await operation(); if (request === actionSequence && key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
-  catch (failure) { if (request === actionSequence && key === resourceKey.value) { error.value = String(failure).includes("version_conflict") ? t("quality.refresh") : diskErrorMessage(failure, t); errorIsTyped.value = failure instanceof LocalWorkspaceError; } }
+  catch (failure) {
+    if (request !== actionSequence || key !== resourceKey.value) return;
+    error.value = String(failure).includes("version_conflict")
+      ? operation === exportData ? t("quality.refresh") : props.testing.error === "onlineTesting.saveBlocked" ? "" : t("onlineTesting.changed")
+      : diskErrorMessage(failure, t);
+    errorIsTyped.value = failure instanceof LocalWorkspaceError;
+  }
 }
 function field(key: "name" | "description", value: string) { if (!props.testing.readOnly && dataset.value) dataset.value[key] = value; }
 function applyColumns() {
@@ -274,14 +281,15 @@ function download() {
       <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
       <div class="asset-actions"><RevisionLink kind="dataset" :asset-id="dataset.id" />
 <button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
-        @click="attempt(() => testing.save())">{{ t('testAssets.saveDataset') }}</button>
+        @click="attempt(() => testing.save())">{{ t(testing.detached ? 'onlineTesting.saveDataset' : 'testAssets.saveDataset') }}</button>
         <ActionMenu test-id="dataset-more" :label="t('requestWorkbench.more')" :items="[
           {key:'columns',label:t('testAssets.columns'),disabled:testing.readOnly}, {key:'clear',label:t('testAssets.clear')},
           {key:'delete',label:t('testing.remove'),disabled:testing.readOnly || refreshingDisk || testing.creating || testing.busy || !!testing.diskConflict,danger:true}]"
           @select="key => key === 'columns' ? manageColumns = !manageColumns : attempt(() => key === 'clear' ? testing.select('dataset', '') : preventDelete() || testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div>
     </header>
-    <p v-if="error || testing.error" class="error" role="alert">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" ? t(testing.error) : testing.error) }}</p>
+    <OnlineTestingDraftNotice v-if="testing.online" :testing="testing" kind="dataset" />
+    <p v-if="error || testing.error" class="error" role="alert">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : error || (testing.error === "workbenchPosition.unavailable" || testing.error === "onlineTesting.saveBlocked" ? t(testing.error) : testing.error) }}</p>
     <div v-if="!dataset" class="empty-state">
       <FileOutlined />
       <h2>{{ t('testAssets.pickDataset') }}</h2>

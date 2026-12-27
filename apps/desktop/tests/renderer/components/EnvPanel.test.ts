@@ -196,6 +196,7 @@ describe("EnvPanel", () => {
     let finishSave!: () => void;
     const started = new Promise<void>((resolve) => { startSave = resolve; });
     const gate = new Promise<void>((resolve) => { finishSave = resolve; });
+    const variables = vi.spyOn(envs, "saveVars");
     const saveVars = api.envVarsSave.bind(api);
     const saveBaseUrls = vi.spyOn(api, "envBaseUrlsSave");
     api.envVarsSave = async (locator, variables) => {
@@ -218,7 +219,10 @@ describe("EnvPanel", () => {
       expect(workspace.root).toBe(root);
       expect(workspace.hasPendingOpen()).toBe(true);
       finishSave();
-      await vi.waitFor(() => expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("模块基础 URL 有待保存"));
+      expect(variables).toHaveBeenCalledTimes(1);
+      await variables.mock.results[0]!.value;
+      await flushPromises();
+      expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("模块基础 URL 有待保存");
       expect(saveBaseUrls).not.toHaveBeenCalled();
     } finally {
       finishSave();
@@ -348,8 +352,12 @@ describe("EnvPanel", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(wrapper.get(`[data-testid="env-item-${dev.id}"]`).element));
 
     await chooseAction(wrapper, `env-more-${dev.id}`, "env-delete");
+    const finalRemove = vi.spyOn(envs, "remove");
     await expectBody("dialog-confirm").trigger("click");
-    await vi.waitFor(() => expect(envs.envs).toHaveLength(0));
+    expect(finalRemove).toHaveBeenCalledTimes(1);
+    await finalRemove.mock.results[0]!.value;
+    await flushPromises();
+    expect(envs.envs).toHaveLength(0);
     expect(envs.selectedEnvId).toBeNull();
     await vi.waitFor(() => expect(document.activeElement).toBe(wrapper.get('[data-testid="env-tab-globals-vars"]').element));
   });
@@ -369,7 +377,8 @@ describe("EnvPanel", () => {
   });
 
   it("空全局变量添加后聚焦名称，切换参数页保留草稿和参数启用状态", async () => {
-    const { wrapper, api, projectLocator } = await mountEnvPanel();
+    const { wrapper, api, envs, projectLocator } = await mountEnvPanel();
+    const save = vi.spyOn(envs, "saveGlobals");
     expect(wrapper.get('[data-testid="env-pane-globals-vars"]').text()).toContain("暂无全局变量");
     await wrapper.get('[data-testid="env-global-var-add"]').trigger("click");
     const name = wrapper.get<HTMLInputElement>('[data-testid="env-global-var-key"]');
@@ -391,7 +400,10 @@ describe("EnvPanel", () => {
     await wrapper.get('[data-testid="env-global-query-value"]').setValue(" search ");
     await wrapper.get('input[data-testid="env-global-query-enabled"]').setValue(false);
     await wrapper.get('[data-testid="env-global-params-save"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="env-global-params-saved"]').text()).toBe("已保存"));
+    expect(save).toHaveBeenCalledTimes(1);
+    await save.mock.results[0]!.value;
+    await flushPromises();
+    expect(wrapper.get('[data-testid="env-global-params-saved"]').text()).toBe("已保存");
     const data=await api.globalsGet(projectLocator);
     expect(wrapper.get('[data-testid=env-global-cookie-value]').attributes("type")).toBe("password");
     expect(data.cookies).toContainEqual({key:"qa",value:"sample-cookie",enabled:true});
@@ -403,7 +415,10 @@ describe("EnvPanel", () => {
     expect(wrapper.get<HTMLInputElement>('[data-testid="env-global-var-value"]').element.value).toBe("east");
     expect(wrapper.get('[data-testid="env-save-status"]').text()).toBe("未保存");
     await wrapper.get('[data-testid="env-global-vars-save"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="env-global-vars-saved"]').text()).toBe("已保存"));
+    expect(save).toHaveBeenCalledTimes(2);
+    await save.mock.results[1]!.value;
+    await flushPromises();
+    expect(wrapper.get('[data-testid="env-global-vars-saved"]').text()).toBe("已保存");
     expect(await api.globalsGet(projectLocator)).toMatchObject({
       variables: { region: "east" },
       query: [{ key: "q", value: " search ", enabled: false }],
@@ -423,8 +438,14 @@ describe("EnvPanel", () => {
     const saveVars = vi.spyOn(api, "envVarsSave");
     const actualSaveUrls = api.envBaseUrlsSave.bind(api);
     const saveUrls = vi.spyOn(api, "envBaseUrlsSave").mockRejectedValueOnce(new Error("disk fault"));
+    const saveStep = vi.spyOn(envs, "saveBaseUrls");
     await wrapper.get('[data-testid="env-vars-save"]').trigger("click");
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("环境变量已保存，模块基础 URL 保存失败：disk fault"));
+    await saveVars.mock.results[0]!.value;
+    await flushPromises();
+    expect(saveStep).toHaveBeenCalledTimes(1);
+    await expect(saveStep.mock.results[0]!.value).rejects.toThrow("disk fault");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("环境变量已保存，模块基础 URL 保存失败：disk fault");
     expect(wrapper.find('[data-testid="env-vars-saved"]').exists()).toBe(false);
 
     let finish!: () => void;
@@ -442,10 +463,15 @@ describe("EnvPanel", () => {
       await wrapper.get('[data-testid="env-var-value"]').setValue("west");
       await chooseEnv(wrapper, envs.envs.find((env) => env.name === "sit")!.id);
       expect(wrapper.get('[data-testid="env-save-status"]').text()).toBe("无待保存更改");
+      // Release the real disk-backed operation only after switching away. Wait
+      // for the store write itself before checking both tabs, not a polling tick.
+      expect(saveStep).toHaveBeenCalledTimes(2);
+      const expectedUrls = { [url.attributes("data-collection-id")!]: "https://example.test/east" };
+      const retry = saveStep.mock.results[1]!.value;
       finish();
-      await vi.waitFor(() => expect(envs.envs.find((env) => env.id === dev.id)?.baseUrls).toMatchObject({
-        [url.attributes("data-collection-id")!]: "https://example.test/east",
-      }));
+      await expect(retry).resolves.toMatchObject(expectedUrls);
+      await flushPromises();
+      expect(envs.envs.find((env) => env.id === dev.id)?.baseUrls).toMatchObject(expectedUrls);
       expect(wrapper.find('[data-testid="env-vars-saved"]').exists()).toBe(false);
       await chooseEnv(wrapper, dev.id);
       expect(wrapper.get<HTMLInputElement>('[data-testid="env-var-value"]').element.value).toBe("west");
@@ -472,16 +498,26 @@ describe("EnvPanel", () => {
     await wrapper.get('[data-testid="env-baseurl-input"]').setValue("https://example.test/north");
     const saveVars = vi.spyOn(api, "envVarsSave");
     const saveUrls = vi.spyOn(api, "envBaseUrlsSave").mockRejectedValueOnce(localWorkspaceError("revision-conflict", "stale", workspace.root));
+    const saveStep = vi.spyOn(envs, "saveBaseUrls");
     const save = () => wrapper.get('[data-testid="env-vars-save"]').trigger("click");
     await save();
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("模块基础 URL 保存失败"));
+    expect(saveVars).toHaveBeenCalledTimes(1);
+    await saveVars.mock.results[0]!.value;
+    await flushPromises();
+    expect(saveStep).toHaveBeenCalledTimes(1);
+    await expect(saveStep.mock.results[0]!.value).rejects.toMatchObject({failure: {reason:"revision-conflict"}});
+    await flushPromises();
+    expect(wrapper.get('[data-testid="env-save-error"]').text()).toContain("模块基础 URL 保存失败");
     await workspace.refreshFromDisk(async (receipt) => {
       reconcileEnvironmentDrafts(envs, receipt);
       await envs.load(projectLocator);
     });
     expect(wrapper.get<HTMLInputElement>('[data-testid="env-baseurl-input"]').element.value).toBe("https://example.test/north");
     await save();
-    await vi.waitFor(() => expect(wrapper.get('[data-testid="env-vars-saved"]').text()).toBe("已保存"));
+    expect(saveStep).toHaveBeenCalledTimes(2);
+    await saveStep.mock.results[1]!.value;
+    await flushPromises();
+    expect(wrapper.get('[data-testid="env-vars-saved"]').text()).toBe("已保存");
     expect(saveVars).toHaveBeenCalledTimes(1);
     expect(saveUrls).toHaveBeenCalledTimes(2);
   });
@@ -527,7 +563,10 @@ describe("EnvPanel", () => {
     });
     const recorded = vi.spyOn(api, "globalsSave");
     await wrapper.get('[data-testid="env-global-vars-save"]').trigger("click");
-    await vi.waitFor(() => expect(recorded).toHaveBeenCalledWith(projectLocator, expect.objectContaining({ variables: { region: "north" }, query })));
+    expect(recorded).toHaveBeenCalledWith(projectLocator, expect.objectContaining({ variables: { region: "north" }, query }));
+    await recorded.mock.results[0]!.value;
+    await flushPromises();
+    expect((await api.globalsGet(projectLocator)).query).toEqual(query);
   });
 
   it("旧配置中的空白按写入规则比较，切模块重挂后保留草稿和进行中的写入", { timeout: 30000 }, async () => {
@@ -566,7 +605,9 @@ describe("EnvPanel", () => {
       await pending.trigger("click");
       expect(save).toHaveBeenCalledTimes(1);
       finish();
-      await vi.waitFor(() => expect(completed).toHaveBeenCalledTimes(1), {timeout: 15000});
+      await save.mock.results[0]!.value;
+      await flushPromises();
+      expect(completed).toHaveBeenCalledTimes(1);
       await completed.mock.results[0]!.value;
       await flushPromises();
       expect(returned.get('[data-testid="env-vars-saved"]').text()).toBe("已保存");
@@ -645,15 +686,18 @@ it("writes a private credential outside project variables, and restricts online 
   expect(wrapper.find("[data-testid=env-private-id] option[value=qa-local]").exists()).toBe(false);
 });
 it("private overrides stay outside shared settings, clear on cancel and only show status",async()=>{
-  const {wrapper,api,projectLocator}=await mountEnvPanel();
+  const {wrapper,api,envs,projectLocator}=await mountEnvPanel();
+  const save = vi.spyOn(envs, "saveGlobals");
   await wrapper.get("[data-testid=env-global-var-add]").trigger("click");
   await wrapper.get("[data-testid=env-global-var-key]").setValue("region");
   await wrapper.get("[data-testid=env-global-var-value]").setValue("shared");
-  await wrapper.get("[data-testid=env-global-vars-save]").trigger("click"); await flushPromises();
+  await wrapper.get("[data-testid=env-global-vars-save]").trigger("click");
+  expect(save).toHaveBeenCalledTimes(1);
+  await save.mock.results[0]!.value;
+  await flushPromises();
   const before=await api.globalsGet(projectLocator);
   const name="region";
-  await vi.waitFor(async()=>expect((await api.globalsGet(projectLocator)).variables).toEqual({region:"shared"}));
-  Object.assign(before,await api.globalsGet(projectLocator));
+  expect(before.variables).toEqual({region:"shared"});
   expect(name).toBeTruthy();
   const change=vi.spyOn(api,"privateVariables").mockImplementation(async input=>input.action==="set"?[input.name]:[]);
   await wrapper.get("[data-testid=variable-private-open]").trigger("click");

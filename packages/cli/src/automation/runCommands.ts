@@ -16,7 +16,7 @@ import {projectReference} from "./scope.js";
 import {reservations,fixedBinding} from "./reservations.js";
 
 const codeOf:Record<CliResult["status"],number>={succeeded:0,accepted:0,failed:1,rejected:2,report_failed:3,cancelled:4,timeout:5,unknown:6};
-function resultStatus(verdict?:string):CliResult["status"] {
+export function resultStatus(verdict?:string):CliResult["status"] {
   if(verdict==="cancelled"||verdict==="aborted")return "cancelled";
   return verdict==="passed"?"succeeded":verdict==="failed"?"failed":"unknown";
 }
@@ -28,8 +28,11 @@ export function conclusion(selected:McpReport,verdict?:string):CliResult["status
     // Older debug summaries kept only counters. A recorded abort still takes precedence.
     if(summary.kind==="debug" && (summary.verdict==="aborted" ||
       selected.retained?.failures?.items.some(row=>row.failureKind==="aborted"))) return "cancelled";
-    if(summary.verdict==="failed"||summary.status==="failed"||Number(summary.failed)>0) return "failed";
+    if(verdict==="failed"||summary.verdict==="failed"||summary.status==="failed"||Number(summary.failed)>0) return "failed";
+    if(summary.kind==="debug" && (summary.failureKind || summary.scriptStage ||
+      Array.isArray(summary.scriptEvents) && summary.scriptEvents.some(event=>event.code==="script-failed"))) return "failed";
     if(summary.verdict==="aborted"||Number(summary.aborted)>0) return "cancelled";
+    if(summary.kind==="debug" && !summary.verdict) return "unknown";
     if(summary.verdict==="passed"||summary.status==="passed"||Number(summary.passed)>0) return "succeeded";
   }
   return resultStatus(selected.report?ordinaryVerdict(selected.report):undefined);
@@ -96,7 +99,7 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
       finish({...data,reportId:view.reportId??selected.reportId},conclusion(selected,view.verdict));
     } catch(error) {
       probe.throwIfAborted();
-      const expired=error instanceof Error&&error.message.startsWith("MCP report-expired");
+      const expired=error instanceof Error&&/^MCP report-(?:expired|not-retained)\b/.test(error.message);
       finish(data,expired&&view.location?.kind==="local"?resultStatus(view.verdict):"unknown");
     }
   };
