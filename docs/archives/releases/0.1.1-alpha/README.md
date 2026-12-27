@@ -1,5 +1,7 @@
 # apicc 0.1.1-alpha 发版审查
 
+**2026-12-27 功能范围已冻结。** [集中整改覆盖对账](freeze/README.md)将 122 个处置项和 31 条有问题的操作分别对齐到五个阶段。[修复后复验清单](freeze/requirements.md)另保留 A2 原生输入法条件。尚未开始产品修复，原有阻断结论继续有效。
+
 **暂缓发布。** 截至 2026-12-27，CI169 对应提交 `5ca09483` 的打包应用、控制服务、代理与自动化链路中，共有 7 项 P0 得到直接观察。原包 260 条都已逐号核对入口和代码，尚未全部通过端到端验收。本轮只做审查、复现实验和整改准备，未改产品。
 
 [161 项实机复核](field-audit/README.md) · [验证条件](field-audit/blocked.md) · [集中整改与复验顺序](continuation/README.md) · [补审实机证据](continuation/verification.md) · [原操作和进展](cases.md) · [未完成操作索引](continuation/remaining.md) · [逐项源码审查](continuation/coverage.md)
@@ -82,13 +84,15 @@
 
 ## 本轮统一追踪方式
 
-在仓库根目录分别检查以下四份冻结清单。普通检查只校验编号、模式、证据结构和范围摘要。分别增加 `--close` 后，存在未关闭路径时退出码应为 2。本档不应显示已关闭。
+在仓库根目录分别检查以下六份冻结清单，包含实机复核及本次修复后复验。普通检查只校验编号、模式、证据结构和范围摘要。分别增加 `--close` 后，存在未关闭路径时退出码应为 2。本档不应显示已关闭。
 
 ```powershell
 node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha
 node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/issues
 node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/continuation
 node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/continuation/cross-checks
+node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/field-audit
+node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/freeze
 ```
 
 在同一档案下追加后续复验结果，保留本版实际观察。若变更支持边界，记录原因与替代办法，原条目继续可查。最终签发同时对照交付物、审查问题、逐模式证据、原始操作清单及独立 CI 结果。
