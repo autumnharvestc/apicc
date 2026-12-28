@@ -32,6 +32,10 @@ const configRules: Record<string, string> = {
 const reasonDetail = (p: PluginLoadEntry): string => {
   const message = p.error?.split(/\r?\n/, 1)[0]?.trim() ?? "";
   if (/^[{\[]/.test(message)) return "";
+  // Both values are already displayed with localized labels. Keep the host's
+  // original diagnostic under the existing disclosure, in its original language.
+  if ((p.code === "host_incompatible" || p.code === "api_incompatible") &&
+      p.actual !== undefined && p.required !== undefined) return "";
   if (p.code !== "invalid_config") return message;
   // The loader joins stable SDK rules as path: reason; preserve author field names.
   return message.split("; ").map(part => {
@@ -76,47 +80,60 @@ const reasonDetail = (p: PluginLoadEntry): string => {
         <table class="pv-table" data-testid="plugins-table">
           <thead><tr>
             <th scope="col">{{ t('plugins.colName') }}</th><th scope="col">{{ t('plugins.status') }}</th>
-            <th scope="col">{{ t('plugins.colVersion') }}</th><th scope="col">{{ t('plugins.colContrib') }}</th>
-            <th scope="col">{{ t('plugins.colError') }}</th>
+            <th scope="col">{{ t('plugins.colVersion') }}</th>
           </tr></thead>
-          <tbody><tr v-for="(p, index) in plugins.entries" :key="p.key ?? `${p.kind}:${p.source ?? p.name}:${index}`" data-testid="plugins-row" :data-failed="p.kind === 'failed' ? 'true' : undefined">
-            <td class="pv-name-cell">
-              <strong class="pv-name">{{ p.name }}</strong>
-              <div v-if="p.pluginId" class="pv-plugin-id">{{ p.pluginId }}</div>
-              <div v-if="p.source" class="pv-source">
-                <span class="pv-source-text" :title="p.source">{{ p.source }}</span>
-                <details class="pv-source-details"><summary>{{ t('plugins.source') }}</summary><span>{{ p.source }}</span></details>
-              </div>
-            </td>
-            <td><span class="pv-badge" :class="kindTone(p.kind)" data-testid="plugins-kind" :data-kind="p.kind">{{ t(p.kind === 'loaded' ? 'plugins.kindLoaded' : p.kind === 'disabled' ? 'plugins.kindDisabled' : 'plugins.kindFailed') }}</span></td>
-            <td>
-              <span class="mono pv-version">{{ p.version ?? '—' }}</span>
-              <div v-if="p.apiVersion" class="pv-sub">{{ t('plugins.apiVersion') }} {{ p.apiVersion }}</div>
-              <div v-if="p.requiredHost" class="pv-sub">{{ t('plugins.requiredHost') }}: <span class="mono">{{ p.requiredHost }}</span></div>
-            </td>
-            <td>
-              <div v-for="g in groups(p)" :key="g.key" class="pv-contrib" data-testid="plugins-contrib-tag">
-                <span class="pv-contrib-kind">{{ t(`plugins.contrib.${g.key}`) }}</span>
-                <span class="pv-contrib-count">×{{ g.names.length }}</span>
-                <span class="pv-contrib-names">{{ g.names.join(', ') }}</span>
-              </div>
-              <span v-if="!groups(p).length" class="pv-muted">—</span>
-            </td>
-            <td class="pv-error-cell"><template v-if="p.error">
-              <div class="pv-error-text" data-testid="plugins-error">
-                <div class="pv-reason">{{ reasonLabel(p) }}</div>
-                <div v-if="reasonDetail(p) && reasonDetail(p) !== reasonLabel(p)" class="reason-detail">{{ reasonDetail(p) }}</div>
-              </div>
-              <dl class="pv-error-facts">
-                <template v-if="p.code"><dt>{{ t('plugins.reasonCode') }}</dt><dd class="mono">{{ p.code }}</dd></template>
-                <template v-if="p.stage"><dt>{{ t('plugins.stage') }}</dt><dd>{{ stageLabel(p.stage) }}</dd></template>
-                <template v-if="p.actual !== undefined"><dt>{{ t('plugins.actual') }}</dt><dd class="mono">{{ p.actual }}</dd></template>
-                <template v-if="p.required !== undefined"><dt>{{ t('plugins.required') }}</dt><dd class="mono">{{ p.required }}</dd></template>
-              </dl>
-              <p class="pv-repair">{{ t('plugins.repairAction') }}</p>
-              <details v-if="reasonLabel(p) !== p.error"><summary>{{ t('plugins.originalError') }}</summary><span class="mono">{{ p.error }}</span></details>
-            </template><span v-else class="pv-muted">—</span></td>
-          </tr></tbody>
+          <tbody v-for="(p, index) in plugins.entries" :key="p.key ?? `${p.kind}:${p.source ?? p.name}:${index}`"
+            data-testid="plugins-row" :data-failed="p.kind === 'failed' ? 'true' : undefined">
+            <tr>
+              <th scope="rowgroup" class="pv-name-cell">
+                <strong class="pv-name" :class="{ 'pv-source-text': p.name === p.source, 'pv-plugin-id': p.name === p.pluginId }"
+                  :title="p.name === p.source ? p.source : undefined">{{ p.name }}</strong>
+              </th>
+              <td><span class="pv-badge" :class="kindTone(p.kind)" data-testid="plugins-kind" :data-kind="p.kind">{{ t(p.kind === 'loaded' ? 'plugins.kindLoaded' : p.kind === 'disabled' ? 'plugins.kindDisabled' : 'plugins.kindFailed') }}</span></td>
+              <td><span class="mono pv-version">{{ p.version ?? '—' }}</span></td>
+            </tr>
+            <tr v-if="(p.pluginId && p.pluginId !== p.name) || p.source || p.apiVersion || p.requiredHost || p.contributions || p.error">
+              <td colspan="3" class="pv-details">
+                <div v-if="p.pluginId && p.pluginId !== p.name" class="pv-plugin-id">{{ p.pluginId }}</div>
+                <div v-if="p.apiVersion || p.requiredHost" class="pv-compatibility">
+                  <span v-if="p.apiVersion" class="pv-sub">{{ t('plugins.apiVersion') }} {{ p.apiVersion }}</span>
+                  <span v-if="p.requiredHost" class="pv-sub">{{ t('plugins.requiredHost') }}: <span class="mono">{{ p.requiredHost }}</span></span>
+                </div>
+                <section v-if="p.contributions" class="pv-contributions">
+                  <h4>{{ t('plugins.colContrib') }}</h4>
+                  <ul v-if="groups(p).length">
+                    <li v-for="g in groups(p)" :key="g.key" class="pv-contrib" data-testid="plugins-contrib-tag">
+                      <span class="pv-contrib-kind">{{ t(`plugins.contrib.${g.key}`) }}</span>
+                      <span class="pv-contrib-count">×{{ g.names.length }}</span>
+                      <span class="pv-contrib-names" role="list">
+                        <span v-for="name in g.names" :key="name" role="listitem" class="pv-contrib-id">{{ name }}</span>
+                      </span>
+                    </li>
+                  </ul>
+                  <span v-else>—</span>
+                </section>
+                <section v-if="p.error" class="pv-error-cell">
+                  <h4>{{ t('plugins.colError') }}</h4>
+                  <div class="pv-error-text" data-testid="plugins-error">
+                    <div class="pv-reason">{{ reasonLabel(p) }}</div>
+                    <div v-if="reasonDetail(p) && reasonDetail(p) !== reasonLabel(p)" class="reason-detail" tabindex="0">{{ reasonDetail(p) }}</div>
+                  </div>
+                  <dl class="pv-error-facts">
+                    <template v-if="p.code"><dt>{{ t('plugins.reasonCode') }}</dt><dd class="mono">{{ p.code }}</dd></template>
+                    <template v-if="p.stage"><dt>{{ t('plugins.stage') }}</dt><dd>{{ stageLabel(p.stage) }}</dd></template>
+                    <template v-if="p.actual !== undefined"><dt>{{ t('plugins.actual') }}</dt><dd class="mono">{{ p.actual }}</dd></template>
+                    <template v-if="p.required !== undefined"><dt>{{ t('plugins.required') }}</dt><dd class="mono">{{ p.required }}</dd></template>
+                  </dl>
+                  <p class="pv-repair">{{ t('plugins.repairAction') }}</p>
+                  <details v-if="reasonLabel(p) !== p.error"><summary>{{ t('plugins.originalError') }}</summary><span class="mono" tabindex="0">{{ p.error }}</span></details>
+                </section>
+                <div v-if="p.source" class="pv-source">
+                  <details class="pv-source-details"><summary>{{ t('plugins.source') }}</summary><span class="mono" tabindex="0">{{ p.source }}</span></details>
+                  <span v-if="p.source !== p.name" class="pv-source-text" :title="p.source">{{ p.source }}</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
         </table>
       </div>
     </template>
@@ -161,27 +178,35 @@ const reasonDetail = (p: PluginLoadEntry): string => {
 .pv-skeleton { display: flex; flex-direction: column; gap: 6px; }
 .pv-skeleton-row { display: block; height: 30px; border-radius: var(--radius-sm); background: var(--subtle); }
 
-.table-scroll { overflow: auto; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
-.table-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pv-table { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: collapse; }
-.pv-table th, .pv-table td { padding: 6px 10px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.table-scroll {
+  container-type: inline-size; min-width: 0; max-width: 100%; overflow: auto;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg);
+}
+.table-scroll:focus-visible, summary:focus-visible, details span[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pv-table { width: 100%; min-width: 304px; table-layout: fixed; border-collapse: collapse; }
+.pv-table th, .pv-table td { box-sizing: border-box; padding: 8px 10px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
 .pv-table thead th {
   position: sticky; top: 0; z-index: 1; background: var(--workbench-form-table-head); color: var(--text-muted);
   font-size: var(--font-size-sm); font-weight: 600; white-space: nowrap; border-bottom: 1px solid var(--border);
 }
-.pv-table tbody tr + tr { border-top: 1px solid var(--divider); }
-.pv-table tbody tr:hover { background: var(--hover); }
-.pv-table tr[data-failed=true] { background: var(--fail-weak); }
-.pv-table th:nth-child(1) { width: 28%; }
-.pv-table th:nth-child(2) { width: 88px; }
-.pv-table th:nth-child(3) { width: 116px; }
+.pv-table thead th:nth-child(2), .pv-table thead th:nth-child(3) { width: 94px; }
+.pv-table tbody + tbody { border-top: 1px solid var(--border); }
+.pv-table tbody:hover { background: var(--hover); }
+.pv-table tbody[data-failed=true] { background: var(--fail-weak); }
+.pv-table .pv-details { padding-top: 0; }
+.pv-details > * + * { margin-top: 6px; }
+.pv-details h4 { margin: 0 0 4px; font-size: var(--font-size-sm); font-weight: 600; }
 
 .pv-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
-.pv-plugin-id { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
-.pv-source { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pv-source-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--font-size-xs); }
-.pv-source-details summary { padding: 2px 0; font-size: var(--font-size-xs); }
-.pv-source-details span { display: block; max-height: 160px; overflow: auto; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-xs); }
+.pv-details .pv-plugin-id, .pv-source .pv-source-text { color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--font-size-sm); }
+.pv-compatibility, .pv-source { display: flex; align-items: baseline; gap: 4px 12px; }
+.pv-compatibility { flex-wrap: wrap; }
+.pv-source-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-source-details { flex: none; }
+.pv-source-details[open] { width: 100%; }
+.pv-source-details[open] + .pv-source-text { display: none; }
+.pv-details summary { padding: 3px 0; font-size: var(--font-size-sm); }
+.pv-details details span { display: block; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .pv-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--radius-full); background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap; }
 .pv-badge.tone-pass { background: var(--pass-weak); color: var(--pass); }
@@ -190,27 +215,37 @@ const reasonDetail = (p: PluginLoadEntry): string => {
 .pv-badge.tone-accent { background: var(--accent-weak); color: var(--accent); }
 
 .pv-version { display: block; }
-.pv-sub { color: var(--text-muted); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
-.pv-muted { color: var(--text-subtle); }
+.pv-sub { color: var(--text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 
-.pv-contrib { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; padding: 2px 0; font-size: var(--font-size-xs); }
-.pv-contrib-kind { padding: 0 6px; border-radius: var(--radius-full); background: var(--accent-weak); color: var(--accent); }
+.pv-contributions ul {
+  display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 6px 8px;
+  margin: 0; padding: 0; list-style: none; font-size: var(--font-size-sm);
+}
+.pv-contrib { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+.pv-contrib-kind { justify-self: start; padding: 0 6px; border-radius: var(--radius-full); background: var(--accent-weak); color: var(--accent); }
 .pv-contrib-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.pv-contrib-names { color: var(--text-secondary); overflow-wrap: anywhere; }
+.pv-contrib-names { color: var(--text-secondary); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.pv-contrib-id { display: block; max-width: 100%; }
+.pv-contrib-id + .pv-contrib-id { margin-top: 3px; }
+@container (max-width: 400px) {
+  .pv-contrib-names { grid-column: 1 / -1; }
+}
 
 .pv-error-text { color: var(--fail); font-size: var(--font-size-sm); }
-.reason-detail { max-height: 160px; overflow: auto; color: var(--text-secondary); }
-.pv-error-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; margin: 6px 0 0; font-size: var(--font-size-xs); }
-.pv-error-facts dt { color: var(--text-muted); }
+.reason-detail { color: var(--text-secondary); max-height: 160px; overflow: auto; }
+.reason-detail:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pv-error-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 8px; margin: 6px 0 0; font-size: var(--font-size-sm); }
+.pv-error-facts dt { color: var(--text-secondary); }
 .pv-error-facts dd { margin: 0; overflow-wrap: anywhere; }
-.pv-repair { margin: 6px 0 0; color: var(--text-muted); font-size: var(--font-size-xs); }
-.pv-error-cell details span { display: block; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
+.pv-repair { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
 
 .pv-bindings { display: flex; flex-direction: column; gap: 6px; }
 .pv-bindings h4 { margin: 0; font-size: var(--font-size-md); font-weight: 600; }
 .pv-bindings ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .pv-bindings li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px; padding: 4px 0; border-bottom: 1px solid var(--divider); overflow-wrap: anywhere; }
 .pv-bindings li:last-child { border-bottom: 0; }
+.pv-bindings .pv-badge { box-sizing: border-box; max-width: 100%; white-space: normal; }
+.pv-bindings .tone-warn { border-radius: var(--radius-sm); }
 .pv-arrow { color: var(--text-subtle); }
 
 .raw pre {

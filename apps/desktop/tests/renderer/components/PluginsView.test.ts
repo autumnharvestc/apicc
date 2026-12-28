@@ -36,10 +36,97 @@ async function mountView(api = createMemoryApi()) {
     global: { plugins: [i18n] },
   });
   await flushPromises();
-  return { wrapper, plugins, api };
+  return { wrapper, plugins, api, i18n };
 }
 
 describe("PluginsView（M7-B 任务 1）", () => {
+  it("官方示例的五组贡献及宿主范围在主行下占满表宽，完整标识不藏进详情", async () => {
+    const api = createMemoryApi();
+    const requiredHost = ">=0.1.0 <0.2.0 || =0.1.1-alpha";
+    const contributions = {
+      protocols: ["local.apicc-plugin-demo/protocol.managed"],
+      auths: ["local.apicc-plugin-demo/auth.demo-signature", "local.apicc-plugin-demo/auth.standard"],
+      asserts: ["local.apicc-plugin-demo/assert.has-field"], scripts: [],
+      reporters: ["local.apicc-plugin-demo/reporter.text"], importers: ["local.apicc-plugin-demo/importer.http-lines"],
+    };
+    api.pluginsList = async () => ({
+      plugins: [{ kind: "loaded", name: "apicc-plugin-demo", pluginId: "local.apicc-plugin-demo",
+        version: "0.1.0", apiVersion: 1, requiredHost, source: "C:/demo/plugin", contributions }],
+      importers: ["http-lines"],
+    });
+    const { wrapper } = await mountView(api);
+    const table = wrapper.get('[data-testid="plugins-table"]');
+    expect(table.findAll("thead th").map(header => header.text())).toEqual(["插件", "状态", "版本"]);
+    const group = table.get('[data-testid="plugins-row"]');
+    const main = group.get("tr");
+    expect(main.get('th[scope="rowgroup"]').text()).toBe("apicc-plugin-demo");
+    expect(main.findAll("td").map(cell => cell.text())).toEqual(["已加载", "0.1.0"]);
+    const body = group.get('td[colspan="3"]');
+    expect(body.text()).toContain(requiredHost);
+    expect(body.text()).toContain("贡献");
+    const tags = body.findAll('[data-testid="plugins-contrib-tag"]');
+    expect(tags.map(tag => tag.get(".pv-contrib-kind").text())).toEqual(["协议", "认证", "断言", "报告", "导入器"]);
+    expect(tags.map(tag => tag.get(".pv-contrib-count").text())).toEqual(["×1", "×2", "×1", "×1", "×1"]);
+    expect(tags.map(tag => tag.findAll(".pv-contrib-id").map(v => v.text()))).toEqual([
+      contributions.protocols, contributions.auths, contributions.asserts, contributions.reporters, contributions.importers,
+    ]);
+    expect(tags[1]!.get(".pv-contrib-names").findAll('[role="listitem"]')).toHaveLength(2);
+    expect(tags.every(tag => tag.element.closest("details") === null)).toBe(true);
+  });
+
+  it("停用时来源兼作名称，主行只保留一个路径预览，完整来源可在原行打开和收起", async () => {
+    const api = createMemoryApi();
+    const source = "C:/" + "long/".repeat(60) + "sample-plugin";
+    api.pluginsList = async () => ({ plugins: [{ kind: "disabled", name: source, source }], importers: [] });
+    const { wrapper } = await mountView(api);
+    expect(wrapper.get('[role="region"][aria-label="插件"]').attributes("tabindex")).toBe("0");
+    const row = wrapper.get('[data-testid="plugins-row"]');
+    expect(row.get(".pv-name.pv-source-text").attributes("title")).toBe(source);
+    expect(row.findAll(".pv-source-text")).toHaveLength(1);
+    expect(row.get('[data-testid="plugins-kind"]').text()).toBe("已停用");
+    const details = row.get('td[colspan="3"] details');
+    expect(details.attributes("open")).toBeUndefined();
+    const summary = details.get("summary");
+    expect(summary.text()).toBe("完整来源");
+    await summary.trigger("click");
+    expect(details.attributes("open")).toBeDefined();
+    expect(details.get("span").text()).toBe(source);
+    await summary.trigger("click");
+    expect(details.attributes("open")).toBeUndefined();
+  });
+
+  it("失败原因、阶段及版本差异直接排在主行下，切换语言后仍能核对原值", async () => {
+    const api = createMemoryApi();
+    api.pluginsList = async () => ({ plugins: [{ kind: "failed", name: "example.future",
+      error: "实际宿主版本 0.1.1-alpha 不满足要求 >=2.0.0", stage: "compatibility", code: "host_incompatible", actual: "0.1.1-alpha", required: ">=2.0.0" }], importers: [] });
+    const { wrapper, i18n } = await mountView(api);
+    const reason = wrapper.get('[data-testid="plugins-error"]');
+    expect(reason.element.closest("td")?.colSpan).toBe(3);
+    expect(reason.element.closest("details")).toBeNull();
+    const section = wrapper.get(".pv-error-cell");
+    expect(section.text()).toContain("失败原因");
+    expect(reason.text()).toContain("宿主版本不满足插件要求");
+    expect(section.get("dl").text()).toContain("版本兼容性");
+    i18n.global.locale.value = "en";
+    await flushPromises();
+    expect(section.text()).toContain("Failure reason");
+    expect(reason.text()).toContain("Host version is incompatible");
+    expect(reason.text()).not.toContain("实际宿主版本");
+    expect(section.get("details").text()).toContain("实际宿主版本");
+    expect(section.findAll("dd").map(cell => cell.text())).toEqual(["host_incompatible", "Version compatibility", "0.1.1-alpha", ">=2.0.0"]);
+    expect(section.get("details").attributes("open")).toBeUndefined();
+  });
+  it("长配置诊断可由键盘进入，末尾字段可查且原因仍在滚动区域外", async () => {
+    const api = createMemoryApi();
+    api.pluginsList = async () => ({ plugins: [{ kind: "failed", name: "invalid",
+      code: "invalid_config", stage: "config", error: Array.from({length: 80}, (_, i) =>
+        "config.field" + i + ": Required config field is missing").join("; ") }], importers: [] });
+    const { wrapper } = await mountView(api);
+    const detail = wrapper.get(".reason-detail");
+    expect(detail.attributes("tabindex")).toBe("0");
+    expect(detail.text()).toContain("config.field79");
+    expect(wrapper.get(".pv-reason").element.closest(".reason-detail,details")).toBeNull();
+  });
   it("shows readable compatibility, disabled and binding status in both languages without exposing config", async () => {
     const api = createMemoryApi();
     api.pluginsList = async () => ({ enabled: true, hostVersion: "0.1.0", importers: [],
@@ -121,5 +208,8 @@ describe("PluginsView（M7-B 任务 1）", () => {
     await wrapper.find('[data-testid="plugins-refresh"]').trigger("click");
     await flushPromises();
     expect(plugins.entries).toEqual([]);
+    expect(wrapper.find('[data-testid="plugins-row"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="plugins-empty"]').text()).toContain("未登记插件");
+    expect(wrapper.find("details.raw").exists()).toBe(false);
   });
 });
