@@ -290,6 +290,10 @@ async function startDesktop() {
   const plugins = { homeDir: isolatedRoot ? join(isolatedRoot, "user-home") : app.getPath("home") };
   const deps = createIpcDeps({
     session, saveRecovery, pickDirectory, saveFile, confirmLossyExport, online, ai, plugins,
+    async pickSuiteDirectory(locale) {
+      const result=await dialog.showOpenDialog({title:locale==="en"?"Export suite report":"导出套件报告",properties:["openDirectory","createDirectory"]});
+      return result.canceled?"":result.filePaths[0]??"";
+    },
     async pickReportFile(defaultPath) {
       const result=await dialog.showSaveDialog({defaultPath});
       return result.canceled?"":result.filePath??"";

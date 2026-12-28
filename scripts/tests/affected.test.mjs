@@ -163,6 +163,15 @@ test('CI164: clean runner probes build their real child processes and use separa
   }
 });
 
+test('agent subprocess entry points include real IPC stop, task and recovery callers', () => {
+  for (const name of ['taskChild','debugWorker']) {
+    const plan = analyze([`apps/runner-agent/src/${name}.ts`]);
+    for (const spec of ['stress','supervisor','recovery','e2e-server']) {
+      assert.ok(plan.tests[`apps/runner-agent/tests/${spec}.test.ts`], name + ' → ' + spec);
+    }
+  }
+});
+
 test('CI158: terminal progress changes select real delivery, receipt and ledger maintenance', () => {
   for (const entry of ['RunnerControlService', 'StressResourceReservations']) {
     const p = analyze(['server/src/main/java/com/autumnharvestc/server/execution/jobs/' + entry + '.java']);

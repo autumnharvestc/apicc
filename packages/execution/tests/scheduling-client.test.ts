@@ -10,6 +10,10 @@ const hash='a'.repeat(64),uuid='10000000-0000-4000-8000-000000000001';
 export const execution:ScheduleExecution={agentId:'5',snapshotId:'6',target:{kind:'suite',suiteId:uuid,allowDraft:false},runConfig:{jobTimeoutMs:60000},materials:{projectId:'3',credentials:[{refId:'api',mode:'current-at-trigger'}],attachments:[]},preparation:{scope:{workspaceId:'1',groupId:'2',projectId:'3'},manifestHash:hash,scriptPlanDigest:hash,scriptRequirements:[],executionProfile:'no-script',dispatchKind:'dedicated-task',requiredCoreBuildId:hash,requiredCapabilities:['task:suite'],runtimeCompatibilityId:'node-test'}};
 export const save:ScheduleSave={name:'每日回归',rule:{kind:'once',atUtc:'2030-01-01T00:00:00Z',timeZone:'Asia/Shanghai'},policies:{lateToleranceMs:10000,misfire:'skip',catchupWindowMs:300000,overlap:'skip',queueTimeoutMs:300000},execution,notifications:{inApp:true,eventKinds:['failed'],channelIds:[]}};
 describe('fixed scheduling contract',()=>{
+  it('rejects an exact row suite replay as a recurring schedule',()=>{
+    const rerun={sourceRunId:uuid,projectId:uuid,definitionRevision:hash,dataDigest:'sha256:'+hash,entryId:uuid,rowIndex:0};
+    expect(ScheduleSaveSchema.safeParse({...save,execution:{...execution,target:{...execution.target,rerun}}}).success).toBe(false);
+  });
   it('preserves business names at the cross-language boundary',()=>{expect(ScheduleSaveSchema.parse({...save,name:'  nightly  '}).name).toBe('  nightly  ');});
   it.each(['intent','debug','stress','shared','secret','local-path','channel-body','duplicate-ref','scope'] as const)('rejects %s from saved execution',invalid=>{
     const input=structuredClone(save) as any;

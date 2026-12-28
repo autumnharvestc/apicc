@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "d9d1b8363e39a1ebd0048c9112774ceb2d952134297349a492f2f6a1a282b081",
+  "coreBuildIdentity": "016a4482b3bb3c921a471c7102ae93e242581f50a4d39d1186d193d35f28d075",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -8086,6 +8086,24 @@
               "null"
             ]
           },
+          "recordedPlan": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "revision"
+            ],
+            "additionalProperties": false
+          },
           "environmentFingerprint": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
@@ -8178,6 +8196,34 @@
           },
           "load": {
             "$ref": "#/$defs/__schema196"
+          },
+          "nodeLabels": {
+            "maxItems": 512,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "node": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "key",
+                "step"
+              ],
+              "additionalProperties": false
+            }
           },
           "lifecycle": {
             "$ref": "#/$defs/__schema197"

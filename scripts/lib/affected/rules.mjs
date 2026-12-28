@@ -12,6 +12,8 @@ const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
 export const rules = [
+  { ...rule('执行代理子进程和宿主消息边界', /^apps\/runner-agent\/src\/(?:taskChild|debugWorker)\.ts$/,
+    agent('stress'), agent('supervisor'), agent('recovery'), agent('e2e-server')), quickPriority: true },
   { ...rule('Webhook 超时取消、试发与投递', /^server\/src\/(?:main\/java\/com\/autumnharvestc\/server\/execution\/notifications\/ApacheWebhookTransport|test\/java\/com\/autumnharvestc\/server\/execution\/notifications\/WebhookCancellationTest)\.java$/,
     java('execution/notifications/WebhookCancellation'), java('execution/WebhookTransport'),
     java('execution/NotificationDelivery'), java('execution/NotificationProbe'), java('execution/ScheduleNotifications')),

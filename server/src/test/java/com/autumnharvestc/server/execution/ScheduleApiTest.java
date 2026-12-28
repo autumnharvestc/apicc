@@ -31,12 +31,14 @@ class ScheduleApiTest extends ScheduleFixture {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE workspace_id=? AND project_id=?",Long.class,Long.valueOf(f.ws()),Long.valueOf(f.project()))).isZero();
     }
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"name-empty","name-long","debug","stress-settings","shared","manifest","scope","digest","core","runtime","capability","agent","channel","late","queue","dense","local-path","missing-preparation"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"name-empty","name-long","debug","suite-row","stress-settings","shared","manifest","scope","digest","core","runtime","capability","agent","channel","late","queue","dense","local-path","missing-preparation"})
     void rejectsUnsafeOrStaleFixedPreparation(String invalid)throws Exception{
         var f=fixture();var input=save(f);var e=execution(input);var p=preparation(e);
         switch(invalid){
             case "name-empty"->input.put("name"," ");case "name-long"->input.put("name","x".repeat(129));
             case "debug"->e.put("target",debugSubmission(f,"unused").get("target"));
+            case "suite-row"->e.put("target",Map.of("kind","suite","suiteId",UUID,"allowDraft",false,
+                "rerun",Map.of("sourceRunId",UUID,"projectId",UUID,"definitionRevision",HASH,"dataDigest","sha256:"+HASH,"entryId",UUID,"rowIndex",0)));
             case "stress-settings"->e.put("runConfig",Map.of("stress",Map.of("workerCount",1)));
             case "shared"->p.put("dispatchKind","shared-debug");
             case "manifest"->p.put("manifestHash","c".repeat(64));

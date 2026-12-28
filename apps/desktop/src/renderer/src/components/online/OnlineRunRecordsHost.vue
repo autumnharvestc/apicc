@@ -5,7 +5,7 @@ import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from "vue";
 import { InboxOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
-import { isFullOnlineJob, OnlineJobSchema, type OnlineExecutionContext, type OnlineJob } from "../../../../shared/online/execution.js";
+import { isFullOnlineJob, type OnlineExecutionContext, type OnlineJob } from "../../../../shared/online/execution.js";
 import type { CollaborationResultSource } from "../../../../shared/online/collaboration.js";
 import type { NotificationEvent, ScheduleOccurrence } from "@apicc/execution/contract";
 import type { createOnlineStore } from "../../stores/online.js";
@@ -20,6 +20,9 @@ import StressFleetStatus from "./StressFleetStatus.vue";
 import RunWorkbench from "../RunWorkbench.vue";
 import OnlineRunLaunch from "./OnlineRunLaunch.vue";
 import { onlineStressMessages } from "./onlineStressMessages.js";
+import type { SuiteRowTarget } from "../../execution/onlineSuiteReplay.js";
+import { hasCaseDraft } from "../../execution/savedCaseGuard.js";
+import { onlineExecutionLocationIssue } from "../../onlineExecutionLocation.js";
 import OnlineExecutionPanel from "./OnlineExecutionPanel.vue";
 import OnlineSchedulesPanel from "./OnlineSchedulesPanel.vue";
 import OnlineNotificationsPanel from "./OnlineNotificationsPanel.vue";
@@ -30,6 +33,7 @@ const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIden
 const { t: stressMessage } = useI18n({ useScope: "local", messages: onlineStressMessages });
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
+function unavailableRecord(error: unknown) { return error instanceof Error && error.message === "run-record-unavailable"; }
 const e = computed(() => props.online.execution), schedules = computed(() => props.online.schedules);
 const scopesMatch = (a?: OnlineExecutionContext | null,b?: OnlineExecutionContext | null) => !!a && !!b && a.serverId === b.serverId && a.ownerId === b.ownerId && a.scope.workspaceId === b.scope.workspaceId && a.scope.groupId === b.scope.groupId && a.scope.projectId === b.scope.projectId;
 const sameMember = (a: OnlineExecutionContext,b?: OnlineExecutionContext | null) => !!b && a.serverId === b.serverId && a.ownerId === b.ownerId && a.scope.workspaceId === b.scope.workspaceId;
@@ -42,7 +46,7 @@ provide(workbenchPositionKey, workbench);
 const hideDetail = computed({ get: () => workbench.value.recordListOnly, set: value => { workbench.value.recordListOnly = value; } });
 const selected = computed(() => e.value.resultSelection);
 const selectedJob = computed(() => selected.value?.kind === "agent" && "job" in selected.value ? selected.value.job : undefined);
-const jobKey = (j: OnlineJob) => [j.agentId,j.jobId,j.executionId].join("/");
+const jobKey = (j: Pick<OnlineJob,"agentId"|"jobId"|"executionId">) => [j.agentId,j.jobId,j.executionId].join("/");
 const selectedKey = computed(() => selectedJob.value ? jobKey(selectedJob.value) : selected.value && "runId" in selected.value ? selected.value.runId : "");
 function code(value?: string) {
   if (value === "aborted" || value === "cancelled") return t("wf.report.stopped");
@@ -100,8 +104,11 @@ const rows = computed(() => {
     const currentAgent = e.value.agents?.agents.find(agent => agent.id === job.agentId);
     const agentName = recordedAgent || (currentAgent ? t("runRecords.currentName", { name: currentAgent.name }) : "#" + shortRecordId(job.agentId));
     const part=target?.kind==="stress" && target.plan.partition;
-    const row=target?.kind==="debug" && target.invocation.mode==="case"?target.invocation.rowIndex:receipt?.target.rowIndex;
-    const label=receipt?.target.stressTrial ? receipt.targetName : facts?.targetName || receipt?.targetName;
+    const row=target?.kind==="suite" && target.rerun ? target.rerun.suiteRow ?? target.rerun.rowIndex
+      : target?.kind==="debug" && target.invocation.mode==="case" ? target.invocation.rowIndex : receipt?.target.rowIndex;
+    const label=receipt?.restoredStress ? t("runRecords.currentName", { name: receipt.targetName })
+      : target?.kind === "stress" ? receipt?.targetName || (facts?.targetName && t("stressHistory.similar", { name: facts.targetName }))
+      : facts?.targetName || receipt?.targetName;
     const name=part ? [label || (locale.value.startsWith("en") ? "Multi-agent run" : "多机压测"),(part.index+1)+"/"+part.count].join(" · ") : row===undefined ? label : [label,t("quality.oneRow",{n:row+1})].filter(Boolean).join(" · ");
     result.push({ key, job, run: receipt, name: full ? name || code(full.task.target.kind) + " " + number : number,
       targetId: facts?.targetId, position: t("onlineExecution.agent") + " · " + agentName, kind: target?.kind,
@@ -139,7 +146,10 @@ watch(visible,items=>{
 });
 const selectedRow = computed(() => rows.value.find(row => row.key === selectedKey.value));
 const stressReceipt = computed(() => selectedRow.value?.run?.target.kind === "stress" ? selectedRow.value.run : undefined);
-const linkedPlan = computed(() => e.value.confirmedProject()?.stressPlans?.find(plan => plan.id === stressReceipt.value?.target.stressPlanId));
+const linkedPlan = computed(() => {
+  const matches = e.value.confirmedProject()?.stressPlans?.filter(plan => plan.id === stressReceipt.value?.target.stressPlanId);
+  return !e.value.projectAccessLost && matches?.length === 1 ? matches[0] : undefined;
+});
 const selectedLocal = computed(() => {
   const row = selectedRow.value?.run;
   return props.active && props.pane === "records" && !hideDetail.value && row?.location.kind === "local" ? row : undefined;
@@ -179,32 +189,145 @@ watch(() => [props.pane,e.value.context,props.active,loading.value, hideDetail.v
     if(hideDetail.value) list.value.querySelector<HTMLElement>('[aria-current="true"] .record-link')?.focus({preventScroll:true});
   }
 }, {immediate:true});
+function unavailableSelection() {
+  workbench.value.onlineRecord = null;
+  hideDetail.value = true;
+  issue.value = msg("unavailable");
+}
+function pinAgentJob(runId: string) {
+  const saved = workbench.value.onlineRecord, job = selectedJob.value;
+  if (!saved || !("runId" in saved) || saved.runId !== runId || !job || hideDetail.value
+      || !props.active || props.pane !== "records" || !e.value.visible || e.value.projectAccessLost) return false;
+  const run = e.value.submissions.find(item => item.runId === runId);
+  if (!run?.agentRef || !scopesMatch(run.context,e.value.context) || jobKey(run.agentRef) !== jobKey(job)) return false;
+  workbench.value.onlineRecord = { ...run.agentRef };
+  return true;
+}
+async function inspectSubmission(id: string) {
+  const saved = workbench.value.onlineRecord;
+  await e.value.selectSubmission(id);
+  if (saved === workbench.value.onlineRecord) pinAgentJob(id);
+}
 async function choose(row: Row) {
   schedules.value.navigationIntent++;
   workbench.value.onlineRecord = row.job ? { jobId: row.job.jobId, executionId: row.job.executionId, agentId: row.job.agentId }
     : row.run ? { runId: row.run.runId } : null;
   const n = ++intent; hideDetail.value = false; issue.value = "";
   const live = () => intent === n && props.active && e.value.visible;
-  try { if (row.job) await e.value.inspect(row.job, live); else if (row.run) await e.value.selectSubmission(row.run.runId); }
-  catch (err) { if (live()) issue.value = err instanceof Error ? err.message : String(err); }
+  try { if (row.job) await e.value.inspect(row.job, live); else if (row.run) await inspectSubmission(row.run.runId); }
+  catch (err) {
+    if (!live()) return;
+    if (!selected.value || unavailableRecord(err)) unavailableSelection();
+    else issue.value = err instanceof Error ? err.message : String(err);
+  }
+}
+// Explicit selections already read archived reports through inspect(). Only follow
+// a submission acknowledgement or a later transition to archived for the same row.
+async function followArchive(job: OnlineJob) {
+  const execution = e.value, context = execution.context, saved = workbench.value.onlineRecord, n = intent;
+  const key = jobKey(job);
+  const current = () => n === intent && e.value === execution && execution.context === context && execution.visible
+    && props.active && props.pane === "records" && !hideDetail.value && workbench.value.onlineRecord === saved;
+  if (!context || !current() || execution.projectAccessLost || !saved || "runId" in saved || jobKey(saved) !== key
+      || selectedKey.value !== key || !isFullOnlineJob(job) || job.reportState !== "archived" || execution.report?.executionId === job.executionId) return;
+  const authorized = execution.captureHistoryAccess(job.jobId);
+  const report = await execution.readAgentArchive(job).catch(() => undefined);
+  if (!current()) return;
+  // A denied read may already have removed this selection in the store.
+  if (!selected.value && !authorized()) return unavailableSelection();
+  const active = selectedJob.value;
+  if (!active || jobKey(active) !== key || !isFullOnlineJob(active) || active.reportState !== "archived") return;
+  if (report && authorized()) execution.report = report;
+  else issue.value = msg("unavailable");
+}
+watch(() => {
+  const selection = selected.value;
+  if (selection?.kind !== "agent") return;
+  if ("runId" in selection) {
+    const receipt = e.value.submissions.find(run => run.runId === selection.runId);
+    return receipt?.pending ? { key: selection.runId, state: "submitting" } : undefined;
+  }
+  const job = selection.job;
+  return { key: jobKey(job), state: isFullOnlineJob(job) ? job.reportState : "status" };
+}, (state, previous) => {
+  const job = selectedJob.value;
+  if (!state || !job) return;
+  const acknowledged = previous?.state === "submitting" && pinAgentJob(previous.key);
+  if (state.state === "archived" && (acknowledged || previous?.key === state.key && previous.state !== "archived"))
+    void followArchive(job);
+});
+async function replaySuiteRow(target: SuiteRowTarget, id: import("@apicc/core").EvidenceIdentity) {
+  const execution = e.value, adapter = props.adapter, loc = id.locator;
+  const project = execution.view?.project;
+  const original = target.rerun, suite = project?.suites?.find(item => item.id === target.suiteId);
+  if (!props.active || props.pane !== "records" || !execution.visible || props.readOnly || !loc || !project || !suite
+      || project.id !== original.projectId || execution.projectAccessLost || execution.hasProjectUpdates
+      || (execution.environmentId ?? suite.environmentId) !== original.environmentId) throw Error(msg("unavailable"));
+  const locationIssue = onlineExecutionLocationIssue(execution);
+  if (locationIssue) throw Error(te(locationIssue) ? t(locationIssue) : msg("unavailable"));
+  if (execution.running) throw Error(t("onlineExecution.runInProgress"));
+  if (execution.dirty || adapter.testing.dirty ||
+      hasCaseDraft(adapter.editor, adapter.cases, adapter.editorRoot(), { ...adapter.locator(), ...loc, folderIds: [...loc.folderIds] }, loc))
+    throw Error(t("wf.unsaved"));
+  const source = selectedRow.value, context = execution.context, owner = workbench.value;
+  const authorized = execution.captureHistoryAccess(source?.job?.jobId ?? source?.run?.runId);
+  const {onlineRecord, recordQuery, recordKind, recordLocation, recordFilter, recordFrom, recordTo} = owner;
+  const previous = execution.submissions[0];
+  const launched = execution.run(target);
+  const fresh = execution.submissions[0];
+  if (!fresh || fresh === previous || fresh.target.suiteSourceRunId !== original.sourceRunId) return launched;
+  const n = ++intent;
+  issue.value = "";
+  clearRecordFilters(owner);
+  owner.onlineRecord = { runId: fresh.runId };
+  hideDetail.value = false;
+  const pinned = owner.onlineRecord;
+  const current = () => intent === n && props.active && props.pane === "records" && e.value === execution && execution.visible
+    && context === execution.context && workbench.value === owner && !hideDetail.value;
+  try { await launched; }
+  catch (error) {
+    // Only a preparation refusal retracts this receipt. Transport errors retain
+    // an uncertain submission, which must stay selected and must not be retried.
+    if (!current() || owner.onlineRecord !== pinned || selected.value || execution.submissions.includes(fresh)) throw error;
+    const [reason, ...paths] = fresh.error.split(": ");
+    const key = "onlineExecution.reasons." + reason;
+    issue.value = [te(key) ? t(key) : t("onlineExecution.reasons.preparation-failed"), ...paths].join(" ");
+    if (execution.error === fresh.error) execution.error = "";
+    if (!(owner.recordQuery || owner.recordKind || owner.recordLocation || owner.recordFilter || owner.recordFrom || owner.recordTo))
+      Object.assign(owner, {recordQuery, recordKind, recordLocation, recordFilter, recordFrom, recordTo});
+    owner.onlineRecord = onlineRecord;
+    const restoring = () => current() && owner.onlineRecord === onlineRecord && (!selected.value || selectedKey.value === source?.key);
+    try {
+      if (!context || !source || !authorized()) throw Error();
+      if (source.job) await execution.inspectJobStatus(context,source.job,{intentCurrent:restoring,deferSelection:true});
+      else if (source.run?.result || source.run?.localReport) await execution.selectSubmission(source.run.runId);
+      else throw Error();
+    } catch {
+      if (restoring()) { owner.onlineRecord = null; hideDetail.value = true; issue.value += " " + msg("unavailable"); }
+    }
+    return;
+  }
 }
 async function inspectLaunch(id?: string) {
   clearRecordFilters(workbench.value);
   workbench.value.onlineRecord = id ? { runId: id } : null;
   go("records", true); await nextTick(); hideDetail.value = false;
-  if (id) try { await e.value.selectSubmission(id); } catch (err) { props.reportError(err); }
+  const saved = workbench.value.onlineRecord;
+  if (id) try { await inspectSubmission(id); } catch (err) {
+    if (saved !== workbench.value.onlineRecord || !props.active || props.pane !== "records" || !e.value.visible || hideDetail.value) return;
+    if (!selected.value || unavailableRecord(err)) unavailableSelection();
+    else props.reportError(err);
+  }
 }
 async function original(ctx: OnlineExecutionContext, jobId: string, executionId: string, live: () => boolean) {
+  const authorized = e.value.captureHistoryAccess(jobId);
   const ref = await schedules.value.originalJob(ctx, jobId, executionId);
   if (!live()) return false;
+  if (!authorized()) throw new Error("run-record-unavailable");
   if (ref.jobId !== jobId || ref.executionId !== executionId) throw new Error("fixed-input-mismatch");
-  const job = OnlineJobSchema.parse(await props.adapter.bridge.onlineExecution({operation:"status", context:ctx, runId:jobId,location:{kind:"agent",agentId:ref.agentId}}));
-  if (!live()) return false;
-  if (job.jobId !== jobId || job.executionId !== executionId || job.agentId !== ref.agentId) throw new Error("fixed-input-mismatch");
-  await e.value.inspect(job, live, true);
-  if (!live()) return false;
+  if (!await e.value.inspectJobStatus(ctx,ref,{intentCurrent:live,deferSelection:true}) || !live()) return false;
   clearRecordFilters(workbench.value);
-  workbench.value.onlineRecord = { jobId: job.jobId, executionId: job.executionId, agentId: job.agentId };
+  workbench.value.onlineRecord = { jobId, executionId, agentId:ref.agentId };
   return true;
 }
 async function scheduleReport(row: ScheduleOccurrence) {
@@ -212,7 +335,7 @@ async function scheduleReport(row: ScheduleOccurrence) {
   if (!ctx || !plan || !row.jobId || !row.executionId || row.scheduleId!==plan.id || row.projectId!==ctx.scope.projectId || row.workspaceId!==ctx.scope.workspaceId) return;
   const n=++intent, live=() => n===intent && scopesMatch(ctx,e.value.context) && e.value.visible && props.active && props.pane==="schedules";
   try { if(await original(ctx,row.jobId,row.executionId,live)) { position.value="schedules"; hideDetail.value=false; go("records", true); } }
-  catch(err) { if(live()) { issue.value=msg("unavailable"); props.reportError(err); } }
+  catch(err) { if(live()) { issue.value=msg("unavailable"); if (!unavailableRecord(err)) props.reportError(err); } }
 }
 async function switchProject(source: OnlineExecutionContext, projectId: string) {
   if (!sameMember(source,e.value.context)) return false;
@@ -244,7 +367,7 @@ async function notification(event: NotificationEvent, dest: "schedules"|"records
     }
     if (n!==store.navigationIntent) return;
     store.error="linked-record-unavailable";
-    e.value.error=err instanceof Error ? err.message : msg("unavailable");
+    e.value.error=err instanceof Error && !unavailableRecord(err) ? err.message : msg("unavailable");
     if (scopesMatch(ctx,e.value.context) && e.value.visible) {
       store.restorePosition={ ...pos, unavailable:true };
       store.paneRequest={context:ctx,pane:"notifications"};
@@ -264,17 +387,13 @@ watch(() => props.active && props.pane === "records" && e.value.visible && !e.va
   try {
     if ("runId" in saved) {
       if (!e.value.submissions.some(run => run.runId === saved.runId)) throw new Error(msg("unavailable"));
-      await e.value.selectSubmission(saved.runId);
+      await inspectSubmission(saved.runId);
     } else {
-      const job = OnlineJobSchema.parse(await props.adapter.bridge.onlineExecution({ operation: "status", context,
-        location: { kind: "agent", agentId: saved.agentId }, runId: saved.jobId }));
-      if (!live()) return;
-      if (job.agentId !== saved.agentId || job.executionId !== saved.executionId || job.jobId !== saved.jobId) throw new Error(msg("unavailable"));
-      await e.value.inspect(job, live);
+      await e.value.inspectJobStatus(context,saved,{intentCurrent:live});
     }
   } catch {
     if (!live()) return;
-    workbench.value.onlineRecord = null; hideDetail.value = true; issue.value = msg("unavailable");
+    unavailableSelection();
     e.value.resultSelection = null; e.value.selectedJobId = ""; e.value.report = null; e.value.localResult = null;
   }
 }, { immediate: true, flush: "post" });
@@ -330,6 +449,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
       <button v-if="selected && !selectedRow && !hideDetail" class="record-back" @click="returnList">{{msg("back")}}</button>
       <header v-if="selectedRow && !hideDetail" class="record-heading"><h2 :title="selectedRow.targetId">{{ selectedRow.name }}</h2>
         <span v-if="selectedRow.trial" class="pill pill-warn">{{ t("stressTrust.trial") }}</span>
+        <span v-if="selectedRow.kind === 'stress' && !linkedPlan">{{ t("stressHistory.unbound") }}</span>
         <template v-if="stressReceipt">
           <span v-if="stressReceipt.target.stressVersion">{{ stressMessage("saved", { version: stressReceipt.target.stressVersion }) }}</span>
           <button v-if="linkedPlan" class="record-back" data-testid="online-record-back-plan" @click="emit('stress-plan', linkedPlan.id, stressReceipt.runId)">{{ stressMessage("back") }}</button>
@@ -337,7 +457,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
       <StressFleetStatus v-if="!hideDetail && selectedJob && pane==='records'" :execution="e" :job="selectedJob" />
-      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :report-visible="active && pane==='records' && !hideDetail && !!selected" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
+      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :suite-replay="readOnly ? undefined : replaySuiteRow" :report-visible="active && pane==='records' && !hideDetail && !!selected" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />
     <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" :jobs="e.jobs" @navigate="notification" />

@@ -187,8 +187,10 @@ describe("readable report populations and evidence projection", () => {
   });
   it("retains stress phases, real timeline, lifecycle, comparison and separate raw/logical populations", async () => {
     const body = stressReport(); StressReportV2Schema.parse(body);
-    const baseline = structuredClone(body); baseline.rps = { availability: "available", value: 0.5 };
-    const dto = await projectPublication({ ...archiveInput(), report: { format: "stress", body, baseline } }, policy);
+    const baseline = structuredClone(body); baseline.runId = "private-baseline"; baseline.rps = { availability: "available", value: 0.5 };
+    const named = { ...body, nodeLabels: [{ key: body.nodes[0]!.key, workflow: "private-workflow-title", node: "private-node-title", step: 1 }] };
+    const dto = await projectPublication({ ...archiveInput(), report: { format: "stress", body: named, baseline } }, policy);
+    expect(JSON.stringify(dto)).not.toContain("private-workflow-title");
     expect.soft(dto.report?.verdict).toBe("passed");
     expect.soft(dto.report?.stress?.caseRows.failed).toBe(1);
     expect.soft(dto.report?.stress?.iterations.passed).toBe(1);

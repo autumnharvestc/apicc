@@ -134,6 +134,7 @@ export interface IpcDepsOptions {
    */
   plugins?: PluginsRuntimeOptions;
   pickReportFile?:(defaultPath:string)=>Promise<string>;
+  pickSuiteDirectory?:(locale:"zh-CN"|"en")=>Promise<string>;
   proposalPrivateRoot?: string;
   openPluginsHome?:()=>Promise<void>;
   credentials?: DesktopCredentialHostOptions;
@@ -233,15 +234,34 @@ export function createIpcDeps(options: IpcDepsOptions) {
   const online: OnlineSession | null = options.online
     ? createOnlineSession(options.online)
     : null;
+  type OnlinePublicationBinding = { context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']> };
+  const collaborationOnlineResults = new WeakMap<object, Map<string, OnlinePublicationBinding>>();
+  // A completed report is bound below. Protect the gap from invocation to
+  // publication as well, since cancelling an in-flight call already has an effect.
+  const pendingLocalSuites = new Map<string, OnlinePublicationBinding & { owner: object }>();
+  // The member cache is global, not per window. Bind even output-less failures; a
+  // duplicate that never entered the cache must not replace the existing owner.
+  const suiteOwners = new Map<string, OnlinePublicationBinding & { owner?: WeakRef<object> }>();
+  const assertSuiteOwner = (owner: object | undefined, context: OnlineExecutionContext, runId: string) => {
+    const held = suiteOwners.get(runId);
+    if (!owner || !held || held.owner?.deref() !== owner || JSON.stringify(held.context) !== JSON.stringify(context))
+      throw Error("suite-export-unavailable");
+    held.binding.assertCurrent();
+  };
   const onlineExecution = online ? createOnlineExecutionHost({ session: online, plugins: pluginsRuntime, fetch: online.controlFetch,protocolHomeDir:options.plugins?.homeDir,
     saveRecovery: options.saveRecovery,
+    assertLocalOwner: assertSuiteOwner,
+    localRunLifetime(runId, retained) {
+      const pending = pendingLocalSuites.get(runId);
+      if (retained && pending) suiteOwners.set(runId, { ...pending, owner: new WeakRef(pending.owner) });
+      else suiteOwners.delete(runId);
+    },
     debugHistory: options.onlineDebugHistory,
+    pickSuiteDirectory: options.pickSuiteDirectory,
     debugHistoryPreferences: options.debugHistory ? () => options.debugHistory!().getPreferences() : undefined,
     localStore: () => options.credentials?.secretStore ?? createSystemSecretStore({ privateRoot: options.credentials?.credentialPrivateRoot ?? defaultCredentialPrivateRoot() }),
   }) : null;
   const collaborationReports = new WeakMap<object, { context: ReturnType<Session['captureDraftWriteContext']>; project: ProjectLocator; report: RunResult; digest: string }>();
-  type OnlinePublicationBinding = { context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']> };
-  const collaborationOnlineResults = new WeakMap<object, Map<string, OnlinePublicationBinding>>();
   async function rememberCollaborationReport(owner: object | undefined, context: ReturnType<Session['captureDraftWriteContext']>, project: ProjectLocator, report: RunResult, displayed: unknown) {
     if (!owner) return;
     try { const digest = await aiReportDigest(displayed); session.assertDraftWriteContext(context); collaborationReports.set(owner, { context: { ...context }, project: structuredClone(project), report: structuredClone(report), digest }); }
@@ -257,7 +277,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       if (!receipt) return;
       try {
         receipt.binding.assertCurrent();
-        const result = OnlineLocalResultSchema.safeParse(await onlineExecution?.handle({ context: receipt.context, operation: 'report', location: { kind: 'local' }, runId }));
+        const result = OnlineLocalResultSchema.safeParse(await onlineExecution?.handle({ context: receipt.context, operation: 'report', location: { kind: 'local' }, runId }, { owner }));
         receipt.binding.assertCurrent();
         if (result.success && result.data.runId === runId) return { context: receipt.context, result: result.data };
       } catch { return; }
@@ -386,8 +406,13 @@ export function createIpcDeps(options: IpcDepsOptions) {
       online?.cancelIdentity(owner);
       aiRuntime?.clearOwner(owner);
       onlineCollaboration?.clearOwner(owner);
+      onlineExecution?.clearSuiteExports(owner);
       collaborationReports.delete(owner);
       collaborationOnlineResults.delete(owner);
+      for (const held of suiteOwners.values()) if (held.owner?.deref() === owner) {
+        // A reloaded renderer in the same WebContents does not inherit previous receipts.
+        delete held.owner;
+      }
     };
     if (typeof sender.once === "function") sender.once("destroyed", cleanup);
     if (typeof sender.on === "function") sender.on("render-process-gone", cleanup);
@@ -1050,12 +1075,15 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.StressCompare: {
         const [scope, input] = a as IpcArgsMap[typeof IpcChannel.StressCompare], root = stressProject(scope);
-        return compareStressReports(readScopedStressRun(root, scope, input.baseFile), readScopedStressRun(root, scope, input.candidateFile));
+        return compareStressReports(readScopedStressRun(root, scope, input.baseFile), readScopedStressRun(root, scope, input.candidateFile),
+          { base: { file: input.baseFile, location: "local" }, candidate: { file: input.candidateFile, location: "local" } });
       }
       case IpcChannel.StressExport: {
         const [scope, input] = a as IpcArgsMap[typeof IpcChannel.StressExport], root = stressProject(scope);
         const report = readScopedStressRun(root, scope, input.file);
-        const comparison = input.baselineFile ? compareStressReports(readScopedStressRun(root, scope, input.baselineFile), report) : undefined;
+        const pair = input.baselineFile && input.baselineFile !== input.file ? compareStressReports(readScopedStressRun(root, scope, input.baselineFile), report,
+          { base: { file: input.baselineFile, location: "local" }, candidate: { file: input.file, location: "local" } }) : undefined;
+        const comparison = pair?.sameRun ? undefined : pair;
         const content = input.format === "html" ? renderStressHtml(report, comparison) : JSON.stringify(comparison ? { report, comparison } : report, null, 2);
         const file = await saveFile(`${input.file.slice(0, -5)}.${input.format}`, content, input.format === "html" ? "html" : undefined);
         return { saved: Boolean(file), file } satisfies IpcResultMap[typeof IpcChannel.StressExport];
@@ -1403,15 +1431,45 @@ export function createIpcDeps(options: IpcDepsOptions) {
       case IpcChannel.OnlineExecution: {
         if (!onlineExecution) throw new Error("在线执行未配置");
         const input = a[0] as OnlineExecutionInput;
-        const result = OnlineExecutionResultSchema.parse(await onlineExecution.handle(input,{preparationStatus:true}));
-        const local = OnlineLocalResultSchema.safeParse(result);
-        if (owner && input.operation === 'run' && local.success) {
-          const history = collaborationOnlineResults.get(owner) ?? new Map<string, OnlinePublicationBinding>();
-          history.set(local.data.runId, { context: structuredClone(input.context), binding: requireOnline().captureExecution(input.context) });
-          if (history.size > 100) history.delete(history.keys().next().value!);
-          collaborationOnlineResults.set(owner, history);
+        let reservation: string | undefined;
+        let reading: { id: string; held: OnlinePublicationBinding } | undefined;
+        if ((input.operation === "run" || input.operation === "status" || input.operation === "cancel" ||
+             input.operation === "report") && input.location.kind === "local") {
+          const pending = pendingLocalSuites.get(input.runId);
+          if (input.operation !== "run" && suiteOwners.has(input.runId)) {
+            assertSuiteOwner(owner, input.context, input.runId);
+            reading = { id: input.runId, held: suiteOwners.get(input.runId)! };
+          }
+          if (pending) {
+            if (pending.owner !== owner || input.operation === "run" ||
+                JSON.stringify(pending.context) !== JSON.stringify(input.context)) throw Error("suite-export-unavailable");
+            pending.binding.assertCurrent();
+          }
+          if (input.operation === "run" && input.target.kind === "suite") {
+            pendingLocalSuites.set(input.runId, { owner: requireOwner(owner), context: structuredClone(input.context),
+              binding: requireOnline().captureExecution(input.context) });
+            reservation = input.runId;
+          }
         }
-        return result;
+        try {
+          const result = OnlineExecutionResultSchema.parse(await onlineExecution.handle(input,{preparationStatus:true,owner}));
+          if (reading) {
+            if (reading.held !== suiteOwners.get(reading.id)) throw Error("suite-export-unavailable");
+            assertSuiteOwner(owner, input.context, reading.id);
+          }
+          const local = OnlineLocalResultSchema.safeParse(result);
+          if (owner && input.operation === 'run' && local.success) {
+            const binding = reservation ? pendingLocalSuites.get(reservation)!.binding : requireOnline().captureExecution(input.context);
+            binding.assertCurrent();
+            const history = collaborationOnlineResults.get(owner) ?? new Map<string, OnlinePublicationBinding>();
+            history.set(local.data.runId, { context: structuredClone(input.context), binding });
+            if (history.size > 100) history.delete(history.keys().next().value!);
+            collaborationOnlineResults.set(owner, history);
+          }
+          return result;
+        } finally {
+          if (reservation !== undefined) pendingLocalSuites.delete(reservation);
+        }
       }
       case IpcChannel.OnlineCollaboration:
         if (!onlineCollaboration) throw new Error('online-collaboration-requires-connected-server');

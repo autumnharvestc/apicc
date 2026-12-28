@@ -37,7 +37,9 @@ async function prepare(config: Partial<StressPlan>, values: string[] | null = ["
   const preparedTestData = await prepareTestData(snapshot, compiled.targets.flatMap(t => t.dataSelections), { workspaceRoot: process.cwd() });
   return bindPreparedStressExecution(compiled, { snapshot, preparedTestData, credentialBindings: { versions: {}, resolve() { throw new Error("unused"); } } });
 }
+let sequence = 0;
 async function execute(config: Partial<StressPlan>, values?: string[]) {
+  const runId = `rows-${++sequence}`;
   const prepared = await prepare(config, values);
   const { compiled } = prepared;
   const evidence = createExecutionEvidenceCollector(compiled, []);
@@ -56,7 +58,7 @@ async function execute(config: Partial<StressPlan>, values?: string[]) {
       signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
     }) };
   const report = await runStressPlan(prepared, { ...host, clock, evidence, signal: new AbortController().signal,
-    metrics: createStressAccumulator(compiled.metricPlan, "rows"), runId: "rows",
+    metrics: createStressAccumulator(compiled.metricPlan, runId), runId,
     gate: createStressRequestGate({ clock, maxConcurrency: 2, authorizeRequest() {} }) });
   return { seen, report };
 }
@@ -93,6 +95,8 @@ describe("dataset admission in planned stress runs", () => {
     expect(fixed.seen).toHaveLength(6);
     expect(new Set(fixed.seen.map(pair => pair.join("/")))).toEqual(new Set(["1/a", "2/b"]));
     expect(fixed.report.load.dataAllocation?.distinctRows).toBe(2);
+    expect(compareStressReports(legacy.report, legacy.report)).toMatchObject({ sameRun: true, directlyComparable: false });
+    expect(legacy.report.runId).not.toBe(fixed.report.runId);
     expect(compareStressReports(legacy.report, fixed.report).mismatches).toContain("data");
     const short = await execute({ dataAllocation: { mode: "per-vu", exhaustion: "stop" } }, ["a"]);
     expect(short.seen).toEqual([["1", "a"]]);

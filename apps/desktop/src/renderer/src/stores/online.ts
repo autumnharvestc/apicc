@@ -311,6 +311,23 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       editorApi(state): ApiAsset | null {
         return activeBufferOf(state)?.api ?? null;
       },
+      // Test saves cases through a separate editor. Review those confirmed cases
+      // without adopting other project edits or changing the resident request tab.
+      editorImpactSession(state) {
+        const buffer = activeBufferOf(state), context = execution.context, view = execution.view;
+        if (!buffer?.api || !buffer.path || !buffer.snapshot || view?.assets.format !== "contract-files-v1"
+          || !context || context.scope.workspaceId !== state.activeWorkspaceId || !buffer.path.startsWith(context.scope.projectId + "/")) return buffer;
+        const captured = formalBaselines.get(buffer), project = execution.confirmedProject();
+        // A newly opened tab may already use a newer, not yet applied project view.
+        if (!project || !captured || captured.project.id !== project.id || !sameProjectSaveValue(captured.context, context)
+          || BigInt(captured.version) > BigInt(view.assets.version)) return buffer;
+        const current = locateOnlineApi(project, buffer.path.slice(context.scope.projectId.length + 1))?.asset;
+        const original = JSON.parse(buffer.snapshot) as ApiAsset;
+        if (!current || current.contract.id !== original.contract.id || current.contract.id !== buffer.api.contract.id
+          || !sameProjectSaveValue(original.cases, buffer.api.cases)) return buffer;
+        return { version: buffer.version, sourceApiRevision: view.assets.manifestHash,
+          snapshot: JSON.stringify({ ...original, cases: current.cases }), api: { ...buffer.api, cases: current.cases } };
+      },
       editorRaw(state): string {
         return activeBufferOf(state)?.raw ?? "";
       },
@@ -1027,11 +1044,14 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
        * 成功 → 版本前移 + 快照复位；409 → conflict 入 store（冲突对话框由组合根渲染）。
        * 写活跃会话的活跃路径槽（计划 C 任务 4）。
        */
-      async saveApi(boundaryUpdates?: string[]): Promise<void> {
+      async saveApi(boundaryUpdates?: string[], reviewed?: Pick<OnlineEditorBuffer, "snapshot" | "api"> | null): Promise<void> {
         const wsId = this.activeWorkspaceId;
         const session = activeSessionOf(this);
         const buffer = session && session.activeEditorPath !== null ? session.buffers[session.activeEditorPath] : undefined;
         if (wsId === null || !session || !buffer || this.saving) return;
+        // IDs alone never authorize rebasing onto a subsequently accepted case list.
+        const review = reviewed && boundaryUpdates?.length ? this.editorImpactSession : null;
+        if (reviewed && reviewed !== review) return;
         const apiDef = buffer.api;
         const path = buffer.path;
         if (!apiDef || !path || buffer.loading || buffer.problems.length > 0 || !this.canEdit(path)) return;
@@ -1048,7 +1068,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         this.saving = true;
         this.error = null;
         try {
-          const parsed = ApiAssetSchema.safeParse(apiDef);
+          const parsed = ApiAssetSchema.safeParse(review?.api ?? apiDef);
           if (!parsed.success) {
             this.error = parsed.error.issues.map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`).join("\n");
             return;
@@ -1063,7 +1083,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             const project = extendOnlineAssetBaseline(captured?.project ?? storedProject, storedProject, parsed.data);
             const destination = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
             if (!destination || destination.asset.contract.id !== parsed.data.contract.id) throw new Error("online-project-unavailable");
-            const baseline = JSON.parse(buffer.snapshot) as ApiAsset;
+            const tabBaseline = JSON.parse(buffer.snapshot) as ApiAsset;
+            const baseline = review ? JSON.parse(review.snapshot) as ApiAsset : tabBaseline;
             await execution.saveAssetEdit({ kind: "api", target: destination.target, baseline, submitted: parsed.data,
               ...(boundaryUpdates?.length ? { boundaryUpdates: [...boundaryUpdates] } : {}) },
               project, JSON.stringify(["api", destination.target]), baseline.contract.metadata.name, receipt => {
@@ -1072,7 +1093,9 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
                 if(!actual||!receipt.project)throw new Error('online-project-unavailable');
                 const draft=buffer.api;
                 if(draft) {
-                  const merged=rebaseOnlineApiDraft(receipt.project,destination.target,parsed.data,draft);
+                  // Replay edits against the tab as it was when submitted. The
+                  // reviewed cases may never have been part of that tab.
+                  const merged=rebaseOnlineApiDraft(receipt.project,destination.target,review ? JSON.parse(submitted) : parsed.data,draft);
                   buffer.api=bodyVersion===assetBodyRevision(draft) ? merged : carryBodyDrafts(draft,merged);
                 }
                 buffer.snapshot=JSON.stringify(actual);
@@ -1081,12 +1104,12 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
                 const remote = view.project;
                 const current = () => session.buffers[path] === buffer && session.activeEditorPath === path
                   && this.user?.id === context.ownerId && this.canWriteDirectory(context) && !this.saving
-                  && !!buffer.api && sameProjectSaveValue(JSON.parse(buffer.snapshot), baseline);
+                  && !!buffer.api && sameProjectSaveValue(JSON.parse(buffer.snapshot), tabBaseline);
                 if (!remote || !buffer.api || !current()) return;
                 const latest = locateOnlineApi(remote, path.slice(context.scope.projectId.length + 1))?.asset;
                 const draft = JSON.parse(JSON.stringify(buffer.api)) as ApiAsset;
                 const dependency = conflict.reason === "dependency-changed";
-                return apiConflictReview({ baseline, latest, draft, scope: "api", dependency, commit: (next, accepted) => {
+                return apiConflictReview({ baseline: tabBaseline, latest, draft, scope: "api", dependency, commit: (next, accepted) => {
                   if (!current() || !buffer.api || !sameProjectSaveValue(buffer.api, draft)) return false;
                   buffer.api = carryBodyDrafts(buffer.api, next);
                   buffer.snapshot = JSON.stringify(accepted);

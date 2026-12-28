@@ -24,6 +24,7 @@ import WfControlFields from "./WfControlFields.vue";
  */
 const props = defineProps<{
   canVisit?: boolean;
+  removeBlocked?: boolean;
   nodeData: WfNodeData | null;
   edgeData: WfEdgeData | null;
   bindOptions: BindOption[];
@@ -79,7 +80,9 @@ function shortId(id: string) {
     <header class="panel-head">
       <span class="panel-kind">{{ t(`wf.control.kinds.${nodeData.node.kind}`) }}</span>
       <span class="panel-id" :title="nodeData.node.id">{{ shortId(nodeData.node.id) }}</span>
-      <a-button type="text" size="small" danger data-testid="wf-node-delete" :title="t('wf.deleteNode')" :aria-label="t('wf.deleteNode')" @click="emit('remove-node')"><DeleteOutlined /></a-button>
+      <a-button type="text" size="small" danger data-testid="wf-node-delete" :disabled="removeBlocked"
+        :title="t(removeBlocked ? 'wf.control.correctInputs' : 'wf.deleteNode')" :aria-label="t('wf.deleteNode')"
+        @click="emit('remove-node')"><DeleteOutlined /></a-button>
     </header>
     <a-alert
       v-if="nodeData.missing"

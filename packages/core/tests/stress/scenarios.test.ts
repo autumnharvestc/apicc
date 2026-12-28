@@ -92,7 +92,10 @@ describe("weighted scenarios", () => {
       expect(report.verdict.status).toBe("failed");
       const bad = structuredClone(report); bad.scenarios![0]!.started++;
       expect(StressReportV2Schema.safeParse(bad).success).toBe(false);
-      const changed = structuredClone(report); changed.plan.scenarios![1]!.weight++;
+      const changed = structuredClone(report);
+      expect(compareStressReports(report, changed)).toMatchObject({ sameRun: true, directlyComparable: false });
+      changed.runId = "changed-weight";
+      changed.plan.scenarios![1]!.weight++;
       expect(compareStressReports(report, changed).mismatches).toContain("target");
       const html = renderStressHtml(report);
       for (const content of ["查询&lt;订单&gt;", "提交订单", "实际启动占比", "Actual share of starts", "75%", "25%", "迭代 P95"])

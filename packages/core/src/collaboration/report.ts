@@ -119,7 +119,10 @@ export function projectReport(input: NormalizedArchiveInput, policy: ProjectionP
       report = blank("stress", new Date(raw.startedAt).toISOString(), new Date(raw.finishedAt).toISOString(), isStressReportV2(raw) ? raw.verdict.status : raw.verdict ? raw.verdict.passed ? "passed" : "failed" : "unknown");
       report.counts = [{ labelCode: "case.rows", total: raw.totalRequests, passed: raw.ok, failed: raw.failed }];
       report.failures = Object.entries(raw.failures ?? {}).filter(([, count]) => count > 0).map(([category, count]) => ({ category, count }));
-      if (baseline) report.comparison = compareStressReports(baseline, raw);
+      if (baseline) {
+        const comparison = compareStressReports(baseline, raw);
+        if (!comparison.sameRun) report.comparison = comparison;
+      }
       if (isStressReportV2(raw)) {
         const { iterations, requests, httpExchanges, caseRows, phases, timeline, nodes, lifecycle, load, statistics, completeness, rps, latency, scriptLatency, iterationLatency } = raw;
         report.stress = structuredClone({ iterations, requests, httpExchanges, caseRows, phases, timeline, nodes, lifecycle, load, statistics, completeness, rps, latency, scriptLatency, iterationLatency });

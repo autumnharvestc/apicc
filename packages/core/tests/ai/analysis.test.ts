@@ -193,7 +193,7 @@ describe("safe functional report projection", () => {
 describe("stress report facts and approved comparability", () => {
   it("fix1_comparison_preview_distinguishes_equal_metric_baselines_and_locates_both_reports", () => {
     const input = reportInput(); const baseline = stressReportFixture(); baseline.projectId = ids.project;
-    const candidate = structuredClone(baseline); candidate.definitionRevision = "candidate-revision"; candidate.startedAt = 2000; candidate.finishedAt = 3000;
+    const candidate = structuredClone(baseline); candidate.runId = "candidate"; candidate.definitionRevision = "candidate-revision"; candidate.startedAt = 2000; candidate.finishedAt = 3000;
     Object.assign(baseline, { privatePath: "C:/private/baseline.json", requestBody: "baseline-private-body" });
     const before = JSON.stringify({ baseline, candidate });
     input.report = candidate; input.reportId = "candidate-report";
@@ -246,14 +246,21 @@ describe("stress report facts and approved comparability", () => {
   });
   it("accepted_comparison_preserves_existing_notices_and_program_deltas", () => {
     const input = reportInput(); const base = stressReportFixture(); base.projectId = ids.project;
-    const candidate = structuredClone(base); candidate.definitionRevision = "new-revision"; candidate.rps = { availability: "available", value: 1.5 };
+    const candidate = structuredClone(base); candidate.runId = "candidate"; candidate.definitionRevision = "new-revision"; candidate.rps = { availability: "available", value: 1.5 };
     input.report = candidate; input.comparison = { baselineReportId: "baseline", baseline: base, judgment: compareStressReports(base, candidate) };
     const preview = prepareAiContext(input);
     expect(preview.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "comparison", value: expect.objectContaining({ directlyComparable: true, notices: ["revision-changed"], metrics: expect.objectContaining({ rps: { base: 1, candidate: 1.5, absolute: 0.5, relative: 0.5 } }) }) })]));
   });
+  it("rejects two file references for the same execution even with a forged positive judgment", () => {
+    const input = reportInput(); const base = stressReportFixture(); base.projectId = ids.project;
+    input.report = structuredClone(base);
+    input.comparison = { baselineReportId: "other-file", baseline: base,
+      judgment: compareStressReports(base, { ...base, runId: "different" }) };
+    expect(() => prepareAiContext(input)).toThrow(/comparison-unavailable/);
+  });
   it("rejects_noncomparable_pair_even_when_caller_claims_approved", () => {
     const input = reportInput(); const base = stressReportFixture(); base.projectId = ids.project;
-    const candidate = structuredClone(base); candidate.environmentId = "another-env";
+    const candidate = structuredClone(base); candidate.runId = "candidate"; candidate.environmentId = "another-env";
     input.report = candidate; input.comparison = { baselineReportId: "baseline", baseline: base, judgment: { ...compareStressReports(base, candidate), directlyComparable: true } };
     expect(() => prepareAiContext(input)).toThrow(/comparison-unavailable/);
   });
@@ -281,7 +288,7 @@ describe("final report projection defenses", () => {
   });
   it("functional_reports_cannot_silently_accept_stress_comparison", () => {
     const value = reportInput(); const base = stressReportFixture();
-    value.comparison = { baselineReportId: "base", baseline: base, judgment: compareStressReports(base, base) };
+    value.comparison = { baselineReportId: "base", baseline: base, judgment: compareStressReports(base, { ...base, runId: "candidate" }) };
     expect(() => prepareAiContext(value)).toThrow(/comparison-unavailable/);
   });
   it("analysis_reuses_single_markdown_fence_handling", () => {

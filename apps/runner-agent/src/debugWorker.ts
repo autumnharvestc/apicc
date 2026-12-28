@@ -139,13 +139,17 @@ export class TaskWorker {
     if (this.shared && (dto.task.target.kind !== "debug" || dto.task.executionProfile !== "no-script")) throw new Error("Shared worker accepts only no-script debug");
     // No await between the final abort check, pending registration, listener and invoke.
     // Later aborts are ordered after invoke on this same IPC channel, for this call only.
-    const abort = () => this.cancel(dto.task.executionId);
+    const abort = () => this.cancel(dto.task.executionId, signal?.reason === "user");
     const result = new Promise<WorkerResult>(resolve => this.pending.set(dto.task.executionId, { dto, session, started, progress, forks: new Map(), disposeAbort: () => signal?.removeEventListener("abort", abort), resolve }));
     signal?.addEventListener("abort", abort, { once: true });
     this.send({ kind: "invoke", generation: this.generation, executionId: dto.task.executionId, scope: dto.task.scope, dto, permit });
     return result;
   }
-  cancel(executionId: string): void { const call = this.pending.get(executionId); if (call) this.send({ kind: "cancel", generation: this.generation, executionId, scope: call.dto.task.scope }); }
+  cancel(executionId: string, userStop = false): void {
+    const call = this.pending.get(executionId);
+    if (call) this.send({ kind: "cancel", generation: this.generation, executionId, scope: call.dto.task.scope,
+      ...(userStop && call.dto.task.target.kind === "stress" ? { userStop:true } : {}) });
+  }
   private async sessionRequest(message: WorkerReply): Promise<void> {
     const call = message.executionId && this.pending.get(message.executionId);
     if (!call || !call.session || !equal(message.scope, call.dto.task.scope) || typeof message.requestId !== "string" || !Array.isArray(message.args)) return;

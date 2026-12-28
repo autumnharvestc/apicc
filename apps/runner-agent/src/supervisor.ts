@@ -166,7 +166,7 @@ export class AgentSupervisor {
       }
       return;
     }
-    if (command.kind === "cancel") { call.cancelled = true; this.cancel(call); return; }
+    if (command.kind === "cancel") { call.cancelled = true; this.cancel(call, true); return; }
     if (command.kind === "start-rejected") {
       if (call.running || call.permit) return;
       call.controller.abort(new Error('start-rejected'));
@@ -228,10 +228,13 @@ export class AgentSupervisor {
     call.stressSequence = sequence; call.lastStressProgressAt = now;
     void this.emit(checked.data);
   }
-  private cancel(call: ActiveCall): void {
-    call.controller.abort(new Error(call.timedOut ? "Local job deadline" : "Invocation cancelled"));
+  private cancel(call: ActiveCall, requested = false): void {
+    // Only an explicit control-plane stop may become a user stop. Shutdown
+    // and local deadlines use the same cleanup but have a different cause.
+    const userStop = requested && !call.timedOut && call.delivery.task.target.kind === "stress";
+    call.controller.abort(userStop ? "user" : new Error(call.timedOut ? "Local job deadline" : "Invocation cancelled"));
     if (call.worker) {
-      call.worker.cancel(call.delivery.task.executionId);
+      call.worker.cancel(call.delivery.task.executionId, call.controller.signal.reason === "user");
       call.grace ??= setTimeout(() => { call.worker?.terminate(); }, call.permit?.effectivePolicy.cancelGraceMs ?? call.dto!.inputs.policy.cancelGraceMs);
     } else if (!call.running && call.dto) void this.finish(call, { executionId: call.delivery.task.executionId, verdict: call.timedOut ? "timed-out" : "cancelled" });
   }

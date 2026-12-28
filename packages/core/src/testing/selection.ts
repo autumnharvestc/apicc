@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import type { DeepReadonly, ProjectSnapshot } from "../assets/snapshot.js";
 import type { ApiAsset } from "../contract/model.js";
 import type { ContractFolder } from "../contract/workspace.js";
@@ -5,10 +7,11 @@ import type { TestCase } from "../domain/common.js";
 import { resolveExecutionEnvironment, selectEffectiveCases } from "../domain/executionSelection.js";
 import type { CaseExecutionLocator } from "../runner/caseExecutor.js";
 import { compileWorkflowPlan, workflowPlanRequests, type WorkflowExecutionTerm } from "../workflow/plan.js";
-import { SuiteAssetSchema } from "./model.js";
+import { SuiteAssetSchema, SuiteRerunSchema, type SuiteRerun } from "./model.js";
 import type { PreparedCaseSelection, PreparedTestData } from "./dataModel.js";
 
 export interface SuiteRunOverrides {
+  rerun?: SuiteRerun;
   environmentId?: string;
   datasetId?: string;
   failFast?: boolean;
@@ -24,6 +27,7 @@ export interface ResolvedSuiteEntry {
   readonly executionTerms?: readonly WorkflowExecutionTerm[];
 }
 export interface ResolvedSuitePlan {
+  readonly rerun?: SuiteRerun;
   readonly projectId: string;
   readonly definitionRevision: string;
   readonly suiteId: string;
@@ -81,9 +85,14 @@ export function resolveSuitePlan(snapshot: ProjectSnapshot, suiteId: string, ove
     if (datasetId !== undefined && tc.dataDriver !== undefined) fail("外层数据集与子用例 dataDriver 冲突");
     return { locator: { collectionId: location.collectionId, folderIds: [...location.folderIds], apiId: location.asset.contract.id, caseId: tc.id, scope: tc.scope }, ...(nodeId === undefined ? {} : { nodeId }) };
   };
-  const entries: ResolvedSuiteEntry[] = [];
+  const rerun = overrides.rerun === undefined ? undefined : SuiteRerunSchema.parse(overrides.rerun);
+  if (rerun && (rerun.projectId !== snapshot.project.id || rerun.definitionRevision !== snapshot.definitionRevision ||
+      rerun.environmentId !== environmentId || (datasetId !== undefined) !== (rerun.suiteRow !== undefined) ||
+      (datasetId !== undefined && rerun.rowIndex !== undefined))) fail("重跑的项目、版本、环境或行范围不匹配");
+  let entries: ResolvedSuiteEntry[] = [];
   if (suite.selection.kind === "explicit") {
     for (const entry of suite.selection.entries) {
+      if (rerun && entry.id !== rerun.entryId) continue;
       if (entry.kind === "case") {
         const candidates = all.filter((loc) => loc.collectionId === entry.collectionId && loc.asset.contract.id === entry.apiId && JSON.stringify(loc.folderIds) === JSON.stringify(entry.folderIds));
         if (candidates.length !== 1) fail("用例物理路径不存在或有歧义");
@@ -113,14 +122,40 @@ export function resolveSuitePlan(snapshot: ProjectSnapshot, suiteId: string, ove
       }
     }
   }
+  if (rerun) {
+    entries = entries.filter(entry => entry.id === rerun.entryId);
+    if (entries.length !== 1 || entries[0]!.kind !== "case" || entries[0]!.cases.length !== 1) fail("重跑目标必须是当前套件中唯一的用例条目");
+  }
   if (!entries.length) fail("选择集为空");
   const selections = new Map<string, PreparedCaseSelection>();
   for (const entry of entries) for (const selected of entry.cases) selections.set(suiteCaseKey(selected.locator), { locator: selected.locator, ...(datasetId === undefined ? {} : { datasetId }) });
   // Noop-only workflows cannot drive an outer source without an actual selected case.
   if (datasetId !== undefined && !selections.size) fail("外层数据集需要请求用例");
-  return freezeSuiteValue({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, suiteId, suiteName: suite.name,
+  return freezeSuiteValue({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, suiteId, suiteName: suite.name, ...(rerun ? { rerun } : {}),
     ...(environmentId === undefined ? {} : { environmentId }), ...(datasetId === undefined ? {} : { datasetId }),
     failFast: overrides.failFast ?? suite.failFast, allowDraft, reporters: SuiteAssetSchema.shape.reporters.parse(overrides.reporters ?? suite.reporters), entries, selections: [...selections.values()] });
+}
+
+/**
+ * A full preparation digest binds the host's temporary file paths and every
+ * selected case. Reopening just one entry must not materialize unrelated files
+ * or authorize unrelated requests. Use its immutable source content instead.
+ */
+export function suiteEntryDigests(plan: ResolvedSuitePlan, data: PreparedTestData, runId: string) {
+  const sources = new Map(data.sources.map(source => [source.key, source]));
+  const inputs = new Map(data.selections.map(item => [item.key, item]));
+  const encode = new TextEncoder();
+  return (entry: ResolvedSuiteEntry, suiteRow?: number): string | undefined => {
+    if (entry.kind !== "case" || entry.cases.length !== 1 || entry.id.length > 8192) return;
+    const locator = suiteCaseKey(entry.cases[0]!.locator);
+    const selection = inputs.get(locator);
+    if (!selection) return;
+    const source = selection.sourceKey === undefined ? undefined : sources.get(selection.sourceKey);
+    if (selection.sourceKey !== undefined && (!source?.digest || !source.rows.length)) return;
+    const fields = ["suite-case-v1", runId, plan.projectId, plan.definitionRevision, plan.suiteId,
+      plan.environmentId, plan.datasetId, entry.id, locator, suiteRow, source?.kind, source?.digest, source?.rows.length];
+    return "sha256:" + bytesToHex(sha256(encode.encode(JSON.stringify(fields))));
+  };
 }
 
 /** Actual prepared row counts only. This DTO deliberately excludes rows and host paths. */
@@ -138,9 +173,18 @@ export function validateSuiteData(plan: ResolvedSuitePlan, data: PreparedTestDat
     if (source && !source.rows.length && !source.legacyEmptyFallback) fail("所选数据集为空");
     counts.set(key, source?.rows.length || 1);
   });
-  const outerRows = plan.datasetId === undefined ? 1 : counts.values().next().value ?? 1;
+  if (plan.rerun) {
+    const { sourceRunId, suiteRow, rowIndex, entryId, dataDigest } = plan.rerun;
+    const entry = plan.entries[0], input = data.selections[0];
+    if (plan.entries.length !== 1 || entry?.id !== entryId || !input || data.selections.length !== 1 ||
+        suiteEntryDigests(plan, data, sourceRunId)(entry, suiteRow) !== dataDigest) fail("原套件条目或数据来源已变化，不能重跑");
+    const source = input.sourceKey === undefined ? undefined : sources.get(input.sourceKey);
+    const index = suiteRow ?? rowIndex;
+    if (source ? index === undefined || !source.rows[index] : index !== undefined) fail("原数据行已不存在或缺少明确的行选择");
+  }
+  const outerRows = plan.rerun || plan.datasetId === undefined ? 1 : counts.values().next().value ?? 1;
   const entries = plan.entries.map((entry) => {
-    const rows = entry.cases.map((selected) => counts.get(suiteCaseKey(selected.locator)) ?? 1);
+    const rows = entry.cases.map((selected) => plan.rerun ? 1 : counts.get(suiteCaseKey(selected.locator)) ?? 1);
     const executions = entry.executionTerms ? entry.executionTerms.reduce((sum, term) => term.maxCalls === null ? Infinity : sum + term.maxCalls * term.maxAttempts * (rows[term.selectionIndex] ?? 1), 0) : rows.reduce((sum, count) => sum + count, 0);
     return { id: entry.id, rows, plannedExecutions: executions };
   });

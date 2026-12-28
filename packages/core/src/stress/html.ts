@@ -98,14 +98,39 @@ function executionBody(value:StressExecutionSummary):string {
   return `${table([t('项目','Field'),t('记录值','Recorded value')],rows)}${note('拓扑与资源预留是预算，不是实际观测；数值内存预算不是 RSS 硬上限。','Topology and reservations are budgets, not observations. Numeric memory is not an RSS hard limit.')}${value.reservation?table([t('预留向量','Reservation vector'),t('任务','Jobs'),t('执行进程','Execution processes'),'VU',t('请求并发','Request concurrency'),t('请求速率','Request RPS'),t('数值内存','Numeric memory')],[...(value.requestedReservation?[[t('本次声明','Requested'),...vector(value.requestedReservation)]]:[]),[t('生效预留','Effective reservation'),...vector(value.reservation)]]):note('未采集代理预留；本机不补造代理容量。','Agent reservations not collected; local execution does not invent agent capacity.')}
   <p>Node ${esc(runtime.nodeVersion)} · V8 ${esc(runtime.v8Version)}</p>${fingerprint('Core',runtime.coreBuildId)}${fingerprint(t('脚本 API','Script API'),runtime.scriptApiId)}${fingerprint(t('兼容身份','Compatibility identity'),runtime.runtimeCompatibilityId)}${value.status?table([t('准备状态','Preparation state'),t('执行状态','Execution state'),t('上传状态','Upload state')],[[code(value.status.preparation),code(value.status.execution),code(value.status.upload)]]):''}${value.contentionHints?.length?`<ul>${value.contentionHints.map(hint=>`<li>${t(stressContentionHintText(hint,'zh-CN'),stressContentionHintText(hint,'en'))}</li>`).join('')}</ul>`:''}`;
 }
+function stressNodeTable(report: StressReportV2) {
+  const names = new Map(report.nodeLabels?.map(row => [row.key, row]));
+  return table([t("工作流 / 节点", "Workflow / node"), t("访问", "Visits"), t("通过", "Passed"), t("失败", "Failed"),
+    t("中止", "Aborted"), t("跳过", "Skipped"), t("合格请求/失败", "Eligible / failed requests"), t("请求 p95", "Request p95"), t("节点 p95", "Node p95")],
+  report.nodes.map(row => {
+    const label = names.get(row.key);
+    const root = !report.scenarios && report.target.kind === "workflow" && report.target.workflowId === row.workflowId;
+    const workflow = label?.workflow || (root && report.targetLabel);
+    const title = label?.node ? esc(label.node) : label ? t("步骤 " + label.step, "Step " + label.step) : t("未记录节点名称", "Node name not recorded");
+    const path = row.other ? t("其他节点", "Other nodes") :
+      `<strong>${workflow ? esc(workflow) + " / " : ""}${title}</strong><details><summary>${t("工作流 ID / 节点 ID", "Workflow ID / Node ID")}</summary><code>${esc(row.workflowId ?? "")} / ${esc(row.nodeId ?? "")}</code></details>`;
+    return [path, num(row.visits), num(row.passed), num(row.failed), num(row.aborted), num(row.skipped),
+      `${row.requests.eligibleCompleted} / ${row.requests.failed}`, row.requestLatency.availability === "available" ? ms(row.requestLatency.value.p95) : code(row.requestLatency.reason),
+      row.nodeLatency.availability === "available" ? ms(row.nodeLatency.value.p95) : code(row.nodeLatency.reason)];
+  }));
+}
+function comparisonSources(sources: StressComparison["sources"]) {
+  if (!sources) return "";
+  return table([t("报告", "Report"), t("运行号或归档", "Run ID or archive"), t("开始时间（导出端时区）", "Start time (export time zone)"), t("执行位置", "Execution location")],
+    ([sources.base, sources.candidate]).map((source, index) => [index ? t("候选", "Candidate") : t("基线", "Baseline"),
+      (esc(source.runId ?? source.file ?? "") || notCollected()) + (source.planId ? "<br>" + t("计划 ID", "Plan ID") + " · " + esc(source.planId) + " · " + esc(source.planRevision ?? "") : ""), wallTime(source.startedAt),
+      source.location === "agent" ? t("代理", "Agent") + (source.executorId ? " · " + esc(source.executorId) : "") :
+        source.location === "local" ? t("本机", "Local") : notCollected()]));
+}
 function comparisonBody(value?: StressComparison, execution: StressExecutionComparison = {directlyComparable:false,reasons:['metadata']}): string {
-  if (!value) return `<p>${t("未选择基线", "No baseline selected.")}</p>`;
+  if (!value || value.sameRun) return `<p>${t("未选择基线", "No baseline selected.")}</p>`;
   const names: Record<string, string> = { rps: t("请求吞吐率", "Request RPS"), p95Ms: t("请求 p95", "Request p95"), errorRate: t("请求错误率", "Request error rate"), iterationsCompleted: t("已完成逻辑迭代", "Completed iterations"), iterationP95Ms: t("迭代 p95", "Iteration p95"), dropped: t("丢弃迭代槽", "Dropped iteration slots") };
   const format = (key: string, n: number | null) => n === null ? notComputable() : key.endsWith("Ms") ? ms(n) : key === "errorRate" ? percent(n) : key === "rps" ? rate(n) : num(n);
   const reasons = execution?.reasons ?? [];
   const namesByReason:Record<string,readonly [string,string]>={location:['执行位置不同','Different execution location'],executor:['执行器不同','Different executor'],workers:['工作进程或拓扑预算不同','Different workers or process budget'],runtime:['运行身份不同','Different runtime identity'],resources:['资源限制/预留不同或未采集','Resource limits/reservations differ or were not collected'],metadata:['执行元数据未采集，不能直接比较','Execution metadata not collected; not directly comparable'],'report-unavailable':['报告不可用，无法比较','Report unavailable; cannot compare']};
   return `<p>${value.directlyComparable && execution?.directlyComparable !== false ? t("记录的配置可直接比较", "Comparable recorded configuration") : t("配置不可直接比较", "Not directly comparable")}</p>${reasons.length?`<ul>${reasons.map(reason=>`<li>${t(...namesByReason[reason]!)}</li>`).join('')}</ul>`:''}${note("变化量为候选减基线，按原值计算；缺失或零基线时相对变化不可计算，不补零。", "Changes are candidate minus baseline, using unrounded values. Missing or zero baselines have no relative difference.")}
-  ${table([t("指标", "Metric"), t("基线", "Baseline"), t("候选", "Candidate"), t("变化量", "Absolute change"), t("相对变化", "Relative change %")], Object.entries(value.metrics).map(([key, n]) => [names[key] ?? esc(key), format(key, n.base), format(key, n.candidate), format(key, n.absolute), n.relative === null ? notComputable() : percent(n.relative)]))}
+  ${comparisonSources(value.sources)}
+  ${table([t("指标", "Metric"), t("基线", "Baseline"), t("候选", "Candidate"), t("变化量", "Absolute change"), t("相对变化", "Relative change %")], Object.entries(value.metrics).map(([key, n]) => [names[key] ?? esc(key), format(key, n.base), format(key, n.candidate), key === "errorRate" && n.absolute !== null ? num(n.absolute * 100) + " " + t("个百分点", "pp") : format(key, n.absolute), n.relative === null ? notComputable() : percent(n.relative)]))}
   ${heading("配置差异", "Configuration differences")}<ul>${value.mismatches.length ? value.mismatches.map(n => `<li>${n === "load" ? t("负载配置不同", "Different load configuration") : code(n)}</li>`).join("") : `<li>${t("未发现已比较字段差异", "No differences in compared fields")}</li>`}</ul>
   ${value.notices.length ? `${heading("比较说明", "Comparison notices")}<ul>${value.notices.map(n => `<li>${code(n)}</li>`).join("")}</ul>` : ""}`;
 }
@@ -234,7 +259,11 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
     const early = (load.launchStopReason ?? load.stopReason) === "iteration-budget" && load.plannedDurationMs !== null && load.measurementDurationMs < load.plannedDurationMs;
     add("activity", "实际发压", "Observed load", pair([
       [t("运行类型", "Run type"), load.trial ? t("单次试跑", "Trial run") : t("压测", "Load test")],
+      [t("已保存计划 ID / 版本", "Saved plan ID / revision"), report.recordedPlan ? esc(report.recordedPlan.id) + " / " + esc(report.recordedPlan.revision) : notCollected()],
       [t("结束原因", "Stop reason"), load.stopReason ? reasons[load.stopReason] : notCollected()],
+      ...(!report.plan.scenarios?.[0]?.schedule ? [[t("最大逻辑迭代数", "Maximum logical iterations"),
+        report.plan.termination.maxIterations === undefined ? t("未设置迭代上限", "No iteration limit") : num(report.plan.termination.maxIterations)]] : []),
+      [t("已调度槽数（启动和丢弃）", "Scheduled slots (started + dropped)"), num(report.iterations.planned)],
       [t("发压时长", "Launch window"), ms(load.measurementDurationMs)],
       [t("计划时长", "Planned duration"), load.plannedDurationMs === null ? na() : ms(load.plannedDurationMs)],
       [t("活跃用户峰值", "Peak active VUs"), load.peakActiveVus === undefined ? notCollected() : String(load.peakActiveVus)],
@@ -295,7 +324,7 @@ export function renderStressHtml(report: ReadableStressReport, comparison?: Stre
   add("phases", "阶段覆盖", "Phases", v2 ? table([t("阶段", "Phase"), t("负载段 ID", "Stage ID"), t("起点", "Start"), t("终点", "End"), t("覆盖时长", "Coverage"), "RPS", t("合格完成请求", "Eligible completed"), t("失败请求", "Failed requests")], report.phases.map(p => [code(p.phase), p.stageId === null ? na() : esc(p.stageId), p.startOffsetMs === null ? notCollected() : ms(p.startOffsetMs), p.endOffsetMs === null ? notCollected() : ms(p.endOffsetMs), p.durationMs === null ? notCollected() : ms(p.durationMs), metric(p.rps), String(p.requests.eligibleCompleted), String(p.requests.failed)])) : `<p>${notCollected()}</p>`);
   add("endpoints", "接口性能与错误聚类", "Endpoint performance and errors", endpointBody(report));
   if (v2) add("console", report.load.trial ? "试跑日志" : "压测日志采样", report.load.trial ? "Trial logs" : "Sampled load test logs", consoleBody(report));
-  add("nodes", "节点统计", "Nodes", v2 ? `${note("other 汇总未单列节点；时延取实际分布，不再以 JSON 代替数值。", "Other aggregates nodes not listed individually; latencies use recorded distributions.")}${table([t("工作流 ID", "Workflow ID"), t("节点 ID", "Node ID"), t("其他汇总", "Other"), t("访问", "Visits"), t("通过", "Passed"), t("失败", "Failed"), t("中止", "Aborted"), t("跳过", "Skipped"), t("合格请求/失败", "Eligible / failed requests"), t("请求 p95", "Request p95"), t("节点 p95", "Node p95")], report.nodes.map(n => [n.workflowId === null ? na() : esc(n.workflowId), n.nodeId === null ? esc(n.key) : esc(n.nodeId), yesNo(n.other), String(n.visits), String(n.passed), String(n.failed), String(n.aborted), String(n.skipped), `${n.requests.eligibleCompleted} / ${n.requests.failed}`, n.requestLatency.availability === "available" ? ms(n.requestLatency.value.p95) : code(n.requestLatency.reason), n.nodeLatency.availability === "available" ? ms(n.nodeLatency.value.p95) : code(n.nodeLatency.reason)]))}` : `<p>${notCollected()}</p>`);
+  add("nodes", "节点统计", "Nodes", v2 ? note("“其他节点”汇总未单列的节点。", "The Other nodes row groups nodes not listed individually.") + stressNodeTable(report) : `<p>${notCollected()}</p>`);
   add("lifecycle", "生命周期结果", "Lifecycle", v2 ? table([t("角色", "Role"), "VU", t("结果", "Result"), t("耗时", "Duration"), t("失败分类", "Failure kind")], report.lifecycle.map(s => [code(s.role), s.vuId === null ? t("运行级", "Run-level") : esc(s.vuId), code(s.state), ms(s.durationMs), s.failureKind ? code(s.failureKind) : na()])) : `<p>${notCollected()}</p>`);
   add("failures", "失败分类与证据", "Failure evidence", `${note("分类保留已恢复请求的原失败。无证据样本不证明没有失败；JSON 正文保留原预览。", "Categories retain failures of recovered requests. No evidence sample does not prove no failures; JSON bodies retain their original previews.")}${heading("用例失败分类", "Case failure categories")}${report.failures ? table([t("分类", "Kind"), t("次数", "Count")], Object.entries(report.failures).map(([k, n]) => [code(k), String(n)])) : `<p>${notCollected()}</p>`}${heading("合格请求失败分类", "Eligible request failure categories")}${report.eligibleFailureCounts ? table([t("分类", "Kind"), t("次数", "Count")], Object.entries(report.eligibleFailureCounts).map(([k, n]) => [code(k), String(n)])) : `<p>${notCollected()}</p>`}${heading("状态码与错误码", "Status and error distributions")}${table([t("状态码", "Status"), t("次数", "Count")], Object.entries(report.statusDist).map(([k, n]) => [esc(k), String(n)]))}${table([t("错误码", "Error code"), t("次数", "Count")], Object.entries(report.errorKinds).map(([k, n]) => [code(k), String(n)]))}${heading("失败证据样本", "Failure evidence samples")}${report.failureEvidence === undefined ? `<p>${notCollected()}</p>` : report.failureEvidence.length ? report.failureEvidence.map(evidence).join("") : `<p>${t("没有保留样本", "No retained samples")}</p>`}`);
   if (report.generator || report.safety || report.distributed) add("host", "宿主与安全元数据", "Host and safety metadata", `${report.generator ? `${heading("发生器", "Generator")}${fieldTable(report.generator)}` : ""}${report.safety ? `${heading("目标安全策略", "Target safety policy")}${fieldTable(report.safety)}` : ""}${report.distributed ? `${heading("本地工作进程", "Local workers")}${fieldTable(report.distributed)}` : ""}`);

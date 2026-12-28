@@ -33,6 +33,9 @@ provide(workbenchPositionKey, position);
 const pane = computed({ get: () => position.value.runPane, set: value => { position.value.runPane = value; } });
 const launcher = ref<InstanceType<typeof LocalRunLaunch>>();
 const active = computed(()=>position.value.pendingLocalLaunch);
+const rerunFromPreview=(identity: EvidenceIdentity,digest?:string)=>props.run.rerunEvidence(identity,undefined,digest);
+const rerunning = computed(() => props.run.evidenceRunning && props.run.owner &&
+  projectSessionKey(props.run.owner.root, props.run.owner.project) === projectKey.value);
 const file = ref("");
 const previewModule = ref<string | null>("");
 const matchingResultEnvironment = computed(() => (props.run.resultEnvironmentId ?? null) === props.environmentId);
@@ -133,6 +136,11 @@ async function selectObservation(record: Record<string, any>) {
         <button v-if="pane==='launch'" class="btn-secondary" @click="pane='records'">{{ t("runRecords.details") }}</button>
         <button v-if="launcher?.canCancel" type="button" class="btn-secondary" data-testid="launch-cancel" @click="launcher?.cancel()">{{ label("cancel") }}</button>
       </div>
+      <div v-if="rerunning && pane === 'launch' && projectLocator" class="running" role="status">
+        <strong>{{ t("caseEvidence.rerunning") }}</strong>
+        <span v-if="run.evidenceCancelUnconfirmed" role="alert">{{ t("caseEvidence.cancelUnconfirmed") }}</span>
+        <button type="button" class="btn-secondary" @click="run.cancelEvidence(workspace.root, projectLocator)">{{ label("cancel") }}</button>
+      </div>
       <LocalRunLaunch ref="launcher" v-show="pane === 'launch'" v-bind="props" @records="openRecord" @collaboration="emit('collaboration', $event)" @open-debug-record="id => emit('open-debug-record', id)"
         @selection="(kind, id) => { previewModule = kind === 'module' ? id : null; }" />
       <LocalRunRecords @open-debug-record="id => emit('open-debug-record', id)" v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
@@ -147,7 +155,7 @@ async function selectObservation(record: Record<string, any>) {
         </div>
         <RunSummaryView :result="run.result" @locate="locateCase" />
         <CaseEvidencePanel v-for="(attachment, i) in run.result?.containerEvidence" :key="'container-' + i" :evidence="attachment" />
-        <CaseEvidencePanel v-for="entry in reportingUnits(run.result).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(run.result, entry)" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="run.rerunEvidence" @locate="emit('locate-evidence', $event)" />
+        <CaseEvidencePanel v-for="entry in reportingUnits(run.result).diagnostics" :key="JSON.stringify([entry.entryId,entry.suiteRow])" :evidence="reportEntryEvidence(run.result, entry)" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="rerunFromPreview" @locate="emit('locate-evidence', $event)" />
       </div>
       <div class="result-table">
       <a-table
@@ -184,7 +192,7 @@ async function selectObservation(record: Record<string, any>) {
         </template>
         <template #expandedRowRender="{ record }">
           <div class="case-detail" data-testid="run-detail">
-            <CaseEvidencePanel :evidence="record.evidence" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="run.rerunEvidence" @locate="emit('locate-evidence', $event)" />
+            <CaseEvidencePanel :evidence="record.evidence" :disabled="run.running" :inspect="run.inspectEvidence" :rerun="rerunFromPreview" @locate="emit('locate-evidence', $event)" />
             <div v-if="record.skipReason" class="detail-skip">{{ record.skipReason }}</div>
             <div v-if="record.failureKind" class="detail-failure-kind">{{ record.failureKind }}</div>
             <div v-if="record.error" class="detail-error">{{ record.error }}</div>

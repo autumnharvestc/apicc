@@ -98,6 +98,19 @@ class ScheduleOccurrencesTest extends OccurrenceFixture {
         assertThat(occurrences.scan("elapsed")).isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_schedule_occurrences WHERE schedule_id=?",Long.class,Long.valueOf(id))).isZero();
     }
+    @Test void refreshingExecutionAlwaysRequiresNewConsentEvenForAnEnabledRecurringPlan()throws Exception {
+        var f=fixture();String id=cron(f,"skip",300000),url=f.url()+"/schedules/"+id;
+        var fixed=execution(save(f));
+        member(f,put(url),Map.of("expectedVersion","2","refreshExecution",true,"execution",fixed,"enabled",true))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("schedule-enable-separately"));
+        member(f,put(url),Map.of("expectedVersion","2","refreshExecution",true,"execution",fixed))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
+            .andExpect(jsonPath("$.revision").value("2")).andExpect(jsonPath("$.nextPlannedAtUtc").isEmpty());
+        now(origin.plusSeconds(60));assertThat(occurrences.scan("unconfirmed-snapshot")).isEmpty();
+        member(f,put(url),Map.of("expectedVersion","2","enabled",true)).andExpect(status().isConflict());
+        member(f,put(url),Map.of("expectedVersion","3","enabled",true)).andExpect(status().isOk());
+        now(origin.plusSeconds(120));assertThat(occurrences.scan("confirmed-snapshot")).extracting(ScheduleOccurrenceService.Claim::revision).containsExactly("2");
+    }
     @Test void missedOnceCannotBeRearmedByChangingRuleTypeOrByRollingBackTheClock()throws Exception {
         var f=fixture();String id=once(f),url=f.url()+"/schedules/"+id;
         now(origin.plusSeconds(71));assertThat(occurrences.scan("missed")).isEmpty();

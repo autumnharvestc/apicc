@@ -28,7 +28,8 @@ import { captureRequestFiles, type CapturedRequestFiles } from "../http/files.js
 import type { PreparedRequestFiles } from "../http/preparedRequestFiles.js";
 import type { HttpSession } from "../http/session.js";
 import type { StressRequestGate } from "../stress/execution.js";
-import { createHttpClient } from "../http/client.js";
+import { StressSafetyError } from "../stress/safety.js";
+import { createHttpClient, HttpExecutionError } from "../http/client.js";
 import { createSoapClient } from "../protocol/soap.js";
 import { wsClient } from "../protocol/websocket.js";
 import { mergeTemplateFields } from "./templateFields.js";
@@ -134,6 +135,9 @@ export interface CaseExecutionResult extends Partial<ConsoleRecord> {
 
 const now = (): number => performance.now();
 const errorMessage = (e: unknown): string => e instanceof Error ? e.message : String(e);
+// Refusing this hop stops the shared schedule synchronously. Only its peers were cancelled.
+const isTargetRefusal = (error: unknown): boolean =>
+  error instanceof StressSafetyError || (error instanceof HttpExecutionError && error.cause instanceof StressSafetyError);
 const isAbort = (e: unknown, signal?: AbortSignal): boolean =>
   Boolean(signal?.aborted) || (e instanceof Error && (e.name === "AbortError" || /aborted/i.test(e.message)));
 
@@ -536,7 +540,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
         return actualResponse;
       } catch (e) {
         protocolError = e;
-        failureKind = isAbort(e, signal) ? "aborted" : protocolFailureKind(e);
+        failureKind = isTargetRefusal(e) ? "config" : isAbort(e, signal) ? "aborted" : protocolFailureKind(e);
         throw e;
       } finally {
         const attemptTimeMs = now() - requestStartAt;
@@ -581,7 +585,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     for (const operation of testCase.postOperations) if (operation.type === "script") runScript(operation.content, "post");
   } catch (e) {
     error = String(stage) === "script" ? scriptDiagnostic(errorMessage(e)) : errorMessage(e);
-    failureKind ??= isAbort(e, signal)
+    failureKind ??= isTargetRefusal(e) ? "config" : isAbort(e, signal)
       ? "aborted"
       : ((e as { caseFailureKind?: CaseFailureKind }).caseFailureKind ?? (String(stage) === "script" ? "script" : "config"));
   } finally {

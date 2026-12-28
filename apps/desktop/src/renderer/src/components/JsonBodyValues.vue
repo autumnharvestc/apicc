@@ -8,12 +8,13 @@ import type { ModelAsset, RequestBody } from "@apicc/core/schema";
 const props = defineProps<{ body: Extract<RequestBody, { content: string }>; models: ModelAsset[]; readOnly: boolean }>();
 const { locale } = useI18n();
 const zh = computed(() => locale.value.startsWith("zh"));
+const empty = computed(() => props.body.content.trim().length === 0);
 const open = ref(false);
 const query = ref("");
 const selected = shallowRef<JsonField>();
 const undo = shallowRef<{ after: string; before: string }>();
 const report = computed<{ rows: JsonField[]; error?: string }>(() => {
-  if (props.body.kind !== "json" || !props.body.schema) return { rows: [] };
+  if (props.body.kind !== "json" || !props.body.schema || empty.value) return { rows: [] };
   try {
     return { rows: inspectJsonFields(props.body.content, props.body.schema, props.models, zh.value) };
   } catch (error) {
@@ -21,6 +22,7 @@ const report = computed<{ rows: JsonField[]; error?: string }>(() => {
     return { rows: [], error: error instanceof Error ? error.message : (zh.value ? "无法验证" : "Unable to validate") };
   }
 });
+const unavailable = computed(() => empty.value || !!report.value.error);
 const issues = computed(() => report.value.rows.filter(row => row.invalid));
 const visible = computed(() => report.value.rows.filter(row => row.path.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())));
 const choices = computed(() => selected.value ? jsonChoices(selected.value, props.models, zh.value) : []);
@@ -46,14 +48,15 @@ function restore() {
 <template>
   <section v-if="body.kind === 'json' && body.schema" class="json-values">
     <div class="bar">
-      <button type="button" data-testid="json-values" :aria-expanded="open" :disabled="!!report.error" @click="open = !open">
+      <button type="button" data-testid="json-values" :aria-expanded="open && !unavailable" :disabled="unavailable"
+        :title="empty ? (zh ? '请先填写 JSON 请求体' : 'Enter a JSON body first') : undefined" @click="open = !open">
         {{ zh ? '字段与快捷值' : 'Fields & quick values' }}
       </button>
       <span v-if="report.error" role="status">{{ report.error }}</span>
       <span v-else-if="issues.length" role="status">{{ issues.length }} {{ zh ? '项不符合' : 'mismatches' }} · {{ issues[0]!.path }} {{ issues[0]!.message }}</span>
       <button v-if="undo && !readOnly" type="button" data-testid="json-undo" @click="restore">{{ zh ? '撤回填值' : 'Undo fill' }}</button>
     </div>
-    <template v-if="open && !report.error">
+    <template v-if="open && !unavailable">
       <input v-model="query" type="search" :aria-label="zh ? '查找路径' : 'Find path'" :placeholder="zh ? '查找路径' : 'Find path'" @input="selected = undefined" />
       <div class="fields">
         <button v-for="row in visible.slice(0,200)" :key="row.path" type="button" data-testid="json-field" :data-path="row.path"

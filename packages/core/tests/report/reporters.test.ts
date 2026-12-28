@@ -197,6 +197,68 @@ describe("C1 final evidence boundary", () => {
     expect(new Set(safe.cases.map((row) => JSON.stringify(row.evidence?.identity))).size).toBe(4);
     expect(safe.cases.every((row) => row.evidence?.state === "collected")).toBe(true);
   });
+  it("links the first failing suite row by entry and row, showing only its public names and reason", async () => {
+    const cases = sample.cases.map((row,index) => ({ ...row, apiName:"Orders & totals", entryId:"entry-opaque-1", suiteRow:index,
+      ...(index === 1 ? { error: undefined, caseName:"Missing order", assertions:[{pass:false,message:"Expected <404>"}] } : {}) }));
+    const result: RunResult = { ...sample, cases, suite: { suiteRunId:"suite",projectId:"p",definitionRevision:"r",verdict:"failed",
+      total:2,passed:1,failed:1,skipped:0,entries:[
+        { entryId:"entry-opaque-1",kind:"case",suiteRow:0,status:"passed" },
+        { entryId:"entry-opaque-1",kind:"case",suiteRow:1,status:"failed" },
+      ] } };
+    const json = JSON.stringify(result), dir = mkdtempSync(join(tmpdir(), "apicc-suite-summary-"));
+    const html = readFileSync(await htmlReporter.render(result, dir), "utf8");
+    const xml = readFileSync(await junitReporter.render(result, dir), "utf8");
+    const summary = html.match(/<section id="suite-entries">([\s\S]*?)<\/section>/)![1]!.replace(/<details>[\s\S]*?<\/details>/g,"");
+    expect(summary).not.toContain("entry-opaque-1");
+    for (const value of ["Orders &amp; totals / Missing order","第 2 行","Row 2","失败行 1","Failed rows 1","Expected &lt;404&gt;",'href="#case-row-1"'])
+      expect(summary).toContain(value);
+    expect(html).toContain('id="case-row-1"'); expect(html).toContain('"entryId": "entry-opaque-1"');
+    expect(xml).toContain('tests="2" failures="1"'); expect(JSON.stringify(result)).toBe(json);
+  });
+  it("links only the failed final attempt and never borrows a recovered row for a container failure", async () => {
+    const dir=mkdtempSync(join(tmpdir(),"apicc-suite-terminal-"));
+    const identity={entryId:"flow",suiteRow:2,invocationId:"call",nodeId:"same"};
+    const a={...identity,nodeVisitId:"visit-a"}, b={...identity,nodeVisitId:"visit-b"};
+    const result: RunResult={ ...sample,reportingMode:"mixed-suite-v2",cases:[
+      {...sample.cases[1]!,...a,apiName:"Recovered A",attempt:1,error:"transient"},
+      {...sample.cases[0]!,...a,apiName:"Recovered A",attempt:2},
+      {...sample.cases[1]!,...b,apiName:"Final B",attempt:1,error:"transient"},
+      {...sample.cases[1]!,...b,apiName:"Final B",attempt:2,error:"terminal B"}],
+      trace:{truncated:false,totalEvents:6,events:[
+        {...a,type:"attempt-end",attempt:1,state:"failed"}, {...a,type:"attempt-end",attempt:2,state:"passed"},
+        {...a,type:"node-end",attempt:1,state:"passed"},
+        {...b,type:"attempt-end",attempt:1,state:"failed"}, {...b,type:"attempt-end",attempt:2,state:"failed"},
+        {...b,type:"node-end",attempt:1,state:"failed",message:"terminal B"}]},
+      workflowUnits:[{...identity,workflowId:"wf",verdict:"failed"}],
+      suite:{suiteRunId:"s",projectId:"p",definitionRevision:"r",total:1,passed:0,failed:1,skipped:0,verdict:"failed",
+        entries:[{entryId:"flow",kind:"workflow",suiteRow:2,status:"failed",error:"terminal B"}]} };
+    const summary=async()=>readFileSync(await htmlReporter.render(result,dir),"utf8")
+      .match(/<section id="suite-entries">([\s\S]*?)<\/section>/)![1]!.replace(/<details>[\s\S]*?<\/details>/g,"");
+    const first=await summary();
+    expect(first).toContain("Final B"); expect(first).toContain('href="#case-row-3"');
+    expect(first).not.toMatch(/Recovered A|#case-row-[012]"/);
+    result.suite!.entries![0]!.error="container closed";
+    const second=await summary();
+    expect(second).toContain("container closed");expect(second).toContain("未定位到请求行");
+    expect(second).not.toContain('href="#case-row-');
+  });
+  it("keeps retries, skips and aborts distinct in old unnamed suite summaries", async () => {
+    const result: RunResult = { ...sample, reportingMode:"mixed-suite-v2",
+      cases: [{ ...sample.cases[1]!,entryId:"flow",error:"recovered error" },{ ...sample.cases[0]!,entryId:"flow" }],
+      workflowUnits:[{entryId:"flow",workflowId:"wf",verdict:"passed"}],
+      suite:{ suiteRunId:"s",projectId:"p",definitionRevision:"r",verdict:"aborted",total:3,passed:1,failed:1,skipped:1,entries:[
+        {entryId:"flow",kind:"workflow",workflowId:"wf",status:"passed"},
+        {entryId:"next",kind:"case",status:"aborted"},
+        {entryId:"later",kind:"case",status:"skipped",skipReason:"aborted"},
+      ] } };
+    const dir = mkdtempSync(join(tmpdir(),"apicc-recovered-"));
+    const html = readFileSync(await htmlReporter.render(result,dir),"utf8");
+    const summary = html.match(/<section id="suite-entries">([\s\S]*?)<\/section>/)![1]!;
+    expect(summary).not.toContain("recovered error"); expect(summary).not.toContain("Failed rows 1");
+    expect(summary).toContain("name not recorded"); expect(summary).toContain("Execution aborted"); expect(summary).toContain("任务已中止");
+    expect(summary).toContain('href="#case-row-1"'); expect(html).toContain("recovered error");
+    expect(readFileSync(await junitReporter.render(result,dir),"utf8")).toContain('tests="2" failures="1"');
+  });
   it("retains real row counts and adds one labeled reporting unit only for unrepresented entry failures", async () => {
     const result: RunResult = { ...sample, total: 1, passed: 1, failed: 0, cases: [{ ...sample.cases[0]!, entryId: "e", suiteRow: 2, scope: "base" }],
       suite: { suiteRunId: "run", projectId: "p", definitionRevision: "rev", environmentId: "env-original", datasetId: "data-original", dataDigest: "original-digest", verdict: "failed", total: 2, passed: 0, failed: 1, skipped: 1,

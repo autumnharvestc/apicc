@@ -82,7 +82,11 @@ const memberErrorMessages: Readonly<Record<string, string>> = {
 };
 export function adaptMemberExecutionError(error: unknown): unknown {
   if (!(error instanceof ExecutionHttpError)) return error;
-  const code = error.code && Object.hasOwn(memberErrorMessages, error.code) ? error.code : "execution-request-failed";
+  // The renderer receives only the message over IPC. Preserve the denial
+  // even for an unrecognised server code without passing through server text.
+  const code = error.status === 401 ? "unauthorized" :
+    error.status === 403 ? (error.code === "script_permission_denied" ? error.code : "forbidden") :
+    error.code && Object.hasOwn(memberErrorMessages, error.code) ? error.code : "execution-request-failed";
   return new OnlineApiError(error.status, code, memberErrorMessages[code] ?? "成员执行请求失败，请检查当前权限与来源 / Member execution request failed; check permissions and source（execution-request-failed）");
 }
 

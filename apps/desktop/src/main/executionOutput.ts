@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { CollectionRunError, CredentialError, StressSafetyError, createCredentialOutputSanitizer, createEvidenceBudget, redactExecutionOutput, type EvidenceBudget } from "@apicc/core";
+import { CollectionRunError, CredentialError, StressSafetyError, createCredentialOutputSanitizer, createEvidenceBudget, createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceBudget, type EvidenceIdentity } from "@apicc/core";
 
 const credentialMessages: Record<CredentialError["code"], string> = {
   CREDENTIAL_MISSING: "Credential is not available.",
@@ -31,9 +31,22 @@ export interface ExecutionOutputBoundary {
 
 export interface PersistedExecution<T> { value: T; warning?: string }
 
+/** CollectionRunner has no invocation context. The collector reads row and container
+ * identity from its base, but takes the report's invocation from the raw result. */
+export function createCollectionEvidence(base: EvidenceIdentity, markers: readonly string[], invocationId?: string) {
+  const identity = { ...base, invocationId };
+  const evidence = createExecutionEvidenceCollector(identity, markers);
+  const projectRun: typeof evidence.projectRun = (result, ...limits) =>
+    evidence.projectRun({ ...result, executionIdentity: identity }, ...limits);
+  return { ...evidence, projectRun };
+}
+
 /** Project host execution data to a detached, cloneable DTO before it crosses IPC or reaches disk. */
 export function createExecutionOutputBoundary(markers: readonly string[], limits: Partial<Omit<EvidenceBudget, "remaining">> = {}): ExecutionOutputBoundary {
-  const sanitizer = createCredentialOutputSanitizer(markers);
+  return executionOutputForEvidence(createCredentialOutputSanitizer(markers), limits);
+}
+
+export function executionOutputForEvidence(sanitizer: import("@apicc/core").EvidenceOutputBoundary, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}): ExecutionOutputBoundary {
   return {
     maxBytes: createEvidenceBudget(limits).reportBytes,
     value<T>(value: T): T {

@@ -1,8 +1,15 @@
 import { z } from "zod";
 import type { ReadableStressReport, StressReportV2 } from "./reportV2.js";
 const nullableNumber = z.number().finite().nullable();
+const origin = z.object({ runId: z.string().optional(), file: z.string().optional(), startedAt: z.number().finite(),
+  planId: z.string().optional(), planRevision: z.string().optional(),
+  location: z.enum(["agent", "local"]).optional(), executorId: z.string().optional() }).strict();
+type OriginHint = Omit<z.infer<typeof origin>, "runId" | "startedAt">;
+type Origins = { base: OriginHint; candidate: OriginHint };
 const delta = z.object({ base: nullableNumber, candidate: nullableNumber, absolute: nullableNumber, relative: nullableNumber }).strict();
 export const StressComparisonSchema = z.object({ directlyComparable: z.boolean(),
+  sameRun: z.literal(true).optional(),
+  sources: z.object({ base: origin, candidate: origin }).strict().optional(),
   mismatches: z.array(z.enum(["project-identity", "target", "environment", "load", "connection", "data", "statistics", "report-version"])),
   notices: z.array(z.enum(["revision-changed", "legacy-metadata-unavailable", "incomplete-run", "environment-definition-not-compared"])),
   metrics: z.object({ rps: delta, p95Ms: delta, errorRate: delta, iterationsCompleted: delta, iterationP95Ms: delta, dropped: delta }).strict(),
@@ -29,8 +36,19 @@ function values(report: ReadableStressReport) {
     dropped: v2 ? report.iterations.dropped : null };
 }
 /** Differences describe candidate minus baseline. Relative differences are fractions, never invented for zero/missing baselines. */
-export function compareStressReports(base: ReadableStressReport, candidate: ReadableStressReport): StressComparison {
+export function compareStressReports(base: ReadableStressReport, candidate: ReadableStressReport, origins?: Origins): StressComparison {
   if (base.projectId && candidate.projectId && base.projectId !== candidate.projectId) throw new Error("Cannot compare different projects");
+  const sameRun = isStressReportV2(base) && isStressReportV2(candidate)
+    ? base.runId === candidate.runId
+    : base === candidate || !!origins?.base.file && origins.base.file === origins.candidate.file;
+  // Keep the typed metric slots for existing IPC readers. No delta is defined for a pin against itself.
+  if (sameRun) return { sameRun: true, directlyComparable: false, mismatches: [], notices: [], metrics: {
+    rps: difference(null, null), p95Ms: difference(null, null), errorRate: difference(null, null),
+    iterationsCompleted: difference(null, null), iterationP95Ms: difference(null, null), dropped: difference(null, null) } };
+  // Only presentation callers supply origins. Neither AI nor shared reports receive archive filenames.
+  const source = (report: ReadableStressReport, hint: OriginHint) => ({ ...hint, startedAt: report.startedAt,
+    ...(isStressReportV2(report) ? { runId: report.runId, ...(report.recordedPlan ? {
+      planId: report.recordedPlan.id, planRevision: report.recordedPlan.revision } : {}) } : {}) });
   const mismatches: StressComparison["mismatches"] = [], notices: StressComparison["notices"] = [];
   const environmentKnown = isStressReportV2(base) && isStressReportV2(candidate) && !!base.environmentFingerprint && !!candidate.environmentFingerprint;
   if (!environmentKnown) notices.push("environment-definition-not-compared");
@@ -60,7 +78,8 @@ export function compareStressReports(base: ReadableStressReport, candidate: Read
     if (base.connectionMode !== candidate.connectionMode) mismatches.push("connection");
   }
   const a = values(base), b = values(candidate);
-  return { directlyComparable: environmentKnown && mismatches.length === 0 && !notices.includes("incomplete-run"), mismatches, notices, metrics: {
+  return { directlyComparable: environmentKnown && mismatches.length === 0 && !notices.includes("incomplete-run"), mismatches, notices,
+    ...(origins ? { sources: { base: source(base, origins.base), candidate: source(candidate, origins.candidate) } } : {}), metrics: {
     rps: difference(a.rps, b.rps), p95Ms: difference(a.p95Ms, b.p95Ms), errorRate: difference(a.errorRate, b.errorRate),
     iterationsCompleted: difference(a.iterationsCompleted, b.iterationsCompleted), iterationP95Ms: difference(a.iterationP95Ms, b.iterationP95Ms), dropped: difference(a.dropped, b.dropped) } };
 }

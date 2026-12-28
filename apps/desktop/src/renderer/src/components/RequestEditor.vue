@@ -778,14 +778,11 @@ async function saveRequest(requestOnly: boolean) {
   saveError.value = "";
   saveDiskFailure.value = null;
   try {
-    const pending = impacts.value?.beforeSave(requestOnly);
-    const ids = pending ? await pending : [];
-    if (!ids || operation !== saveOperation || props.editor.readOnly || props.refreshingDisk || pendingRestoreFields.value.length) return;
-    if (requestOnly) {
-      await props.editor.saveRequestDraft(currentRestoreMatches.value ? tabDebugState.value?.fields ?? props.debug.restoredFields : []);
-    } else if (ids.length) await props.editor.save(ids);
-    else await props.editor.save();
-    if (operation === saveOperation && (sameProjectSaveValue(JSON.parse(before),request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
+    const saved = await impacts.value?.beforeSave(ids => {
+      if (requestOnly) return props.editor.saveRequestDraft(currentRestoreMatches.value ? tabDebugState.value?.fields ?? props.debug.restoredFields : []);
+      return ids.length ? props.editor.save(ids) : props.editor.save();
+    }, requestOnly);
+    if (saved && operation === saveOperation && (sameProjectSaveValue(JSON.parse(before),request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
   } catch (error) {
     if (operation === saveOperation) {
       saveDiskFailure.value = error instanceof LocalWorkspaceError ? error.failure : null;
@@ -799,8 +796,9 @@ async function saveRequest(requestOnly: boolean) {
 
 <template>
   <section v-if="request" class="editor" data-testid="request-editor" :data-source-kind="isFreeRequest ? 'free' : 'asset'">
-    <ContractImpactReview v-if="!isFreeRequest" ref="impacts" :session="editor.sessions[editor.activeKey ?? '']"
-      :context="credentialContextKey" :models="models ?? assets?.models" :components="assets?.components" :disabled="editor.readOnly || refreshingDisk" />
+    <ContractImpactReview v-if="!isFreeRequest" ref="impacts" :session="() => editor.sessions[editor.activeKey ?? '']"
+      :context="() => [credentialContextKey, saveOperation, pendingRestoreFields, designControls?.activeControlDrafts]"
+      :models="models ?? assets?.models" :components="assets?.components" :disabled="() => editor.readOnly || !!refreshingDisk || !request || !!pendingRestoreFields.length" />
     <header class="editor-header">
       <div class="request-heading">
         <div class="request-heading-text">

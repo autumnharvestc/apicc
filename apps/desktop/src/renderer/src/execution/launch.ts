@@ -1,9 +1,10 @@
 import type { ApiAsset, ContractProject, DebugInvocation, JsonValue, StressPlan, SuiteAsset, Workflow } from "@apicc/core";
 import { createReadonlyProjectAssetContext } from "@apicc/core/assets/context";
 import { resolveSuitePlan, suiteCaseRequests, suiteCaseKey } from "@apicc/core/testing/selection";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { isUploadSample, StressPlanSchema } from "@apicc/core/schema";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../stores/onlineExecution.js";
+import { assertWorkflowCases, type CaseDraftSource, type WorkflowRunChoice } from "./savedCaseGuard.js";
 
 export type OpenLaunchTarget = (kind:LaunchKind,id:string,choice?:{locator:ApiLocator;caseId:string;scope:string})=>Promise<void>;
 export type LaunchKind = "module" | "case" | "suite" | "workflow" | "stress";
@@ -19,8 +20,14 @@ export function runOnlineCase(execution: OnlineExecutionStore, locator: ApiLocat
   return execution.run({ kind: "debug", invocation: buildSavedCaseInvocation(locator, selected, execution.environmentId,undefined,rowIndex) });
 }
 
-export function runOnlineWorkflow(execution: OnlineExecutionStore, workflow: Workflow, inputs?: Readonly<Record<string, JsonValue>>) {
+export function runOnlineWorkflow(execution: OnlineExecutionStore, workflow: Workflow, inputs: Readonly<Record<string, JsonValue>> | undefined,
+  source: CaseDraftSource & { editorRoot(): string }, choice: WorkflowRunChoice) {
   if (workflow.status === "draft") throw new Error("run-launch-workflow-draft");
+  const context = choice.catalog.context;
+  if (execution.hasProjectUpdates || context.root !== source.editorRoot() || context.revision !== execution.view?.assets.version
+    || context.project.projectId !== execution.confirmedProject()?.id || execution.environmentId !== choice.environmentId)
+    throw new Error("run-launch-preview-changed");
+  assertWorkflowCases(source, workflow.id, choice);
   return execution.run({ kind: "workflow", workflowId: workflow.id, ...(inputs ? { inputs: { ...inputs } } : {}) });
 }
 
@@ -36,13 +43,25 @@ export function previewOnlineSuite(project: ContractProject, assets: ApiAsset[],
   const data = new Map(project.datasets?.map(item => [item.id,item]));
   const rows = new Map<string,number>();
   const sources = new Map<string,number>();
-  let needsFile=false;
-  suiteCaseRequests(snapshot,plan).forEach(({testCase},i)=>{
+  const filePaths = new Set<string>();
+  let needsFileRows = false;
+  suiteCaseRequests(snapshot,plan).forEach(({asset, testCase},i)=>{
     const driver = testCase.dataDriver;
     const id = plan.datasetId ?? (driver && "datasetId" in driver ? driver.datasetId : undefined);
     const source = id && data.get(id);
     if(id && (!source || !source.rows.length)) throw new Error("suite-data-unavailable");
-    if(driver && !id) needsFile=true;
+    if (driver && "sourcePath" in driver) {
+      needsFileRows = true;
+      filePaths.add(driver.sourcePath);
+    }
+    // Match the host's selected uploads, including cases resolved through workflows.
+    const request = testCase.requestOverride ?? asset.contract.request;
+    if (request.protocol === "http") {
+      const body = request.body;
+      const uploads = body.kind === "binary" ? [body.file] : body.kind === "multipart"
+        ? body.entries.flatMap(entry => entry.enabled && entry.kind === "file" ? [entry.file] : []) : [];
+      for (const file of uploads) if (!isUploadSample(file)) filePaths.add(file.path);
+    }
     if(source) sources.set(source.name,source.rows.length);
     rows.set(suiteCaseKey(plan.selections[i]!.locator), source ? source.rows.length : driver ? NaN : 1);
   });
@@ -53,9 +72,10 @@ export function previewOnlineSuite(project: ContractProject, assets: ApiAsset[],
       : sizes.reduce((n,size)=>n+size,0);
   });
   const total = counts.reduce((sum,count)=>sum+count,0);
-  if((!Number.isSafeInteger(total) && !(needsFile && Number.isNaN(total)))||total>50000) throw new Error("suite-execution-limit");
+  const needsFile = filePaths.size > 0;
+  if((!Number.isSafeInteger(total) && !(needsFileRows && Number.isNaN(total)))||total>50000) throw new Error("suite-execution-limit");
   return {...plan, scale:{outerRows:plan.datasetId ? data.get(plan.datasetId)?.rows.length ?? 0 : 1,
-    counts, needsFile, plannedExecutions:total,sources:[...sources]}};
+    counts, needsFile, needsFileRows, filePaths: [...filePaths], plannedExecutions:total,sources:[...sources]}};
 }
 export type SuitePlanPreview = import("@apicc/core/testing/selection").ResolvedSuitePlan & {
   scale?: ReturnType<typeof previewOnlineSuite>["scale"];

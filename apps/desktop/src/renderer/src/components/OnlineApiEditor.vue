@@ -205,15 +205,13 @@ async function onSave() {
   if (!writable.value || invalidControlDrafts.value || addressError(request.value)) return;
   if (props.draft) { emit("save-draft"); return; }
   const { online } = props;
+  if (online.saving) return;
   const address = () => [online.activeBaseUrl, online.user?.id, online.activeWorkspaceId, online.editorPath].join("\u0000");
   const captured = address();
   const formal = online.execution?.view?.assets.format === "contract-files-v1";
-  const pending = impacts.value?.beforeSave();
-  const ids = pending ? await pending : [];
-  if (!ids || !writable.value || invalidControlDrafts.value || captured !== address()) return;
-  if (ids.length) await online.saveApi(ids);
-  else await online.saveApi();
-  if (!formal && captured === address() && online.conflict === null && online.error === null && online.editorDirty === false) {
+  const reviewed = online.editorImpactSession;
+  const saved = await impacts.value?.beforeSave(ids => ids.length ? online.saveApi(ids, reviewed) : online.saveApi());
+  if (saved && !formal && captured === address() && online.conflict === null && online.error === null && online.editorDirty === false) {
     savedTip.value = true;
     clearTimeout(savedTimer);
     savedTimer = setTimeout(() => {
@@ -312,8 +310,9 @@ function switchProtocol(protocol: string) {
 
   <!-- api.yaml：坏数据 → problems + 原文；好数据 → 表单（只读态禁用） -->
   <section v-else class="editor" data-testid="online-api-editor">
-    <ContractImpactReview v-if="!draft" ref="impacts" :session="buffer" :models="assets.models" :components="assets.components"
-      :context="contextKey" :disabled="!writable || invalidControlDrafts" />
+    <ContractImpactReview v-if="!draft" ref="impacts" :session="() => online.editorImpactSession" :models="assets.models" :components="assets.components"
+      :context="() => [contextKey, designing, contractVisible, controlDrafts, online.execution?.view?.assets.version]"
+      :disabled="() => !writable || invalidControlDrafts || online.saving || !!addressError(request)" />
     <template v-if="!draft && online.editorProblems.length">
       <a-alert type="error" show-icon :message="t('online.problemsTitle')" data-testid="online-problems">
         <template #description>

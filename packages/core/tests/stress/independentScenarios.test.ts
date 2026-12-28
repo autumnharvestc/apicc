@@ -70,7 +70,7 @@ describe("independent scenario definitions", () => {
     const parsed = StressReportV2Schema.parse(candidate);
     const changed = structuredClone(parsed);
     changed.plan.scenarios![0]!.schedule!.termination.maxIterations = 2;
-    expect(compareStressReports(parsed, changed).mismatches).toEqual(["load"]);
+    expect(compareStressReports(parsed, { ...changed, runId: "candidate" }).mismatches).toEqual(["load"]);
     const html = renderStressHtml(parsed);
     for (const label of ["独立负载", "Independent load", "计划负载", "实际负载", "请求数", "停止原因", "达到迭代上限", "1 VU"])
       expect(html).toContain(label);

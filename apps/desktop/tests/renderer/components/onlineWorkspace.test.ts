@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { Select } from "ant-design-vue";
+import { computed } from "vue";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
@@ -29,13 +30,16 @@ import OnlineProjectUpdates from "../../../src/renderer/src/components/online/On
 import OnlineStressPanel from "../../../src/renderer/src/components/online/OnlineStressPanel.vue";
 import OnlineProjectAssets from "../../../src/renderer/src/components/online/OnlineProjectAssets.vue";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
-import { ContractWorkspaceSchema, resolveRequestSettings } from "@apicc/core/schema";
+import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
+import { retainReport } from "../../../src/renderer/src/stores/navigationReports.js";
+import { ContractWorkspaceSchema, resolveRequestSettings, StressPlanSchema } from "@apicc/core/schema";
 import { defaultPolicyConfig } from "@apicc/execution/contract";
 import { applyProjectSave } from "@apicc/core/collaboration/project-save";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineExecutionContext, OnlineLocalResult, OnlineExecutionInput, OnlineJob } from "../../../src/shared/online/execution.js";
 import { InvocationOutputSchema } from "../../../src/shared/online/execution.js";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
+import { rememberStressLink } from "../../../src/renderer/src/stores/onlineStressLinks.js";
 import OnlineConflictDialog from "../../../src/renderer/src/components/OnlineConflictDialog.vue";
 import OnlineMigrateDialog from "../../../src/renderer/src/components/OnlineMigrateDialog.vue";
 import TopBar from "../../../src/renderer/src/components/TopBar.vue";
@@ -45,6 +49,7 @@ import type { ApiccApi } from "../../../src/shared/types.js";
 import type { TreeNodeDTO } from "../../../src/shared/tree-dto.js";
 import { suiteCaseChoices } from "../../../src/shared/testing.js";
 import { previewOnlineSuite } from "../../../src/renderer/src/execution/launch.js";
+import { scheduleAgents } from "../../helpers/scheduling.js";
 
 const SERVER = "http://127.0.0.1:8080";
 const EXECUTION_CONTEXT: OnlineExecutionContext = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
@@ -244,15 +249,23 @@ describe('online execution readable projection', () => {
     expect(wrapper.find('[data-testid="online-jobs"] tbody tr td:last-child button').exists()).toBe(true);
     wrapper.unmount(); execution.setVisible(false);
   });
-  it('uses the project execution environment as the only online workflow environment source', async () => {
+  it.each(["local", "agent"] as const)('uses the project execution environment as the only online workflow environment source on %s', async kind => {
     const restoreLayout = flowLayoutFixture();
     try {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const environmentId = '00000000-0000-4000-8000-000000000019';
     project.environments = [{ id: environmentId, name: 'Selected online environment', variables: {}, baseUrls: {} }];
-    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Online workflow', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
+    const asset = project.collections[0]!.apis[0]!;
+    asset.cases = ["base", "Selected online environment"].map(scope => ({ id: "Target", scope, name: scope + " case",
+      parameters: {}, assertions: [], preOperations: [], postOperations: [] }));
+    project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'Online workflow', status: 'enabled',
+      nodes: [{ id: 'only', kind: 'request', apiId: asset.contract.id, caseId: 'Target' }], edges: [] }];
     let submitted: OnlineExecutionInput | undefined;
-    const api = { assertionOperators: async () => [], onlineExecution: async (input: OnlineExecutionInput) => { if (input.operation !== 'run') throw new Error('Unexpected operation'); submitted = input; return failureResult(input.runId); } } as unknown as ApiccApi;
+    const api = { assertionOperators: async () => [], onlineExecution: async (input: OnlineExecutionInput) => {
+      if (input.operation !== 'run') throw new Error('Unexpected operation');
+      submitted = input;
+      return kind === "local" ? failureResult(input.runId) : { kind: "not-submitted", reason: "preparation-failed" };
+    } } as unknown as ApiccApi;
     const online = createOnlineStore({ api }); const execution = online.execution;
     execution.activate(EXECUTION_CONTEXT); execution.setVisible(true); execution.project = project; execution.saved = JSON.stringify(project); execution.view = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: 'a'.repeat(64), files: [] } };
     const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
@@ -261,15 +274,259 @@ describe('online execution readable projection', () => {
     const wrapper = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [] }, global: { plugins: [i18n] } });
     try {
       execution.environmentId = environmentId;
+      execution.agents = scheduleAgents();
+      const remote = { kind: "agent", agentId: "5" } as const, local = { kind: "local" } as const;
+      execution.selectLocation(kind === "agent" ? local : remote);
       online.activeWorkspaceId = EXECUTION_CONTEXT.scope.workspaceId;
       online.sessions[EXECUTION_CONTEXT.scope.workspaceId] = { workspace: { id: EXECUTION_CONTEXT.scope.workspaceId, name: 'Team', myRole: 'EDITOR' }, projects: [{ id: EXECUTION_CONTEXT.scope.projectId, name: project.name, myRole: 'EDITOR' }], tree: null, buffers: {}, activeEditorPath: null };
       await wrapper.setProps({ view: 'wf' }); await flushPromises();
       expect(wrapper.find('[data-testid="wf-run-env"]').exists()).toBe(false);
       expect(wrapper.find('[data-testid="wf-online-environment"]').exists()).toBe(false);
+      await adapter.editor.load(adapter.apiEntries().find(row => row.asset.contract.id === asset.contract.id)!.locator);
+      const key = adapter.editor.activeKey!, owner = JSON.stringify([key, adapter.editor.sessions[key]!.generation]);
+      const unit = JSON.stringify([owner, "Target", "Selected online environment"]);
+      adapter.cases.overrideDrafts.set(JSON.stringify([owner, "Target", "base"]), { text: "{", error: "invalid" });
+      await flushPromises();
+      const run = wrapper.get('[data-testid="wf-run"]');
+      expect(run.attributes("disabled")).toBeUndefined();
+      adapter.cases.overrideDrafts.set(unit, { text: "{", error: "invalid" });
+      await flushPromises();
+      expect(run.attributes("disabled")).toBeDefined();
+      await run.trigger("click");
+      expect(submitted).toBeUndefined();
+      const consent = wrapper.get<HTMLInputElement>('[data-testid="wf-saved-only"]');
+      await consent.setValue(true);
+      execution.environmentId = undefined;
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>('[data-testid="wf-saved-only"]').element.checked).toBe(false);
+      execution.environmentId = environmentId;
+      await flushPromises();
+      await wrapper.get('[data-testid="wf-saved-only"]').setValue(true);
+      execution.selectLocation(kind === "agent" ? remote : local);
+      await run.trigger("click"); await flushPromises();
+      expect(submitted).toBeUndefined();
+      expect(wrapper.get<HTMLInputElement>('[data-testid="wf-saved-only"]').element.checked).toBe(false);
+      await wrapper.get('[data-testid="wf-saved-only"]').setValue(true);
       await wrapper.get('[data-testid="wf-run"]').trigger('click'); await flushPromises();
-      expect(submitted).toMatchObject({ operation: 'run', environmentId, target: { kind: 'workflow', workflowId: project.workflows[0]!.id } });
+      expect(submitted).toMatchObject({ operation: 'run', environmentId, location: { kind }, expectedVersion: "1",
+        target: { kind: 'workflow', workflowId: project.workflows[0]!.id } });
+      expect(wrapper.get<HTMLInputElement>('[data-testid="wf-saved-only"]').element.checked).toBe(false);
+      expect(adapter.cases.overrideDrafts.get(unit)?.text).toBe("{");
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
     } finally { restoreLayout(); }
+  });
+  it.each(["same", "new version", "different manifest"] as const)("checks the online workflow report case on first load (%s)", async snapshot => {
+    const restoreLayout = flowLayoutFixture();
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const collection = project.collections[0]!, asset = collection.apis[0]!, apiId = asset.contract.id;
+    const target = { ...asset.cases[0]!, scope: "local", name: "Local override" };
+    asset.cases.push(target);
+    const workflowId = "00000000-0000-4000-8000-000000000091";
+    project.workflows = [{ executionVersion: 2, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
+      id: workflowId, name: "Online workflow", status: "enabled", edges: [],
+      nodes: [{ id: "request", kind: "request", apiId, caseId: target.id }] }];
+    const view = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: "contract-files-v1" as const,
+      contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [] } };
+    const api = createMemoryApi();
+    let remote = view;
+    api.onlineExecution = async input => {
+      if (input.operation === "assets") return remote;
+      throw Error("Unexpected operation");
+    };
+    const online = createOnlineStore({ api }), execution = online.execution;
+    execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
+    execution.acceptDirectoryView(EXECUTION_CONTEXT, view);
+    const adapter = createOnlineProjectAdapter(execution, api, () => true, () => true);
+    await adapter.workflowDesign.load(adapter.editorRoot(), { ...adapter.locator(), workflowId });
+    const position = newWorkbenchPosition();
+    position.view = "wf";
+    position.workflowReport = retainReport(position, { result: {
+      workflowId, workflowName: "Online workflow", status: "enabled", invocationId: "original", verdict: "passed",
+      startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:00:01Z", total: 1, passed: 1, failed: 0, skipped: 0, warnings: [],
+      nodeResults: [{ nodeId: "request", kind: "request", state: "passed", outcomes: [{
+        apiId, apiName: "Create", caseId: target.id, caseName: target.name, passed: true, durationMs: 1, assertions: [],
+        locator: { collectionId: collection.id, folderIds: [], apiId, caseId: target.id, scope: target.scope },
+      }] }],
+    } });
+    const wrapper = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: "wf" },
+      global: { plugins: [createI18nInstance().i18n], provide: { [workbenchPositionKey]: computed(() => position) } } });
+    try {
+      await flushPromises();
+      expect(adapter.editor.locator).toBeNull();
+      if (snapshot === "new version") remote = { ...view, assets: { ...view.assets, version: "2" } };
+      if (snapshot === "different manifest") remote = { ...view, assets: { ...view.assets, manifestHash: "b".repeat(64) } };
+      const button = document.querySelector<HTMLButtonElement>(".ant-drawer-body [data-testid=wf-view-case]")!;
+      button.click();
+      await flushPromises();
+      expect(execution.latestView?.assets).toEqual(remote.assets);
+      if (snapshot !== "same") {
+        expect(wrapper.emitted("update:view")).toBeUndefined();
+        expect(position.workflowReport).not.toBe("");
+        return;
+      }
+      expect(wrapper.emitted("update:view")).toEqual([["test"]]);
+      await wrapper.setProps({ view: "test" }); await flushPromises();
+      expect(wrapper.get('.api-item[aria-current="true"]').text()).toContain("Create user");
+      const name = wrapper.get<HTMLInputElement>("[data-testid=case-name]").element;
+      expect(name.value).toBe("Local override");
+      expect(name.disabled).toBe(true);
+      expect(adapter.cases.selectedCase).toEqual({ caseId: "case-create-user", scope: "local" });
+    } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); restoreLayout(); }
+  });
+  it("keeps the outer suite row pending when first opening a case from online records", async () => {
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const collection = project.collections[0]!, asset = collection.apis[0]!, testCase = asset.cases[0]!;
+    const locator = { collectionId: collection.id, folderIds: [], apiId: asset.contract.id, caseId: testCase.id, scope: testCase.scope };
+    const view = { project, problems: [], assets: { ...EXECUTION_CONTEXT.scope, format: "contract-files-v1" as const,
+      contractProjectId: project.id, version: "1", manifestHash: "a".repeat(64), files: [] } };
+    const api = createMemoryApi();
+    api.onlineExecution = async input => {
+      if (input.operation === "assets") return view;
+      if (input.operation === "list") return [];
+      throw Error("Unexpected operation");
+    };
+    const online = createOnlineStore({ api }), execution = online.execution;
+    const { workspaceId, projectId } = EXECUTION_CONTEXT.scope;
+    online.activeWorkspaceId = workspaceId;
+    online.sessions[workspaceId] = { workspace: { id: workspaceId, name: "Team", myRole: "EDITOR" },
+      projects: [{ id: projectId, name: project.name, myRole: "EDITOR" }], tree: null, buffers: {}, activeEditorPath: null };
+    execution.activate(EXECUTION_CONTEXT); execution.setVisible(true);
+    execution.acceptDirectoryView(EXECUTION_CONTEXT, view);
+    const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
+    const runId = "00000000-0000-4000-8000-000000000075";
+    const startedAt = "2026-12-01T00:00:00Z", finishedAt = "2026-12-01T00:00:01Z";
+    execution.localResult = { ...failureResult(runId), output: { kind: "suite", result: {
+      collectionId: collection.id, collectionName: collection.name, startedAt, finishedAt, total: 2, failed: 2, passed: 0,
+      cases: [0, 1].map(suiteRow => ({ apiId: locator.apiId, apiName: asset.contract.metadata.name, caseId: testCase.id,
+        caseName: testCase.name, passed: false, durationMs: 10, assertions: [], suiteRow, locator,
+        evidence: { state: "collected", identity: { projectId: project.id, definitionRevision: "", suiteRow, locator },
+          truncated: false, scriptDiagnostics: "existing-assertions-only" } })),
+    } } };
+    execution.resultSelection = { kind: "local", runId };
+    execution.submissions = [{ context: EXECUTION_CONTEXT, runId, submittedAt: startedAt, target: { kind: "suite" },
+      pending: false, error: "", location: { kind: "local" }, result: execution.localResult }];
+    const position = newWorkbenchPosition(); position.view = "run"; position.runPane = "records";
+    const arrivals: unknown[] = [];
+    const { i18n } = createI18nInstance(); i18n.global.locale.value = "zh-CN";
+    const wrapper = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: "run",
+      "onUpdate:view": () => { arrivals.push(Object.values(position.evidenceRows)[0]?.index); } },
+      global: { plugins: [i18n], provide: { [workbenchPositionKey]: computed(() => position) } } });
+    try {
+      await flushPromises();
+      await wrapper.get("[data-testid=record-open-report]").trigger("click"); await flushPromises();
+      const row = wrapper.findAll("[data-testid=case-evidence]")[1]!;
+      expect(row.get("[data-testid=evidence-suite-row] dd").text()).toBe("2");
+      await row.get("[data-testid=evidence-locate]").trigger("click"); await flushPromises();
+      expect(wrapper.emitted("update:view")).toEqual([["test"]]);
+      expect(arrivals).toEqual([1]); // The history observer sees only the final case and row together.
+      await wrapper.setProps({ view: "test" }); await flushPromises();
+      expect(wrapper.get("[data-testid=case-evidence-range]").text()).toContain("套件第 2 行");
+      expect(wrapper.get<HTMLSelectElement>("[data-testid=case-rows]").element.value).toBe("pending");
+      expect(wrapper.get<HTMLButtonElement>(".test-case-head button[data-case-id][data-testid^=case-run-]").element.disabled).toBe(true);
+    } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
+  });
+  it.each(["loaded","pending"])("disables the workflow canvas after another visit loses history access (%s)", async state => {
+    const restoreLayout=flowLayoutFixture(), context=EXECUTION_CONTEXT;
+    const project=ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const workflowId="00000000-0000-4000-8000-000000000091", location={kind:"agent" as const,agentId:"5"};
+    project.workflows=[{executionVersion:2,inputs:{},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000},id:workflowId,
+      name:"Online workflow",status:"enabled",nodes:[{id:"only",kind:"noop"}],edges:[]}];
+    const job:OnlineJob={agentId:"5",jobId:"12",executionId:"32",state:"ended",cancelState:"none",executionReleased:true,reportState:"archived",
+      task:{protocolVersion:1,jobId:"12",executionId:"32",scope:context.scope,submittedByUserId:"7",contractProjectId:project.id,
+        snapshotId:"66",manifestHash:"a".repeat(64),target:{kind:"workflow",workflowId},policyVersion:"0",requiredCoreBuildId:"b".repeat(64),
+        scriptPlanDigest:"c".repeat(64),executionProfile:"no-script",runtimeCompatibilityId:"compatible",dispatchKind:"dedicated-task",requiredCapabilities:["task:workflow"]}};
+    const archive: import("../../../src/shared/online/execution.js").OnlineReport = {executionId:"32",verdict:"passed",output:{kind:"workflow",result:{workflowId,workflowName:"Online workflow",status:"enabled",
+      invocationId:"C",nodeResults:[],startedAt:"now",finishedAt:"then",passed:0,failed:0,total:0,skipped:0,warnings:[]}}};
+    const api=createMemoryApi(), reads:string[]=[];
+    let release!:()=>void;
+    const wait=new Promise<void>(done=>{release=done;});
+    api.onlineExecution=async input=>{
+      if(input.operation==="run")return job;
+      if(input.operation==="list")return [job];
+      if(input.operation!=="report")throw Error("Unexpected operation");
+      reads.push(input.runId);
+      if(input.runId==="10")throw Error("HTTP 403");
+      if(state==="pending" && reads.length===1)await wait;
+      return archive;
+    };
+    const online=createOnlineStore({api}),execution=online.execution;
+    execution.activate(context);execution.setVisible(true);execution.project=project;execution.saved=JSON.stringify(project);
+    execution.view={project,problems:[],assets:{...context.scope,format:"contract-files-v1",contractProjectId:project.id,version:"1",manifestHash:"a".repeat(64),files:[]}};
+    execution.agents={agents:[{id:"5",name:"Agent",availability:"available",configuration:{status:"applied"},runtime:{capabilities:["task:workflow"]}}]} as never;
+    execution.selectLocation(location);
+    const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>true);
+    await adapter.workflowDesign.load(adapter.editorRoot(),{...adapter.locator(),workflowId});
+    const wrapper=mount(OnlineProjectAssets,{props:{online,adapter,localProjects:[]},global:{plugins:[createI18nInstance().i18n]}});
+    const disabled=()=>wrapper.get<HTMLButtonElement>('[data-testid="wf-results"]').element.disabled;
+    try {
+      online.activeWorkspaceId=context.scope.workspaceId;
+      online.sessions[context.scope.workspaceId]={workspace:{id:context.scope.workspaceId,name:"Team",myRole:"EDITOR"},
+        projects:[{id:context.scope.projectId,name:project.name,myRole:"EDITOR"}],tree:null,buffers:{},activeEditorPath:null};
+      await wrapper.setProps({view:"wf"});await flushPromises();
+      await wrapper.get('[data-testid="wf-run"]').trigger("click");await flushPromises();
+      expect(reads).toEqual(["12"]);
+      expect(disabled()).toBe(state==="pending");
+      await expect(execution.readWorkflowReport(context,location,"10","30")).rejects.toThrow("HTTP 403");
+      release();await flushPromises();
+      expect(disabled()).toBe(true);
+      expect(execution.submissions[0]?.job).toBeUndefined();
+      expect(reads).toEqual(["12","10"]);
+      await execution.refresh();await flushPromises();
+      expect(reads).toEqual(["12","10","12"]);
+      expect(disabled()).toBe(false);
+    } finally {release();wrapper.unmount();adapter.stop();execution.setVisible(false);restoreLayout();}
+  });
+  it.each(["zh-CN","en"] as const)("keeps a restored stress denial readable on its own page across polling (%s)", async language => {
+    const api = createMemoryApi(), storage = memStorage(), context = EXECUTION_CONTEXT;
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const plan = StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId:crypto.randomUUID()},
+      load:{kind:"constant-vus",vus:1},termination:{maxIterations:2}});
+    project.stressPlans = [{formatVersion:1,id:"saved",name:"Original plan",updatedAt:1,plan}];
+    const ref = {jobId:"99",executionId:"100",agentId:"5"};
+    const status = {...ref,state:"running",cancelState:"none",executionReleased:false,canCancel:true} as const;
+    const minimum = {...status,scope:context.scope,view:"active-status"} as const satisfies OnlineJob;
+    const job: OnlineJob = {...status,reportState:"pending",task:{protocolVersion:1,jobId:"99",executionId:"100",
+      scope:context.scope,submittedByUserId:context.ownerId,contractProjectId:project.id,snapshotId:"66",manifestHash:"a".repeat(64),
+      target:{kind:"stress",plan},policyVersion:"0",requiredCoreBuildId:"a".repeat(64),scriptPlanDigest:"c".repeat(64),
+      executionProfile:"no-script",runtimeCompatibilityId:"compatible",dispatchKind:"dedicated-task",requiredCapabilities:["task:stress"]}};
+    rememberStressLink(storage,{context,runId:crypto.randomUUID(),submittedAt:"2026-12-01T00:00:00.000Z",job,
+      target:{kind:"stress",stressPlanId:"saved",stressVersion:"1"},location:{kind:"agent",agentId:"5"},pending:false,error:""},
+      "a".repeat(64),project.id);
+    let limited = true;
+    api.onlineExecution = async input => {
+      if (input.operation==="status") return limited ? minimum : job;
+      throw Error("Unexpected operation");
+    };
+    const online=createOnlineStore({api,storage}), execution=online.execution;
+    execution.activate(context); execution.setVisible(true); execution.project=project; execution.saved=JSON.stringify(project);
+    execution.view={project,problems:[],assets:{...context.scope,format:"contract-files-v1",contractProjectId:project.id,version:"1",manifestHash:"a".repeat(64),files:[]}};
+    execution.jobs=[job];
+    const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>true);
+    const {i18n}=createI18nInstance();i18n.global.locale.value=language;
+    const wrapper=mount(OnlineProjectAssets,{props:{online,adapter,view:"test",localProjects:[]},global:{plugins:[i18n]}});
+    const message=language==="zh-CN" ? "关联记录已不可用，或当前成员无权查看。" : "The linked record is unavailable or you no longer have access.";
+    const recent=".online-stress .history-action", alert='.feedback[role="alert"]';
+    const visit=async()=>{await wrapper.get(recent).trigger("click");await flushPromises();};
+    try {
+      await wrapper.get('[data-testid="test-tab-stress"]').trigger("click");
+      expect(wrapper.get(recent).text()).toContain("Original plan");
+      await visit();
+      expect(wrapper.find(recent).exists()).toBe(false);
+      expect(wrapper.get(alert).text()).toBe(message);
+      await execution.refreshActive(); await flushPromises();
+      expect(wrapper.get(alert).text()).toBe(message);
+      limited=false;
+      await execution.refreshActive(); await flushPromises();
+      expect(wrapper.get(alert).text()).toBe(message);
+      await visit();
+      expect(wrapper.emitted("update:view")).toEqual([["run"]]);
+      expect(wrapper.find(alert).exists()).toBe(false);
+      limited=true;
+      await visit();
+      expect(wrapper.get(alert).text()).toBe(message);
+      execution.activate({...context,scope:{...context.scope,projectId:"34"}}); await flushPromises();
+      expect(wrapper.text()).not.toContain(message);
+    } finally {wrapper.unmount();adapter.stop();execution.setVisible(false);}
   });
   it('keeps the online stress draft mounted when a directory draft opens and closes', async () => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
@@ -365,7 +622,7 @@ describe('online execution readable projection', () => {
       expect(writes).toHaveLength(2);
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
-  it.each(["run", "restore", "inactive-operation", "remote-operation", "remote-contract"] as const)('preserves online case override, inherit and selection on %s', async flow => {
+  it.each(["run", "restore", "inactive-operation", "remote-operation", "remote-contract", "manual-row"] as const)('preserves online case override, inherit and selection on %s', async flow => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const asset = project.collections[0]!.apis[0]!;
     const originalCase = asset.cases[0]!;
@@ -444,6 +701,35 @@ describe('online execution readable projection', () => {
       const pick = wrapper.findAll('[data-testid^="test-api-"]').find(button => button.get('.api-name').text() === asset.contract.metadata.name)!;
       await pick.trigger('click');
       await vi.waitFor(() => expect(wrapper.find('[data-testid="case-request-copy-default"]').exists()).toBe(true));
+      if (flow === "manual-row") {
+        const rows = () => wrapper.get<HTMLSelectElement>('[data-testid="case-rows"]');
+        await rows().setValue("1");
+        expect(rows().element.value).toBe("1");
+        const newer = structuredClone(project);
+        newer.datasets![0]!.rows.reverse();
+        remote = viewOf(newer, 2);
+        adapter.testing.busy = true;
+        try {
+          expect(execution.acceptDirectoryView(EXECUTION_CONTEXT, remote)).toBe(true);
+          await flushPromises();
+          expect(adapter.testing.view!.context.revision).toBe("1");
+          expect(rows().element.disabled).toBe(true);
+          expect(runButton().attributes("disabled")).toBeDefined();
+          expect(run).toBeUndefined();
+        } finally { adapter.testing.busy = false; }
+        adapter.testing.reconcileOnline();
+        await flushPromises();
+        expect(adapter.testing.view!.datasets[0]!.rows[0]).toEqual({ item: "b" });
+        expect(rows().element.value).toBe("pending");
+        expect(rows().element.disabled).toBe(false);
+        expect(runButton().attributes("disabled")).toBeDefined();
+        await rows().setValue("0");
+        await runButton().trigger("click");
+        await vi.waitFor(() => expect(run).toMatchObject({ operation: "run", expectedVersion: "2",
+          target: { kind: "debug", invocation: { mode: "case", rowIndex: 0, case: { caseId: originalCase.id } } } }));
+        expect(writes).toHaveLength(0);
+        return;
+      }
       if (flow.startsWith("remote-")) {
         const current = adapter.editor.api!;
         current.cases.find(row=>row.id===otherCase.id)!.name="draft B";

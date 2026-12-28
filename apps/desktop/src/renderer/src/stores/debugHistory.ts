@@ -6,6 +6,7 @@ const DEFAULT_PREFERENCES: DebugHistoryPreferences = { enabled: true, retentionD
 
 export function useDebugHistoryStore(api: ApiccApi) {
   let selectionIntent = 0;
+  let listIntent = 0;
   const getHistoryRecord = api.debugHistoryGet.bind(api) as (historyId: string) => Promise<DebugHistoryReadResult>;
   return defineStore("debugHistory", {
     state: () => ({
@@ -20,36 +21,41 @@ export function useDebugHistoryStore(api: ApiccApi) {
     }),
     actions: {
       async load() {
+        const intent=++listIntent;
+        this.filter.offset=0;
         this.loading = true;
         this.error = null;
         try {
           const [preferences, page] = await Promise.all([
             api.debugHistoryPreferencesGet(),
-            api.debugHistoryList(this.filter),
+            api.debugHistoryList({...this.filter}),
           ]);
+          if (intent!==listIntent) return;
           this.preferences = preferences.preferences;
           this.diagnostics = [...preferences.diagnostics, ...page.diagnostics];
           this.items = page.items;
           this.nextOffset = page.nextOffset ?? null;
         } catch (error) {
-          this.error = error instanceof Error ? error.message : String(error);
+          if (intent===listIntent) this.error = error instanceof Error ? error.message : String(error);
         } finally {
-          this.loading = false;
+          if (intent===listIntent) this.loading = false;
         }
       },
       async refresh(reset = true) {
+        const intent=++listIntent;
         if (reset) this.filter.offset = 0;
         this.loading = true;
         this.error = null;
         try {
-          const page = await api.debugHistoryList(this.filter);
+          const page = await api.debugHistoryList({...this.filter});
+          if (intent!==listIntent) return;
           this.diagnostics = page.diagnostics;
           this.items = reset ? page.items : [...this.items, ...page.items];
           this.nextOffset = page.nextOffset ?? null;
         } catch (error) {
-          this.error = error instanceof Error ? error.message : String(error);
+          if (intent===listIntent) this.error = error instanceof Error ? error.message : String(error);
         } finally {
-          this.loading = false;
+          if (intent===listIntent) this.loading = false;
         }
       },
       async loadMore() {

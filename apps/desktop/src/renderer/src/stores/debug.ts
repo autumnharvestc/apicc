@@ -1,6 +1,6 @@
 import { debugVerdict } from "../execution/debugVerdict.js";
 import { copyLabel } from "../execution/copyLabel.js";
-import { currentLocale } from "../i18n/bridge.js";
+import { currentLocale, initI18n } from "../i18n/bridge.js";
 import { privateRevision } from "../execution/privateRevision.js";
 import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
@@ -12,6 +12,7 @@ import type { ApiccApi, DebugCancelResult } from "../../../shared/types.js";
 import type { ApiRequest, DebugFieldState, DebugInvocation, DebugResult, RequestSettingsOverride } from "@apicc/core";
 import { ApiRequestSchema } from "@apicc/core/schema";
 import type { DebugHistoryRestoreResult } from "../../../shared/types.js";
+import { isPersistedCase } from "../execution/savedCaseGuard.js";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { useEditorStore } from "./editor.js";
 import type { RequestTab } from "./requestTabs.js";
@@ -26,7 +27,7 @@ type StartFn = (onStarted: (runId: string) => boolean) => Promise<DebugResult>;
 type OnRunAccepted = () => void;
 export type CaseRunRecord = { uncertain?:boolean; cancelled?:boolean; rowIndex?: number; fullVerdict?:string; acceptedId?:string; stopping?:boolean; canStop?:boolean; version?: string; startedAt?: string; locationName?: string; tabId?: string; environmentName: string | null; pending: boolean; result: (DebugResult & { historyId?: string }) | null; error: string | null };
 const maxRetainedCaseRuns = 12;
-type OnRunSettled = (result: DebugResult | null, error: string | null) => void;
+type CaseRunOptions = { definitionRevision?: string; invalidateRange?: () => void; settled(result: DebugResult | null, error: string | null): void };
 type ResultTarget = { root: string; locator: ApiLocator; generation?: number };
 type RequestDebugInvocation = Extract<DebugInvocation, { mode: "request" }>;
 type RestoreState = {
@@ -107,12 +108,7 @@ function caseRunKey(session: Editor["sessions"][string], identity: CaseIdentity,
   return JSON.stringify([apiSessionKey(session.root, session.locator), session.generation, tab?.tabId, tab?.generation, identity.caseId, identity.scope]);
 }
 
-export function isPersistedCase(session: Editor["sessions"][string], identity: CaseIdentity): boolean {
-  const findCase = (asset: typeof session.api) => asset.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
-  const draft = findCase(session.api);
-  const saved = findCase(JSON.parse(session.snapshot) as typeof session.api);
-  return !!draft && !!saved && JSON.stringify(draft) === JSON.stringify(saved);
-}
+export { isPersistedCase };
 
 /** Debug drafts never save a formal asset. Results and active jobs are root/full-locator scoped. */
 export function useDebugStore(
@@ -123,14 +119,22 @@ export function useDebugStore(
 ) {
   // A saved case belongs to the same project history whether opened in Test or in a request tab.
   // An ordinary send or a replay must not be indexed as a new case task.
-  async function startCase(invocation: Extract<DebugInvocation, { mode: "case" }>, valid: () => boolean) {
+  async function startCase(invocation: Extract<DebugInvocation, { mode: "case" }>, valid: () => boolean, caseRun?: CaseRunOptions) {
     const { root } = getContext();
     const { workspaceId, groupId, projectId } = invocation.locator;
     const project = { workspaceId, groupId, projectId };
     // Other editors may have advanced the active snapshot without refreshing the directory.
     // Read only the current session; debugStart still checks this revision before dispatch.
-    const { context } = await api.listTestingAssets({ root, project });
+    const { context, definitionRevision } = await api.listTestingAssets({ root, project });
     if (!valid() || getContext().root !== root) return;
+    // A confirmed expansion has no rowIndex, but is still bound to the
+    // definition reviewed in Test. debugStart verifies this read's context.
+    const expectedDefinition = caseRun?.definitionRevision;
+    if ((invocation.rowIndex !== undefined || expectedDefinition !== undefined) && (!definitionRevision || definitionRevision !== expectedDefinition
+        || context.root !== root || !sameProject(context.project, project))) {
+      caseRun?.invalidateRange?.();
+      throw new Error(initI18n().i18n.global.t("caseEvidence.rowUnavailable"));
+    }
     return api.debugStart(invocation, context);
   }
   const pendingCancellation = new Map<string, Promise<DebugCancelResult>>();
@@ -422,7 +426,7 @@ export function useDebugStore(
         const state = this.requestTabs[tabId];
         return !!state && (state.starting || state.sending);
       },
-      async runRequestTabInvocation(tab: RequestTab, editorValue: Editor, invocation?: DebugInvocation, runFn?: RunFn, startFn?: StartFn, onAccepted?: OnRunAccepted, onSettled?: OnRunSettled): Promise<void> {
+      async runRequestTabInvocation(tab: RequestTab, editorValue: Editor, invocation?: DebugInvocation, runFn?: RunFn, startFn?: StartFn, onAccepted?: OnRunAccepted, caseRun?: CaseRunOptions): Promise<void> {
         const state = this.requestTabState(tab);
         if (state.starting || state.sending || !requestTabs?.isCurrent(tab.tabId, tab.generation, tab.root)
           || getContext().root !== tab.root) return;
@@ -476,7 +480,7 @@ export function useDebugStore(
             if (!invocation) throw new Error("缺少调试调用信息");
             result = await runFn(invocation);
           } else if (invocation) {
-            const started = invocation.mode === "case" ? await startCase(invocation, ownerIsCurrent) : await api.debugStart(invocation);
+            const started = invocation.mode === "case" ? await startCase(invocation, ownerIsCurrent, caseRun) : await api.debugStart(invocation);
             if (!started) return;
             if (!registerRunId(started.runId)) {
               void api.debugCancel({ runId: started.runId });
@@ -484,7 +488,7 @@ export function useDebugStore(
             }
             result = await api.debugWait({ runId: started.runId, ...(invocation.mode === "case" ? { includeHistoryId: true } : {}) });
           } else throw new Error("缺少调试调用信息");
-          onSettled?.(result, null);
+          caseRun?.settled(result, null);
           if (sameOwner()) {
             state.sentVersion = invocation && invocation.mode !== "case"
               ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId, privateVersion) : undefined;
@@ -495,7 +499,7 @@ export function useDebugStore(
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          onSettled?.(null, message);
+          caseRun?.settled(null, message);
           if (sameOwner()) state.error = message;
         } finally {
           // A close may still be waiting for cancellation acknowledgement. An
@@ -780,7 +784,8 @@ export function useDebugStore(
           if (receipt.status==="no-active") record.stopping=false;
         } catch(error){ record.stopping=false; throw error; }
       },
-      async runCase(targetEditor: Editor, identity: CaseIdentity, runFn?: RunFn, environmentOverride?: string | null, rowIndex?:number) {
+      async runCase(targetEditor: Editor, identity: CaseIdentity, runFn?: RunFn, environmentOverride?: string | null, rowIndex?: number,
+        definitionRevision?: string, invalidateRange?: () => void) {
         const activeKey = targetEditor.activeKey;
         const session = activeKey ? targetEditor.sessions[activeKey] : undefined;
         if (!session || session.root !== getContext().root) return;
@@ -810,17 +815,17 @@ export function useDebugStore(
         this.caseRuns[key] = { rowIndex, fullVerdict:rowIndex===undefined?undefined:previous?.rowIndex===undefined && previous?.result ? debugVerdict(previous.result) : previous?.fullVerdict, startedAt: new Date().toISOString(), tabId: tab?.tabId, environmentName: env?.name ?? null, pending: true, result: null, error: null };
         const record = this.caseRuns[key]!;
         const accepted = () => { record.acceptedId=(tabState ?? this).activeRunId ?? undefined; };
-        const settled: OnRunSettled = (result, error) => {
-          record.result = result;
-          record.error = error;
+        const options: CaseRunOptions = {
+          definitionRevision, invalidateRange,
+          settled(result, error) { record.result = result; record.error = error; },
         };
         try {
           if (tab && tabState) {
             tabState.selectedCase = { ...identity };
-            await this.runRequestTabInvocation(tab, targetEditor, invocation, runFn, undefined, accepted, settled);
+            await this.runRequestTabInvocation(tab, targetEditor, invocation, runFn, undefined, accepted, options);
           } else {
             this.selectCase(identity);
-            await this.runInvocation(targetEditor, invocation, runFn, undefined, undefined, accepted, settled);
+            await this.runInvocation(targetEditor, invocation, runFn, undefined, undefined, accepted, options);
           }
         } finally {
           record.pending = false;
@@ -883,7 +888,7 @@ export function useDebugStore(
       async cancel() {
         return cancelActiveRun(this);
       },
-      async runInvocation(targetEditor: Editor, invocation: DebugInvocation | undefined, runFn?: RunFn, target?: ResultTarget, startFn?: StartFn, onAccepted?: OnRunAccepted, onSettled?: OnRunSettled) {
+      async runInvocation(targetEditor: Editor, invocation: DebugInvocation | undefined, runFn?: RunFn, target?: ResultTarget, startFn?: StartFn, onAccepted?: OnRunAccepted, caseRun?: CaseRunOptions) {
         const activeKey = targetEditor.activeKey;
         const session = activeKey ? targetEditor.sessions[activeKey] : undefined;
         const root = target?.root ?? session?.root;
@@ -926,7 +931,9 @@ export function useDebugStore(
             if (!invocation) throw new Error("缺少调试调用信息");
             result = await runFn(invocation);
           } else if (invocation) {
-            const started = invocation.mode === "case" ? await startCase(invocation, () => epoch === this.sendEpoch && contextIsCurrent()) : await api.debugStart(invocation);
+            const started = invocation.mode === "case"
+              ? await startCase(invocation, () => epoch === this.sendEpoch && contextIsCurrent(), caseRun)
+              : await api.debugStart(invocation);
             if (!started) return;
             if (!registerRunId(started.runId)) {
               void api.debugCancel({ runId: started.runId });
@@ -936,7 +943,7 @@ export function useDebugStore(
           } else {
             throw new Error("缺少调试调用信息");
           }
-          onSettled?.(result, null);
+          caseRun?.settled(result, null);
           if (contextIsCurrent() && epoch === this.sendEpoch) {
             this.results[resultKey] = result;
             this.rememberConsole(root, locator, result);
@@ -944,7 +951,7 @@ export function useDebugStore(
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          onSettled?.(null, message);
+          caseRun?.settled(null, message);
           if (contextIsCurrent() && epoch === this.sendEpoch) this.error = message;
         } finally {
           if (epoch === this.sendEpoch) {

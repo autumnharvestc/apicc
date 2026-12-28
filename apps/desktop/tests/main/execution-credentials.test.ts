@@ -1,13 +1,14 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDefaultRegistry, createNetworkProfileHost, createOAuthProfileHost, createProjectSnapshot, fileStorage, NetworkProfileError, type CredentialScope, type SecretRef, type SecretStore, type StorageAdapter } from "@apicc/core";
 import * as Core from "@apicc/core";
+import { createDesktopAiSources } from "../../src/main/ai/sources.js";
 import { createDesktopCredentialHost } from "../../src/main/credentials.js";
 import { createOnlineLocalCredentialStore } from "../../src/main/online/projectCredentials.js";
 import { runCollection, sendDebug, workspaceRunsDir } from "../../src/main/debug.js";
-import { listRuns } from "../../src/main/runs.js";
+import { listRuns, readScopedRun } from "../../src/main/runs.js";
 import { createStressController } from "../../src/main/stress.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { createSession } from "../../src/main/session.js";
@@ -197,7 +198,11 @@ describe("desktop execution credential wiring", () => {
       expect(secretStore.calls.filter((call) => call.method === "resolve")).toHaveLength(1);
       const testing = createTestingController(session, async () => createDefaultRegistry(), credentials, { render: false, persist: (_path, value) => ({ value }) });
       const identity = { projectId: IDS.projectOne, definitionRevision: "old", workflowId: parentId, entryId: "twice", rowIndex: 0 };
-      const rerun = await testing.rerunEvidence({ invocationId: crypto.randomUUID(), context: { root: temp.path, project: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId }, revision: session.revision! }, identity });
+      const target = await testing.inspectEvidence({ identity, invocationId: crypto.randomUUID(),
+        context: { root: temp.path, project: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId }, revision: session.revision! } });
+      expect(target.workflowIds).toEqual(expect.arrayContaining([parentId, childId]));
+      expect(target.caseTargets).toContainEqual(expect.objectContaining({ apiId: IDS.deepApi, caseId: asset.cases[0]!.id }));
+      const rerun = await testing.rerunEvidence({ expectedPreviewDigest: target.previewDigest, invocationId: crypto.randomUUID(), context: { root: temp.path, project: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId }, revision: session.revision! }, identity });
       expect(rerun.cases).toHaveLength(2);
       expect(secretStore.calls.filter((call) => call.method === "resolve")).toHaveLength(2);
       expect(JSON.stringify([ordinary, rerun])).not.toContain(SECRET);
@@ -223,41 +228,122 @@ describe("desktop execution credential wiring", () => {
       const workflowInput = { ...input, identity: { ...identity, workflowId }, invocationId: crypto.randomUUID() };
       expect(await testing.inspectEvidence(workflowInput)).toMatchObject({ available: true, changed: true });
       expect(await testing.cancelEvidence(workflowInput)).toBe(false);
-      const single = await testing.rerunEvidence(input);
+      const single = await testing.rerunEvidence({ ...input, expectedPreviewDigest:(await testing.inspectEvidence(input)).previewDigest });
+      expect(single.archiveFile).toBeUndefined();
       expect(single.cases).toHaveLength(1);
       expect(single.cases[0]!.evidence).toMatchObject({ state: "collected", identity: { entryId, suiteRow: 1, rowIndex: 1, datasetId }, request: { body: { text: "request two" } }, response: { status: 200, body: { text: expect.stringContaining("[REDACTED]") } } });
       expect(single.cases[0]!.evidence!.identity.definitionRevision).not.toBe("old-definition");
       expect(single.cases[0]!.evidence!.identity.dataDigest).not.toBe("old-digest");
       expect(single.reportFailure).toBe(true); expect(single.warnings).toContain("安全 JSON 报告保存失败");
-      const workflow = await testing.rerunEvidence(workflowInput);
+      const workflow = await testing.rerunEvidence({ ...workflowInput, expectedPreviewDigest:(await testing.inspectEvidence(workflowInput)).previewDigest });
       expect(workflow.cases).toHaveLength(1);
+      expect(workflow.executionIdentity?.invocationId).toBeTruthy();
+      expect(workflow.executionIdentity?.invocationId).toBe(workflow.workflowDetail?.invocationId);
       expect(workflow.cases[0]!.evidence).toMatchObject({ state: "collected", identity: { workflowId, suiteRow: 1, rowIndex: 1, datasetId, nodeId: "node", entryId: "node", dataDigest: single.cases[0]!.evidence!.identity.dataDigest }, request: { body: { text: "request two" } }, response: { status: 200, body: { text: expect.stringContaining("[REDACTED]") } } });
       expect(workflow.reportFailure).toBe(true); expect(workflow.warnings).toContain("安全 JSON 报告保存失败");
       expect(received.slice(-2).map(item => item.path)).toEqual(["/two", "/two"]);
       expect(JSON.stringify([single, workflow])).not.toContain(SECRET);
     } finally { await temp.dispose(); }
   });
+  it.each([0,1])("WQ-11 rejects a different definition, row or same-path data after review of row %i",async rowIndex=>{
+    // An unrecognized file at the contract root would make the later definition save read-only.
+    const sourcePath=".apicc/rows.csv";
+    const {session,credentials,temp,secretStore}=await setup(workspace=>{
+      const asset=findApi(projectOne(workspace),IDS.deepApi)!;
+      asset.cases[0]!.dataDriver={sourcePath,format:"csv"};
+      asset.contract.request.path="/{{value}}";
+    });
+    try{
+      mkdirSync(join(temp.path,".apicc"),{recursive:true});
+      const csv=join(temp.path,sourcePath);
+      writeFileSync(csv,"value\nfirst\nsecond\n");
+      const project=projectOne(session.workspace!);
+      const asset=findApi(project,IDS.deepApi)!;
+      const context={root:temp.path,revision:session.revision!,project:{workspaceId:LOCATOR.workspaceId,groupId:LOCATOR.groupId,projectId:LOCATOR.projectId}};
+      const identity={projectId:IDS.projectOne,definitionRevision:"old",rowIndex,locator:{
+        collectionId:IDS.collectionOne,folderIds:[...LOCATOR.folderIds],apiId:IDS.deepApi,caseId:asset.cases[0]!.id,scope:asset.cases[0]!.scope}};
+      const input={context,identity,invocationId:crypto.randomUUID()};
+      const testing=createTestingController(session,async()=>createDefaultRegistry(),credentials);
+      const approved={...input,expectedPreviewDigest:(await testing.inspectEvidence(input)).previewDigest};
+      expect(approved.expectedPreviewDigest).toMatch(/^[a-f0-9]{64}$/);
+      const prior=received.length,history=listRuns(workspaceRunsDir(temp.path)),secrets=secretStore.calls.length;
+      await expect(testing.rerunEvidence(input)).rejects.toThrow("evidence-preview-changed");
+      await expect(testing.rerunEvidence({...approved,identity:{...identity,rowIndex:1-rowIndex}})).rejects.toThrow("evidence-preview-changed");
+      const changedRows="value\nother\nnew-value\n";
+      writeFileSync(csv,changedRows);
+      await expect(testing.rerunEvidence(approved)).rejects.toThrow("evidence-preview-changed");
+      const next=await testing.inspectEvidence(input);
+      expect(next.previewDigest).not.toBe(approved.expectedPreviewDigest);
+      const workspace=session.workspace!;
+      const updated=projectOne(workspace);
+      findApi(updated,IDS.deepApi)!.contract.metadata.description="changed during confirmation";
+      const saved=await fileStorage.save(temp.path,Core.ContractWorkspaceSchema.parse(workspace),{expectedRevision:session.revision!,deletions:[]});
+      await session.refreshFromDisk({root:temp.path,workspaceId:workspace.id,observedRevision:saved.revision});
+      const refreshed={...input,context:{...context,revision:session.revision!}};
+      expect(refreshed.context.revision).not.toBe(context.revision);
+      expect(readFileSync(csv,"utf8")).toBe(changedRows);
+      await expect(testing.rerunEvidence({...refreshed,expectedPreviewDigest:next.previewDigest})).rejects.toThrow("evidence-preview-changed");
+      expect(received).toHaveLength(prior);
+      expect(secretStore.calls).toHaveLength(secrets);
+      expect(listRuns(workspaceRunsDir(temp.path))).toEqual(history);
+      const current=await testing.inspectEvidence(refreshed);
+      expect(current.definitionRevision).not.toBe(next.definitionRevision);
+      await testing.rerunEvidence({...refreshed,expectedPreviewDigest:current.previewDigest});
+      expect(received.slice(prior).map(item=>item.path)).toEqual([rowIndex?"/new-value":"/other"]);
+      expect(listRuns(workspaceRunsDir(temp.path))).toHaveLength(history.length+1);
+    }finally{await temp.dispose();}
+  });
   it("C1 compares definition revision in the same project and reruns the exact current case with fresh credential preparation", async () => {
     const { session, credentials, secretStore, temp } = await setup();
     try {
       // Exercise the actual persistence/rerun boundary with a marker colliding with protocol metadata.
       secretStore.replace("passed", "generation-1");
-      const result = await runCollection(session, { locator: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId, collectionId: LOCATOR.collectionId }, envName: "dev" }, createDefaultRegistry(), credentials);
+      const moduleId = crypto.randomUUID();
+      const result = await runCollection(session, { invocationId: moduleId, locator: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId, collectionId: LOCATOR.collectionId }, envName: "dev" }, createDefaultRegistry(), credentials);
       expect(typeof result.passed).toBe("number"); expect(typeof result.cases[0]?.passed).toBe("boolean");
       expect(result.archiveFile).toMatch(/^run-.+\.json$/);
       const saved = JSON.parse(readFileSync(join(workspaceRunsDir(temp.path), result.archiveFile!), "utf8"));
       expect(saved.passed).toBe(result.passed); expect(saved.cases[0].passed).toBe(result.cases[0]!.passed);
       expect(saved.cases[0].evidence.identity).toEqual(result.cases[0]!.evidence!.identity);
+      expect(saved.executionIdentity.invocationId).toBe(moduleId);
+      expect(saved.cases[0].evidence.identity.invocationId).toBe(moduleId);
       expect(JSON.stringify(saved)).not.toContain("Bearer passed");
       const identity = result.cases[0]!.evidence!.identity;
       const testing = createTestingController(session, async () => createDefaultRegistry(), credentials);
       const context = { root: temp.path, project: { workspaceId: LOCATOR.workspaceId, groupId: LOCATOR.groupId, projectId: LOCATOR.projectId }, revision: session.revision! };
       const input = { context, identity, invocationId: crypto.randomUUID() };
+      expect(identity.rowIndex).toBeUndefined();
+      const priorReceipts = received.length;
+      const beforeSecrets = secretStore.calls.length;
+      const beforeHistory = listRuns(workspaceRunsDir(temp.path));
+      for (const rowIndex of [0, 1]) {
+        const missing = { ...input, identity: { ...identity, rowIndex, definitionRevision: "previously-data-driven" } };
+        expect(await testing.inspectEvidence(missing)).toMatchObject({ available: false, rowUnavailable: true });
+        await expect(testing.rerunEvidence(missing)).rejects.toThrow("evidence-row-unavailable");
+      }
+      expect(received).toHaveLength(priorReceipts);
+      expect(secretStore.calls).toHaveLength(beforeSecrets);
+      expect(listRuns(workspaceRunsDir(temp.path))).toEqual(beforeHistory);
       expect(await testing.inspectEvidence(input)).toMatchObject({ available: true, changed: false });
       expect(await testing.inspectEvidence({ ...input, identity: { ...identity, definitionRevision: "old-definition" } })).toMatchObject({ available: true, changed: true });
       expect(await testing.inspectEvidence({ ...input, identity: { ...identity, locator: { ...identity.locator!, scope: "missing" } } })).toMatchObject({ available: false });
-      const rerun = await testing.rerunEvidence({ ...input, identity: { ...identity, definitionRevision: "old-definition" } });
+      const changed = { ...input, identity: { ...identity, definitionRevision: "old-definition" } };
+      const rerun = await testing.rerunEvidence({ ...changed, expectedPreviewDigest:(await testing.inspectEvidence(changed)).previewDigest });
       expect(rerun.cases).toHaveLength(1); expect(rerun.cases[0]?.locator).toEqual(identity.locator);
+      expect(rerun.archiveFile).toBe("rerun-" + input.invocationId + ".json");
+      const summary = listRuns(workspaceRunsDir(temp.path)).find(item => item.file === rerun.archiveFile);
+      expect(summary).toMatchObject({ archiveProject: context.project, archiveDigest: expect.any(String) });
+      const reopened = readScopedRun(temp.path, context.project, rerun.archiveFile!, 8 * 1024 * 1024);
+      expect(reopened.definitionRevision).toBe(identity.definitionRevision);
+      expect(identity.invocationId).toBe(moduleId);
+      for (const report of [rerun, reopened]) {
+        expect(report.executionIdentity?.invocationId).toBe(input.invocationId);
+        expect(report.cases[0]?.evidence?.identity.invocationId).toBe(input.invocationId);
+        expect(report.workflowId).toBeUndefined();
+      }
+      expect(reopened.cases[0]?.evidence?.identity.locator).toEqual(identity.locator);
+      expect(() => readScopedRun(temp.path, { ...context.project, groupId: uuid(93) }, rerun.archiveFile!, 8 * 1024 * 1024)).toThrow();
+      expect(received).toHaveLength(priorReceipts + 1);
       expect(typeof rerun.passed).toBe("number"); expect(typeof rerun.cases[0]?.passed).toBe("boolean");
       expect(rerun.warnings?.join(" ")).toContain("资源定义已变化");
       expect(secretStore.calls.filter((call) => call.method === "resolve")).toHaveLength(2);
@@ -1143,6 +1229,25 @@ describe("desktop execution credential wiring", () => {
     const archivePath = join(runsDir, result.archiveFile!);
     expect(readFileSync(archivePath, "utf8")).not.toContain(SECRET);
     expect(readFileSync(archivePath + ".scope", "utf8")).not.toContain(SECRET);
+    expect(result.archiveDigest).toEqual(listRuns(runsDir)[0]?.archiveDigest);
+    expect(result.archiveDigest).toMatch(/^[a-f0-9]{64}$/);
+    const sources = createDesktopAiSources({ session }), owner = {};
+    const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+    const later = { collectionId: "M", collectionName: "Later module", startedAt: result.startedAt,
+      finishedAt: result.finishedAt, total: 0, passed: 0, failed: 0, cases: [] };
+    await sources.rememberReport(owner, session.captureDraftWriteContext(), project, later, later);
+    const report = { kind: "run" as const, file: result.archiveFile!, archiveDigest: result.archiveDigest,
+      workflowId: result.workflowId, invocationId: result.invocationId };
+    const request = { selection: { source: { kind: "local" as const, project }, editGeneration: 0,
+      business: { purpose: "report-analysis" as const, report } }, bodySelection: [] };
+    const signal = new AbortController().signal;
+    const captured = await sources.capture(request, signal, owner);
+    expect(captured.business).toMatchObject({ report: { workflowId: IDS.workflow, executionIdentity: { invocationId: result.invocationId } } });
+    request.selection.business.report = { ...report, invocationId: "wrong-invocation" };
+    await expect(sources.capture(request, signal, owner)).rejects.toThrow("ai-report-changed");
+    writeFileSync(archivePath + ".scope", "{}");
+    await expect(captured.assertCurrent(signal)).rejects.toThrow();
+    expect(received).toHaveLength(1);
     await temp.dispose();
   });
 

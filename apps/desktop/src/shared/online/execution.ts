@@ -38,7 +38,22 @@ export type OnlineDirectoryWrite = z.infer<typeof OnlineDirectoryWriteSchema>;
 export const OnlineAssetEditWriteSchema = z.object({ ...base, operation: z.literal("saveAssetEdit"), intentId: uuid,
   baseVersion: ConfigVersionSchema, contractProjectId: uuid, change: ProjectSaveOperationSchema, verifyOnly: z.literal(true).optional() }).strict();
 export type OnlineAssetEditWrite = z.infer<typeof OnlineAssetEditWriteSchema>;
+const suiteIdentity = { suiteRunId: uuid, suiteId: uuid, projectId: uuid };
+// No report body, output path or server path crosses this boundary from the renderer.
+export const SuiteExportSourceSchema = z.union([
+  z.object({ ...suiteIdentity, location: z.object({ kind: z.literal("local") }).strict(), runId: uuid }).strict(),
+  z.object({ ...suiteIdentity, location: z.object({ kind: z.literal("agent"), agentId: EntityIdSchema }).strict(),
+    runId: EntityIdSchema, executionId: EntityIdSchema }).strict(),
+]);
+export type SuiteExportSource = z.infer<typeof SuiteExportSourceSchema>;
+export const SuiteExportResultSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("cancelled") }).strict(),
+  z.object({ state: z.literal("ready"), ticket: uuid }).strict(),
+  z.object({ state: z.literal("saved"), folder: z.string().min(1) }).strict(),
+]);
 export const OnlineExecutionInputSchema = z.discriminatedUnion("operation", [
+  z.object({ ...base, operation: z.literal("prepareSuiteExport"), source: SuiteExportSourceSchema, locale: z.enum(["zh-CN","en"]).optional() }).strict(),
+  z.object({ ...base, operation: z.literal("finishSuiteExport"), ticket: uuid, save: z.boolean() }).strict(),
   z.object({ ...base, operation: z.literal("debugHistoryList"), locator: DebugIdentitySchema, offset: z.number().int().min(0).max(10000).default(0) }).strict(),
   z.object({ ...base, operation: z.literal("debugHistoryGet"), locator: DebugIdentitySchema, historyId: uuid }).strict(),
   z.object({ ...base, operation: z.literal("assets") }).strict(),
@@ -94,6 +109,6 @@ export type OnlineAssetSaveRejection = z.infer<typeof OnlineAssetSaveRejectionSc
 export type OnlineAssetEditResult = z.infer<typeof OnlineAssetEditResultSchema>;
 export const PreparationRefusalSchema=z.object({kind:z.literal("not-submitted"),reason:z.enum(["agent-incompatible","agent-unavailable","runtime-mismatch","local-material-required","debug-session-expired","version_conflict","script-admission-denied","preparation-failed","credential-unavailable","attachment-unavailable"]),paths:z.array(ProjectRelativePathSchema).max(12).optional()}).strict();
 export const JobAttachmentPathsSchema = z.object({ jobId: EntityIdSchema, attachmentPaths: AttachmentPathsSchema }).strict();
-export const OnlineExecutionResultSchema = z.union([PreparationRefusalSchema,DebugHistoryPageSchema, DebugHistoryReadResultSchema, OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentBindingsSchema, JobAttachmentPathsSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, z.string()]);
+export const OnlineExecutionResultSchema = z.union([PreparationRefusalSchema,DebugHistoryPageSchema, DebugHistoryReadResultSchema, OnlineProjectViewSchema, ProjectExecutionAgentsSchema, OnlineJobSchema, z.array(OnlineJobSchema), OnlineLocalResultSchema, OnlineReportSchema, OnlineMaterialsMetadataSchema, AttachmentBindingsSchema, JobAttachmentPathsSchema, AttachmentMetadataSchema, CredentialMutationResultSchema, CredentialStatusResultSchema, OnlinePublishResultSchema, OnlineDirectoryResultSchema, OnlineAssetEditResultSchema, OnlineDatasetContentSchema, SuiteExportResultSchema, z.string()]);
 export type OnlineExecutionResult = z.infer<typeof OnlineExecutionResultSchema>;
 export interface OnlineExecutionPort { onlineExecution(input: OnlineExecutionInput): Promise<unknown> }

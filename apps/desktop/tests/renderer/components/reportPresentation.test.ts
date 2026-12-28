@@ -118,6 +118,25 @@ describe('P3 report presentation', () => {
     expect(wrapper.get('[data-testid="run-logical-summary"]').text()).toContain('共 1 条 · 通过 0 · 失败 1');
     expect(wrapper.get('[data-testid="run-raw-summary"]').text()).toContain('共 0 条 · 通过 0 · 失败 0');
   });
+  it("requires new consent after the reviewed data changes during a suite rerun",async()=>{
+    const evidence=proof(),i18n=language();
+    const first="a".repeat(64),next="b".repeat(64);
+    let digest=first;
+    const inspect=vi.fn(async()=>({available:true,changed:false,definitionRevision:"same",previewDigest:digest}));
+    const rerun=vi.fn(async()=>{}).mockRejectedValueOnce(new Error("evidence-preview-changed"));
+    const confirm=vi.spyOn(window,"confirm").mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try{
+      const wrapper=mount(CaseEvidencePanel,{props:{evidence,inspect,rerun},global:{plugins:[i18n]}});
+      await flushPromises();digest=next;
+      const retry=wrapper.get('[data-testid="evidence-rerun"]');
+      await retry.trigger("click");await flushPromises();
+      expect(rerun).toHaveBeenCalledExactlyOnceWith(evidence.identity,first);
+      expect(inspect).toHaveBeenCalledTimes(2);
+      await retry.trigger("click");expect(rerun).toHaveBeenCalledTimes(1);
+      await retry.trigger("click");expect(rerun).toHaveBeenLastCalledWith(evidence.identity,next);
+      expect(confirm).toHaveBeenCalledTimes(3);
+    }finally{confirm.mockRestore();}
+  });
   it('presents evidence fields and outcomes while retaining safe copy, disclosure and action gates', async () => {
     const evidence = proof(), i18n = language(), writeText = vi.fn(async () => {}), rerun = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });

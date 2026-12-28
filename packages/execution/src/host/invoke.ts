@@ -1,4 +1,4 @@
-import { CollectionRunError, SuiteRunner, WorkflowRunner, runDebugExecution, createHttpSession, prepareTestData, bindPreparedTestData, testDataSelectionsForRequests, collectCredentialMarkersForRequests, selectCredentialRequests, suiteToRunResult, workflowToRunResult, type CredentialBindings, type PreparedTestData, type PreparedRequestFiles, type PreparedNetworkRun, type HttpSession, type DebugResult, type RunResult, type WorkflowRunResult, type CaseOutcome } from "@apicc/core";
+import { CollectionRunError, SuiteRunner, WorkflowRunner, runDebugExecution, createHttpSession, prepareTestData, bindPreparedTestData, validateSuiteData, testDataSelectionsForRequests, collectCredentialMarkersForRequests, selectCredentialRequests, suiteToRunResult, workflowToRunResult, type CredentialBindings, type PreparedTestData, type PreparedRequestFiles, type PreparedNetworkRun, type HttpSession, type DebugResult, type RunResult, type WorkflowRunResult, type CaseOutcome } from "@apicc/core";
 import { createExecutionRegistry } from "./registry.js";
 import { authorizeProtocols, type ProtocolRelease } from "@apicc/core";
 import { selectedProtocolReleases } from "./protocols.js";
@@ -30,6 +30,7 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
     markers = [...collectCredentialMarkersForRequests(prepared.snapshot.project, requests, credentialBindings), ...(network?.outputMarkers ?? [])];
     data = materials.preparedTestData ?? await prepareTestData(prepared.snapshot, prepared.suitePlan?.selections ?? testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
     data = bindPreparedTestData(prepared.snapshot, data);
+    if (prepared.suitePlan?.rerun) validateSuiteData(prepared.suitePlan, data);
   } catch (error) {
     if (prepared.target.kind === "stress") return { kind: "stress-failure", error: "Stress fixed input materials are unavailable or invalid", started: false, requests: { started: 0, completed: 0 } };
     throw error;

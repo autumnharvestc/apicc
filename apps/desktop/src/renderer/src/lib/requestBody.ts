@@ -152,11 +152,31 @@ function changedBodyDraft(entry: Draft) {
   return hiddenPart(entry.body) || hiddenVariables(entry.body) || entry.inputs.length > 0 || entry.initial !== JSON.stringify(entry.body);
 }
 
+// The first switch captures the value *after* any edits already made in that
+// field. A deleted API can still offer that content for copying, even if the
+// cache has no earlier value to compare against. Keep dirty checks separate.
+function hasBodyInput(body: Body): boolean {
+  if (body.kind === "none") return false;
+  if (body.kind === "graphql") return !!(body.query || body.variables || body.operationName || body.variableSchemas);
+  if (body.kind === "binary") return !!(body.file.path || body.file.sampleBytes !== undefined || body.upload
+    || body.contentType !== "application/octet-stream");
+  if (body.schema || body.mediaType || body.mediaExamples || body.required) return true;
+  return body.kind === "urlencoded" ? body.fields.length > 0 : body.kind === "multipart" ? body.entries.length > 0 : !!body.content;
+}
+
+function reviewPartDraft(row: MultipartEntry) {
+  const entry = alternateParts.get(toRaw(row))?.entry;
+  if (!entry) return;
+  const populated = entry.kind === "text" ? entry.value : entry.file.path || entry.file.sampleBytes !== undefined
+    || entry.filename || entry.contentType || entry.upload;
+  return populated ? entry : changedPartDraft(row);
+}
+
 // Reviewing a deleted API must not switch the live body, move its controls or
 // consume a cached draft. Only the detached preview belongs to the reader.
 export function reviewBodyDrafts(current: Body, prefix: string) {
   const choices = [...(alternatives.get(toRaw(current))?.values() ?? [])]
-    .filter(entry => entry.body.kind !== current.kind && changedBodyDraft(entry))
+    .filter(entry => entry.body.kind !== current.kind && (hasBodyInput(entry.body) || changedBodyDraft(entry)))
     .map(entry => ({
       body: entry.body,
       drafts: Object.fromEntries(entry.inputs.map(([suffix, value]) => [prefix + suffix, value])),
@@ -170,7 +190,7 @@ export function reviewBodyDrafts(current: Body, prefix: string) {
       ? [...(operationDrafts.get(toRaw(body)) ?? [])].flatMap(([name, value]) => value ? [{ name, value }] : [])
       : [];
     const parts = body.kind === "multipart" ? body.entries.flatMap((row, index) => {
-      const entry = changedPartDraft(row);
+      const entry = reviewPartDraft(row);
       return entry ? [{ index, name: row.name, entry }] : [];
     }) : [];
     return { ...choice, variables, parts };

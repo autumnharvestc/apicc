@@ -81,7 +81,8 @@ export const AiSourceRefSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("online"), context: OnlineExecutionContextSchema }).strict(),
 ]);
 export const AiReportRefSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("run"), file: z.string().regex(/^[^/\\]+\.json$/) }).strict(),
+  z.object({ kind: z.literal("run"), file: z.string().regex(/^[^/\\]+\.json$/),
+    archiveDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workflowId: z.string().optional(), invocationId: z.string().optional() }).strict(),
   z.object({ kind: z.literal("stress"), file: z.string().regex(/^[^/\\]+\.json$/) }).strict(),
   z.object({ kind: z.literal("debug"), historyId: z.string().uuid(), owner: DebugHistoryOwnerIdentitySchema }).strict(),
   z.object({ kind: z.literal("current"), expectedReportDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),

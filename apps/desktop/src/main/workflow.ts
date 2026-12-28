@@ -1,6 +1,6 @@
 import { workflowArchive, workflowDisplay } from "./workflowArchive.js";
 import { randomUUID } from "node:crypto";
-import { writeRunScope } from "./runs.js";
+import { writeRunScopeDigest } from "./runs.js";
 import { basename, join } from "node:path";
 import { compileWorkflowPlan, workflowPlanRequests, validateWorkflowRunOptions, createExecutionEvidenceCollector, createHttpSession, createProjectSnapshot, WorkflowRunner, type PluginRegistry, type RunResult, type WorkflowRunResult } from "@apicc/core";
 import type { createSession } from "./session.js";
@@ -16,7 +16,7 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
   onReport?: (owner: object | undefined, context: ReturnType<typeof session.captureDraftWriteContext>, project: ProjectLocator, native: RunResult, dto: WorkflowRunResult) => Promise<void>) {
   const defaultOwner = {};
   const active = new Map<string, { owner: object; input: WfRunInput; context: ReturnType<typeof session.captureDraftWriteContext>; abort: AbortController; progress: {nodeId?: string; completed:number} }>();
-  async function run(raw: WfRunInput, owner = defaultOwner): Promise<WorkflowRunResult & { archiveFile?: string }> {
+  async function run(raw: WfRunInput, owner = defaultOwner): Promise<WorkflowRunResult & { archiveFile?: string; archiveDigest?: string }> {
     const input = structuredClone(raw); const id = input.invocationId ?? randomUUID();
     const context = session.captureDraftWriteContext();
     if (input.root !== undefined && input.root !== context.root) throw new Error("Workflow workspace context changed");
@@ -62,15 +62,16 @@ export function createWorkflowController(session: ReturnType<typeof createSessio
       const path = join(context.root, ".apicc", "runs", `workflow-${result.workflowId}-${randomUUID()}.json`);
       const archive = workflowArchive(result);
       let persisted: PersistedExecution<RunResult>;
+      let archiveDigest: string | undefined;
       if (storage) {
         const value = output.value(archive);
         persisted = { ...storage.persist(path, value, project), value };
       } else {
         persisted = persistExecutionJson(path, archive, output, () => "工作流安全 JSON 报告保存失败");
-        if (!persisted.warning) writeRunScope(context.root, basename(path), project);
+        if (!persisted.warning) archiveDigest = writeRunScopeDigest(context.root, basename(path), project);
       }
       const dto = workflowDisplay(result);
-      const publicResult = { ...output.value(persisted.warning ? { ...dto, warnings: [...dto.warnings, persisted.warning] } : dto), ...(persisted.warning ? {} : { archiveFile: basename(path) }) };
+      const publicResult = { ...output.value(persisted.warning ? { ...dto, warnings: [...dto.warnings, persisted.warning] } : dto), ...(persisted.warning ? {} : { archiveFile: basename(path) }), ...(archiveDigest ? { archiveDigest } : {}) };
       if (onReport) {
         try { await onReport(owner === defaultOwner ? undefined : owner, context, project, persisted.value, publicResult); }
         catch { /* AI source availability cannot change a completed execution. */ }

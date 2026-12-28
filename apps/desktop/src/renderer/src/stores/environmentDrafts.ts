@@ -191,10 +191,10 @@ export function hasEnvironmentDrafts(store: ReturnType<typeof useEnvsStore>, roo
 
 export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root: string, locator: ProjectLocator) {
   const draft = environmentDraftsFor(store).get(projectSessionKey(root, locator));
-  const items: Array<{ id:string; name?:string; feedback:SaveFeedback; discard:()=>void }> = [];
+  const items: Array<{ id:string; name?:string; feedback:SaveFeedback; discardState:()=>unknown; discard:()=>void }> = [];
   if (!draft) return items;
   if (duplicateVariables(draft.variableRows).size > 0 || !sameDiskValue(variablePayload(draft.variableRows),normalizedVariables(draft.globals.variables))) {
-    items.push({ id:"gvars", feedback:draft.variableFeedback, discard:() => {
+    items.push({ id:"gvars", feedback:draft.variableFeedback, discardState:()=>[draft.variableRows,draft.globals.variables], discard:() => {
       draft.variableRows = recordToRows(draft.globals.variables);
     } });
   }
@@ -202,7 +202,7 @@ export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root
       !sameDiskValue(parameterPayload(draft.cookieRows),parameterPayload(draft.globals.cookies)) ||
       !sameDiskValue(parameterPayload(draft.bodyRows),parameterPayload(draft.globals.body)) ||
       !sameDiskValue(parameterPayload(draft.headerRows),parameterPayload(draft.globals.headers))) {
-    items.push({ id:"gparams", feedback:draft.parameterFeedback, discard:() => {
+    items.push({ id:"gparams", feedback:draft.parameterFeedback, discardState:()=>[draft.queryRows,draft.headerRows,draft.cookieRows,draft.bodyRows,draft.globals], discard:() => {
       draft.queryRows = paramsToRows(draft.globals.query);
       draft.headerRows = paramsToRows(draft.globals.headers);
       draft.cookieRows=paramsToRows(draft.globals.cookies);draft.bodyRows=paramsToRows(draft.globals.body);
@@ -211,7 +211,7 @@ export function unsavedEnvironments(store: ReturnType<typeof useEnvsStore>, root
   for (const [id, env] of draft.environments) {
     if (duplicateVariables(env.rows).size > 0 || !sameDiskValue(variablePayload(env.rows),normalizedVariables(env.confirmedVariables)) ||
         !sameDiskValue(baseUrlPayload(env.baseUrls),baseUrlPayload(env.confirmedBaseUrls))) {
-      items.push({ id, name:env.name, feedback:env.feedback, discard:() => {
+      items.push({ id, name:env.name, feedback:env.feedback, discardState:()=>env, discard:() => {
         env.rows = recordToRows(env.confirmedVariables); env.baseUrls = { ...env.confirmedBaseUrls };
         env.pendingBaseUrls = false;
       } });

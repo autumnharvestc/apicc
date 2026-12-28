@@ -12,7 +12,7 @@ const props = defineProps<{
   canLocate?: boolean;
   mode?: WorkflowRunResult["reportingMode"];
   inspect?: (identity: EvidenceIdentity) => Promise<EvidenceTarget>;
-  rerun?: (identity: EvidenceIdentity) => Promise<unknown>;
+  rerun?: (identity: EvidenceIdentity, previewDigest?:string) => Promise<unknown>;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ toggle: [key: string]; locate: [step: Step, row?: CaseOutcome]; target: [identity: EvidenceIdentity] }>();

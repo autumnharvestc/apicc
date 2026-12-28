@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import type { Command } from "commander";
 import { z } from "zod";
 import {
@@ -99,7 +100,10 @@ export function registerStressPlanCommands(program: Command, deps: StressPlanCom
             networkIdentity: prepared.network!.identity, preparedTestData: prepared.run.preparedTestData, confirmedTargetOrigins,
             pluginRuntimeVersion: 1, pluginRuntimeSnapshot: await deps.pluginSnapshot() },
           spawnWorker: (identity: { runId: string; workerId: string }) => deps.spawnWorker ? deps.spawnWorker(identity, timeout, prepareWorker) : Promise.resolve(spawnLocalStressWorker(deps.workerArgs(identity), timeout)) } } : {}) });
-        const comparison = baseline ? compareStressReports(baseline, report) : undefined;
+        const pair = baseline ? compareStressReports(baseline, report, {
+          base: { file: basename(opts.baseline!) }, candidate: { location: "local" },
+        }) : undefined;
+        const comparison = pair?.sameRun ? undefined : pair;
         const outcome = await publish(report, deps.log, comparison);
         deps.machine?.setReport(outcome);
         if (comparison) deps.log(`基线比较：${JSON.stringify(comparison)}`);

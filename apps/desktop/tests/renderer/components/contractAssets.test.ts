@@ -24,6 +24,7 @@ import { createAiBusinessFixture } from "../fixtures/aiBusiness.js";
 import { createSession } from "../../../src/main/session.js";
 import { createDesktopAiSources } from "../../../src/main/ai/sources.js";
 import { inspectAiContextChoices, prepareAiContext, type ParameterBinding } from "@apicc/core";
+import { adoptContractRows, planContractTests } from "@apicc/core/schema";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 
 const mountedWrappers: VueWrapper[] = [];
@@ -348,6 +349,50 @@ describe("Contract asset editor", () => {
     await header.setValue("");
     expect(Object.hasOwn(activeRequest.headers[0]!, "value")).toBe(false);
     expect(editor.dirty).toBe(false);
+  });
+
+  it("invalidates a pending boundary decision across editors and keeps all cases on request-only save", async () => {
+    const current = await contractAssetEditorFixture(undefined, join(tmpdir(), "apicc-case-review-" + randomUUID()));
+    const { api, apiLocator, secondApiLocator } = current;
+    const saved = await api.apiGet(apiLocator);
+    saved.api.contract.request = { protocol: "http", method: "POST", baseUrl: "https://example.test", path: "/orders",
+      query: [], headers: [], cookies: [], pathParams: [], auth: { kind: "none" },
+      body: { kind: "json", content: "4", schema: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } } };
+    const row = planContractTests(saved.api).rows.find(r => r.rule === "maximum")!;
+    saved.api.cases.push(...adoptContractRows([{ ...row, name: "原上界" }], randomUUID));
+    const before = await api.apiSave(apiLocator, saved.api, saved.sourceApiRevision);
+    const other = await api.apiGet(secondApiLocator);
+    const editor = await createEditor(current);
+    await editor.load(secondApiLocator);
+    await editor.load(apiLocator);
+    const wrapper = await mountRequestEditor(editor, current);
+    const request = editor.api!.contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || !request.body.schema) throw Error("JSON expected");
+    request.body.schema.maximum = 50;
+    const full = vi.spyOn(api, "apiSave"), partial = vi.spyOn(api, "apiRequestDraftSave");
+    await wrapper.get('[data-testid="save-btn"]').trigger("click");
+    await requestMenuOption("contract-impact").get('[data-suggestion="51"]').setValue(true);
+    requestMenuOption("impact-confirm").element.click();
+    await editor.load(secondApiLocator);
+    await flushPromises();
+    expect(full).not.toHaveBeenCalled();
+    expect((await api.apiGet(secondApiLocator)).api).toEqual(other.api);
+    await editor.load(apiLocator);
+    await wrapper.get('[data-testid="request-more"]').trigger("click");
+    await requestMenuOption("save-request-btn").trigger("click");
+    const review = requestMenuOption("contract-impact");
+    expect(review.text()).toContain("原上界");
+    expect(review.text()).toContain("100 → 50");
+    expect(review.find("[data-suggestion]").exists()).toBe(false);
+    expect(requestMenuOption("impact-confirm").text()).toContain("仅保存请求");
+    await requestMenuOption("impact-confirm").trigger("click");
+    expect(partial).toHaveBeenCalledOnce();
+    await partial.mock.results[0]!.value;
+    await flushPromises();
+    const after = await api.apiGet(apiLocator);
+    expect(after.api.contract.request).toMatchObject({ body: { schema: { maximum: 50 } } });
+    expect(after.api.cases).toEqual(before.api.cases);
+    expect(full).not.toHaveBeenCalled();
   });
 
   it("saves a request-only draft from the dedicated editor action", async () => {

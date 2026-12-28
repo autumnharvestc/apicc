@@ -111,9 +111,9 @@ export class StressRunner {
     let report: StressReport | undefined; const thisRunner = this;
     try {
       const summary = await (this.opts.runSchedule ?? runStressSchedule)(schedule, { runId, clock, gate, metrics, evidence, onProgress: this.opts.onProgress, signal: runOpts.signal ?? new AbortController().signal, execution: { thresholds: runOpts.thresholds },
-        createVu: async (id) => {
+        createVu: async (id, _inputs, host) => {
           let session: StressWorkerSession;
-          try { session = await this.opts.createWorker(Number(id) - 1, { requestGate: gate }); } catch (error) { primaryError(error); throw error; }
+          try { session = await this.opts.createWorker(Number(id) - 1, { requestGate: host?.gate ?? gate }); } catch (error) { primaryError(error); throw error; }
           return { async execute(context) {
             let release: (() => void) | undefined;
             try {
@@ -125,7 +125,11 @@ export class StressRunner {
               const execution = await session.execute(session.gateManaged ? context.signal : runOpts.signal ?? context.signal);
               evidence.observe(execution, { rowIndex: execution.outcome.row, stressRunId: context.runId, vuId: context.vuId, iterationId: context.iterationId, stageId: context.stageId });
               const sample = sampleFromResult(execution);
-              if (sample.safety) audit.recordTarget(sample.safety);
+              if (sample.safety) {
+                audit.recordTarget(sample.safety);
+                // Opaque workers can only report a refusal when they return their sample.
+                if (!session.gateManaged && sample.safety.confirmation === "rejected") host?.gate.recordTarget?.(sample.safety);
+              }
               const legacy = sample.requestStarted === undefined && sample.requestCompleted === undefined;
               const started = legacy || sample.requestStarted === true, completed = legacy || sample.requestCompleted === true;
               const kind = sample.ok ? null : sample.failureKind ?? (sample.status >= 400 ? "http" : sample.error ? "transport" : "assertion");

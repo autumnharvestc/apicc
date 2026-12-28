@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
+import OnlineApiEditor from '../../../src/renderer/src/components/OnlineApiEditor.vue';
+import CasePanel from '../../../src/renderer/src/components/CasePanel.vue';
 import OnlineRequestTabs from '../../../src/renderer/src/components/OnlineRequestTabs.vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { adoptContractRows, planContractTests, reviewEditedContract } from '@apicc/core/schema';
@@ -280,16 +282,176 @@ it.each(["before","after"] as const)("keeps the reauthorized version when an old
   }finally{release();await f.close();}
 });
 
+function orderApi(project: ContractProject) {
+  const api = project.collections[0]!.apis[0]!, request = api.contract.request;
+  if (request.protocol !== "http") throw Error("HTTP expected");
+  request.method = "POST";
+  request.body = { kind: "json", content: '{"quantity":4}', schema: { kind: "object", required: ["quantity"],
+    properties: { quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: true } };
+  return api;
+}
+
+it.each(["debug", "design"] as const)("reviews cases saved from Test after opening the online %s tab", async tab => {
+  const f = await fixture("directory", orderApi);
+  const { online, adapter: { editor } } = f;
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const wrapper = mount(OnlineApiEditor, { props: { online }, global: { plugins: [i18n] } });
+  const puts = () => f.calls.filter(call => call.method === "PUT").length;
+  const body = new DOMWrapper(document.body);
+  const open = async () => {
+    await wrapper.get('[data-testid="online-save-btn"]').trigger("click");
+    await flushPromises();
+    expect(online.saving).toBe(false);
+    return body.get('[data-testid="contract-impact"]');
+  };
+  try {
+    const path = online.editorPath!;
+    await editor.load(f.locator);
+    const resources = await editor.contractResources();
+    const row = planContractTests(f.current(), resources).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+    const [generated] = adoptContractRows([{ ...row, name: "生成上界" }], () => crypto.randomUUID());
+    await editor.appendContractCases(editor.sessions[editor.activeKey!]!.sourceApiRevision, [generated!], resources);
+    const manual = { ...clone(generated!), id: crypto.randomUUID(), name: "手写上界", tags: [],
+      assertions: [{ id: "hand", target: "status" as const, op: "eq", expected: "200" }] };
+    await editor.saveCaseDraft({ caseId: manual.id, scope: manual.scope }, [], [], manual);
+    expect(puts()).toBe(2);
+    const before = clone(f.current());
+    expect(online.execution.confirmedProject()!.collections[0]!.apis[0]!.cases).toEqual(before.cases);
+    await online.selectNode("api", path);
+    await wrapper.get(`[data-testid="online-${tab}-tab"]`).trigger("click");
+    const request = f.draft().contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    request.body.schema.properties.quantity!.maximum = 50;
+    const review = await open();
+    expect(review.text()).toContain("100 → 50");
+    expect(review.text()).toContain("相邻越界值 51");
+    const rows = review.findAll("article");
+    expect(rows.find(r => r.text().includes("生成上界"))!.findAll("[data-suggestion]").map(r => r.attributes("data-suggestion"))).toEqual(["50", "51"]);
+    expect(rows.find(r => r.text().includes("手写上界"))!.text()).toContain("保留原用例");
+    await review.get('[data-suggestion="50"]').setValue(true);
+    await body.get('[data-testid="impact-cancel"]').trigger("click");
+    expect(puts()).toBe(2);
+    expect(f.current()).toEqual(before);
+    const obsolete = await open();
+    await obsolete.get('[data-suggestion="50"]').setValue(true);
+    if (tab === "debug") {
+      // Reuse the tab across a second independent write while the dialog is open.
+      const hand = editor.api!.cases.find(c => c.id === manual.id)!;
+      hand.name = "手写用例新名称";
+      await editor.saveCaseDraft({ caseId: hand.id, scope: hand.scope });
+      before.cases.find(c => c.id === hand.id)!.name = hand.name;
+    } else {
+      // A synchronous edit after clicking Confirm precedes the await continuation.
+      body.get<HTMLButtonElement>('[data-testid="impact-confirm"]').element.click();
+      f.draft().documentation = "第二次编辑";
+    }
+    await flushPromises();
+    expect(body.find('[data-testid="contract-impact"]').exists()).toBe(false);
+    expect(f.current()).toEqual(before);
+    const count = tab === "debug" ? 3 : 2;
+    expect(puts()).toBe(count);
+    const again = await open();
+    expect(again.find("[data-suggestion]:checked").exists()).toBe(false);
+    await again.get('[data-suggestion="50"]').setValue(true);
+    await again.get('[data-suggestion="51"]').setValue(true);
+    expect(again.findAll("[data-suggestion]:checked")).toHaveLength(1);
+    const manualName = tab === "design" ? "未保存的手写名称" : "手写用例新名称";
+    if (tab === "design") editor.api!.cases.find(c => c.id === manual.id)!.name = manualName;
+    await body.get('[data-testid="impact-confirm"]').trigger("click");
+    await vi.waitFor(() => expect(online.saving).toBe(false));
+    expect(puts()).toBe(count + 1);
+    expect(f.current().contract.request).toMatchObject({ body: { schema: { properties: { quantity: { maximum: 50 } } } } });
+    expect(f.current().cases.find(c => c.id === generated!.id)).toMatchObject({ name: "生成上界", tags: ["OpenAPI", "above"],
+      requestOverride: { body: { content: '{"quantity":51}' } }, assertions: generated!.assertions });
+    const others = (api: ApiAsset) => api.cases.filter(c => c.id !== generated!.id);
+    expect(others(f.current())).toEqual(others(before));
+    expect(f.draft()).toEqual(f.current());
+    expect(online.editorDirty).toBe(false);
+    await editor.load(f.locator);
+    expect(editor.api!.cases.find(c => c.id === generated!.id)).toMatchObject({ requestOverride: { body: { content: '{"quantity":51}' } } });
+    expect(editor.api!.cases.find(c => c.id === manual.id)).toMatchObject({ name: manualName, requestOverride: { body: { content: '{"quantity":100}' } } });
+    expect(JSON.parse(editor.snapshot)).toEqual(f.current());
+    expect(editor.sessions[editor.activeKey!]!.sourceApiRevision).toBe(online.execution.view!.assets.manifestHash);
+    expect(editor.dirty).toBe(tab === "design");
+    const panel = mount(CasePanel, { props: { editor, cases: f.adapter.cases, workbench: true }, global: { plugins: [i18n] } });
+    try {
+      for (const [name, content] of [[manualName, '{"quantity":100}'], ["生成上界", '{"quantity":51}']] as const) {
+        await panel.findAll('[data-testid="case-row"] .case-choice').find(button => button.text() === name)!.trigger("click");
+        await panel.get('[data-testid="custom-body"]').trigger("click");
+        expect(panel.get<HTMLTextAreaElement>('[data-testid="case-request-fields"] textarea').element.value).toBe(content);
+      }
+      expect(puts()).toBe(count + 1);
+      expect(online.execution.submissions).toHaveLength(0);
+    } finally { panel.unmount(); }
+  } finally { wrapper.unmount(); await f.close(); }
+});
+
+function generatedOrder(project: ContractProject) {
+  const api = orderApi(project);
+  const row = planContractTests(api, project).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+  api.cases.push(...adoptContractRows([row], () => crypto.randomUUID()));
+}
+
+it("keeps a conflicting test override reviewable after a directory boundary update", async () => {
+  const f = await fixture("directory", generatedOrder);
+  const { editor } = f.adapter;
+  try {
+    await editor.load(f.locator);
+    const item = editor.api!.cases.at(-1)!;
+    const request = f.draft().contract.request;
+    if (item.requestOverride?.protocol !== "http" || item.requestOverride.body.kind !== "json" ||
+      request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    item.requestOverride.body.content = '{"quantity":99}';
+    request.body.schema.properties.quantity!.maximum = 50;
+    const update = reviewEditedContract(f.current(), clone(f.draft()), f.online.execution.confirmedProject()!).find(row => row.replace && row.suggestion === 51)!;
+    await f.online.saveApi([update.changeId!]);
+    await editor.load(f.locator);
+    expect(editor.api!.cases.at(-1)).toMatchObject({ requestOverride: { body: { content: '{"quantity":99}' } } });
+    await expect(editor.saveCaseDraft({ caseId: item.id, scope: item.scope })).rejects.toThrow("online-save-feedback");
+    expect(f.online.execution.saveFeedback?.review?.()?.rows.find(row => row.id === "case.requestOverride")).toMatchObject({
+      conflict: true, mine: { body: { content: '{"quantity":99}' } }, latest: { body: { content: '{"quantity":51}' } },
+    });
+    expect(f.calls.filter(call => call.method === "PUT")).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it("refreshes a confirmed directory edit while an unrelated project update awaits review", async () => {
+  const f = await fixture("directory", generatedOrder);
+  try {
+    const { editor } = f.adapter;
+    await editor.load(f.locator);
+    const request = f.draft().contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    request.body.schema.properties.quantity!.maximum = 50;
+    const update = reviewEditedContract(f.current(), clone(f.draft()), f.online.execution.confirmedProject()!).find(row => row.replace && row.suggestion === 51)!;
+    await f.remote(p => { p.name = "Unreviewed change"; });
+    await f.online.saveApi([update.changeId!]);
+    expect(f.online.execution.hasProjectUpdates).toBe(true);
+    expect(f.online.execution.confirmedProject()!.name).not.toBe("Unreviewed change");
+    expect(f.current().cases.at(-1)).toMatchObject({ requestOverride: { body: { content: '{"quantity":51}' } } });
+    expect(editor.api).toEqual(f.current());
+  } finally { await f.close(); }
+});
+
+it("does not reapply old boundary IDs to a subsequently changed case set", async () => {
+  const f = await fixture("directory", generatedOrder);
+  try {
+    const request = f.draft().contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    request.body.schema.properties.quantity!.maximum = 50;
+    const old = reviewEditedContract(f.current(), clone(f.draft()), f.online.execution.confirmedProject()!).find(row => row.suggestion === 50)!;
+    await f.remote(project => { project.collections[0]!.apis[0]!.cases.at(-1)!.name = "Another editor"; }, true);
+    const changed = clone(f.current());
+    await f.online.saveApi([old.changeId!]);
+    expect(f.calls.filter(call => call.method === "PUT")).toHaveLength(0);
+    expect(f.current()).toEqual(changed);
+    expect(f.online.editorDirty).toBe(true);
+  } finally { await f.close(); }
+});
+
 it.each(['directory','adapter'] as const)('saves only a reviewed boundary replacement and the changed contract together via %s', async route => {
-  const f = await fixture(route, project => {
-    const api = project.collections[0]!.apis[0]!, request = api.contract.request;
-    if (request.protocol !== "http") throw Error("HTTP expected");
-    request.method = "POST";
-    request.body = { kind: "json", content: '{"quantity":4}', schema: { kind: "object", required: ["quantity"],
-      properties: { quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: true } };
-    const row = planContractTests(api, project).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
-    api.cases.push(...adoptContractRows([row], () => crypto.randomUUID()));
-  });
+  const f = await fixture(route, generatedOrder);
   try {
     const before = clone(f.current()), request = f.draft().contract.request;
     if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");

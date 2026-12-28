@@ -70,8 +70,11 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
           const child = relative(runs, path);
           if (!child || child.startsWith("..") || isAbsolute(child) || dirname(realpathSync(path)) !== runs || lstatSync(path).isSymbolicLink()) throw new Error("ai-report-path-unavailable");
         }
-        return ref.kind === 'run' ? readScopedRun(root, sourceRef.project, ref.file, createEvidenceBudget().reportBytes)
-          : readScopedStressRun(root, sourceRef.project, ref.file, { maxBytes: createEvidenceBudget().reportBytes });
+        if (ref.kind === 'stress') return readScopedStressRun(root, sourceRef.project, ref.file, { maxBytes: createEvidenceBudget().reportBytes });
+        const report = readScopedRun(root, sourceRef.project, ref.file, createEvidenceBudget().reportBytes, ref.archiveDigest);
+        if (ref.workflowId && report.workflowId !== ref.workflowId ||
+          ref.invocationId && report.executionIdentity?.invocationId !== ref.invocationId) throw new Error("ai-report-changed");
+        return report;
       }
       if (sourceRef.kind === "online" && ref.kind === "debug" && options.online && options.onlineExecution) {
         if (ref.owner.sourceKind !== "asset" || ref.owner.mode !== "request") throw new Error("ai-debug-report-unowned");
@@ -90,7 +93,7 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
       }
       if (sourceRef.kind === "online" && ref.kind === "online" && options.online && options.onlineExecution) {
         const binding = options.online.captureExecution(sourceRef.context);
-        const value = await options.onlineExecution.handle({ operation: "report", context: sourceRef.context, runId: ref.runId, location: ref.location }, { signal: s }) as OnlineLocalResult | OnlineReport;
+        const value = await options.onlineExecution.handle({ operation: "report", context: sourceRef.context, runId: ref.runId, location: ref.location }, { signal: s, owner }) as OnlineLocalResult | OnlineReport;
         s.throwIfAborted(); binding.assertCurrent();
         const output = value.output;
         if (!output || output.kind === "stress-failure") throw new Error("ai-online-report-unavailable");

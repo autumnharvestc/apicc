@@ -4,13 +4,15 @@ import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
 import { reviewEditedContract, type ApiAsset, type ComponentAsset, type ModelAsset } from "@apicc/core/schema";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { assetBodyRevision } from "../lib/requestBody.js";
 
-type Session = { api: ApiAsset | null; snapshot: string; generation?: number; sourceApiRevision?: string; version?: number };
+type Session = { api: ApiAsset | null; snapshot: string; generation?: number; sourceApiRevision?: string;
+  sourceProjectRevision?: string; diskEpoch?: number; version?: number };
 type Row = ReturnType<typeof reviewEditedContract>[number];
 type Group = { row: Row; choices: Row[] };
 type Decision = string[] | null;
 const props = defineProps<{
-  session?: Session | null; models?: ModelAsset[]; components?: ComponentAsset[]; disabled?: boolean; context?: string;
+  session: () => Session | null | undefined; models?: ModelAsset[]; components?: ComponentAsset[]; disabled: () => boolean; context: () => unknown;
 }>();
 const { locale } = useI18n();
 const tr = (zh: string, en: string) => locale.value === "zh-CN" ? zh : en;
@@ -19,25 +21,22 @@ const pending = shallowRef<{ groups: Group[]; stamp: string; session: Session; r
 const picks = ref(new Map<string,string>());
 const ids = computed(() => [...picks.value.values()]);
 function stamp(session: Session) {
-  return JSON.stringify([props.context, props.disabled, session.generation, session.sourceApiRevision, session.version,
-    session.snapshot, session.api, props.models, props.components]);
+  return JSON.stringify([props.context(), props.disabled(), session.generation, session.sourceApiRevision, session.sourceProjectRevision,
+    session.diskEpoch, session.version, session.snapshot, session.api, session.api && assetBodyRevision(session.api), props.models, props.components]);
 }
 function close(decision: Decision = null) {
   const current = pending.value;
   if (!current) return;
   pending.value = undefined;
-  if (current.session !== props.session || props.disabled || current.stamp !== stamp(current.session)) decision = null;
   current.resolve(decision);
 }
-watch(() => pending.value && (props.session === pending.value.session ? stamp(props.session) : ""),
+watch(() => pending.value && (props.session() === pending.value.session ? stamp(pending.value.session) : ""),
   value => { if (pending.value && value !== pending.value.stamp) close(); }, { flush: "sync" });
-onBeforeUnmount(() => close());
+let active = true;
+let busy = false;
+onBeforeUnmount(() => { active = false; close(); });
 
-/** Return synchronously when no reviewed boundary is involved. No editor data changes on cancel. */
-function beforeSave(requestOnly = false): Promise<Decision> | undefined {
-  const session = props.session;
-  if (!session?.snapshot || !session.api || props.disabled) return;
-  if (pending.value) return Promise.resolve(null);
+function review(session: Session, requestOnly: boolean): Promise<Decision> | undefined {
   const original = JSON.parse(session.snapshot) as ApiAsset;
   const edited = JSON.parse(JSON.stringify(session.api)) as ApiAsset;
   const rows = reviewEditedContract(original, edited, { models: props.models ?? [], components: props.components ?? [] });
@@ -54,6 +53,22 @@ function beforeSave(requestOnly = false): Promise<Decision> | undefined {
     pending.value = { groups: [...groups.values()], resolve, session, stamp: stamp(session), requestOnly,
       editedCases: !sameProjectSaveValue(original.cases, edited.cases) };
   });
+}
+
+/** Start ordinary saves synchronously. Recheck a decision after awaiting it,
+ * immediately before handing the IDs to the current editor's write boundary. */
+async function beforeSave(submit: (ids: string[]) => Promise<unknown>, requestOnly = false): Promise<boolean> {
+  const session = props.session();
+  if (!active || busy || !session?.snapshot || !session.api || props.disabled()) return false;
+  busy = true;
+  try {
+    const decision = review(session, requestOnly);
+    const version = pending.value?.stamp;
+    const ids = decision ? await decision : [];
+    if (!ids || !active || props.disabled() || session !== props.session() || decision && version !== stamp(session)) return false;
+    await submit(ids);
+    return true;
+  } finally { busy = false; }
 }
 function state(value: string) {
   if (value === "invalid") return tr("违反新约束", "Violates the new rule");

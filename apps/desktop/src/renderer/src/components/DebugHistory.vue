@@ -40,10 +40,10 @@ const selectedExchangeOrder = ref<number | null>(null);
 const detailPane = ref<HTMLElement>();
 const restoreResult = ref<{ historyId: string; exchangeOrder: number; sourceChanged: boolean; sourceAvailable: boolean } | null>(null);
 const busyAction = ref("");
-const searchText = ref("");
-const method = ref("");
-const resultFilter = ref("");
-const sourceFilter = ref("");
+const searchText = ref(props.history.filter.text ?? "");
+const method = ref(props.history.filter.method ?? "");
+const resultFilter = ref<string>(props.history.filter.result ?? "");
+const sourceFilter = ref<string>(props.history.filter.sourceKind ?? "");
 const projectId = ref(props.history.filter.projectId ?? "");
 const apiId = ref(props.history.filter.apiId ?? "");
 const fromDate = ref(toLocalDateTime(props.history.filter.from));
@@ -253,6 +253,7 @@ const freeSourceMatchesCurrentProject = computed(() => {
 });
 const hasActiveFilter = computed(() => !!(projectId.value || apiId.value || searchText.value.trim()
   || method.value.trim() || resultFilter.value || sourceFilter.value || fromDate.value || toDate.value));
+const filtered = computed(()=>Object.entries(props.history.filter).some(([key,value])=>key!=="limit"&&key!=="offset"&&!!value));
 
 let returning = false;
 async function returnToRecord(reading:{id:string;exchange:number;scroll:number}) {
@@ -272,11 +273,16 @@ defineExpose({returnToRecord,reading});
 watch(() => props.open, (open) => {
   if (!open) return;
   if (returning) return;
+  const saved=props.history.filter;
+  searchText.value=saved.text ?? "";
+  method.value=saved.method ?? "";
+  resultFilter.value=saved.result ?? "";
+  sourceFilter.value=saved.sourceKind ?? "";
+  projectId.value=saved.projectId ?? "";
+  apiId.value=saved.apiId ?? "";
+  fromDate.value=toLocalDateTime(saved.from);
+  toDate.value=toLocalDateTime(saved.to);
   void props.history.load();
-  searchText.value = "";
-  method.value = "";
-  resultFilter.value = "";
-  sourceFilter.value = "";
   restoreResult.value = null;
 });
 
@@ -329,6 +335,7 @@ function clearFilters() {
   fromDate.value = "";
   toDate.value = "";
   clearScope();
+  return applyFilters();
 }
 
 function toLocalDateTime(value?: string): string {
@@ -476,6 +483,7 @@ async function savePreferences() {
           <a-button :disabled="!currentProjectId || !currentApiId" data-testid="debug-history-current-api" @click="scopeToCurrentApi">{{ t("debugLoop.currentApi") }}</a-button>
           <a-button data-testid="debug-history-all-scope" @click="clearScope">{{ t("debugLoop.allScopes") }}</a-button>
           <a-button type="primary" data-testid="debug-history-filter" @click="applyFilters">{{ t("debugLoop.filter") }}</a-button>
+          <a-button v-if="(filtered || hasActiveFilter) && (history.loading || history.items.length)" data-testid="debug-history-reset" @click="clearFilters">{{ t("debugLoop.clearFilters") }}</a-button>
           <a-button :loading="busyAction === 'clear'" danger data-testid="debug-history-clear" @click="clearAll">{{ t("debugLoop.clearHistory") }}</a-button>
         </div>
       </section>
@@ -485,8 +493,8 @@ async function savePreferences() {
         <section class="history-list" :aria-label="t('debugLoop.historyTitle')">
           <div v-if="history.items.length === 0 && !history.loading" class="list-empty">
             <HistoryOutlined class="empty-icon" />
-            <p>{{ t("debugLoop.noHistory") }}</p>
-            <button v-if="hasActiveFilter" type="button" class="empty-action" data-testid="debug-history-clear-filters" @click="clearFilters">{{ t("debugLoop.clearFilters") }}</button>
+            <p>{{ t(filtered?"debugLoop.noMatches":"debugLoop.noHistory") }}</p>
+            <button v-if="filtered||hasActiveFilter" type="button" class="empty-action" data-testid="debug-history-clear-filters" @click="clearFilters">{{ t("debugLoop.clearFilters") }}</button>
           </div>
           <button v-for="item in history.items" :key="item.historyId" type="button" class="history-row" :aria-current="record?.historyId === item.historyId ? 'true' : undefined" :data-testid="`history-${item.historyId}`" @click="openRecord(item)">
             <span class="row-time">{{ formatTimeShort(item.createdAt) }}</span>

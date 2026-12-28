@@ -1,7 +1,7 @@
 import { createProjectAssetContext } from "@apicc/core/assets/context";
 import { applyProjectSave, findProjectSaveApi, projectSaveDependencies } from "@apicc/core/collaboration/project-save";
 import { ApiAssetSchema } from "@apicc/core/schema";
-import { carryBodyDrafts } from "../lib/requestBody.js";
+import { carryBodyDrafts, hasAlternateBody } from "../lib/requestBody.js";
 import type { ApiAsset, ApiTestCase, ContractProject } from "@apicc/core";
 import type { ApiDetail, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { EditorSession } from "./editor.js";
@@ -39,16 +39,17 @@ function narrowAsset(asset: ApiAsset, cases: ApiTestCase[]): ApiAsset {
   return { ...asset, contract: { ...asset.contract, responses: [] }, cases };
 }
 
-/** Check each draft against the same disk snapshot. Never let a pending
- * request masquerade as the saved request on which a case depends. */
-function mergeIndependentDrafts(session: EditorSession, receipt: WorkspaceRefreshResult,
-  before: ContractProject, after: ContractProject, base: ApiAsset): ApiAsset | undefined {
+/** Check each draft against the same accepted project. Never let a pending
+ * request masquerade as the saved request on which a case depends. Local
+ * sessions also depend on workspace settings outside the project. */
+export function mergeIndependentDrafts(session: EditorSession, before: ContractProject,
+  after: ContractProject, base: ApiAsset, receipt?: WorkspaceRefreshResult): ApiAsset | undefined {
   const target = session.locator;
   const parsed = ApiAssetSchema.safeParse(session.api);
   if (!parsed.success) return;
   const local = parsed.data;
   const changedRequest = !sameDiskValue(local.contract.request, base.contract.request);
-  if (changedRequest && !sameDiskValue(workspaceRequestDependencies(receipt.previousWorkspace, target),
+  if (receipt && changedRequest && !sameDiskValue(workspaceRequestDependencies(receipt.previousWorkspace, target),
     workspaceRequestDependencies(receipt.workspace, target))) return;
   const edit = { kind: "api" as const, target, baseline: base, submitted: { ...local, cases: base.cases } };
   const result = applyProjectSave(after, { ...edit, dependencies: projectSaveDependencies(before, edit) });
@@ -60,7 +61,7 @@ function mergeIndependentDrafts(session: EditorSession, receipt: WorkspaceRefres
   for (const [id, submitted] of drafts) {
     const baseline = old.get(id)!;
     if (sameDiskValue(baseline, submitted)) continue;
-    if (!sameDiskValue(receipt.previousWorkspace.variables, receipt.workspace.variables)) return;
+    if (receipt && !sameDiskValue(receipt.previousWorkspace.variables, receipt.workspace.variables)) return;
     const change = { kind: "case" as const, target, baseline, submitted, deletes: [], baselineRequest: base.contract.request };
     const saved = applyProjectSave(after, { ...change, dependencies: projectSaveDependencies(before, change) });
     if (saved.status !== "ready") return;
@@ -99,10 +100,17 @@ export function reconcileEditorSession(
   const incoming = disk.api;
   const next = jsonCopy(incoming);
   const baseline = jsonCopy(incoming);
-  const dirtyAsset = extraDraft.asset || extraDraft.request || !!extraDraft.cases?.length || !sameDiskValue(local, base);
-  if (before && after && dirtyAsset && !extraDraft.asset && !extraDraft.request && !extraDraft.cases?.length
+  // A hidden body can be the only pending edit and has no serialized fields.
+  const hiddenRequest = hasAlternateBody(local.contract.request);
+  const hiddenCases = local.cases.filter(item => hasAlternateBody(item.requestOverride));
+  const requestDraft = extraDraft.request || hiddenRequest;
+  const caseDrafts = new Set(extraDraft.cases);
+  for (const item of hiddenCases) caseDrafts.add(caseKey(item));
+  const extra = extraDraft.asset || requestDraft || caseDrafts.size > 0;
+  const dirtyAsset = extra || !sameDiskValue(local, base);
+  if (before && after && dirtyAsset && !extra
       && !Object.values(previousConflicts ?? {}).some(Boolean) && !sameDiskValue(base, incoming)) {
-    const merged = mergeIndependentDrafts(session, receipt, before, after, base);
+    const merged = mergeIndependentDrafts(session, before, after, base, receipt);
     if (merged) {
       session.api = merged;
       session.snapshot = JSON.stringify(incoming);
@@ -120,7 +128,7 @@ export function reconcileEditorSession(
     baseline.contract = { ...base.contract, request: baseline.contract.request };
     baseline.documentation = base.documentation;
   }
-  if (extraDraft.request || !sameDiskValue(base.contract.request, local.contract.request)) {
+  if (requestDraft || !sameDiskValue(base.contract.request, local.contract.request)) {
     next.contract.request = jsonCopy(local.contract.request);
     const source = narrowAsset(local, []);
     const originalSource = narrowAsset(base, []);
@@ -143,7 +151,7 @@ export function reconcileEditorSession(
   const reconciledCases = new Map(diskCases), confirmedCases = new Map(diskCases);
   for (const key of new Set([...baseCases.keys(), ...localCases.keys()])) {
     const original = baseCases.get(key), draft = localCases.get(key), persisted = diskCases.get(key);
-    if (sameDiskValue(original, draft) && !extraDraft.cases?.includes(key)) continue;
+    if (sameDiskValue(original, draft) && !caseDrafts.has(key)) continue;
     if (draft) reconciledCases.set(key, draft); else reconciledCases.delete(key);
     const target = draft ?? original!;
     const definition = narrowAsset(local, [target]);
@@ -165,7 +173,7 @@ export function reconcileEditorSession(
   }
   next.cases = [...reconciledCases.values()].map(jsonCopy);
   baseline.cases = [...confirmedCases.values()].map(jsonCopy);
-  session.api = next;
+  session.api = hiddenRequest || hiddenCases.length ? carryBodyDrafts(local, next) : next;
   session.snapshot = JSON.stringify(baseline);
 }
 

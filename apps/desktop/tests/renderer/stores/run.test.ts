@@ -58,6 +58,19 @@ describe("run store", () => {
     expect(run.result).not.toBeNull();
   });
 
+  it("module launch, history and re-opened result use the same invocation ID", async () => {
+    const { api, run, collectionNode, root } = await seeded();
+    const locator = collectionNode.locator, invocationId = crypto.randomUUID();
+    const { revision } = await api.previewCollection({ root, locator });
+    const report = await run.runCollection(root, locator, undefined, { root, revision }, invocationId);
+    expect(report?.executionIdentity?.invocationId).toBe(invocationId);
+    await run.loadHistory();
+    expect(run.summaries).toMatchObject([{ kind: "collection", invocationId, file: report?.archiveFile }]);
+    run.result = null;
+    const reopened = await run.openRun(run.summaries[0]!.file);
+    expect(reopened).toMatchObject({ executionIdentity: { invocationId } });
+  });
+
   it("running 门控：运行中重复触发不并发（api 只被调一次）", async () => {
     const { api, run, collectionNode, root } = await seeded();
     const finished: RunResult = {

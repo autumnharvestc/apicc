@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { computed } from 'vue';
+import { newWorkbenchPosition, workbenchPositionKey } from '../../../src/renderer/src/stores/workbenchPosition.js';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ContractWorkspaceSchema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
@@ -15,7 +17,8 @@ import { OnlineJobSchema } from '../../../src/shared/online/execution.js';
 import { ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
 
 enableAutoUnmount(afterEach);
-function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history') {
+function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history',
+  navigation?: { position: ReturnType<typeof newWorkbenchPosition>; other: ReturnType<typeof scheduleView> }) {
   const calls: Array<Record<string, any>> = [];
   const executionCalls: Array<Record<string, any>> = [];
   let statusGate: Promise<void> | undefined; let mismatchJob = false;
@@ -36,17 +39,27 @@ function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false
     calls.push(input);
     if (input.operation === 'originalJob') { await reportIO?.('originalJob', input.jobId); return { jobId: input.jobId, executionId: input.executionId, agentId: '5' }; }
     if (input.operation === 'options') return options;
-    if (input.operation === 'list') return { items: saved && !input.beforeId ? [savedRow] : [], nextBeforeId: input.beforeId ? null : listNext };
+    if (input.operation === 'list') return { items: saved && !input.beforeId ? [savedRow, ...(navigation ? [navigation.other] : [])] : [], nextBeforeId: input.beforeId ? null : listNext };
     if (input.operation === 'remove') return null;
     if (input.operation === 'notifications') return { items: [], nextBeforeId: null };
     if (input.operation === 'materialOptions') return { credentialValidation: 'metadata-only', credentials: [{ refId: 'api-token', version: '2', status: 'registered' }], attachments: [] };
-    if (input.operation === 'detail') { if (detailGate) await detailGate; return savedRow; }
+    if (input.operation === 'detail') {
+      if (navigation && input.id === navigation.other.id) return navigation.other;
+      if (detailGate) await detailGate;
+      return savedRow;
+    }
+    if (input.operation === 'review') {
+      const env = savedRow.execution.environmentId;
+      return { id: savedRow.id, version: savedRow.version, snapshotId: savedRow.execution.snapshotId, snapshotVersion: savedRow.snapshotVersion,
+        manifestHash: savedRow.manifestHash, targetName: 'Workflow A', environment: env ? { id: env, name: 'Environment A' } : null,
+        destinations: [{ source: env ? 'environment' : 'request', collectionId: project.collections[0]!.id, origin: 'https://old.example' }] };
+    }
     if (input.operation === 'history') {
       const page = JSON.parse(readFileSync(resolve('../../server/src/test/resources/scheduling/' + historyCapture + '.json'), 'utf8'));
       if (dstGapHistory) page.missedWindows[0].reasonCode = 'dst-gap-skipped';
       if (twoReports) page.items = [...page.items, { ...page.items[0], id: '49', jobId: '88', executionId: '89' }];
       if (historyPaging) { page.nextBeforeId = input.beforeId ? null : '44'; page.nextMissedBeforeId = input.missedBeforeId ? null : '55'; if (input.beforeId) page.items = []; if (input.missedBeforeId) page.missedWindows = []; }
-      return { ...page, workspaceId: '11', projectId: '33', scheduleId: scheduleView().id, items: page.items.map((row: any) => ({ ...row, workspaceId: '11', projectId: '33', scheduleId: scheduleView().id, materials: { ...row.materials, projectId: '33' } })) };
+      return { ...page, workspaceId: '11', projectId: '33', scheduleId: input.id, items: page.items.map((row: any) => ({ ...row, workspaceId: '11', projectId: '33', scheduleId: input.id, materials: { ...row.materials, projectId: '33' } })) };
     }
     if (input.operation === 'notificationHistory') {
       const capture = notificationCapture === 'paging' || notificationCapture === 'not-ready' || notificationCapture === 'not-observed' ? 'history' : notificationCapture;
@@ -71,13 +84,71 @@ function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false
   execution.agents = scheduleAgents();
   const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
   const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN';
-  const view = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run' }, global: { plugins: [i18n] } });
+  const view = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run' },
+    ...(navigation ? { attachTo: document.body } : {}),
+    global: { plugins: [i18n], ...(navigation ? { provide: { [workbenchPositionKey]: computed(() => navigation.position) } } : {}) } });
   function managePermission(value: boolean) { options = { ...options, canManageSchedules: value }; }
   function savedInputs(inputs: Record<string, string>) { savedRow = { ...savedRow, execution: { ...savedRow.execution, target: { kind: 'workflow', workflowId, inputs } } }; }
   return { online, execution, context, project, i18n, view, calls, executionCalls, managePermission, savedInputs, twoReports() { twoReports = true; }, reportIO(handler: NonNullable<typeof reportIO>) { reportIO = handler; }, notices(values: string[]) { previewNotices = values; }, dstGapHistory() { dstGapHistory = true; }, delayStatus(promise: Promise<void>) { statusGate = promise; }, delayDetail(promise: Promise<void>) { detailGate = promise; }, delayPreview(promise: Promise<void>) { previewGate = promise; }, delayPrepare(promise: Promise<void>) { prepareGate = promise; }, mismatchJob() { mismatchJob = true; }, listNext(id: string) { listNext = id; }, historyPaging() { historyPaging = true; }, customPolicy() { options = { ...scheduleOptions(), policy: { ...scheduleOptions().policy, queueTimeoutMs: 12345, maxQueueTimeoutMs: 20000, minIntervalMs: 65000 }, sources: { queueTimeoutMs: 'project', minIntervalMs: 'workspace', maxQueueTimeoutMs: 'workspace' } }; } };
 }
 async function openSchedules(f: ReturnType<typeof projectFixture>) { await f.view.findAll('nav.run-tabs button').find(b => b.text() === '定时任务')!.trigger('click'); await flushPromises(); }
 async function inspectSaved(f: ReturnType<typeof projectFixture>) { await openSchedules(f); await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises(); }
+
+it('restores same-pane schedule details, nested history and focus while ignoring a later stale read', async () => {
+  const a = { ...scheduleView(), name: 'Plan A' }, b = { ...scheduleView(), name: 'Plan B', id: '9' };
+  const position = newWorkbenchPosition();
+  const f = projectFixture(a, false, 'history', 'job-history', { position, other: b });
+  let release!: () => void;
+  try {
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises();
+    const history = f.view.get('[data-testid="schedule-history"]');
+    (history.element as HTMLElement).scrollTop = 77;
+    (history.element as HTMLElement).scrollLeft = 111;
+    await history.trigger('scroll');
+    const saved = { ...position.scheduleHistory! };
+    const chooseB = async () => { await f.view.findAll('[data-testid="schedule-open"]')[1]!.trigger("click"); await flushPromises(); };
+    await chooseB();
+    expect(f.online.schedules.selected?.id).toBe(b.id);
+    const restoreA = async () => {
+      f.online.schedules.navigationIntent++;
+      position.scheduleId = a.id; position.scheduleHistory = saved; position.scheduleRestore++;
+      await flushPromises();
+    };
+    await restoreA();
+    expect(f.view.get('.plan-heading h2').text()).toBe(a.name);
+    expect(f.view.get('.plan-row[aria-current="true"]').text()).toContain(a.name);
+    expect(f.online.schedules.history?.scheduleId).toBe(a.id);
+    expect(document.activeElement).toBe(f.view.get('[data-testid="schedule-history"]').element);
+    expect(document.activeElement?.scrollTop).toBe(77);
+    expect(document.activeElement?.scrollLeft).toBe(111);
+    await chooseB();
+    f.delayDetail(new Promise<void>(resolve => { release = resolve; }));
+    await restoreA();
+    expect(f.online.schedules.selected).toBeNull();
+    await chooseB();
+    release(); await flushPromises();
+    expect(f.view.get('.plan-heading h2').text()).toBe(b.name);
+    expect(f.online.schedules.history).toBeNull();
+    expect(f.calls.some(input => ['save','update','remove'].includes(input.operation))).toBe(false);
+  } finally { release?.(); f.execution.setVisible(false); }
+});
+
+it('focuses the exact occurrence when returning from its report without reopening the job', async () => {
+  const position = newWorkbenchPosition();
+  const f = projectFixture(true, false, 'history', 'job-history', { position, other: { ...scheduleView(), id: '7' } });
+  try {
+    f.twoReports();
+    await inspectSaved(f);
+    await f.view.get('[data-testid="schedule-history-open"]').trigger('click'); await flushPromises();
+    await f.view.findAll('[data-testid="schedule-original-report"]')[1]!.trigger('click'); await flushPromises();
+    expect(position.scheduleHistory).toMatchObject({ occurrenceId: '49', jobId: '88', executionId: '89' });
+    expect(f.execution.report?.executionId).toBe('89');
+    await openSchedules(f);
+    expect(document.activeElement?.getAttribute('data-occurrence')).toBe('49');
+    expect(f.calls.filter(call => call.operation === 'originalJob')).toHaveLength(1);
+  } finally { f.execution.setVisible(false); }
+});
 
 it('audit repair keeps a new schedule form across records navigation and cancels only that form draft', async () => {
   const f=projectFixture();
@@ -663,6 +734,43 @@ it('requires explicit risk confirmation before enabling and reauthorization expl
   } finally { f.execution.setVisible(false); }
 });
 
+it('shows the actual snapshot origin separately from the current environment, invalidates consent and refuses a mismatched review', async () => {
+  const fixed = scheduleView();
+  fixed.execution.environmentId = '00000000-0000-4000-8000-000000000019';
+  const f = projectFixture(fixed);
+  const env = f.project.environments.find(item => item.id === fixed.execution.environmentId)!;
+  env.name = 'Environment B';
+  env.baseUrls[f.project.collections[0]!.id] = 'https://new.example/hidden-path';
+  try {
+    await inspectSaved(f);
+    const actual = f.view.get('[data-testid="schedule-fixed-target"]');
+    expect(actual.text()).toContain('Workflow A');
+    expect(actual.text()).toContain('Environment A');
+    expect(actual.text()).toContain('https://old.example');
+    expect(actual.text()).not.toContain('new.example');
+    const current = f.view.get('[data-testid="schedule-current-target"]');
+    expect(current.text()).toContain('Environment B');
+    expect(current.text()).toContain('https://new.example');
+    expect(current.text()).not.toContain('hidden-path');
+    const risk = f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]');
+    await risk.setValue(true);
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeUndefined();
+    const assets = f.execution.view!.assets;
+    f.execution.view = { ...f.execution.view!, assets: { ...assets, version: '2', manifestHash: 'd'.repeat(64) } };
+    await flushPromises();
+    expect(risk.element.checked).toBe(false);
+    f.i18n.global.locale.value = 'en';
+    await flushPromises();
+    expect(actual.text()).toContain('Execution snapshot');
+    f.online.schedules.selected = { ...fixed, version: '9007199254740996', snapshotVersion: '2' };
+    await flushPromises();
+    expect(f.view.find('[data-testid="schedule-fixed-target"]').exists()).toBe(false);
+    expect(f.view.get('.risk').text()).toContain('Retry');
+    expect(f.view.get('[data-testid="schedule-risk-confirm"]').attributes('disabled')).toBeDefined();
+    expect(f.calls.some(c => c.operation === 'update' || c.operation === 'prepare')).toBe(false);
+  } finally { f.execution.setVisible(false); }
+});
+
 it('prepares refresh differences from the fixed saved revision and updates only after explicit confirmation', async () => {
   const f = projectFixture(true);
   try {
@@ -673,7 +781,8 @@ it('prepares refresh differences from the fixed saved revision and updates only 
     expect(f.calls.find(c => c.operation === 'prepare')!.input.previous).toMatchObject({ snapshotVersion: '1', manifestHash: 'a'.repeat(64), execution: { snapshotId: '66' } });
     expect(f.calls.filter(c => c.operation === 'update')).toEqual([]);
     await f.view.get('[data-testid="schedule-confirm-refresh"]').trigger('click'); await flushPromises();
-    expect(f.calls.find(c => c.operation === 'update')!.input).toMatchObject({ expectedVersion: '9007199254740995', refreshExecution: true, execution: { snapshotId: '66' } });
+    expect(f.calls.find(c => c.operation === 'update')!.input).toMatchObject({ expectedVersion: '9007199254740995', refreshExecution: true, enabled: false, execution: { snapshotId: '66' } });
+    expect(f.view.get('[data-testid="schedule-enable"]').attributes('disabled')).toBeDefined();
     expect(f.view.find('pre').exists()).toBe(false);
   } finally { f.execution.setVisible(false); }
 });
@@ -921,6 +1030,27 @@ it('does not open a different original job returned for the occurrence', async (
     expect(f.executionCalls.filter(input => input.operation === 'report')).toEqual([]);
     expect(f.execution.report).toBeNull();
   } finally { f.execution.setVisible(false); }
+});
+it.each(["originalJob","status","report"])("does not open a scheduled report downgraded during %s",async stage=>{
+  const f=projectFixture(true,false,"history","job-history");
+  let release!:()=>void, waiting=false;
+  const pending=new Promise<void>(done=>{release=done;});
+  f.reportIO(async current=>{if(current===stage){waiting=true;await pending;}});
+  try {
+    await inspectSaved(f);await f.view.get('[data-testid="schedule-history-open"]').trigger("click");await flushPromises();
+    await f.view.get('[data-testid="schedule-original-report"]').trigger("click");await flushPromises();
+    expect(waiting).toBe(true);
+    const minimum=OnlineJobSchema.parse({jobId:"78",executionId:"79",agentId:"5",view:"active-status",scope:f.context.scope,
+      state:"running",cancelState:"none",executionReleased:false,canCancel:false});
+    await f.execution.inspect(minimum);
+    release();await flushPromises();
+    expect(f.execution.resultSelection).toEqual({kind:"agent",job:minimum});
+    expect(f.execution.report).toBeNull();
+    expect(f.executionCalls.map(call=>call.operation)).toEqual(stage==="originalJob"?[]:stage==="status"?["status"]:["status","report"]);
+    expect(f.view.get('[data-testid="run-pane-schedules"]').attributes("aria-current")).toBe("page");
+    expect(f.view.text()).toContain("关联记录已不可用，或当前成员无权查看。");
+    expect(f.execution.error).not.toContain("run-record-unavailable");
+  } finally {release();f.execution.setVisible(false);}
 });
 it('discards a report status lookup that finishes after switching owner and project', async () => {
   const f = projectFixture(true, false, 'history', 'job-history'); let release!: () => void;

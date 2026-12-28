@@ -79,9 +79,9 @@ if (role === 'worker') {
 } else if (role === 'coordinator') {
   let started = false;
   channel.subscribe(raw => {
-    const message = raw as { kind: string; runId: string; configuration?: DesktopStressConfiguration };
+    const message = raw as { kind: string; runId: string; configuration?: DesktopStressConfiguration; userStop?: true };
     if (message.runId !== outerRunId) { controller.abort(); return; }
-    if (message.kind === 'cancel') { controller.abort(new Error('local-run-cancelled')); return; }
+    if (message.kind === 'cancel') { controller.abort(message.userStop === true ? 'user' : new Error('local-run-cancelled')); return; }
     if (message.kind !== 'run' || started || !message.configuration) return;
     started = true; const configuration = message.configuration;
     void (async () => {

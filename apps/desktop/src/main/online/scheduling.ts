@@ -1,10 +1,10 @@
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
-import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,type CompiledWorkflowPlan} from '@apicc/core';
+import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,findProjectApi,resolveExecutionEnvironment,type CompiledWorkflowPlan} from '@apicc/core';
 import {prepareProjectFiles,selectRunMaterials,type PreparedProjectFiles} from '@apicc/execution/host';
 import {readBuildIdentity} from '@apicc/execution/buildIdentity';
 import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apicc/execution/contract';
-import { OnlineSchedulePreparationInputSchema as InputSchema, type OnlineSchedulePreparation, type OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
+import { OnlineSchedulePreparationInputSchema as InputSchema, OnlineScheduleReviewSchema, scheduleOrigin, type OnlineScheduleReview, type OnlineSchedulePreparation, type OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
 export type { OnlineSchedulePreparation, OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
 import {createExecutionRequest} from './client.js';
 import {assertAssetsScope} from './projectAssets.js';
@@ -30,6 +30,22 @@ export async function handleOnlineScheduling(deps: { session: OnlineSession; fet
     case 'options': return client.options(scope, signal);
     case 'list': return client.list(scope, input, signal);
     case 'detail': return client.detail(scope, input.id, signal);
+    case 'review': {
+      const row = await client.detail(scope, input.id, signal);
+      if (row.version !== input.expectedVersion) throw new Error('version_conflict');
+      const e = row.execution;
+      const request = createExecutionRequest(binding, deps.fetch);
+      const fixed = await request('GET', `workspaces/${scope.workspaceId}/projects/${scope.projectId}/execution-snapshots/${e.snapshotId}`, undefined, ExecutionSnapshotSchema);
+      assertAssetsScope(fixed.assets, input.context);
+      if (fixed.snapshotId !== e.snapshotId || fixed.assets.version !== row.snapshotVersion ||
+          fixed.assets.manifestHash !== row.manifestHash || e.preparation.manifestHash !== row.manifestHash ||
+          !isDeepStrictEqual(e.preparation.scope, scope)) throw new Error('fixed-input-mismatch');
+      const saved = await prepareProjectFiles(fixed.assets, { target: e.target, environmentId: e.environmentId,
+        profile: e.preparation.executionProfile, requestSettings: e.runConfig.requestSettings });
+      if (saved.scriptPlanDigest !== e.preparation.scriptPlanDigest) throw new Error('fixed-input-mismatch');
+      return OnlineScheduleReviewSchema.parse({ id: row.id, version: row.version, snapshotId: e.snapshotId,
+        snapshotVersion: row.snapshotVersion, manifestHash: row.manifestHash, ...describeTargets(saved) });
+    }
     case 'save': return client.save(scope, input.input, signal);
     case 'update': return client.update(scope, input.id, input.input, signal);
     case 'remove': await client.remove(scope, input.id, input.expectedVersion, signal); return null;
@@ -45,7 +61,24 @@ export async function handleOnlineScheduling(deps: { session: OnlineSession; fet
   return result;
 }
 
-type DiffValue={name?:string;ids?:string[];count?:number;version?:string;fingerprint?:string};
+type DiffValue=OnlineSchedulePreparation['snapshotDiff']['areas'][number]['after'];
+
+function describeTargets({prepared}:PreparedProjectFiles) {
+  const {snapshot,target,environmentId,selections}=prepared, project=snapshot.project;
+  const targetName=target.kind==='workflow'?project.workflows.find(item=>item.id===target.workflowId)?.name:
+    target.kind==='suite'?project.suites?.find(item=>item.id===target.suiteId)?.name:undefined;
+  const env=project.environments.find(item=>item.id===environmentId);
+  if(targetName===undefined||environmentId&&!env)throw new Error('fixed-input-mismatch');
+  const destinations=new Map<string,OnlineScheduleReview['destinations'][number]>();
+  for(const {asset,request} of selectCredentialRequests(snapshot,selections)){
+    const collectionId=findProjectApi(project,asset.contract.id)?.collection.id;
+    if(!collectionId)throw new Error('fixed-input-mismatch');
+    const source=request.baseUrl?'request':'environment';
+    const origin=scheduleOrigin(request.baseUrl||resolveExecutionEnvironment(project,collectionId,environmentId).baseUrl);
+    destinations.set(JSON.stringify([collectionId,source,origin]),{collectionId,source,origin});
+  }
+  return {targetName,environment:env?{id:env.id,name:env.name}:null,destinations:[...destinations.values()]};
+}
 
 function canonicalScheduleValue(value:unknown):unknown {
   if(Array.isArray(value))return value.map(canonicalScheduleValue);
@@ -128,19 +161,23 @@ export async function prepareOnlineSchedule(deps:{session:OnlineSession;fetch?:t
     const files:Record<string,unknown>={};const cases=p.prepared.selections.map(s=>{const driver=s.testCase?.dataDriver;if(driver&&'kind'in driver)datasetIds.add(driver.datasetId);else if(driver)files[driver.sourcePath]=e.materials.attachmentPaths?.[driver.sourcePath];return {apiId:s.asset.contract.id,caseId:s.testCase?.id,parameters:s.testCase?.parameters,driver};});
     return {cases,files,datasets:(p.prepared.snapshot.project.datasets??[]).filter(d=>datasetIds.has(d.id)),projectVariables:p.prepared.snapshot.project.variables,globals:p.prepared.snapshot.project.globals,...(e.target.kind==='workflow'?{inputs:e.target.inputs}:{})};
   };
-  const describe=(e:ScheduleExecution,p:PreparedProjectFiles):Array<{area:OnlineSchedulePreparation['snapshotDiff']['areas'][number]['area'];value:DiffValue}>=>[
-    {area:'target',value:{ids:[e.target.kind,e.target.kind==='suite'?e.target.suiteId:e.target.kind==='workflow'?e.target.workflowId:''],fingerprint:scheduleTargetFingerprint(e,p)}},
-    {area:'environment',value:{ids:p.prepared.environmentId?[p.prepared.environmentId]:[],fingerprint:fingerprint(p.prepared.snapshot.project.environments.find(env=>env.id===p.prepared.environmentId)??null)}},
+  const describe=(e:ScheduleExecution,p:PreparedProjectFiles):Array<{area:OnlineSchedulePreparation['snapshotDiff']['areas'][number]['area'];value:DiffValue}>=>{
+    const {targetName,environment,destinations}=describeTargets(p);
+    const origins=(source:'request'|'environment')=>[...new Set(destinations.filter(d=>d.source===source).map(d=>d.origin))];
+    return [
+    {area:'target',value:{name:targetName,origins:origins('request'),ids:[e.target.kind,e.target.kind==='suite'?e.target.suiteId:e.target.kind==='workflow'?e.target.workflowId:''],fingerprint:scheduleTargetFingerprint(e,p)}},
+    {area:'environment',value:{name:environment?.name,origins:origins('environment'),ids:p.prepared.environmentId?[p.prepared.environmentId]:[],fingerprint:fingerprint(p.prepared.snapshot.project.environments.find(env=>env.id===p.prepared.environmentId)??null)}},
     {area:'scripts',value:{count:p.scriptRequirements.length,fingerprint:p.scriptPlanDigest}},
     {area:'data',value:{count:p.prepared.selections.length,fingerprint:fingerprint(dataDefinition(e,p))}},
     {area:'materials',value:{ids:[...e.materials.credentials.map(c=>`${c.refId}:${c.mode}${c.mode==='fixed-version'?':'+c.version:''}`),...e.materials.attachments.map(a=>`${a.refId}:${a.version}:${a.hash}`)].sort(),fingerprint:fingerprint(e.materials)}},
     {area:'network',value:{version:e.network?.revision,ids:e.network?[...collectNetworkDependencies({configuration:e.network.configuration,selection:e.network.selection,environmentId:e.environmentId}).secretNeeds.map(n=>n.ref.id)].sort():[],fingerprint:fingerprint(e.network??null)}},
     {area:'runtime',value:{ids:[e.agentId,e.preparation.requiredCoreBuildId,e.preparation.runtimeCompatibilityId]}},
-  ];
+    ];
+  };
   let previous:ReturnType<typeof describe>|undefined;
   if(input.previous){
     const old=input.previous.execution;const fixed=old.snapshotId===snapshot.snapshotId?snapshot:await request('GET',`${path}/execution-snapshots/${old.snapshotId}`,undefined,ExecutionSnapshotSchema);assertAssetsScope(fixed.assets,input.context);
-    if(fixed.assets.manifestHash!==input.previous.manifestHash||fixed.assets.version!==input.previous.snapshotVersion||old.preparation.manifestHash!==fixed.assets.manifestHash)throw new Error('fixed-input-mismatch');
+    if(fixed.snapshotId!==old.snapshotId||fixed.assets.manifestHash!==input.previous.manifestHash||fixed.assets.version!==input.previous.snapshotVersion||old.preparation.manifestHash!==fixed.assets.manifestHash)throw new Error('fixed-input-mismatch');
     const prior=await prepareProjectFiles(fixed.assets,{...prepareInput,target:old.target,environmentId:old.environmentId,requestSettings:old.runConfig.requestSettings,profile:old.preparation.executionProfile});
     previous=describe(old,prior);
   }

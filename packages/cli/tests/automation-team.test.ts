@@ -302,6 +302,14 @@ it.each([false,true])("E06 one-time rescheduling previews and sends a paused rev
   expect(await run("schedule-update",{...patch,confirmation:preview.confirmation},cli)).toMatchObject({enabled:false,version:"4"});
   expect(calls.filter(c=>c.method==="PUT").map(c=>c.body)).toEqual([{expectedVersion:"3",enabled:false,rule:patch.rule}]);
 });
+it("E06 enabling a different fixed snapshot needs a new confirmation even if the version appears unchanged",async()=>{
+  const {run,calls,schedule}=await setup();
+  const action={scheduleId:"8",expectedVersion:"3",enabled:true};
+  const preview=await run("schedule-update",action);
+  schedule.execution.snapshotId="77";
+  await expect(run("schedule-update",{...action,confirmation:preview.confirmation})).rejects.toThrow();
+  expect(calls.some(c=>c.method==="PUT")).toBe(false);
+});
 it("E06 a past schedule cannot be previewed as enabled or dispatched",async()=>{
   const {run,calls,schedule}=await setup();
   schedule.rule.atUtc="2020-01-01T00:00:00Z";

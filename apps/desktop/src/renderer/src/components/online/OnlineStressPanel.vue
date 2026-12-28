@@ -23,7 +23,7 @@ import OnlineStressPreview from './OnlineStressPreview.vue';
 import { onlineStressMessages } from './onlineStressMessages.js';
 import { onlineSessionErrorKey } from '../../i18n/index.js';
 const props = defineProps<{ ai?: import("../../stores/ai.js").AiStore; execution: OnlineExecutionStore; readOnly?: boolean; shortcut?: StressTarget }>();
-const emit = defineEmits<{ record: [id: string]; cases: []; workflow:[] }>();
+const emit = defineEmits<{ record: [id: string]; records: []; cases: []; workflow:[] }>();
 const search = ref("");
 const linkedRecord = ref("");
 // An explicit history link must never fall back to a different run when its receipt expires.
@@ -158,6 +158,7 @@ function reveal(id: string, runId: string) {
   if (id !== selected.value) choosePlan(id);
   if (id !== selected.value) return false;
   linkedRecord.value = runId;
+  pane.value = "report";
   return true;
 }
 function restorePlan(id:string) {
@@ -170,6 +171,7 @@ function restorePlan(id:string) {
 }
 const stressDraft = computed(() => dirtyStressPlanId.value ? {
   id:dirtyStressPlanId.value, name:name.value, plan:plan.value, saving:saving.value, conflict:conflict.value, error:error.value,
+  discardState: () => [plan.value, baseline.value, editingInvalid.value],
 } : null);
 defineExpose({ stressDraft, restorePlan, confirmLeave, cancelPlan, reveal, dirtyStressPlanId, saving, displayedError: error });
 const agent = computed(() => props.execution.location.kind === 'agent' ? props.execution.agents?.agents.find(row => props.execution.location.kind === 'agent' && row.id === props.execution.location.agentId) : undefined);
@@ -184,7 +186,12 @@ const effectiveEnvironmentId = computed(() => plan.value?.environmentId ?? props
 const effectiveEnvironment = computed(() => project.value?.environments.find(env => env.id === effectiveEnvironmentId.value));
 const blocked = computed(() => !writable.value || !valid.value || !targetAvailable.value || dirty.value || !!removing.value);
 const canRun = computed(() => !blocked.value && !!preview.value?.confirmed);
-const cancelled = computed(() => error.value.split('Error: ').at(-1)?.trim() === 'local-run-cancelled');
+const cancelled = computed(() => {
+  if (error.value) return error.value.split('Error: ').at(-1)?.trim() === 'local-run-cancelled';
+  const current = receipt.value;
+  return current?.location.kind === 'local' && (current.localReport?.verdict === "cancelled"
+    || current.result?.output.kind === "stress" && current.result.output.result.verdict.status === "aborted");
+});
 const errorText = computed(() => {
   if (cancelled.value) return t('runRecords.cancelledLocal');
   const key = onlineSessionErrorKey(error.value);
@@ -329,7 +336,7 @@ async function run() {
         <h3>{{ en?'Recent reports':'最近运行' }}</h3>
         <button v-for="item in execution.submissions.filter(r=>r.target.stressPlanId).slice(0,5)" :key="item.runId"
           class="history-action" @click="emit('record',item.runId)">
-          <span>{{ item.target.stressTrial ? (en?'Trial · ':'试跑 · ') : '' }}{{ item.targetName }}</span>
+          <span>{{ item.target.stressTrial ? (en?'Trial · ':'试跑 · ') : '' }}{{ item.restoredStress ? t('runRecords.currentName',{name:item.targetName}) : item.targetName }}</span>
           <small>{{ item.locationName }} · {{ new Date(item.submittedAt).toLocaleTimeString(locale) }}</small>
         </button>
       </section>
@@ -361,9 +368,15 @@ async function run() {
           :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
           @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
         <template v-if="pane==='report'">
+          <p>{{ t("stressHistory.receipts") }} <button class="btn-quiet" data-testid="all-stress-records" @click="emit('records')">{{ t("stressHistory.records") }}</button></p>
           <p v-if="!execution.submissions.some(item=>item.target.stressPlanId===selected)">{{ t('stress.workbench.noReport') }}</p>
           <button class="record-row" v-for="item in execution.submissions.filter(r=>r.target.stressPlanId===selected)" :key="item.runId"
-            @click="emit('record',item.runId)">{{item.target.stressTrial?local('trialRecord'):item.targetName}} · {{item.locationName}} · {{new Date(item.submittedAt).toLocaleString(locale)}}</button>
+            :aria-current="linkedRecord === item.runId || undefined" @click="emit('record',item.runId)">
+            {{ item.target.stressTrial ? local('trialRecord') : item.restoredStress ? t('runRecords.currentName',{name:item.targetName}) : item.targetName }}
+            <template v-if="item.target.stressVersion"> · {{ local('saved',{version:item.target.stressVersion}) }}</template>
+            <template v-if="item.agentRef"> · #{{ item.agentRef.jobId }}</template>
+            · {{item.locationName}} · {{new Date(item.submittedAt).toLocaleString(locale)}}
+          </button>
         </template>
         <div v-show="pane==='settings'">
           <div class="fact location-row"><span class="fact-label">{{ t('onlineExecution.location') }}</span><strong>{{execution.location.kind==='local'?t('onlineExecution.local'):agent?.name??execution.location.agentId}}</strong></div>

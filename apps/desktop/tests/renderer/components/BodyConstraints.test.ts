@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { mount, enableAutoUnmount } from "@vue/test-utils";
+import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { reactive } from "vue";
 import type { SchemaNode, ModelAsset } from "@apicc/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
@@ -28,6 +28,23 @@ function json(content: string, schema: SchemaNode = order, models: ModelAsset[] 
 }
 
 describe("JSON field inputs", () => {
+  it("keeps empty contract bodies separate from malformed JSON and revalidates on input", async () => {
+    const { wrapper, body, click } = json("  \n");
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.get(test("json-values")).attributes("disabled")).toBeDefined();
+    expect(body.content).toBe("  \n");
+    body.content = "{";
+    await flushPromises();
+    expect(wrapper.get('[role="status"]').text()).toContain("JSON 语法错误");
+    body.content = '{"qty": 1}';
+    await flushPromises();
+    await click("json-values");
+    expect(wrapper.find(field("$.qty")).exists()).toBe(true);
+    body.content = "";
+    await flushPromises();
+    expect(wrapper.find(field("$.qty")).exists()).toBe(false);
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  });
   it("targets a concrete array index without rewriting large numbers, templates or a neighbouring field, and undoes", async () => {
     const source = '[{"qty":4,"active":true}, { "qty":7, "active":false,"id":900719925474099312345,"note":"{{user}}" }]';
     const { wrapper, body, click, select } = json(source, { kind: "array", items: order });

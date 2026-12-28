@@ -75,8 +75,8 @@ export interface RunResult {
   workflowId?: string;
   workflow?: { verdict?: "passed" | "failed" | "aborted"; total: number; passed: number; failed: number; skipped: number; entries: Array<{ entryId: string; kind: "workflow"; workflowId: string; suiteRow?: number; nodeKind?: string; label?: string; state?: string; skipReason?: string; failureKind?: CaseFailureKind; status: "passed" | "failed" | "skipped"; error?: string }> };
   reportingUnits?: ReportingUnitSummary;
-  suite?: { suiteRunId: string; projectId: string; definitionRevision: string; environmentId?: string; datasetId?: string; dataDigest?: string; verdict: "passed" | "failed" | "aborted"; total: number; passed: number; failed: number; skipped: number;
-    entries?: Array<{ entryId: string; kind: "case" | "workflow"; workflowId?: string; caseLocator?: CaseExecutionLocator; suiteRow?: number; status: "passed" | "failed" | "skipped" | "aborted"; skipReason?: "fail-fast" | "aborted"; error?: string }> };
+  suite?: { suiteRunId: string; rerun?: import("../testing/model.js").SuiteRerun; projectId: string; definitionRevision: string; environmentId?: string; datasetId?: string; dataDigest?: string; verdict: "passed" | "failed" | "aborted"; total: number; passed: number; failed: number; skipped: number;
+    entries?: Array<{ entryId: string; rerunDigest?: string; kind: "case" | "workflow"; workflowId?: string; caseLocator?: CaseExecutionLocator; suiteRow?: number; status: "passed" | "failed" | "skipped" | "aborted"; skipReason?: "fail-fast" | "aborted"; error?: string }> };
   collectionId: string;
   collectionName: string;
   envName?: string;

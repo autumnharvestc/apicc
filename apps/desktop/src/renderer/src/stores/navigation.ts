@@ -11,6 +11,7 @@ export interface Place {
   pane?: string;
   locator?: ApiLocator;
   item?: { caseId: string; scope: string };
+  evidenceRow?: import("../execution/evidenceRows.js").CaseRowSelection;
   report?: string;
   debugReading?: { id:string; exchange:number; scroll:number };
   jumped?: boolean;
@@ -24,11 +25,12 @@ export interface Place {
   apiSubView?: WorkbenchPosition["apiSubView"];
   section?: WorkbenchPosition["requestSection"];
   settingsSection?: string;
-  run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordQuery" | "recordFilter" | "recordKind" | "recordLocation" | "recordFrom" | "recordTo" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">;
+  run?: Pick<WorkbenchPosition, "localRecord" | "onlineRecord" | "launchTarget" | "launchSearch" | "recordQuery" | "recordFilter" | "recordKind" | "recordLocation" | "recordFrom" | "recordTo" | "recordScrollTop" | "scheduleId" | "scheduleSearch" | "scheduleFilter" | "scheduleListScroll" | "scheduleDetailScroll" | "notification">
+    & Partial<Pick<WorkbenchPosition, "scheduleHistory">>;
 }
 export function placeKey(p: Place) {
   const api = p.locator;
-  return JSON.stringify([p.view, p.pane, p.id, p.responseId, p.report, p.debugReading?.id, p.debugReading?.exchange, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope]);
+  return JSON.stringify([p.view, p.pane, p.id, p.responseId, p.report, p.debugReading?.id, p.debugReading?.exchange, api && [api.collectionId,api.folderIds,api.apiId], p.item?.caseId, p.item?.scope, p.evidenceRow?.index, p.evidenceRow?.outer]);
 }
 
 export function trail(limit = 60) {
@@ -70,7 +72,7 @@ export function trail(limit = 60) {
 }
 
 export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: ComputedRef<Place | null>,
-  restore: (target: Place, valid: () => boolean) => Promise<boolean>, unavailable: () => void) {
+  restore: (target: Place, valid: () => boolean) => Promise<boolean>, unavailable: (place?: Place) => void) {
   const trails = new WeakMap<WorkbenchPosition, ReturnType<typeof trail>>();
   const active = computed(() => {
     const scope = owner.value;
@@ -93,10 +95,10 @@ export function useNavigation(owner: ComputedRef<WorkbenchPosition>, here: Compu
     try {
       const ok = await restore(target, valid);
       if (!valid()) return;
-      if (!ok) { unavailable(); return; }
+      if (!ok) { unavailable(target); return; }
       if (destination) list.observe(target);
       else list.index.value = index;
-    } catch { if (valid()) unavailable(); }
+    } catch { if (valid()) unavailable(target); }
     finally { if (valid()) busy.value = false; }
   }
   // Resolving an API and opening one of its responses is a single visit.
@@ -122,4 +124,6 @@ export type DraftLink = {
   status?: string;
   blocked?: boolean;
   discard?: () => void;
+  /** Read only while the single-item confirmation is open. Never copied into navigation history. */
+  discardState?: () => unknown;
 };

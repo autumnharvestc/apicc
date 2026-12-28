@@ -384,6 +384,20 @@ describe('safe run evidence', () => {
     expect(panel.get('.raw-data').text()).toContain('MISMATCH');
   });
 
+  it('keeps location but explains why a different revision cannot replay a saved suite row', async () => {
+    const rerun = vi.fn();
+    const proof = evidence();
+    const inspect = async () => ({available:true,changed:true,definitionRevision:'next'});
+    const panel=mount(CaseEvidencePanel, {props:{evidence:proof, inspect, rerun, rerunScope:'Orders'}, global:{plugins:[language()]}});
+    await flushPromises();
+    expect(panel.get('[data-testid=evidence-rerun]').attributes()).toHaveProperty('disabled');
+    expect(panel.get('[data-testid=suite-replay-issue]').text()).toContain('重新运行套件');
+    expect(panel.find('[data-testid=evidence-revision-changed]').exists()).toBe(false);
+    await panel.get('[data-testid=evidence-locate]').trigger('click');
+    expect(panel.emitted('locate')).toHaveLength(1);
+    expect(rerun).not.toHaveBeenCalled();
+  });
+
   it('requires both capabilities for rerun, names the target and blocks deleted resources', async () => {
     const proof = evidence();
     const rerun = vi.fn(async () => {});

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
+import {webcrypto} from 'node:crypto';
+import {createProjectSnapshot} from '@apicc/core';
+import {OnlineExecutionResultSchema} from '../../../src/shared/online/execution.js';
 import {enableAutoUnmount,flushPromises,mount} from '@vue/test-utils';
-import {ContractWorkspaceSchema, StressPlanSchema} from '@apicc/core/schema';
+import {ContractWorkspaceSchema, StressPlanSchema, SuiteAssetSchema} from '@apicc/core/schema';
 import {workspaceFixture} from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import {createMemoryApi} from '../../../src/renderer/src/api/memory.js';
 import {createOnlineStore} from '../../../src/renderer/src/stores/online.js';
@@ -9,11 +12,15 @@ import {createOnlineProjectAdapter} from '../../../src/renderer/src/stores/onlin
 import {createI18nInstance} from '../../../src/renderer/src/i18n/index.js';
 import OnlineExecutionPanel from '../../../src/renderer/src/components/online/OnlineExecutionPanel.vue';
 import OnlineRunRecordsHost from '../../../src/renderer/src/components/online/OnlineRunRecordsHost.vue';
+import RecordFilters from '../../../src/renderer/src/components/RecordFilters.vue';
+import OnlineRunLaunch from '../../../src/renderer/src/components/online/OnlineRunLaunch.vue';
+import {buildSavedCaseInvocation} from '../../../src/renderer/src/execution/launch.js';
 import type {FullOnlineJob,OnlineExecutionContext,OnlineExecutionInput} from '../../../src/shared/online/execution.js';
 enableAutoUnmount(afterEach);
+afterEach(() => vi.unstubAllGlobals());
 const context:OnlineExecutionContext={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
 function job(id:string,owner=context):FullOnlineJob{return {jobId:id,executionId:String(Number(id)+1),agentId:'5',state:'ended',cancelState:'none',executionReleased:true,reportState:'archived',task:{protocolVersion:1,jobId:id,executionId:String(Number(id)+1),scope:owner.scope,submittedByUserId:owner.ownerId,contractProjectId:'00000000-0000-4000-8000-000000000018',snapshotId:'66',manifestHash:'a'.repeat(64),target:{kind:'workflow',workflowId:'00000000-0000-4000-8000-000000000091'},policyVersion:'0',requiredCoreBuildId:'b'.repeat(64),scriptPlanDigest:'c'.repeat(64),executionProfile:'no-script',runtimeCompatibilityId:'recorded-agent-runtime',dispatchKind:'dedicated-task',requiredCapabilities:['task:workflow']}};}
-function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>Promise<FullOnlineJob[]>){
+function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>Promise<FullOnlineJob[]>, stubPanel=true){
   const api=createMemoryApi(),calls:OnlineExecutionInput[]=[];
   api.onlineExecution=async input=>{calls.push(input);if(input.operation==='list')return list(input);throw Error(`unexpected ${input.operation}`);};
   const online=createOnlineStore({api,storage:sessionStorage}),execution=online.execution;
@@ -23,9 +30,270 @@ function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>
   execution.view={project,problems:[],assets:{...context.scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files:[]}};
   const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>false);
   const {i18n}=createI18nInstance();i18n.global.locale.value='zh-CN';
-  const view=mount(OnlineRunRecordsHost,{props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:true,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
-  return {view,online,execution,adapter,calls,i18n,stop(){execution.setVisible(false);adapter.stop();}};
+  const view=mount(OnlineRunRecordsHost,{props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:stubPanel,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
+  return {view,online,execution,adapter,calls,i18n,api,stop(){execution.setVisible(false);adapter.stop();}};
 }
+async function startReplay(location: "local" | "agent") {
+  vi.stubGlobal("crypto",webcrypto);
+  const source = job("201"), replay = job("301");
+  const f = fixture(async () => [source], false);
+  const {execution, view} = f;
+  const project = execution.project!, collection = project.collections[0]!, api = collection.apis[0]!;
+  const locator = {collectionId:collection.id, folderIds:[], apiId:api.contract.id, caseId:"paid", scope:"base"};
+  api.cases = [{id:"paid",name:"Paid",scope:"base",parameters:{},assertions:[],preOperations:[],postOperations:[]}];
+  const entryId = crypto.randomUUID(), suiteId = crypto.randomUUID(), suiteRunId = crypto.randomUUID();
+  const suite = SuiteAssetSchema.parse({formatVersion:1,id:suiteId,name:"Orders",selection:{kind:"explicit",
+    entries:[{id:entryId,kind:"case",collectionId:collection.id,folderIds:[],apiId:api.contract.id,caseId:"paid"}]}});
+  project.suites = [suite];
+  execution.saved = JSON.stringify(project);
+  const definitionRevision = createProjectSnapshot(project).definitionRevision, dataDigest = "sha256:" + "b".repeat(64);
+  const target = {kind:"suite" as const,suiteId,allowDraft:false};
+  source.task.target = target;
+  replay.task.target = {...target, rerun:{sourceRunId:suiteRunId,projectId:project.id,entryId,definitionRevision,dataDigest,rowIndex:1}};
+  for (const remote of [source,replay]) {
+    remote.task.contractProjectId = project.id;
+    remote.task.requiredCapabilities = ["task:suite"];
+  }
+  const counts = {total:1,passed:1,failed:0,skipped:0};
+  const output = (id:string, name:string) => ({kind:"suite",result:{...counts,collectionId:suiteId,collectionName:"Orders",
+    startedAt:"2026-11-01T00:00:00Z",finishedAt:"2026-11-01T00:00:02Z",
+    suite:{...counts,suiteRunId:id,projectId:project.id,definitionRevision,verdict:"passed",
+      entries:[{entryId,kind:"case",status:"passed",caseLocator:locator,rerunDigest:dataDigest}]},
+    cases:[{entryId,apiId:locator.apiId,apiName:"Orders",caseId:"paid",caseName:name,row:1,passed:true,durationMs:23,assertions:[],
+      evidence:{identity:{projectId:project.id,definitionRevision,locator,suiteRunId:id,entryId,rowIndex:1},
+        state:"collected",truncated:false,scriptDiagnostics:"not-collected"}}]}});
+  let submit!:(response:unknown)=>void, deliver!:(response:unknown)=>void;
+  const submission = new Promise<unknown>(resolve=>{submit=resolve;});
+  const report = new Promise<unknown>(resolve=>{deliver=resolve;});
+  f.api.onlineExecution = async input => {
+    f.calls.push(input);
+    if (input.operation==="list") return [source];
+    if (input.operation==="run") {
+      if (input.target.kind==="suite" && input.target.rerun) return OnlineExecutionResultSchema.parse(await submission);
+      return OnlineExecutionResultSchema.parse({location:{kind:"local"},runId:input.runId,snapshotId:"66",manifestHash:definitionRevision,
+        runtimeCompatibilityId:"fixture",scriptTimeoutMs:3000,output:output(suiteRunId,"Original case")});
+    }
+    if (input.operation==="report") return OnlineExecutionResultSchema.parse(input.runId==="201"
+      ? {executionId:"202",verdict:"passed",output:output(suiteRunId,"Original case")} : await report);
+    if (input.operation==="status") return input.runId==="201" ? source : replay;
+    throw Error("unexpected " + input.operation);
+  };
+  if (location==="agent") {
+    execution.selectLocation({kind:"agent",agentId:"5"});
+    execution.agents = {agents:[{id:"5",name:"Agent 5",availability:"available",runtime:{},configuration:{status:"applied"}}]} as never;
+  } else await execution.run(target);
+  const originalKey = location==="agent" ? "5/201/202" : execution.submissions[0]!.runId;
+  await view.setProps({pane:"records"}); await flushPromises();
+  await view.get('[data-testid="record-search"]').setValue(originalKey);
+  await view.get('[data-record]').trigger("click"); await flushPromises();
+  await view.get('[data-testid="record-open-report"]').trigger("click");
+  const position = view.getComponent(RecordFilters).props("position");
+  const original = position.onlineRecord;
+  f.calls.length = 0;
+  const confirm = vi.spyOn(window,"confirm").mockReturnValue(true);
+  await vi.waitFor(() => expect(view.get<HTMLButtonElement>('[data-testid="evidence-rerun"]').element.disabled).toBe(false));
+  try { await view.get('[data-testid="evidence-rerun"]').trigger("click"); await flushPromises(); }
+  finally { confirm.mockRestore(); }
+  expect(f.calls).toMatchObject([{operation:"run",location:{kind:location},target:replay.task.target}]);
+  expect(position.onlineRecord).toEqual({runId:execution.submissions[0]!.runId});
+  return {...f,position,original,originalKey,submit,replay,deliver,
+    result:{executionId:"302",verdict:"passed",output:output(crypto.randomUUID(),"Replayed case")}};
+}
+it.each(["local","agent"] as const)("restores the %s source report and filters only when replay preparation is refused",async location=>{
+  const f = await startReplay(location);
+  try {
+    f.submit({kind:"not-submitted",reason:"attachment-unavailable",paths:["orders.csv"]});
+    await flushPromises();
+    expect(f.position.onlineRecord).toEqual(f.original);
+    expect(f.view.get<HTMLInputElement>('[data-testid="record-search"]').element.value).toBe(f.originalKey);
+    expect(f.view.get('[aria-current="true"][data-record]').attributes("data-record")).toBe(f.originalKey);
+    expect(f.view.get('[data-testid="record-open-report"]').attributes("aria-expanded")).toBe("true");
+    expect(f.view.get(".report-body").text()).toContain("Original case");
+    expect(f.execution.submissions).toHaveLength(location==="local" ? 1 : 0);
+    await f.execution.refreshActive(); await flushPromises();
+    expect(f.view.get('[role="alert"]').text()).toMatch(/文件不可用.*orders\.csv/);
+    expect(f.calls.filter(call=>call.operation==="run")).toHaveLength(1);
+  } finally { f.stop(); }
+});
+it("does not restore a refused replay over a newer selection",async()=>{
+  const f = await startReplay("local");
+  try {
+    await f.view.get('[data-record="5/201/202"]').trigger("click"); await flushPromises();
+    f.submit({kind:"not-submitted",reason:"preparation-failed"}); await flushPromises();
+    expect(f.position.onlineRecord).toEqual({agentId:"5",jobId:"201",executionId:"202"});
+    expect(f.execution.report?.executionId).toBe("202");
+    expect(f.position.recordQuery).toBe("");
+    expect(f.view.find('[role="alert"]').exists()).toBe(false);
+  } finally { f.stop(); }
+});
+it("keeps an unconfirmed replay selected without resubmitting it",async()=>{
+  const f = await startReplay("agent");
+  try {
+    const pending = f.position.onlineRecord;
+    f.submit(Promise.reject(Error("transport lost"))); await flushPromises();
+    expect(f.position.onlineRecord).toEqual(pending);
+    expect(f.execution.submissions).toHaveLength(1);
+    expect(f.view.get('[data-testid="online-selected-run"]').text()).toContain("提交结果未确定");
+    expect(f.calls.map(call=>call.operation)).toEqual(["run"]);
+  } finally { f.stop(); }
+});
+it.each(["immediate","polled"])("loads the selected agent replay archive once (%s) and enables report export",async timing=>{
+  const f = await startReplay("agent");
+  try {
+    f.submit(timing==="polled" ? {...f.replay,state:"running",executionReleased:false,reportState:"pending"} : f.replay);
+    await flushPromises();
+    if (timing==="polled") {
+      expect(f.calls.map(call=>call.operation)).toEqual(["run"]);
+      await f.execution.refreshActive(); await flushPromises();
+    }
+    expect(f.position.onlineRecord).toEqual({agentId:"5",jobId:"301",executionId:"302"});
+    expect(f.view.get('[data-record="5/301/302"]').attributes("aria-current")).toBe("true");
+    expect(f.calls.filter(call=>call.operation==="report")).toEqual([{operation:"report",context,location:{kind:"agent",agentId:"5"},runId:"301"}]);
+    f.deliver(f.result); await flushPromises();
+    await f.view.get('[data-testid="record-open-report"]').trigger("click");
+    expect(f.view.get(".report-body").text()).toContain("Replayed case");
+    expect(f.view.get('[data-testid="online-suite-export"]').attributes("disabled")).toBeUndefined();
+  } finally { f.stop(); }
+});
+it("keeps the agent report readable but blocks export and replay when the requested data row differs",async()=>{
+  const f = await startReplay("agent");
+  try {
+    const target=f.replay.task.target;
+    if (target.kind!=="suite" || !target.rerun) throw Error("missing replay target");
+    target.rerun.rowIndex=0;
+    f.submit(f.replay); await flushPromises();
+    f.deliver(f.result); await flushPromises();
+    await f.view.get('[data-testid="record-open-report"]').trigger("click");
+    expect(f.view.get(".report-body").text()).toContain("Replayed case");
+    expect(f.view.find('[data-testid="online-suite-export"]').exists()).toBe(false);
+    expect(f.view.find('[data-testid="evidence-rerun"]:enabled').exists()).toBe(false);
+    expect(f.calls.filter(call=>call.operation==="run")).toHaveLength(1);
+  } finally { f.stop(); }
+});
+it("shows an archive access refusal without retaining the revoked selection",async()=>{
+  const f = await startReplay("agent");
+  try {
+    f.submit(f.replay); await flushPromises();
+    expect(f.calls.map(call=>call.operation)).toEqual(["run","report"]);
+    f.deliver(Promise.reject(Error("HTTP 403 forbidden"))); await flushPromises();
+    expect(f.view.get('[role="alert"]').text()).toBe("关联记录已不可用，或当前成员无权查看。");
+    expect(f.position.onlineRecord).toBeNull();
+    expect(f.execution.report).toBeNull();
+    expect(f.view.find('[data-testid="record-open-report"]').exists()).toBe(false);
+  } finally { f.stop(); }
+});
+it.each(["selection","context","downgrade"])("discards a delayed replay report after a change of %s",async change=>{
+  const f = await startReplay("agent");
+  try {
+    f.submit(f.replay); await flushPromises();
+    expect(f.calls.map(call=>call.operation)).toEqual(["run","report"]);
+    if (change==="selection") await f.view.get('[data-record="5/201/202"]').trigger("click");
+    if (change==="context") f.execution.activate({...context,ownerId:"9"});
+    if (change==="downgrade") {
+      f.api.onlineExecution = async () => [{agentId:"5",jobId:"301",executionId:"302",scope:context.scope,
+        view:"active-status",state:"running",cancelState:"none",executionReleased:false,canCancel:true}];
+      await f.execution.refresh();
+    }
+    await flushPromises();
+    f.deliver(f.result); await flushPromises();
+    expect(f.execution.report?.executionId).toBe(change==="selection" ? "202" : undefined);
+    expect(f.view.text()).not.toContain("Replayed case");
+    if (change==="selection") expect(f.position.onlineRecord).toEqual(f.original);
+  } finally { f.stop(); }
+});
+it.each(["submitting","running","archived","refresh-race","denied","back-to-list"])("tracks the selected saved case from launch to its debug archive once (%s)",async phase=>{
+  const f = fixture(async()=>[], false);
+  const {execution,view} = f;
+  let acknowledge!:(value:FullOnlineJob)=>void;
+  const accepted = new Promise<FullOnlineJob>(resolve=>{acknowledge=resolve;});
+  try {
+    const project = execution.project!, collection = project.collections[0]!;
+    const locator = {...context.scope,projectId:project.id,collectionId:collection.id,folderIds:[],apiId:collection.apis[0]!.contract.id};
+    const invocation = buildSavedCaseInvocation(locator,{caseId:"paid",scope:"base"});
+    const archived = job("401");
+    archived.task.contractProjectId = project.id;
+    archived.task.target = {kind:"debug",invocation};
+    archived.task.requiredCapabilities = ["task:debug"];
+    const running:FullOnlineJob = {...archived,state:"running",executionReleased:false,reportState:"pending"};
+    const startedAt = "2026-11-01T00:00:00Z", finishedAt = "2026-11-01T00:00:02Z";
+    let remote = phase==="archived" || phase==="denied" ? archived : running;
+    f.api.onlineExecution = async input=>{
+      f.calls.push(input);
+      if (input.operation==="run") return accepted;
+      if (input.operation==="list") return phase==="submitting" ? [] : [remote];
+      if (input.operation==="status") return remote;
+      if (input.operation==="report" && phase==="denied") throw Error("HTTP 403 forbidden");
+      if (input.operation==="report") return {executionId:"402",verdict:"passed",output:{kind:"debug",result:{
+        runId:"debug-case-402",source:{sourceKind:"asset",locator,sourceApiRevision:"fixed"},mode:"case",startedAt,finishedAt,
+        sourceProjectRevision:"project",executionSnapshotRevision:"snapshot",
+        run:{collectionName:"Orders",startedAt,finishedAt,total:1,passed:1,failed:0},outcomes:[],exchanges:[],exchangeTotal:0,omittedExchangeCount:0,
+        replay:{mode:"case",sourceKind:"asset",case:invocation.case,parameters:{},fields:[],available:false},console:[],warnings:[]}}};
+      throw Error("unexpected " + input.operation);
+    };
+    execution.selectLocation({kind:"agent",agentId:"5"});
+    const submitted = execution.run(archived.task.target);
+    const receipt = execution.submissions[0]!;
+    if (phase!=="submitting") { acknowledge(remote); await submitted; }
+    if (phase==="refresh-race") remote = archived;
+    view.getComponent(OnlineRunLaunch).vm.$emit("records",receipt.runId);
+    await view.setProps({pane:"records"}); await flushPromises();
+    if (phase==="denied") {
+      expect(view.getComponent(RecordFilters).props("position").onlineRecord).toBeNull();
+      expect(view.get('[role="alert"]').text()).toBe("关联记录已不可用，或当前成员无权查看。");
+      expect(f.calls.filter(call=>call.operation==="report")).toHaveLength(1);
+      return;
+    }
+    if (phase==="back-to-list") await view.get(".record-back").trigger("click");
+    remote = archived;
+    acknowledge(remote); await submitted;
+    await execution.refreshActive(); await flushPromises();
+    await execution.refresh(); await flushPromises();
+    if (phase==="back-to-list") {
+      expect(f.calls.some(call=>call.operation==="report")).toBe(false);
+      expect(execution.report).toBeNull();
+      return;
+    }
+    expect(view.getComponent(RecordFilters).props("position").onlineRecord).toEqual({agentId:"5",jobId:"401",executionId:"402"});
+    expect(f.calls.filter(call=>call.operation==="report")).toEqual([{operation:"report",context,location:{kind:"agent",agentId:"5"},runId:"401"}]);
+    expect(receipt.agentDebugLink).toMatchObject({runId:"debug-case-402",result:"passed"});
+    expect(view.get('[data-testid="record-open-report"]').attributes("aria-expanded")).toBe("false");
+  } finally { f.stop(); }
+});
+it("withholds a returning record when its status read predates a downgrade",async()=>{
+  const remote = job("201");
+  remote.state="running";remote.executionReleased=false;remote.reportState="pending";
+  const minimum={jobId:"201",executionId:"202",agentId:"5",scope:context.scope,view:"active-status",
+    state:"running",cancelState:"none",executionReleased:false,canCancel:true} as const;
+  const f=fixture(async()=>[remote]);
+  const original=f.api.onlineExecution;
+  let release!:()=>void, statuses=0;
+  const pending=new Promise<void>(done=>{release=done;});
+  f.api.onlineExecution=async input=>{
+    if (input.operation==="status") {
+      if (++statuses===1) {await pending;return remote;}
+      return minimum;
+    }
+    if (input.operation==="list" && statuses>=2) return [minimum];
+    return original(input);
+  };
+  try {
+    await f.view.setProps({pane:"records"});await flushPromises();
+    await f.view.get('[data-record="5/201/202"]').trigger("click");
+    await f.view.setProps({pane:"launch"});
+    await f.view.setProps({pane:"records"});await flushPromises();
+    expect(statuses).toBe(1);
+    await f.execution.refreshActive();
+    expect(f.execution.jobs).toEqual([minimum]);
+    release();await flushPromises();
+    expect(f.execution.jobs).toEqual([minimum]);
+    expect(f.execution.report).toBeNull();
+    expect(f.execution.resultSelection).toBeNull();
+    expect(f.view.find(".record-detail .record-heading").exists()).toBe(false);
+    expect(f.view.get('[role="alert"]').text()).toBe("关联记录已不可用，或当前成员无权查看。");
+    expect(statuses).toBe(2);
+    expect(f.calls.every(call=>call.operation==="list")).toBe(true);
+  } finally {release();f.stop();}
+});
 it("links a stress receipt to its exact saved plan and run, keeping the version after a remote deletion", async () => {
   const f = fixture(async () => []);
   try {

@@ -48,7 +48,7 @@ export async function createLocalStressWorkerDeps(schedule: StressSchedule, opti
         if (!("vuId" in command)) throw new Error("worker-incompatible");
         const vu = state.vus.get(command.vuId); if (!vu || vu.closed) throw new Error("worker-incompatible");
         if ("iterationId" in command && command.iterationId !== vu.iteration) throw new Error("worker-incompatible");
-        if (command.type === "record-target") { options.gate.recordTarget?.(command.target); return {}; }
+        if (command.type === "record-target") { vu.host.gate.recordTarget?.(command.target); return {}; }
         if (command.type === "phase-at") {
           if (command.stageId !== vu.stage || !vu.host.observationAt) throw new Error("worker-incompatible");
           const current = vu.host.observation().atMs;

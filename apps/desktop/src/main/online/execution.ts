@@ -1,5 +1,7 @@
 import { AttachmentBindingsSchema, AttachmentUsesSchema, PreparationRefusalSchema } from "../../shared/online/execution.js";
 import { ProjectCollaborationAccessSchema } from "@apicc/execution/client/collaboration";
+import { createSuiteExporter } from "./suiteExport.js";
+import { suiteTaskMatches } from "../../shared/online/suiteIdentity.js";
 import { applicablePrivateVariables, type DebugIdentity } from "@apicc/core";
 import { privateStore, remoteAddress } from "../privateVariables.js";
 import { z } from "zod";
@@ -21,14 +23,18 @@ import { encodeContractProjectFiles } from "@apicc/core";
 import { createOnlineLocalCredentialStore } from "./projectCredentials.js";
 import type { PluginsRuntime } from "../plugins/runtime.js";
 import { importDatasetContent, exportDatasetContent } from "../datasetExchange.js";
-import { runDesktopStress, type DesktopStressConfiguration } from './stressProcess.js';
-import { FullOnlineJobSchema, onlineJobScope } from '../../shared/online/execution.js';
+import { runDesktopStress, UserStressStop, type DesktopStressConfiguration } from './stressProcess.js';
+import { FullOnlineJobSchema, InvocationOutputSchema, onlineJobScope, type FullOnlineJob } from '../../shared/online/execution.js';
 import { createOnlineDebugHistory } from './debugHistory.js';
 import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 
 type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
 export function createOnlineExecutionHost(deps: { session: OnlineSession; protocolHomeDir?: string; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'];
+  pickSuiteDirectory?: (locale:"zh-CN"|"en")=>Promise<string>;
+  assertLocalOwner?: (owner: object, context: OnlineExecutionInput["context"], runId: string) => void;
+  localRunLifetime?: (runId: string, retained: boolean) => void;
   saveRecovery?: import("../saveRecovery.js").SaveRecovery }) {
+  const suiteExports = createSuiteExporter();
   const history = deps.debugHistory && createOnlineDebugHistory(deps.debugHistory, deps.debugHistoryPreferences);
   async function rememberDebug<T>(context: OnlineExecutionInput['context'], value: T, owner?:DebugIdentity): Promise<T> {
     const local = OnlineLocalResultSchema.safeParse(value);
@@ -62,7 +68,14 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
   let localStore: SecretStore | undefined;
   const getLocalStore = () => localStore ??= deps.localStore?.() ?? createSystemSecretStore({ privateRoot: defaultCredentialPrivateRoot() });
   const privateVariables=(context:OnlineExecutionInput["context"],projectId:string)=>privateStore(deps.session).capture(remoteAddress(context,projectId));
-  const member = createMemberExecutionClient({ ...deps, localStore: getLocalStore, privateVariables });
+  // Both local runners are addressed through the same status/cancel/report channel.
+  const retainedMemberRuns = new Set<string>();
+  const member = createMemberExecutionClient({ ...deps, localStore: getLocalStore, privateVariables,
+    localRunLifetime(id, retained) {
+      if (retained) retainedMemberRuns.add(id); else retainedMemberRuns.delete(id);
+      deps.localRunLifetime?.(id, retained);
+    },
+  });
 
   // Stress retains its desktop process orchestration; ordinary member execution uses the shared client.
   async function runStress(input: Extract<OnlineExecutionInput,{operation:'run'}>, batch?: {
@@ -187,7 +200,16 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
                   return runDesktopStress({ protocolVersion: 1, identity: { context: input.context, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, runtimeCompatibilityId, scriptPlanDigest: prepared.scriptPlanDigest }, assets: snapshot.assets, prepare: { ...fixedPrepare, profile: prepared.prepared.profile }, deadlineAt: Date.now() + remainingMs, cancelGraceMs: policy.cancelGraceMs, workspaceRoot: files.workspaceRoot, preparedTestData: data, privateVariables:applicablePrivateVariables(prepared.prepared.snapshot.project,privateVariables(input.context,contractScope.projectId),prepared.prepared.environmentId), credentials: { scope: contractScope, versions: { ...credentialBindings.versions }, values }, ...(fixedNetwork ? { network: fixedNetwork } : {}), ...(pluginSnapshot ? { pluginSnapshot } : {}) }, abort.signal,value=>{processObservation=value;});
               });
             });
-            binding.assertCurrent(); checkAlive();
+            binding.assertCurrent();
+            // A user stop can return a final, partial report during the child's
+            // grace period. The IPC channel already checked the outer run ID.
+            // Deadlines, owner shutdown and unverified output remain failures.
+            if (!closed && !agent && abort.signal.reason instanceof UserStressStop) {
+              const stopped = InvocationOutputSchema.safeParse(result);
+              if (!stopped.success || stopped.data.kind !== "stress" || stopped.data.result.verdict.status !== "aborted"
+                || stopped.data.result.projectId !== prepared.prepared.snapshot.project.id
+                || stopped.data.result.definitionRevision !== prepared.prepared.snapshot.definitionRevision) checkAlive();
+            } else checkAlive();
             if (agent) return result as z.infer<typeof OnlineJobSchema>;
             const workerCount = prepared.prepared.stressRunConfig?.workerCount;
             return OnlineLocalResultSchema.parse({ ...(Object.keys(input.materials.attachmentPaths ?? {}).length ? { attachmentPaths: input.materials.attachmentPaths } : {}), location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(workerCount ? { localStress: { workerCount, processBudget: workerCount === 1 ? 1 : workerCount + 1, runtime: { coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId },...(processObservation?{processObservation}:{}) } } : {}), output: JSON.parse(JSON.stringify(result)) });
@@ -205,14 +227,29 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
   }
   return {
     hasActiveLocalStress: () => Array.from(localRuns.values()).some(run => !run.settled),
+    clearSuiteExports: suiteExports.clearOwner,
     async close() { closed = true; await member.close(); for (const run of localRuns.values()) run.abort.abort(new Error("local-run-cancelled")); await Promise.allSettled([...localRuns.values()].map(run => run.completion)); localRuns.clear(); },
-    async handle(raw: OnlineExecutionInput, trusted: { signal?: AbortSignal; preparationStatus?:boolean } = {}): Promise<unknown> {
+    async handle(raw: OnlineExecutionInput, trusted: { signal?: AbortSignal; preparationStatus?:boolean; owner?: object } = {}): Promise<unknown> {
       // Material/identity checks deliberately precede any request to the server.
       const binding = deps.session.captureExecution(raw.context);
       if (raw.operation === "run" && raw.location.kind === "agent" && raw.localOnlyRefIds.length) throw new Error("local-material-required");
       const input = OnlineExecutionInputSchema.parse(raw);
       const request = createExecutionRequest(binding, deps.fetch);
       const path = `workspaces/${input.context.scope.workspaceId}/projects/${input.context.scope.projectId}`;
+      const assertLocalOwner = (runId: string) => {
+        binding.assertCurrent();
+        if (closed || !trusted.owner || !deps.assertLocalOwner) throw Error("suite-export-unavailable");
+        deps.assertLocalOwner(trusted.owner, input.context, runId);
+      };
+      const historyRevision = async () => {
+        const access = await request("GET", path + "/access", undefined, ProjectCollaborationAccessSchema).catch(error => {
+          // Unknown server error codes lose their status across the IPC boundary.
+          if (error instanceof OnlineApiError && [401, 403].includes(error.status)) throw Error("forbidden");
+          throw error;
+        });
+        if (!access.accountEnabled || !access.member || !access.capabilities.includes("history.read")) throw Error("forbidden");
+        return [access.accessRevision, access.membershipEpoch].join("/");
+      };
       const projectAgents = () => request("GET", `${path}/execution-agents`, undefined, ProjectExecutionAgentsSchema);
       const memberMaterials = () => createMemberMaterialsClient({ baseUrl: binding.serverId, token: binding.token, fetch: deps.fetch ?? globalThis.fetch });
       async function materialResponse<T>(pending: Promise<T>): Promise<T> {
@@ -229,6 +266,53 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
         return job;
       };
       switch (input.operation) {
+        case "finishSuiteExport": {
+          if (!trusted.owner) throw Error("suite-export-unavailable");
+          return suiteExports.finish(trusted.owner,input.context,input.ticket,input.save);
+        }
+        case "prepareSuiteExport": {
+          const { source, context }=input;
+          const choose = deps.pickSuiteDirectory;
+          if (!trusted.owner || !choose) throw Error("suite-export-unavailable");
+          let revision:string|undefined;
+          return suiteExports.prepare(trusted.owner,context,source,{
+            choose:()=>choose(input.locale ?? "zh-CN"),
+            assertCurrent() {
+              binding.assertCurrent();
+              if (closed) throw Error("suite-export-unavailable");
+              if (source.location.kind==="local") assertLocalOwner(source.runId);
+            },
+            async check(){
+              const current=await historyRevision();
+              if (revision!==undefined && current!==revision) throw Error("suite-export-unavailable");
+              revision=current;
+            },
+            async read(){
+              const signal=AbortSignal.timeout(30000);
+              let task:FullOnlineJob["task"]|undefined;
+              if ("executionId" in source) {
+                const job=await member.status(context,source.location,source.runId,signal);
+                if (!("task" in job)) throw Error("forbidden");
+                if (job.jobId!==source.runId || job.executionId!==source.executionId
+                    || job.jobId!==job.task.jobId || job.executionId!==job.task.executionId
+                    || job.task.contractProjectId!==source.projectId || job.task.target.kind!=="suite"
+                    || job.task.target.suiteId!==source.suiteId) throw Error("suite-export-unavailable");
+                if (job.reportState!=="archived") throw Error("job_not_found");
+                task=job.task;
+              } else {
+                // Unlike an agent history read, the local receipt never goes to the server.
+                const assets=await request("GET",path+"/assets",undefined,ProjectAssetsSchema);
+                assertAssetsScope(assets,context);
+                if (assets.contractProjectId!==source.projectId) throw Error("suite-export-unavailable");
+              }
+              const receipt=await member.report(context,source.location,source.runId,signal);
+              if ("executionId" in source ? !("executionId" in receipt) || receipt.executionId!==source.executionId
+                : !("runId" in receipt) || receipt.runId!==source.runId) throw Error("suite-export-unavailable");
+              if (receipt.output?.kind!=="suite" || task && !suiteTaskMatches(receipt.output.result,task)) throw Error("suite-export-unavailable");
+              return receipt.output.result;
+            },
+          });
+        }
         case 'debugHistoryList': case 'debugHistoryGet': {
           if (!history) throw new Error('online-debug-history-unavailable');
           const assets = await request('GET', `${path}/assets`, undefined, ProjectAssetsSchema);
@@ -418,7 +502,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
           if(input.location.kind==='local'&&localRuns.has(input.runId)) {
             const run=localRuns.get(input.runId)!;
             if(run.context!==contextKey(input))throw new Error('local-run-unavailable-no-backend-handoff');
-            if(input.operation==='cancel'&&!run.settled)run.abort.abort(new Error('local-run-cancelled'));
+            if(input.operation==='cancel'&&!run.settled)run.abort.abort(new UserStressStop());
             if (input.operation === 'report' && trusted.signal) {
               signal.throwIfAborted(); let detach = () => {};
               try {
@@ -430,13 +514,31 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
             }
             return run.result??run.failure??await run.completion.catch(()=>run.failure!);
           }
-          if(input.operation==='cancel')return member.cancel(input.context,input.location,input.runId,signal);
           // Legacy local status waits for its original result; the member API exposes nonblocking status.
-          if(input.operation==='report'||input.location.kind==='local') {
-            const value = await member.report(input.context,input.location,input.runId,signal);
-            return rememberDebug(input.context, value);
+          if (input.operation === "status" && input.location.kind === "agent")
+            return member.status(input.context,input.location,input.runId,signal);
+          const value = input.operation === "cancel"
+            ? await member.cancel(input.context,input.location,input.runId,signal, { retainAbortedDebug: input.location.kind === "local" })
+            : await member.report(input.context,input.location,input.runId,signal);
+          // The member client's local cache has no live server authorization.
+          // Inspect the actual payload, including terminal cancel/status replies.
+          const output = "output" in value && value.output;
+          if (input.location.kind === "local" && output && (output.kind === "suite" || output.kind === "failure" && output.targetKind === "suite")) {
+            const runId = input.runId;
+            assertLocalOwner(runId);
+            const revision = await historyRevision();
+            assertLocalOwner(runId);
+            const assets = await request("GET", path + "/assets", undefined, ProjectAssetsSchema);
+            assertAssetsScope(assets, input.context);
+            const projectId = output.result.suite?.projectId ?? output.result.projectId;
+            if (!projectId || assets.contractProjectId !== projectId || output.result.projectId && output.result.projectId !== projectId)
+              throw Error("run-record-unavailable");
+            if (await historyRevision() !== revision) throw Error("forbidden");
+            signal.throwIfAborted();
+            assertLocalOwner(runId);
+            return value;
           }
-          return member.status(input.context,input.location,input.runId,signal);
+          return input.operation === "cancel" ? value : rememberDebug(input.context, value);
         }
         case "stressBatch": {
           const jobs=await request("GET","jobs/"+input.jobId+"/stress-batch",undefined,z.array(FullOnlineJobSchema).max(8));
@@ -444,6 +546,9 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
           return jobs.map(assertJob);
         }
         case "run": {
+          if (input.location.kind === "local" &&
+              (localRuns.has(input.runId) || (input.target.kind === "stress" && retainedMemberRuns.has(input.runId))))
+            throw new Error("run-already-started");
           const attachmentRefusal = (error: unknown) => {
             if (trusted.preparationStatus && error instanceof AttachmentPreparationError)
               return { kind: "not-submitted", reason: "attachment-unavailable", paths: error.paths };

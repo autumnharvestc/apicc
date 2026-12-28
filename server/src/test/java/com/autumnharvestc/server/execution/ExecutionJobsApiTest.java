@@ -108,6 +108,25 @@ abstract class JobsFixture {
 
 class ExecutionJobsApiTest extends StressJobsFixture {
     @Autowired com.autumnharvestc.server.access.AccessFixtureRevisions versions;
+    @Test void preservesOneRowSuiteTargetAndRejectsUnknownSelectors() throws Exception {
+        var f=fixture();
+        var rerun=new LinkedHashMap<String,Object>(Map.of("sourceRunId",UUID,"projectId",UUID,
+            "definitionRevision",HASH,"dataDigest","sha256:"+HASH,"entryId",UUID,"suiteRow",1));
+        var target=Map.of("kind","suite","suiteId",UUID,"allowDraft",false,"datasetId",UUID,"rerun",rerun);
+        var submit=submission(f,"exact-suite-row");
+        submit.put("target",target);
+        var result=body(member(f,post(f.url()+"/jobs"),submit).andExpect(status().isCreated()));
+        String task=jdbc.queryForObject("SELECT task_json FROM execution_jobs WHERE id=?",String.class,result.path("jobId").asLong());
+        assertThat(json.readTree(task).path("target")).isEqualTo(json.valueToTree(target));
+        submit.put("intentId","invalid-suite-row");
+        rerun.put("extra",true);
+        member(f,post(f.url()+"/jobs"),submit).andExpect(status().isBadRequest());
+        rerun.remove("extra");
+        rerun.put("suiteRow",-1);
+        member(f,post(f.url()+"/jobs"),submit).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE project_id=?",Long.class,Long.valueOf(f.project()))).isEqualTo(1L);
+    }
+
     // A read-only reconciliation must survive stale admission inputs and may never create a job.
     @Test void verifiesAnAcceptedFixedIntentWithoutAdmittingOrLoadingItsSnapshot()throws Exception {
         var f=fixture();var fixed=submission(f,"readonly-verify");

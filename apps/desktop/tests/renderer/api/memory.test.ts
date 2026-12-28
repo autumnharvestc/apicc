@@ -118,7 +118,9 @@ describe("memory 替身正式压力控制器入口", () => {
     expect(await api.stressRunsGet(scope, result.file!)).toMatchObject({ kind: 'stress', report: { formatVersion: 2 } });
     expect(await api.runsGet(result.file!)).toMatchObject({ kind: "stress", report: { formatVersion: 2 } });
     expect((await api.runsList()).find((r) => r.file === result.file)).toMatchObject({ formatVersion: 2, projectId: scope.projectId });
-    expect(await api.stressCompare(scope, { baseFile: result.file!, candidateFile: result.file! })).toMatchObject({ directlyComparable: true, metrics: { rps: { absolute: 0 } } });
+    expect(await api.stressCompare(scope, { baseFile: result.file!, candidateFile: result.file! })).toMatchObject({ sameRun: true, directlyComparable: false, metrics: { rps: { absolute: null } } });
+    await api.stressExport(scope, { file: result.file!, baselineFile: result.file!, format: "json" });
+    expect(JSON.parse(api.designExportCalls.at(-1)!.content)).not.toHaveProperty("comparison");
     expect(await api.stressExport(scope, { file: result.file!, format: "html" })).toMatchObject({ saved: true });
     expect(api.designExportCalls.at(-1)?.content).toContain("Timeline");
     expect(await api.stressPlansRemove(scope, saved.id, { name: saved.name, plan: saved.plan })).toEqual(saved); expect(await api.stressPlansList(scope)).toEqual([]);

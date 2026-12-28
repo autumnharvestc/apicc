@@ -10,8 +10,14 @@ export function summarizeStressExecution(input: StressPresentationInput): Stress
   return undefined;
 }
 
-export function compareStressExecutions(base: { report?: ReadableStressReport; execution?: StressExecutionSummary }, candidate: { report?: ReadableStressReport; execution?: StressExecutionSummary }): StressExecutionComparison & { core?: ReturnType<typeof compareStressReports>; metrics?: ReturnType<typeof compareStressReports>['metrics'] } {
-  const core = base.report && candidate.report ? compareStressReports(base.report, candidate.report) : undefined;
+type StressRecord = { report?: ReadableStressReport; execution?: StressExecutionSummary; location?: { kind: "local" } | { kind: "agent"; agentId: string } };
+export function compareStressExecutions(base: StressRecord, candidate: StressRecord): StressExecutionComparison & { core?: ReturnType<typeof compareStressReports>; metrics?: ReturnType<typeof compareStressReports>['metrics'] } {
+  const origin = ({ execution, location }: StressRecord) => ({ location: execution?.location ?? location?.kind,
+    executorId: execution?.executorId ?? (location?.kind === "agent" ? location.agentId : undefined) });
+  const core = base.report && candidate.report ? compareStressReports(base.report, candidate.report, {
+    base: origin(base), candidate: origin(candidate),
+  }) : undefined;
+  if (core?.sameRun) return { directlyComparable: false, reasons: [] };
   const reasons:StressExecutionComparison['reasons'][number][]=[];
   if(!core)reasons.push('report-unavailable');
   const a=base.execution,b=candidate.execution;

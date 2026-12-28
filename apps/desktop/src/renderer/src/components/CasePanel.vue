@@ -16,6 +16,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
 import { DashboardOutlined, EllipsisOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
+import { evidenceRange, evidenceRowKey } from "../execution/evidenceRows.js";
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { DatasetAsset, TestCase } from "@apicc/core";
 import ContractTestPlan from "./ContractTestPlan.vue";
 import { ApiRequestSchema, hasValidCaseBindings } from "@apicc/core/schema";
@@ -47,6 +49,8 @@ const props = defineProps<{
   readOnly?: boolean;
   operators?: AssertionOperatorDTO[];
   datasets?: DatasetAsset[];
+  definitionRevision?: string;
+  refreshRows?: () => Promise<void>;
   ai?: AiStore;
   workbench?: boolean;
   projectEnvironment?: DebugEnvironmentSelection;
@@ -57,7 +61,7 @@ const props = defineProps<{
   refreshCases?:()=>Promise<void>;
   importDataset?:()=>Promise<void>;
   onlineDraft?: import("../stores/requestCapture.js").RequestSource;
-  externalRun?: (identity: CaseIdentity, version?: string,rowIndex?:number) => Promise<void>;
+  externalRun?: (identity: CaseIdentity, version?: string, rowIndex?: number, definitionRevision?: string) => Promise<void>;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   suggestCases?: () => void;
@@ -208,6 +212,11 @@ function identityOf(testCase: TestCase): CaseIdentity {
 }
 
 function unavailableRunReason(testCase: TestCase): string {
+  if (selectionFor(testCase)) {
+    const range = rangeFor(testCase);
+    if (!range) return t("caseEvidence.rowUnavailable");
+    if (range.row === undefined) return t("caseEvidence.selectRange");
+  }
   if (!hasValidCaseBindings(testCase)) return t("testing.invalidBinding");
   if (props.externalRun && props.externalRunIssue) return props.externalRunIssue;
   if (savingCurrent.value) return t("testWorkbench.saving");
@@ -283,8 +292,39 @@ function setCaseName(testCase: TestCase, name: string) {
 
 /** 单条用例运行（M9-D）：存编辑缓冲后按该用例发送（结果经共享 debug store 上屏）。 */
 const dataRows = computed(()=>props.datasets?.find(item=>item.id===selectedDatasetId.value)?.rows.length ?? 0);
-const rowValue = ref("");
-watch([selectedDatasetId,()=>selected.value?.id,()=>selected.value?.scope,contextKey,dataRows],()=>{rowValue.value=""});
+const position = useWorkbenchPosition();
+function selectionFor(item: TestCase) {
+  const loc = props.editor.locator;
+  return loc ? position.value.evidenceRows[evidenceRowKey(loc,identityOf(item))] : undefined;
+}
+function rangeFor(item: TestCase) {
+  const selection = selectionFor(item), state = session.value;
+  if (!state) return;
+  const saved = selection?.index === undefined ? undefined
+    : (JSON.parse(state.snapshot) as { cases: TestCase[] }).cases.find(row => row.id === item.id && row.scope === item.scope);
+  const driver = item.dataDriver;
+  const count = driver && "kind" in driver ? props.datasets?.find(row => row.id === driver.datasetId)?.rows.length ?? 0 : 0;
+  return evidenceRange(selection, item, props.definitionRevision, count, saved?.dataDriver, contextKey.value);
+}
+const rowSelection = computed(() => selected.value && selectionFor(selected.value));
+const rowVisit = computed(() => rowSelection.value?.index !== undefined ? rowSelection.value : undefined);
+const selectedRange = computed(() => selected.value && rangeFor(selected.value));
+const rowValue = computed(() => {
+  if (!rowSelection.value) return "";
+  const row = selectedRange.value?.row;
+  return row === undefined ? "pending" : row === null ? "" : String(row);
+});
+function chooseRange(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const visit = rowVisit.value, range = selectedRange.value, locator = props.editor.locator, item = selected.value;
+  if (!locator || !item || !range || select.value === "pending" || selectedRun.value?.pending) { select.value = rowValue.value; return; }
+  if (visit && !select.value && !window.confirm(t(item.dataDriver ? "caseEvidence.expandRange" : "caseEvidence.confirmOrdinary",
+    { n: visit.index + 1 }))) { select.value = rowValue.value; return; }
+  // Changing panes unmounts this panel. Keep the choice with the exact case
+  // so an invalidated single row can never silently become an all-row run.
+  const choice = { key: range.key, row: select.value ? Number(select.value) : null };
+  position.value.evidenceRows[evidenceRowKey(locator, identityOf(item))] = visit ? { ...visit, choice } : { choice };
+}
 const canStop = computed(()=> {
   const run=selectedRun.value;
   return run?.pending && !run.stopping && (props.externalRun ? run.canStop : !!run.acceptedId);
@@ -297,17 +337,30 @@ async function stopCase(){
     else await props.debug?.stopCase(record);
   } catch(error){ props.reportError?.(error); }
 }
-async function runCase(identity: CaseIdentity, rowIndex?:number) {
+async function runCase(identity: CaseIdentity) {
   if (props.canOperate?.() === false) return;
   const active = props.editor.api?.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
+  const selection = active && selectionFor(active);
+  const range = active && selection ? rangeFor(active) : undefined;
+  if (selection && range?.row === undefined) return;
+  const rowIndex = range?.row ?? undefined;
   if (active && (!hasValidCaseBindings(active) || overrideBuffers.get(overrideKey(identity))?.error)) return;
   if (props.workbench && (!active || unavailableRunReason(active))) return;
   try {
     // debug.send captures the complete editor/root identity before its own save await.
     const version = active && versionOf(active,!props.externalRun);
-    if (props.externalRun) await props.externalRun(identity,version,rowIndex);
+    if (props.externalRun) await props.externalRun(identity, version, rowIndex, range?.revision);
     else {
-      const pending = rowIndex!==undefined ? props.debug?.runCase(props.editor,identity,undefined,props.projectEnvironment?.value,rowIndex) : props.projectEnvironment
+      const invalidateRange = () => {
+        // Another editor can save without updating this panel. Do not clear a
+        // later selection or refresh a different project's testing assets.
+        if (!selection || !active || !range || selectionFor(active) !== selection || rangeFor(active)?.key !== range.key) return;
+        selection.choice = null;
+        void props.refreshRows?.().catch(error => props.reportError?.(error));
+      };
+      const pending = range
+        ? props.debug?.runCase(props.editor, identity, undefined, props.projectEnvironment?.value, rowIndex, range.revision, invalidateRange)
+        : props.projectEnvironment
         ? props.debug?.runCase(props.editor, identity, undefined, props.projectEnvironment.value)
         : props.debug?.runCase(props.editor, identity);
       const record = props.debug?.caseRunFor(props.editor, identity);
@@ -488,8 +541,9 @@ function copyCurrentCase(version:"saved"|"draft"){
 }
 function caseActions(testCase: TestCase) {
   const reason = unavailableRunReason(testCase);
+  const row = selectionFor(testCase) && rangeFor(testCase)?.row;
   return [
-    { key: "run", label: reason ? t("testWorkbench.unavailableRun", { reason }) : testCase===selected.value && rowValue.value ? t("quality.oneRow",{n:Number(rowValue.value)+1}) : t("case.run"), testId: "case-menu-run", disabled: !!reason },
+    { key: "run", label: reason ? t("testWorkbench.unavailableRun", { reason }) : row != null ? t("quality.oneRow",{n:row+1}) : t("case.run"), testId: "case-menu-run", disabled: !!reason },
     { key: "stress", label: t("case.stress"), testId: "case-menu-stress", disabled: props.stressDisabled },
     { key: "copy", label: locale.value==="zh-CN"?"复制":"Duplicate", testId:"case-menu-copy", disabled: props.readOnly },
     { key: "edit", label: t("tree.rename"), disabled: props.readOnly },
@@ -507,9 +561,8 @@ function onCaseAction(action: string, testCase: TestCase) {
   }
   if (action === "run") {
     if (unavailableRunReason(testCase)) return;
-    const row=testCase===selected.value && rowValue.value ? Number(rowValue.value):undefined;
     selectCase(identity.caseId, identity.scope);
-    void runCase(identity,row);
+    void runCase(identity);
   } else if (action === "stress" && !props.stressDisabled) { selectCase(identity.caseId, identity.scope); emit("stress", identity.caseId); }
   else if (action === "suggest" && !props.readOnly) props.suggestCases?.();
   else if (!props.readOnly && action === "edit") {
@@ -711,15 +764,22 @@ function removeOp(kind: "pre" | "post", index: number) {
             <a-button v-if="selectedRun" size="small" data-testid="case-show-result" @click="emit('show-result')">
               {{ t("testWorkbench.showResult") }}
             </a-button>
-            <select v-if="dataRows" data-testid="case-rows" v-model="rowValue" :disabled="!!selectedRun?.pending" :aria-label="t('quality.range')">
-              <option value="">{{ t("quality.allRows",{n:dataRows}) }}</option>
+            <span v-if="rowVisit" data-testid="case-evidence-range" role="status">
+              {{ t(rowVisit.outer ? "caseEvidence.outerSource" : "caseEvidence.originalRow", {n:rowVisit.index+1}) }}
+            </span>
+            <select v-if="dataRows || rowSelection" data-testid="case-rows" :value="rowValue" @change="chooseRange"
+              :disabled="!!selectedRun?.pending || !selectedRange" :aria-label="t('quality.range')">
+              <option v-if="rowSelection" value="pending" disabled>{{ t("caseEvidence.selectRange") }}</option>
+              <option value="">{{ dataRows ? t("quality.allRows",{n:dataRows}) : t(selected.dataDriver ? "quality.entire" : "caseEvidence.ordinary") }}</option>
+              <option v-if="rowVisit && !rowVisit.outer && selected.dataDriver && !('kind' in selected.dataDriver)"
+                :value="String(rowVisit.index)">{{ t("quality.oneRow",{n:rowVisit.index+1}) }}</option>
               <option v-for="n in dataRows" :key="n" :value="String(n-1)">{{ t("quality.oneRow",{n}) }}</option>
             </select>
             <a-button v-if="selectedRun?.pending" size="small" danger data-testid="case-stop" :disabled="!canStop" @click="stopCase">
               {{ selectedRun.stopping ? t("quality.stopping") : t("stress.stop") }}
             </a-button>
             <a-button v-else size="small" :data-testid="`case-run-${selected.id}`" :data-case-id="selected.id"
-              :disabled="!!runReason" @click="runCase(identityOf(selected),rowValue ? Number(rowValue) : undefined)"><PlayCircleOutlined /> {{ t("case.run") }}</a-button>
+              :disabled="!!runReason" @click="runCase(identityOf(selected))"><PlayCircleOutlined /> {{ t("case.run") }}</a-button>
             <a-button size="small" :data-testid="`case-stress-${selected.id}`" :data-case-id="selected.id"
               :disabled="stressDisabled" @click="selectCase(selected.id, selected.scope); emit('stress', selected.id)"><DashboardOutlined /> {{ t("case.stress") }}</a-button>
             <a-button v-if="cases.pendingNames().length" danger size="small" data-testid="case-commit-deletions"

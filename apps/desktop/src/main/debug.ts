@@ -1,10 +1,10 @@
 import type { CaseOutcome, Environment, PluginRegistry, Project, RunResult } from "@apicc/core";
-import { createExecutionEvidenceCollector, CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases, testDataSelectionsForRequests, readPreparedCaseData } from "@apicc/core";
+import { CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases, testDataSelectionsForRequests, readPreparedCaseData } from "@apicc/core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { findSnapshotApi, resolveSnapshotEnvironment, workspaceRunsDir, prepareDesktopTestData } from "./executionContext.js";
 export { findSnapshotApi, resolveSnapshotEnvironment, workspaceRunsDir } from "./executionContext.js";
-import { createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
+import { createCollectionEvidence, createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
 import type { createSession } from "./session.js";
 import { createDesktopCredentialHost, type PreparedDesktopExecutionRun } from "./credentials.js";
 import type { DebugCredentialHost } from "./credentialHost.js";
@@ -41,6 +41,7 @@ export async function runCollection(
 ): Promise<RunResult & { archiveFile?: string }> {
   const captured = {
     locator: { ...input.locator },
+    invocationId: input.invocationId,
     envName: input.envName ?? undefined,
   };
   const loc = session.locateCollection(captured.locator);
@@ -79,7 +80,10 @@ export async function runCollection(
   }
   if (prepared && !signal?.aborted) prepared = await prepareDesktopTestData(prepared, credentialSelections, root, env?.id);
   const boundary = createExecutionOutputBoundary(prepared?.markers ?? []);
-  const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, environmentId: env?.id, dataDigest: prepared?.run.preparedTestData?.digest }, prepared?.markers ?? []);
+  const evidence = createCollectionEvidence({
+    projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision,
+    environmentId: env?.id, dataDigest: prepared?.run.preparedTestData?.digest,
+  }, prepared?.markers ?? [], captured.invocationId);
   const httpSession = createHttpSession();
   try {
     let result:RunResult;

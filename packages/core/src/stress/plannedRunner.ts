@@ -57,6 +57,23 @@ export async function runStressPlan(prepared: PreparedStressExecution, deps: Str
   if (report.scenarios && plan.scenarios) {
     for (const [i, row] of report.scenarios.entries()) row.targetLabel = label(plan.scenarios[i]!.target, i);
   }
+  // Bind names to the compiled snapshot. Never resolve old reports against today's project.
+  if (report.nodes.length) {
+    const observed = new Set(report.nodes.filter(row => !row.other).map(row => row.key));
+    const labels: NonNullable<StressReportV2["nodeLabels"]> = [];
+    for (const workflowPlan of compiled.workflowPlans) {
+      const requests = new Map(workflowPlan.conservativeExecutions.terms.map(term =>
+        [JSON.stringify([term.workflowId, term.nodeId]), workflowPlan.selections[term.selectionIndex]]));
+      for (const workflow of workflowPlan.workflows) for (const [index, node] of workflow.nodes.entries()) {
+        const key = JSON.stringify([workflow.id, node.id]);
+        if (!observed.delete(key)) continue;
+        const request = requests.get(key);
+        const name = node.label?.trim() || (request && [request.asset.contract.metadata.name, request.testCase.name].filter(Boolean).join(" / "));
+        labels.push({ key, workflow: workflow.name.trim() || undefined, node: name || undefined, step: index + 1 });
+      }
+    }
+    if (labels.length) report.nodeLabels = labels;
+  }
   if (report.endpoints?.length) {
     const names = new Map(compiled.targets.flatMap(target => target.requests.map(request =>
       [endpointKey(request.collectionId, request.apiId), request.asset.contract.metadata.name] as const)));

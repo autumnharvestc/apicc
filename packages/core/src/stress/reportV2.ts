@@ -92,6 +92,7 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   scenarios: z.array(z.object({ name: z.string().min(1).max(80), targetLabel: z.string().optional(), started: count, passed: count, failed: count, aborted: count,
     latency: StressLatencyMetricSchema, observation: StressScenarioObservationSchema.optional() }).strict()).min(1).max(16).optional(),
   plan: StressPlanSchema, target: StressTargetSchema, targetLabel: z.string().optional(), environmentId: z.string().nullable(),
+  recordedPlan: z.object({ id: z.string().min(1), revision: z.string().min(1) }).strict().optional(),
   environmentFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   dataIdentity: z.object({ digest: z.string().nullable(), datasetIds: z.array(z.string()) }).strict(),
   rps: StressNumericMetricSchema, latency: StressLatencyMetricSchema, scriptLatency: StressLatencyMetricSchema, iterationLatency: StressLatencyMetricSchema,
@@ -100,11 +101,18 @@ export const StressReportV2Schema = StressReportSchema.omit({ latency: true, rps
   phases: z.array(StressPhaseSummarySchema).max(69),
   timeline: z.object({ bucketWidthMs: ms.min(1000), aligned: z.boolean(), uncertaintyMs: ms, buckets: z.array(StressTimelineBucketSchema).max(120) }).strict(),
   nodes: z.array(StressNodeSummarySchema).max(513), load: StressLoadSummarySchema, statistics: StressStatisticsSchema,
+  // Optional for archived V2 reports. Personal labels stay outside shared node aggregates.
+  nodeLabels: z.array(z.object({ key: z.string(), workflow: z.string().optional(), node: z.string().optional(),
+    step: z.number().int().positive() }).strict()).max(512).optional(),
   lifecycle: z.array(StressLifecycleSummarySchema).max(2002), completeness: StressCompletenessSchema,
   consoleSamples: StressConsoleSamplesSchema.optional(),
   distributed: z.object({ protocolVersion: z.literal(3), workers: count.min(1), dataComplete: z.boolean(), timeAligned: z.boolean() }).strict().optional(),
 }).strict().superRefine((report, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  if (report.nodeLabels) {
+    const keys = new Set(report.nodes.filter(row => !row.other).map(row => row.key));
+    if (report.nodeLabels.some(row => !keys.delete(row.key))) issue(["nodeLabels"], "Unknown or duplicated stress node label");
+  }
   if (report.consoleSamples && (report.consoleSamples.samples.length > report.consoleSamples.limit
     || report.consoleSamples.samples.some(sample => sample.scenario !== undefined && !report.plan.scenarios?.[sample.scenario])))
     issue(["consoleSamples"], "Invalid stress console sample count or scenario");

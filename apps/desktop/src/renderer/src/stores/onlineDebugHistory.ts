@@ -44,7 +44,7 @@ export function debugSubmissionLink(run: RunRecord) {
 
 // Capture the original receipt before the read. Navigation can supersede the
 // viewer while the host still records this exact result in its history.
-export async function readAgentReport(api: OnlineExecutionPort, context: OnlineExecutionContext, job: OnlineJob, submissions: RunRecord[]) {
+export async function readAgentReport(api: OnlineExecutionPort, context: OnlineExecutionContext, job: OnlineJob, submissions: RunRecord[], canRemember: () => boolean) {
   const receipt = submissions.find(run => {
     const ref = run.agentRef ?? run.job;
     return run.target.kind === "debug" && run.location.kind === "agent" && run.location.agentId === job.agentId
@@ -56,7 +56,7 @@ export async function readAgentReport(api: OnlineExecutionPort, context: OnlineE
   if (!parsed.success) throw new Error(parsed.error.issues.some(issue => issue.path.includes("output")) ? "invalid-core-output" : "invalid-online-report");
   const report = parsed.data;
   if (report.executionId !== job.executionId) throw new Error("fixed-input-mismatch");
-  if (receipt && report.output?.kind === "debug") {
+  if (canRemember() && receipt && report.output?.kind === "debug") {
     const { source } = report.output.result;
     if (receipt.target.debugRequestLocator && source.sourceKind === "asset"
       && apiLocatorKey(receipt.target.debugRequestLocator) !== apiLocatorKey(source.locator)) throw new Error("fixed-input-mismatch");

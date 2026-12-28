@@ -530,6 +530,31 @@ describe("desktop session file transactions", () => {
     }
   });
 
+  it("names only the suites using each protected module and nested folder without writing", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const initial = makeWorkspace(), project = projectOne(initial);
+      const folderIds = [IDS.folderOne, IDS.folderTwo];
+      project.suites = [
+        { formatVersion: 1, id: uuid(9203), name: "订单 / 核心, B", tags: [], failFast: false, reporters: ["html"],
+          selection: { kind: "explicit", entries: [{ id: uuid(9204), kind: "case", collectionId: IDS.collectionOne,
+            folderIds, apiId: IDS.deepApi, caseId: IDS.sharedCase }] } },
+        { formatVersion: 1, id: uuid(9205), name: "模块筛选", tags: [], failFast: false, reporters: ["html"],
+          selection: { kind: "query", collectionIds: [IDS.collectionOne] } },
+      ];
+      await persistWorkspace(temporary.path, initial);
+      const counted = countingStorage();
+      const session = createSession({ storage: counted.storage });
+      const { revision } = await session.open(temporary.path);
+      const module = { ...projectLocator, collectionId: IDS.collectionOne };
+      await expect(session.deleteNode({ kind: "collection", locator: module })).rejects.toThrow(/订单 \/ 核心, B, 模块筛选|模块筛选, 订单 \/ 核心, B/);
+      await expect(session.deleteNode({ kind: "folder", locator: { ...module, folderIds } }))
+        .rejects.toThrow(/suite callers remain: 订单 \/ 核心, B$/);
+      expect(session.revision).toBe(revision);
+      expect(counted.calls.filter(row => row.kind === "save")).toHaveLength(0);
+    } finally { await temporary.dispose(); }
+  });
+
   it("checks the local plan library for primary and nested scenario targets before deleting definitions", async () => {
     const temporary = await makeTempRoot();
     try {

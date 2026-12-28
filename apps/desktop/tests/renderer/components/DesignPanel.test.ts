@@ -75,7 +75,7 @@ async function clickTeleported(testId: string): Promise<void> {
 
 describe("DesignPanel", () => {
   it("reviews a saved generated input before direct editing, cancels with zero writes and applies exactly one replacement", async () => {
-    const { wrapper, editor, api } = await mountDesignPanel({}, async (api, locator) => {
+    const { wrapper, editor, api, design } = await mountDesignPanel({}, async (api, locator) => {
       const saved = await api.apiGet(locator);
       const request = saved.api.contract.request;
       if (request.protocol !== "http") throw Error("HTTP expected");
@@ -107,14 +107,26 @@ describe("DesignPanel", () => {
     expect(write).not.toHaveBeenCalled();
     request.body.schema.properties.quantity!.maximum = 50;
     await open();
+    await dialog().get('input[data-suggestion="50"]').setValue(true);
+    document.querySelector<HTMLButtonElement>('[data-testid="impact-confirm"]')!.click();
+    design.setContent("确认后继续编辑");
+    await flushPromises();
+    expect(write).not.toHaveBeenCalled();
+    expect((await api.apiGet(editor.locator!)).api).toEqual(before);
+    await open();
     await dialog().get('input[data-suggestion="51"]').setValue(true);
     await clickTeleported("impact-confirm");
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="design-saved"]').exists()).toBe(true));
     expect(write).toHaveBeenCalledOnce();
+    await write.mock.results[0]!.value;
+    await flushPromises();
     const after = (await api.apiGet(editor.locator!)).api;
+    expect(after.documentation).toBe("确认后继续编辑");
     expect(after.cases.slice(0, -1)).toEqual(before.cases.slice(0, -1));
     expect(after.cases.at(-1)).toMatchObject({ id: before.cases.at(-1)!.id,
       requestOverride: { body: { content: '{"quantity":51}' } } });
+    expect(editor.api).toEqual(after);
+    expect(editor.dirty || design.dirty).toBe(false);
+    expect(wrapper.find('[data-testid="design-saved"]').exists()).toBe(true);
   });
   it("exports the current local draft without saving its content or publishing a copy", async () => {
     const { wrapper, api, design, editor }=await mountDesignPanel();
@@ -771,7 +783,10 @@ describe("DesignPanel", () => {
     await flushPromises();
     expect(document.body.querySelector('[data-testid="design-export-save-first"]')).not.toBeNull();
     await clickTeleported("design-export-save-first");
+    expect(savePromise).toBeDefined();
     await savePromise;
+    // The impact review awaits the commit before starting a separate export.
+    await vi.waitFor(() => expect(exportPromise).toBeDefined());
     await exportPromise;
 
     expect(design.dirty).toBe(false);

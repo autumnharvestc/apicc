@@ -198,7 +198,7 @@ it('T11 fix1 I5 distinguishes exact same-project targets and the saved connectio
 // I5: catches flattening report/baseline/candidate identities into role-free repeated ID lines.
 it('T11 fix1 I5 preserves report comparison roles times and safe summaries in preview and independent export', async () => {
   const { ai, editor } = await seedAiBusinessFixture(); await ai.fetchSuggestions();
-  const baseline = stressV2Report(), candidate = stressV2Report();
+  const baseline = stressV2Report(), candidate = stressV2Report(); candidate.runId = "candidate";
   for (const [report, completed, date] of [[baseline, 5, '2026-10-30'], [candidate, 8, '2026-10-31']] as const) {
     report.projectId = editor.locator!.projectId; report.plan.termination.maxIterations = 10;
     report.environmentFingerprint = 'a'.repeat(64);

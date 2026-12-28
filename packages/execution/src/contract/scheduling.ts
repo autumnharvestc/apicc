@@ -85,6 +85,7 @@ export const ScheduleMaterialsSchema = z.object({projectId:EntityIdSchema,creden
   for(const [path,a] of Object.entries(v.attachmentPaths??{}))if(!v.attachments.some(b=>a.refId===b.refId&&a.version===b.version&&a.hash===b.hash))ctx.addIssue({code:'custom',path:['attachmentPaths',path],message:'path requires an explicitly uploaded fixed attachment'});
 });
 export const ScheduleExecutionSchema=z.object({agentId:EntityIdSchema,snapshotId:EntityIdSchema,target:TaskTargetSchema,environmentId:z.string().uuid().optional(),runConfig:RunConfigSchema,materials:ScheduleMaterialsSchema,preparation:JobPreparationSchema,network:FixedNetworkInputSchema.optional()}).strict().superRefine((v,ctx)=>{
+  if(v.target.kind==='suite' && v.target.rerun)ctx.addIssue({code:'custom',path:['target','rerun'],message:'a single suite row cannot be scheduled'});
   if(v.target.kind!=='suite'&&v.target.kind!=='workflow')ctx.addIssue({code:'custom',path:['target'],message:'schedules require suite or workflow'});
   if(v.preparation.dispatchKind!=='dedicated-task'||v.preparation.stressBinding!==undefined||v.runConfig.stress!==undefined)ctx.addIssue({code:'custom',path:['preparation'],message:'schedules require dedicated execution without stress settings'});
   if(v.materials.projectId!==v.preparation.scope.projectId)ctx.addIssue({code:'custom',path:['materials'],message:'material scope mismatch'});

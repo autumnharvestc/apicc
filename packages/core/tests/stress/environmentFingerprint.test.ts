@@ -22,7 +22,7 @@ function reportFor(project: ReturnType<typeof projectFixture>, environmentId?: s
   const plan = StressPlanSchema.parse({ formatVersion: 1, environmentId,
     target: { kind: "workflow", workflowId: ids.workflow }, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
   const environmentFingerprint = stressEnvironmentFingerprint(snapshot, compileStressPlan(snapshot, plan));
-  return { ...stressReportFixture(), plan, target: plan.target, projectId: project.id, definitionRevision: snapshot.definitionRevision,
+  return { ...stressReportFixture(), runId: snapshot.definitionRevision, plan, target: plan.target, projectId: project.id, definitionRevision: snapshot.definitionRevision,
     environmentId: environmentId ?? null, environmentFingerprint };
 }
 
@@ -67,11 +67,11 @@ describe("stress environment identity", () => {
     const base = stressReportFixture(), historical = structuredClone(base);
     delete historical.environmentFingerprint;
     for (const [a, b] of [[historical, base], [base, historical], [historical, historical]] as const)
-      expect(compareStressReports(parseStressReport(a), parseStressReport(b))).toMatchObject({
+      expect(compareStressReports(parseStressReport(a), parseStressReport({ ...b, runId: "candidate" }))).toMatchObject({
         directlyComparable: false, notices: ["environment-definition-not-compared"], mismatches: [], metrics: { rps: { absolute: 0 } },
       });
     expect(() => parseStressReport({ ...base, environmentFingerprint: "invalid" })).toThrow();
-    expect(compareStressReports(base, { ...base, environmentFingerprint: "a".repeat(8) + "b".repeat(52) + "aaaa" }).directlyComparable).toBe(false);
+    expect(compareStressReports(base, { ...base, runId: "candidate", environmentFingerprint: "a".repeat(8) + "b".repeat(52) + "aaaa" }).directlyComparable).toBe(false);
   });
   it("keeps individual partitions distinct from one another and standalone runs", () => {
     const single = stressReportFixture(), part = structuredClone(single);
@@ -79,6 +79,6 @@ describe("stress environment identity", () => {
     const next = structuredClone(part);
     next.plan.partition!.index = 1;
     for (const other of [next, single])
-      expect(compareStressReports(parseStressReport(part), parseStressReport(other))).toMatchObject({ directlyComparable: false, mismatches: ["data"] });
+      expect(compareStressReports(parseStressReport(part), parseStressReport({ ...other, runId: "candidate" }))).toMatchObject({ directlyComparable: false, mismatches: ["data"] });
   });
 });

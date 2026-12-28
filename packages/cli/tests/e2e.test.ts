@@ -740,17 +740,18 @@ describe("CLI 端到端", () => {
     expect(logs.join("\n")).toContain("target origins");
   }, 30000);
 
-  it("混合 target confirmation rejection 与成功请求时 CLI 仍 exit 1", async () => {
+  const assertTargetRejection = async (rejectAt: 1 | 2) => {
     const { workspace } = await fileStorage.load(root);
     const project = workspace.groups[0]!.projects.find((candidate) => candidate.name === "svc")!;
     const api = project.collections.find((collection) => collection.name === "credibility")!.apis[0]!;
     const testCase = api.cases[0]!;
     const originalPreOperations = testCase.preOperations;
-    const runsDir = runsPath("stress-mixed-safety");
+    const runsDir = runsPath(`stress-mixed-safety-${rejectAt}`);
     const before = receivedRequests.length;
     testCase.preOperations = [{ id: "safety-injection", type: "script", content: [
-      'if (pm.variables.get("safetyOnce") !== "yes") {',
-      '  pm.variables.set("safetyOnce", "yes");',
+      'const attempt = Number(pm.variables.get("safetyAttempt") || "0") + 1;',
+      'pm.variables.set("safetyAttempt", String(attempt));',
+      `if (attempt === ${rejectAt}) {`,
       '  pm.request.url = "http://127.0.0.1:1/blocked";',
       '}',
     ].join("\n") }, ...originalPreOperations];
@@ -759,11 +760,11 @@ describe("CLI 端到端", () => {
       const logs: string[] = [];
       const code = await runCli([
         "run-stress", apiPath(GROUP_A, PROJECT_A, COLLECTION_CREDIBILITY, API_RICH),
-        "--case", CASE_RICH, "--env", "dev", "--concurrency", "1", "--iterations", "2",
+        "--case", CASE_RICH, "--env", "dev", "--concurrency", "1", "--iterations", "3",
         "--allow-target", baseUrl, "--runs-dir", runsDir,
       ], createDefaultRegistry(), (line) => logs.push(line));
       expect(code).toBe(1);
-      expect(receivedRequests.length).toBe(before + 1);
+      expect(receivedRequests.length).toBe(before + rejectAt - 1);
       const { readdirSync, readFileSync } = await import("node:fs");
       const file = readdirSync(runsDir).find((name) => name.endsWith(".json"))!;
       const report = JSON.parse(readFileSync(join(runsDir, file), "utf8")) as {
@@ -771,21 +772,24 @@ describe("CLI 端到端", () => {
         verdict?: { passed: boolean; violations: Array<{ metric: string; actual: number }> };
         safety?: { targetOrigins: Array<{ origin: string; confirmation: string }> };
       };
-      expect(report).toMatchObject({ totalRequests: 2, ok: 1, failed: 1, failures: { config: 1 } });
+      expect(report).toMatchObject({ incomplete: true, totalRequests: rejectAt, ok: rejectAt - 1, failed: 1, failures: { config: 1 } });
       expect(report.verdict?.passed).toBe(false);
       expect(report.verdict?.violations).toEqual(expect.arrayContaining([
         expect.objectContaining({ metric: "businessFailures", actual: 1 }),
       ]));
       expect(report.safety?.targetOrigins).toEqual(expect.arrayContaining([
         expect.objectContaining({ origin: "http://127.0.0.1:1", confirmation: "rejected" }),
-        expect.objectContaining({ origin: baseUrl, confirmation: expect.any(String) }),
+        ...(rejectAt > 1 ? [expect.objectContaining({ origin: baseUrl, confirmation: expect.stringMatching(/^(explicit|project-policy)$/) })] : []),
       ]));
       expect(logs.join("\n")).toContain("verdict: failed");
     } finally {
       testCase.preOperations = originalPreOperations;
       await saveWorkspace(workspace);
     }
-  }, 30000);
+  };
+
+  it("RA-01 首次 target confirmation rejection 停止后续迭代，零收件并退出 1", () => assertTargetRejection(1), 30000);
+  it("混合 target confirmation rejection 与成功请求时 CLI 仍 exit 1", () => assertTargetRejection(2), 30000);
 
   it("混合 pre-script failure 与成功请求时 CLI 仍 exit 1", async () => {
     const { workspace } = await fileStorage.load(root);

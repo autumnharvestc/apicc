@@ -326,6 +326,11 @@ function redactStressOutput<T extends StressReport | StressReportV2>(raw: T, bou
       if (boundary.businessUnavailable) delete report.targetLabel;
       else report.targetLabel = text(report.targetLabel);
     }
+    if (boundary.businessUnavailable) delete report.nodeLabels;
+    else for (const row of report.nodeLabels ?? []) {
+      if (row.workflow) row.workflow = text(row.workflow);
+      if (row.node) row.node = text(row.node);
+    }
     // Inputs are business JSON; the surrounding identifiers/enums remain opaque typed metadata.
     const projectInputs = (owner: { inputs?: Record<string, import("../contract/schemaNode.js").JsonValue> }) => {
       if (boundary.businessUnavailable) delete owner.inputs;
@@ -445,7 +450,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     // but explicitly omit business text rather than guessing or returning unsafe partial details.
     return cookiesUnavailable ? { ...safe, businessUnavailable: true, redactText: (value: string) => value ? UNRELIABLE_COOKIE_TEXT : value } : safe;
   };
-  const observe = (execution: CaseExecutionResult, context: Partial<EvidenceIdentity> = {}, omitBusiness = false): void => {
+  const observe = (execution: CaseExecutionResult, context: Partial<EvidenceIdentity> & { isDataDriven?: boolean } = {}, omitBusiness = false): void => {
     if (unreliableResponseCookies(execution)) {
       cookiesUnavailable = true;
       if (options.privateMarkers) { markerFailure = "unavailable Set-Cookie boundaries"; sensitive.clear(); assertMarkersComplete(); }
@@ -454,7 +459,9 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     if (options.maxSamples !== undefined && (execution.outcome.passed || records.length >= options.maxSamples)) return;
     // Pool keys can occur in any preview, even before a workflow resolves its output.
     // Keep failure facts without accumulating every unique key as a global redaction marker.
-    const identity = identityFor(execution.outcome, context);
+    // The ordinary case loop also counts from zero. Only a driver gives that
+    // internal iteration a row identity that can be selected for a later run.
+    const identity = identityFor(execution.outcome, context.isDataDriven === false ? { ...context, rowIndex: undefined } : context);
     if (execution.console) {
       const enabled = options.mode !== "none" && options.maxSamples === undefined && !omitBusiness && !identity.stressRunId;
       if (enabled && regularSlots > 0) regularSlots--;

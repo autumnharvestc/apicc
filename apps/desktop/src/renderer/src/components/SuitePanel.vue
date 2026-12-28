@@ -9,6 +9,12 @@ import { useI18n } from "vue-i18n";
 import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import type { SuiteEntry } from "@apicc/core";
 import type { TestingStore } from "../stores/testing.js";
+import type { useEditorStore } from "../stores/editor.js";
+import type { useCasesStore } from "../stores/cases.js";
+import { hasCaseDraft, useCaseDrafts } from "../execution/savedCaseGuard.js";
+import SuiteSavedVersion from "./SuiteSavedVersion.vue";
+import OnlineSuiteFiles from "./online/OnlineSuiteFiles.vue";
+import { useOnlineSuiteFiles } from "../execution/onlineSuiteFiles.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
@@ -23,26 +29,35 @@ function runOverrides() {
   return { allowDraft: allowDraft.value, ...(id ? { environmentId: id } : {}) };
 }
 const emit = defineEmits<{ (event: "external-record", id: string): void; (event: "locate-evidence", identity: EvidenceIdentity): void; (event: "open-run-record", target: LocalRunRecordTarget): void }>();
-const props = defineProps<{ externalStatus?: {runId: string; state: string; previous?: boolean}; testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("../execution/launch.js").SuitePlanPreview; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
+const props = defineProps<{
+  editor?: ReturnType<typeof useEditorStore>; caseStore?: ReturnType<typeof useCasesStore>; executionLocation?: unknown;
+  suiteExecution?: import("../stores/onlineExecution.js").OnlineExecutionStore;
+  externalStatus?: {runId: string; state: string; previous?: boolean}; testing: TestingStore; projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection; externalPreview?: (allowDraft: boolean) => import("../execution/launch.js").SuitePlanPreview; environmentId?: string; externalRunIssue?: string; externalRun?: (allowDraft: boolean) => Promise<void>; ai?: import('../stores/ai.js').AiStore; refreshingDisk?: boolean }>();
 const { t, te } = useI18n(); const allowDraft = ref(false); const error = ref("");
 const confirmDelete = (name: string) => window.confirm(t('editorActions.confirmDelete', { name }));
 const launchLabel = useLaunchMessages();
 const suiteError = computed(() => {
   const message = error.value || props.testing.error;
   if (message === "workbenchPosition.unavailable" || message === "onlineTesting.saveBlocked") return t(message);
-  return /run-launch-(preview-changed|preview-required|source-unavailable)/.test(message)
+  return /run-launch-(preview-changed|preview-required|source-unavailable|environment-unavailable)/.test(message)
     ? launchError(message, launchLabel) : message;
 });
-onBeforeUnmount(() => props.testing.invalidatePreview());
+let previewOwner = 0;
+onBeforeUnmount(() => { previewOwner++; props.testing.invalidatePreview(); });
 const onlinePreview = ref<ReturnType<NonNullable<typeof props.externalPreview>>>();
 function cancelPreview() {
+  previewOwner++;
+  if (fileScope.value) files.cancel();
   onlinePreview.value = undefined;
   props.testing.invalidatePreview();
   if (error.value.includes("run-launch-preview-")) error.value = "";
 }
 async function preview() {
   if (props.testing.dirty || !props.testing.current) return;
-  if (props.externalPreview) onlinePreview.value = props.externalPreview(allowDraft.value);
+  if (props.externalPreview) {
+    onlinePreview.value = props.externalPreview(allowDraft.value);
+    files.review();
+  }
   else await props.testing.previewSuite(runOverrides());
 }
 const record = computed<LocalRunRecordTarget | undefined>(() => {
@@ -57,7 +72,22 @@ function workflowStatus(code: string) { return ['draft','published','enabled'].i
 const showChoices = ref(false);
 const suite = computed(() => props.testing.suite);
 const runState = computed(() => props.externalRun ? props.externalStatus?.state :
-  (props.testing.currentSuiteRunning ?? props.testing.running) ? "running" : props.testing.result?.result.suite?.verdict);
+  !props.testing.result?.rerun && (props.testing.currentSuiteRunning ?? props.testing.running) ? "running" : props.testing.result?.result.suite?.verdict);
+const rerun = computed(() => {
+  const attempt = props.testing.result?.rerun;
+  if (!attempt || props.externalRun) return;
+  const { input, result } = attempt;
+  const id = input.identity;
+  const row = id.workflowId ? id.suiteRow : id.rowIndex ?? id.suiteRow;
+  const target = id.workflowId ? props.testing.view?.workflows.find(item => item.id === id.workflowId)?.name ?? id.workflowId
+    : id.locator ? resolvedCaseName(id.locator) : undefined;
+  const environment = result?.envName || props.testing.view?.environments.find(e => e.id === id.environmentId)?.name
+    || id.environmentId || t('testWorkbench.defaultEnvironment');
+  const verdict = result?.moduleStopped || result?.workflow?.verdict === "aborted" ? t("wf.report.stopped")
+    : attempt.failed ? stateLabel("failed") : !result ? t("testingUi.running")
+    : stateLabel(result.workflow?.verdict ?? (result.failed ? "failed" : result.passed ? "passed" : "skipped"));
+  return { target, row, environment, verdict, result, context: input.context };
+});
 watch(()=>props.externalStatus?.state,state=>{
   if(suite.value && state && ["passed","failed","aborted","cancelled","timed-out","skipped"].includes(state))
     props.testing.recordVerdict(suite.value.id,state);
@@ -88,6 +118,7 @@ const resourceKey = computed(() => JSON.stringify([props.testing.view?.context.r
 watch(resourceKey, () => { showChoices.value = false; allowDraft.value = false; error.value = ""; errorIsTyped.value = false; });
 watch([resourceKey, allowDraft, () => props.testing.evidenceMode, () => props.testing.dirty, () => props.testing.view?.context.revision,
   () => props.projectEnvironment?.value, () => props.environmentId, () => JSON.stringify(suite.value)], () => {
+  previewOwner++;
   onlinePreview.value = undefined;
   props.testing.invalidatePreview();
 }, {flush:"sync"});
@@ -97,6 +128,11 @@ async function attempt(operation: () => unknown | Promise<unknown>) {
   try { await operation(); if (key === resourceKey.value) { error.value = ""; errorIsTyped.value = false; } }
   catch (failure) {
     if (key !== resourceKey.value) return;
+    if (fileScope.value && /attachment-unavailable|preparation-failed/.test(String(failure))) {
+      files.cancel();
+      error.value = t("quality.filesUnavailable");
+      return;
+    }
     error.value = String(failure).includes("version_conflict")
       ? props.testing.error === "onlineTesting.saveBlocked" ? "" : t("onlineTesting.changed")
       : String(failure).includes("suite-execution-limit") ? t("quality.suiteLimit")
@@ -157,6 +193,56 @@ const selectionDetails=computed(()=>{
 const excluded=computed(()=>selectionDetails.value.filter(item=>item.reason && item.reason!=="explicit"));
 const conflicts=computed(()=>suite.value?.datasetId ? selectionDetails.value.filter(item=>
   !item.reason && (item.v?.datasetId || item.v?.dataRows==="file")) : []);
+const savedOnly = ref(false), submitting = ref(false);
+const resolved = computed(() => {
+  if (!props.externalRun) return { plan: props.testing.preview?.plan };
+  if (!suite.value || props.testing.dirty || !props.externalPreview) return;
+  try { return { plan: props.externalPreview(allowDraft.value) }; }
+  catch (error) { return { error }; }
+});
+const files = useOnlineSuiteFiles(() => props.externalRun ? resolved.value?.plan : undefined,
+  () => props.suiteExecution, () => { onlinePreview.value = undefined; savedOnly.value = false; });
+const { scope: fileScope, reviewed: filesReviewed, checking: checkingFiles } = files;
+const suiteDrafts = useCaseDrafts(savedOnly, () => {
+  const { editor, caseStore, testing } = props;
+  const plan = resolved.value?.plan, context = testing.view?.context;
+  if (editor && caseStore && plan && context) return { editor, cases: caseStore, context, targets: plan.selections.map(row => row.locator) };
+});
+watch([resourceKey, allowDraft, () => props.testing.view?.context.revision, () => JSON.stringify(props.executionLocation),
+  () => props.externalRunIssue, () => props.environmentId], () => { savedOnly.value = false; }, { flush: "sync" });
+const blocked = computed(() => files.blocked.value || !!conflicts.value.length || !!props.externalRunIssue || props.testing.dirty
+  || props.testing.running || props.testing.previewing || !props.testing.current || (!!suiteDrafts.value.length && !savedOnly.value));
+async function runSuite() {
+  if (submitting.value || blocked.value) return;
+  const { testing, editor, caseStore, externalRun } = props;
+  submitting.value = true;
+  try {
+    if (externalRun) {
+      if (fileScope.value && (!await files.verify() || blocked.value || !onlinePreview.value)) return;
+      if (editor && caseStore) {
+        const result = resolved.value;
+        if (result && "error" in result) throw result.error;
+        if (!result?.plan || result.plan.definitionRevision !== testing.view?.context.revision
+          || result.plan.suiteId !== suite.value?.id) throw new Error("version_conflict");
+      }
+      savedOnly.value = false;
+      await externalRun(allowDraft.value);
+      return;
+    }
+    const overrides = runOverrides(), view = testing.view;
+    if (!testing.preview && view && editor && caseStore && view.cases.some(row => row.scopes.some(scope =>
+      hasCaseDraft(editor, caseStore, view.context.root, row.locator, { caseId: row.caseId, scope })))) {
+      // The first click can resolve a query or nested workflow without authorising a saved case.
+      const owner = previewOwner;
+      await testing.previewSuite(overrides);
+      if (owner !== previewOwner || !testing.preview || blocked.value || props.testing !== testing) return;
+      // A scope check must never grant approval for unseen external file data.
+      testing.invalidatePreview();
+    }
+    savedOnly.value = false;
+    await testing.run(overrides);
+  } finally { submitting.value = false; }
+}
 function removeAt(index:number){
   const s=suite.value?.selection;
   if(!props.testing.readOnly && s?.kind==="explicit" && s.entries[index]){
@@ -225,9 +311,10 @@ function analyzeReport() {
       <span class="status-pill" :data-tone="runTone" data-testid="suite-run-status">{{ runStatusLabel }}</span>
       <button v-if="externalStatus" class="ghost-action" type="button" data-testid="suite-open-record"
         @click="emit('external-record', externalStatus.runId)">{{ t("projectWorkbench.viewRun") }}</button>
+      <slot v-if="externalStatus" name="suite-export" />
       <div class="asset-actions">
-        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="!!conflicts.length || testing.dirty || testing.running || testing.previewing || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
-        <button class="run-suite primary" data-testid="suite-run" :disabled="!!conflicts.length || !!externalRunIssue || testing.dirty || testing.running || testing.previewing || !testing.current" @click="attempt(() => externalRun ? externalRun(allowDraft) : testing.run(runOverrides()))">
+        <button v-if="!externalRun || externalPreview" data-testid="suite-preview" :disabled="checkingFiles || !!conflicts.length || testing.dirty || testing.running || testing.previewing || !testing.current" @click="attempt(preview)">{{ t('quality.scope') }}</button>
+        <button class="run-suite primary" data-testid="suite-run" :disabled="blocked || submitting" @click="attempt(runSuite)">
           <LoadingOutlined v-if="testing.currentSuiteRunning ?? testing.running" class="spin" /><PlayCircleOutlined v-else /> {{ t('testing.run') }}
         </button>
         <button v-if="!externalRun && (testing.currentSuiteRunning ?? testing.running)" class="cancel-run" data-testid="suite-cancel" :disabled="!testing.running" @click="attempt(() => testing.cancel(testing.suite?.id))">{{ t('testing.cancel') }}</button>
@@ -238,6 +325,8 @@ function analyzeReport() {
           @select="key => attempt(() => key === 'clear' ? testing.select('suite','') : testing.remove(confirmDelete))"><EllipsisOutlined /></ActionMenu>
       </div>
     </header>
+    <SuiteSavedVersion v-if="suiteDrafts.length && testing.view" v-model="savedOnly" :affected="suiteDrafts"
+      :revision="testing.view.context.revision" :disabled="submitting || testing.running || testing.previewing || !!externalRunIssue" source="test" />
     <OnlineTestingDraftNotice v-if="testing.online" :testing="testing" kind="suite" />
     <p v-if="error || testing.error" role="alert" class="error">{{ testing.saveFailure ? t(`diskRefresh.error.${testing.saveFailure.reason}`) : suiteError }}</p>
     <div v-if="!suite" class="empty-state">
@@ -294,6 +383,7 @@ function analyzeReport() {
         </details>
       </div>
       <p v-if="externalRunIssue" role="status">{{ externalRunIssue }}</p>
+      <OnlineSuiteFiles v-if="fileScope" :rows="fileScope.rows" :issue="fileScope.issue" :reviewed="filesReviewed" :checking="checkingFiles" />
 
         <button v-if="(testing.preview || testing.previewing || onlinePreview) && !testing.running"
           type="button" data-testid="suite-preview-cancel" class="ghost-action" @click="cancelPreview">{{ t('testing.cancelPreview') }}</button>
@@ -301,7 +391,7 @@ function analyzeReport() {
       <section v-if="onlinePreview" class="form-card" data-testid="suite-online-preview">
         <h3>{{ t('testing.previewTitle') }}</h3><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === onlinePreview!.datasetId)?.name ?? t('testing.none') }}</p>
         <p>{{ t('quality.environment') }} · {{ previewEnvironment }}</p>
-        <template v-if="onlinePreview.scale"><p v-if="onlinePreview.scale.needsFile">{{ t("quality.fileRows") }}</p>
+        <template v-if="onlinePreview.scale"><p v-if="onlinePreview.scale.needsFileRows">{{ t("quality.fileRows") }}</p>
           <p>{{ t('testing.scale',{entries:onlinePreview.entries.length,rows:onlinePreview.scale.outerRows,executions: Number.isFinite(onlinePreview.scale.plannedExecutions) ? onlinePreview.scale.plannedExecutions : '—'}) }}</p>
           <span v-for="([name,count],n) in onlinePreview.scale.sources" :key="n">{{ name }} · {{ count }} {{ t('testing.rows') }}　</span>
           <p v-if="onlinePreview.entries.some(row=>row.kind==='workflow')">{{ t('quality.dynamic') }}</p>
@@ -311,6 +401,17 @@ function analyzeReport() {
             <span v-if="entry.workflowId">{{ testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId }}</span>
             <div v-for="item in entry.cases" :key="JSON.stringify(item.locator)" :title="[item.locator.collectionId, ...item.locator.folderIds, item.locator.apiId, item.locator.caseId, item.locator.scope].join(' / ')">{{ resolvedCaseName(item.locator) }} · {{ item.locator.scope === 'base' ? t('testWorkbench.baseCase') : item.locator.scope }}<small v-if="caseSummary(item.locator)?.modulePath"> · {{ caseSummary(item.locator)?.modulePath }}</small></div>
           </td></tr></tbody></table>
+      </section>
+      <section v-if="rerun" class="asset-region" data-testid="suite-rerun" aria-live="polite">
+        <div class="region-head">
+          <strong>{{ t('caseEvidence.rerunResult') }} · {{ rerun.verdict }}</strong>
+          <button v-if="rerun.result?.archiveFile" type="button" class="ghost-action" data-testid="suite-rerun-open"
+            @click="emit('open-run-record', { ...rerun.context, kind: 'archive', id: rerun.result.archiveFile })">{{ t('caseEvidence.openRerun') }}</button>
+        </div>
+        <p>{{ rerun.target }} · {{ rerun.row === undefined ? t('quality.entire') : t('quality.oneRow',{n:rerun.row + 1}) }} · {{ rerun.environment }}</p>
+        <p v-if="testing.result?.rerun?.cancelUnconfirmed" role="alert">{{ t('caseEvidence.cancelUnconfirmed') }}</p>
+        <p v-if="rerun.result">{{ t('caseEvidence.rerunCounts',{ total:rerun.result.cases.length, passed:rerun.result.passed, failed:rerun.result.failed }) }}</p>
+        <p v-for="warning in rerun.result?.warnings" :key="warning">{{ warning }}</p>
       </section>
       <div v-if="testing.result" class="asset-region result-region">
         <div class="region-head">

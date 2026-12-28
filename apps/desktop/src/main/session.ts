@@ -429,6 +429,13 @@ function workflowCallers(project: ContractProject, apiIds: ReadonlySet<string>, 
   return hits;
 }
 
+function guardSuiteContainer(project: ContractProject, target: { kind: "collection" | "folder"; id: string }): void {
+  const callers = new Set(projectAssetContext(project).referencesTo(target).map(ref => ref.ownerId));
+  if (!callers.size) return;
+  const names = (project.suites ?? []).filter(suite => callers.has(suite.id)).map(suite => suite.name);
+  throw new Error(`Cannot delete referenced ${target.kind}; suite callers remain: ${names.join(", ")}`);
+}
+
 function guardWorkflowReferences(project: ContractProject, apiIds: ReadonlySet<string>, caseId?: string, locator?: Pick<ApiLocator, "collectionId" | "folderIds" | "apiId">): void {
   const target = caseId !== undefined && locator ? { kind: "case" as const, id: caseId, collectionId: locator.collectionId, folderIds: locator.folderIds, apiId: locator.apiId } : undefined;
   const suiteOwners = target ? new Set(projectAssetContext(project).referencesTo(target).map(item => item.ownerId)) : undefined;
@@ -2117,7 +2124,7 @@ function setContainerOperations(
         }
         case "collection": {
           const found = locateCollectionInCandidate(candidate, node.locator);
-          if (projectAssetContext(found.project).referencesTo({ kind: "collection", id: found.collection.id }).length) throw new Error("Cannot delete referenced collection; suite callers remain.");
+          guardSuiteContainer(found.project, { kind: "collection", id: found.collection.id });
           const ids = new Set([ ...found.collection.apis.map((api) => api.contract.id) ]);
           walkFolders(found.collection.folders, (folder) => folder.apis.forEach((api) => ids.add(api.contract.id)));
           assertDependencies = guardRemoval(current.root, found.project, node.locator, ids);
@@ -2129,7 +2136,7 @@ function setContainerOperations(
           const found = locateCollectionInCandidate(candidate, node.locator);
           const folderPath = findFolder(found.collection, node.locator.folderIds);
           if (!folderPath) throw new Error(`Folder not found: ${JSON.stringify(node.locator)}`);
-          if (projectAssetContext(found.project).referencesTo({ kind: "folder", id: folderPath.folder.id }).length) throw new Error("Cannot delete referenced folder; suite callers remain.");
+          guardSuiteContainer(found.project, { kind: "folder", id: folderPath.folder.id });
           const apiIds = new Set(folderPath.folder.apis.map((api) => api.contract.id));
           walkFolders(folderPath.folder.folders, (folder) => folder.apis.forEach((api) => apiIds.add(api.contract.id)));
           assertDependencies = guardRemoval(current.root, found.project, node.locator, apiIds);

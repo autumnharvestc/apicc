@@ -14,11 +14,14 @@ import type { ApiAsset, ContractCollection, ContractFolder, JsonValue } from "@a
 import type { ApiLocator } from "../../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
-import { hasCaseDraft } from "../../execution/savedCaseGuard.js";
+import { useCaseDrafts, workflowCaseTargets } from "../../execution/savedCaseGuard.js";
+import SuiteSavedVersion from "../SuiteSavedVersion.vue";
 import { onlineExecutionLocationIssue } from "../../onlineExecutionLocation.js";
 import { onlineSessionErrorKey } from "../../i18n/index.js";
 import { launchError, useLaunchMessages } from "../../execution/launchMessages.js";
 import OnlineStressPreview from "./OnlineStressPreview.vue";
+import OnlineSuiteFiles from "./OnlineSuiteFiles.vue";
+import { useOnlineSuiteFiles } from "../../execution/onlineSuiteFiles.js";
 import { previewOnlineSuite, runOnlineCase, runOnlineStress, runOnlineSuite, runOnlineWorkflow, type LaunchKind } from "../../execution/launch.js";
 import { caseRoute, caseDataRows } from "../../../../shared/testing.js";
 import RunLaunchForm from "../RunLaunchForm.vue";
@@ -94,22 +97,38 @@ const suitePreview = computed(() => {
       const chosen=cases.value.find(c=>c.locator.collectionId===locator.collectionId && c.locator.apiId===locator.apiId && c.caseId===locator.caseId && c.scope===locator.scope);
       return chosen?.testCase.dataDriver ? [chosen.testCase.dataDriver] : [];
     });
-    return { count: resolved.entries.length, drivers:drivers.length, planned:resolved.scale.needsFile ? undefined : resolved.scale.plannedExecutions, error: "" };
+    return { plan: resolved, count: resolved.entries.length, drivers:drivers.length, planned:resolved.scale.needsFileRows ? undefined : resolved.scale.plannedExecutions, error: "" };
   } catch (error) { return { count: null, error: String(error).includes("suite-execution-limit") ? t("quality.suiteLimit") : String(error).includes("suite-data-unavailable") ? t("quality.emptySource") : launchError(error, label) }; }
 });
 const savedOnly = ref(false);
-const caseDraft = computed(() => {
-  const row=testCase.value, adapter=props.adapter;
-  return !!row && hasCaseDraft(adapter.editor, adapter.cases,adapter.editorRoot(),row.locator,row);
+const files = useOnlineSuiteFiles(() => suitePreview.value?.plan, () => props.execution, () => { savedOnly.value = false; });
+const { scope: fileScope, reviewed: filesReviewed, checking: checkingFiles } = files;
+// Selecting a target opens its initial preview. Material edits alone never approve a new file.
+watch([scopeKey, kind, selected], files.review, { immediate: true, flush: "sync" });
+const workflowCatalog = computed(() => {
+  const view = props.adapter.testing.view;
+  if (workflow.value && view && view.context.root === props.adapter.editorRoot()
+    && view.context.revision === version.value && view.context.project.projectId === project.value?.id) return view;
 });
-watch([caseDraft,scopeKey,kind,selected,()=>props.execution.view?.assets.version,
+const caseTargets = computed(() => {
+  const row = testCase.value;
+  if (row) return [{ ...row.locator, caseId: row.caseId, scope: row.scope }];
+  if (workflowCatalog.value && workflow.value) return workflowCaseTargets(workflowCatalog.value, workflow.value.id, environmentId.value);
+  return suitePreview.value?.plan?.selections.map(item => item.locator);
+});
+const caseDrafts = useCaseDrafts(savedOnly, () => {
+  const adapter = props.adapter, targets = caseTargets.value;
+  if (!targets || !version.value || !project.value || !props.execution.context) return;
+  const locator = { ...props.execution.context.scope, projectId: project.value.id };
+  return { editor: adapter.editor, cases: adapter.cases, targets,
+    context: { root: adapter.editorRoot(), project: locator, revision: version.value } };
+});
+watch([scopeKey,kind,selected,allowDraft,version,
   ()=>props.execution.hasProjectUpdates,()=>props.execution.environmentId,
   ()=>JSON.stringify(props.execution.location)],()=>{savedOnly.value=false;},{flush:"sync"});
 const saveRequired = computed(() => {
   const { adapter, execution } = props;
-  if (testCase.value) {
-    return caseDraft.value && !savedOnly.value;
-  }
+  if (testCase.value) return false;
   if (suite.value && adapter.testing.otherDrafts?.().some(row=>row.kind==="suite" && row.asset.id===suite.value?.id)) return true;
   if (workflow.value && execution.context && adapter.workflowDesign.shelved?.(adapter.editorRoot(),adapter.locator()).some(row=>row.locator.workflowId===workflow.value?.id)) return true;
   return execution.dirty || !!suite.value && adapter.testing.suite?.id === suite.value.id && adapter.testing.dirty
@@ -131,7 +150,9 @@ const blocked = computed(() => {
     if (!agent.value.runtime.capabilities.includes(`task:${task}`) || task === "stress" && !agent.value.runtime.capabilities.includes("stress:local-workers-v1")) return label("agent-capability");
   }
   if (saveRequired.value) return label("save-before-running");
+  if (caseDrafts.value.length && !savedOnly.value) return label("case-choice");
   if (workflow.value?.status === "draft") return label("workflow-draft");
+  if (workflow.value && !caseTargets.value) return label("workflow-cases-unavailable");
   if (testCase.value) {
     try {
       const { locator, asset, testCase: chosen } = testCase.value;
@@ -173,7 +194,7 @@ function failure(error: unknown) {
 }
 async function start() {
   const e = props.execution;
-  if (!form.value?.selectionVisible || busy.value || e.running || reason.value || !selected.value || (workflow.value && !validInputs.value)) return;
+  if (!form.value?.selectionVisible || busy.value || e.running || reason.value || files.blocked.value || !selected.value || (workflow.value && !validInputs.value)) return;
   const scope = scopeKey.value, location = e.location.kind;
   const sameProject = () => mounted && scope === scopeKey.value;
   const epoch = selectionEpoch;
@@ -187,9 +208,15 @@ async function start() {
       const { locator, testCase: chosen } = testCase.value;
       savedOnly.value = false;
       pending = runOnlineCase(e, locator, { caseId: chosen.id, scope: chosen.scope });
-    } else if (suite.value) pending = runOnlineSuite(e, suite.value, allowDraft.value);
-    else if (workflow.value) pending = runOnlineWorkflow(e, workflow.value, inputs.value);
-    else if (plan.value) pending = runOnlineStress(e, plan.value, selected.value);
+    } else if (suite.value) {
+      if (fileScope.value && (!await files.verify() || !stillSelected() || !form.value?.selectionVisible || e.running || reason.value)) return;
+      savedOnly.value = false;
+      pending = runOnlineSuite(e, suite.value, allowDraft.value);
+    } else if (workflow.value && workflowCatalog.value) {
+      const choice = { catalog: workflowCatalog.value, environmentId: e.environmentId, savedOnly: savedOnly.value };
+      savedOnly.value = false;
+      pending = runOnlineWorkflow(e, workflow.value, inputs.value, props.adapter, choice);
+    } else if (plan.value) pending = runOnlineStress(e, plan.value, selected.value);
     else return;
     const selection = e.resultSelection;
     const submittedId = selection && selection !== previous && "runId" in selection ? selection.runId : "";
@@ -199,6 +226,12 @@ async function start() {
     if (stillSelected()) notice.value = reused ? label("prior-submission") : location === "agent" ? label("accepted") : localConclusion(submittedId);
   } catch (error) {
     if (stillSelected()) {
+      if (fileScope.value && /attachment-unavailable|preparation-failed/.test(String(error))) {
+        files.cancel();
+        launched.value = "";
+        notice.value = t("quality.filesUnavailable");
+        return;
+      }
       notice.value = /version_conflict/.test(String(error)) ? label("preview-changed") : failure(error);
     }
   } finally { if (sameProject()) busy.value = false; }
@@ -228,24 +261,27 @@ async function cancel() {
     <button data-testid="launch-cancel" type="button" class="btn-secondary" :disabled="active.stopRequested" @click="cancel">{{ label("cancel") }}</button>
   </div>
   <RunLaunchForm ref="form" :choice="testCase" v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="blocked"
-    :notice="notice" :busy="!!launched && (busy || execution.running)" :disabled="busy || execution.running || !!reason || !!workflow && !validInputs" @launch="start">
-    <label v-if="caseDraft && execution.view" class="launch-check">
-      <input type="checkbox" v-model="savedOnly" :disabled="busy || execution.running || execution.hasProjectUpdates" data-testid="launch-saved-only" />
-      {{ t('runImprovements.useSavedVersion', { revision:execution.view.assets.version }) }}
-    </label>
+    :notice="notice" :busy="!!launched && (busy || execution.running)" :disabled="busy || execution.running || !!reason || files.blocked.value || !!workflow && !validInputs" @launch="start">
+    <SuiteSavedVersion v-if="caseDrafts.length && execution.view" v-model="savedOnly" :affected="caseDrafts"
+      :revision="execution.view.assets.version" :disabled="busy || execution.running || execution.hasProjectUpdates" source="launch" />
     <dl class="launch-facts">
       <template v-if="testCase"><dt>{{ label("api") }}</dt><dd>{{ testCase.asset.contract.metadata.name }}</dd><dt>{{ t("run.case") }}</dt><dd>{{ testCase.testCase.name }}</dd>
         <template v-if="testCase.dataRows"><dt>{{ label("data") }}</dt><dd>{{ testCase.dataRows === "file" ? label('dataDriven') : t("runImprovements.rows",{n:testCase.dataRows}) }}</dd></template>
       </template>
-      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label("suite") : label("entries", { count: suitePreview.count }) }}<small v-if="suitePreview?.planned != null"> · {{ t('runImprovements.suiteSize',{n:suitePreview.planned}) }}</small></dd>
+      <template v-else><dt>{{ label("scope") }}</dt><dd v-if="suite">{{ suitePreview?.count == null ? label("suite") : label("entries", { count: suitePreview.count }) }}<small v-if="suitePreview?.planned != null"> · {{ t('runImprovements.suiteSize',{n:suitePreview.planned},suitePreview.planned) }}</small></dd>
       <dd v-else-if="workflow">{{ label("nodes", { count: workflow.nodes.length }) }}<WorkflowScope :workflow="workflow" :workflows="project?.workflows" /></dd>
       <dd v-else>{{ label(kind) }}</dd></template>
       <dt>{{ label("environment") }}</dt><dd>{{ environment?.name ?? (environmentId ? label("environment-unavailable") : t("onlineExecution.baseEnvironment")) }}<small v-if="environment && (plan?.environmentId || (suite?.environmentId && !execution.environmentId))"> · {{ label("planEnvironment") }}</small></dd>
       <dt>{{ label("location") }}</dt><dd>{{ execution.location.kind === "local" ? label("local") : agent?.name ?? label("agent-offline") }}</dd>
       <template v-if="suite"><dt>{{ label("data") }}</dt><dd>{{ dataset?.name ?? (suitePreview?.drivers ? t("runImprovements.embedded",{n:suitePreview.drivers}) : label("noData")) }}<span v-if="dataset"> · {{t('runImprovements.rows',{n:dataset.rows.length})}}</span></dd></template>
     </dl>
+    <OnlineSuiteFiles v-if="fileScope" :rows="fileScope.rows" :issue="fileScope.issue" :reviewed="filesReviewed" :checking="checkingFiles">
+      <p v-if="filesReviewed && suitePreview?.plan?.scale.needsFileRows">{{ t("quality.fileRows") }}</p>
+      <button v-if="filesReviewed" type="button" class="launch-action" data-testid="launch-suite-cancel" @click="files.cancel">{{ t("testing.cancelPreview") }}</button>
+      <button v-else type="button" class="launch-action" data-testid="launch-suite-review" :disabled="busy || !fileScope.ready" @click="files.review">{{ t("quality.reviewAgain") }}</button>
+    </OnlineSuiteFiles>
     <label v-if="suite" class="launch-check"><input v-model="allowDraft" type="checkbox" />{{ t("testing.allowDraft") }}</label>
-    <RunWorkflowInputs launch v-if="workflow" :key="workflow.id" :workflow="workflow" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
+    <RunWorkflowInputs launch v-if="workflow" :key="workflow.id" :workflow="workflow" @edit="savedOnly = false" @change="(values, valid) => { inputs = values; validInputs = valid; }" />
     <PlanScope v-if="plan && StressPlanSchema.safeParse(plan).success" :plan="plan" :workflows="project?.workflows" :cases="cases" :chain="planChain" />
     <fieldset v-if="plan" class="stress-launch">
       <legend>{{ t("onlineStress.confirm") }}</legend>

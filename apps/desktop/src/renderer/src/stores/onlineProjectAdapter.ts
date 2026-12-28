@@ -20,16 +20,17 @@ import { createTestingStore } from "./testing.js";
 import { useWorkflowDesignStore } from "./workflowDesign.js";
 import { useWfListStore } from "./wfList.js";
 import { useEditorStore } from "./editor.js";
+import { mergeIndependentDrafts } from "./editorDiskRefresh.js";
 import { useCasesStore } from "./cases.js";
 import { useAssetsStore } from "./assets.js";
-import { createProjectAssetDrafts, discardProjectAssetDrafts, hasProjectAssetDrafts, type ProjectAssetDrafts } from "./assetDrafts.js";
+import { createProjectAssetDrafts, discardProjectAssetDrafts, hasInactiveProtocolEdits, hasProjectAssetDrafts, type ProjectAssetDrafts } from "./assetDrafts.js";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../../../shared/credentials.js";
 import type { OnlineExecutionStore } from "./onlineExecution.js";
 import { OnlineDatasetContentSchema } from "../../../shared/online/execution.js";
 import { z } from "zod";
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";
 import { acceptOnlineApiBaseline, extendOnlineAssetBaseline, rebaseDraftFields, rebaseOnlineApiDraft } from './onlineAssetBaseline.js';
-import { carryBodyDrafts } from "../lib/requestBody.js";
+import { carryBodyDrafts, hasAssetBodyEdits } from "../lib/requestBody.js";
 import { apiConflictReview, type ReviewScope } from "./apiConflictReview.js";
 
 /** Reuses the existing business editors. Every mutation is captured against the explicit
@@ -472,8 +473,8 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
   const envs = useEnvsStore(bridge, getContext);
   const testing = createTestingStore(bridge, { retainDrafts:true, onlineView: testingView, confirmDiscard,
     getActive: () => execution.project && !execution.projectAccessLost ? { ...getContext(), project: locator() } : null });
-  const workflowDesign = useWorkflowDesignStore(bridge, getContext); const wfList = useWfListStore(bridge, getContext);
   const editor = useEditorStore(bridge, getContext); const cases = useCasesStore(bridge, editor);
+  const workflowDesign = useWorkflowDesignStore(bridge, getContext, { editor, cases }); const wfList = useWfListStore(bridge, getContext);
   const scopes = new Map<string, { context: OnlineExecutionContext; project: ProjectLocator }>();
   type TabOwner = { baseUrl?: string; workspaceId: string; projectId: string; ownerId?: string };
   function tabScopes(tab: TabOwner) {
@@ -549,38 +550,53 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       baseline.project = extendOnlineAssetBaseline(baseline.project, before.project, session.api);
     }
   }, { flush: "sync" });
-  // Online API revisions use the project manifest. Saving another asset (e.g. a
-  // generated dataset) advances it even when this API's saved source is identical.
-  // Compare the accepted view with the saved editor baseline, never the working copy.
-  const stopRevision = watch(() => execution.view, view => {
-    if (!view?.project || !execution.project || view.problems.length || execution.projectAccessLost) return;
+  // A directory save can advance the confirmed API while unrelated edits
+  // still await project review. Never adopt a merely observed API.
+  const stopRevision = watch([() => execution.view, () => execution.appliedUpdate, () => execution.saved], ([view, update], [, priorUpdate]) => {
+    const baseline = execution.confirmedProject();
+    if (!view?.project || !baseline || baseline.id !== view.project.id || !execution.project || view.problems.length || execution.projectAccessLost) return;
     if (view.assets.version !== testing.view?.context.revision) testing.reconcileOnline();
-    const root = editorRoot();
-    for (const session of Object.values(editor.sessions)) {
-      if (session.root !== root || session.sourceApiRevision === view.assets.manifestHash) continue;
-      const asset = findProjectSaveApi(view.project, apiTarget(session.locator));
-      if (!asset || !sameProjectSaveValue(asset, JSON.parse(session.snapshot))) continue;
-      session.sourceApiRevision = view.assets.manifestHash;
-      session.sourceProjectRevision = view.assets.manifestHash;
-    }
-  });
-  const stopRebase = watch(() => execution.appliedUpdate, () => {
-    if (!execution.project || !execution.view) return;
-    const root = editorRoot(), baseline = confirmed(), view = execution.view;
+    const root = editorRoot(), explicit = update !== priorUpdate;
     for (const [key, session] of Object.entries(editor.sessions)) {
-      if (session.root !== root || JSON.stringify(session.api) !== session.snapshot
-          || cases.diskDraftUnits(key, session.generation).length || cases.pendingDeletes[key]?.length) continue;
-      const asset = findProjectSaveApi(baseline, apiTarget(session.locator));
-      if (!asset) { delete editor.sessions[key]; if (editor.activeKey === key) editor.activeKey = null; continue; }
-      session.api = clone(asset); session.snapshot = JSON.stringify(session.api);
-      session.sourceApiRevision = view.assets.manifestHash; session.sourceProjectRevision = view.assets.manifestHash;
+      const captured = apiBaselines.get(key);
+      if (session.root !== root || !captured || captured.project.id !== baseline.id) continue;
+      const target = apiTarget(session.locator), asset = findProjectSaveApi(baseline, target);
+      const source: OnlineProjectView | null | undefined = sameProjectSaveValue(asset, findProjectSaveApi(view.project, target)) ? view : execution.latestView;
+      if (!source?.project || source.problems.length || source.project.id !== baseline.id
+          || source !== view && !sameProjectSaveValue(asset, findProjectSaveApi(source.project, target))
+          || BigInt(captured.version) > BigInt(source.assets.version)
+          || !explicit && session.sourceApiRevision === source.assets.manifestHash) continue;
+      const saved = JSON.parse(session.snapshot) as ApiAsset;
+      const dirty = JSON.stringify(session.api) !== session.snapshot;
+      const pending = cases.diskDraftUnits(key, session.generation).length || cases.pendingDeletes[key]?.length
+        || cases.hasUnresolvedRestoreInput(key, session.generation) || hasInactiveProtocolEdits(session.protocolDrafts)
+        || hasAssetBodyEdits(session.api) || cases.savingKeys.includes(key);
+      if (!asset) {
+        if (explicit && !dirty && !pending) { delete editor.sessions[key]; if (editor.activeKey === key) editor.activeKey = null; }
+        continue;
+      }
+      // An unrelated write advances the manifest without accepting new dependency
+      // baselines for a draft that still references an older model or dataset.
+      if (sameProjectSaveValue(asset, saved) && (!explicit || dirty || pending)) {
+        session.sourceApiRevision = source.assets.manifestHash;
+        session.sourceProjectRevision = source.assets.manifestHash;
+        continue;
+      }
+      if (pending) continue;
+      const next = dirty ? mergeIndependentDrafts(session, captured.project, baseline, saved) : clone(asset);
+      // Keep the original baseline on conflicts so the existing stale-case
+      // notice and collaborative field review can resolve them explicitly.
+      if (!next) continue;
+      session.api = next; session.snapshot = JSON.stringify(asset);
+      session.diskEpoch = (session.diskEpoch ?? 0) + 1;
+      session.sourceApiRevision = source.assets.manifestHash; session.sourceProjectRevision = source.assets.manifestHash;
       session.envs = baseline.environments.map(env => ({ id: env.id, name: env.name, locator: { ...locator(), environmentId: env.id } }));
-      apiBaselines.set(key, { project: baseline, version: view.assets.version });
+      apiBaselines.set(key, { project: baseline, version: source.assets.version });
     }
   });
   return { bridge, projectCredentials, workspace, envs, testing, workflowDesign, wfList, editor, cases, assets,
     get assetDrafts() { return activeAssetDrafts(); },
     discardAssetDrafts: () => discardProjectAssetDrafts(activeAssetDrafts()),
     locator, editorRoot, apiEntries, readBindingApi, assetSaving, hasAssetDrafts, hasDrafts, stressEditor, evictTab, validatePosition,
-    stop: () => { stop(); stopReferences(); stopRevision(); stopRebase(); projectAssetDrafts.clear(); } };
+    stop: () => { stop(); stopReferences(); stopRevision(); projectAssetDrafts.clear(); } };
 }

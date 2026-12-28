@@ -125,7 +125,7 @@ describe("fix1 effective business budgets", () => {
   });
   it("comparison_result_retains_selected_baseline_identity_even_with_equal_metrics", async () => {
     const base = stressReportFixture(); base.projectId = ids.project;
-    const candidate = structuredClone(base); candidate.definitionRevision = "candidate-revision";
+    const candidate = structuredClone(base); candidate.runId = "candidate"; candidate.definitionRevision = "candidate-revision";
     const previews = ["baseline-A", "baseline-B"].map(baselineReportId => prepareAiContext({ ...reportRequest(), reportId: "candidate-report", report: candidate, comparison: { baselineReportId, baseline: base, judgment: compareStressReports(base, candidate) } }));
     const results = [];
     for (const preview of previews) {

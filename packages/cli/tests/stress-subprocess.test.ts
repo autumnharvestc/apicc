@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createOAuthProfileHost, createProjectSnapshot, createUserPluginHost, fileStorage, ShardFailureSchema, ShardResultSchema, StressComparisonSchema, type OAuthProfileRecord, type SecretStore, type Workspace } from "@apicc/core";
@@ -86,6 +86,7 @@ const allocatedPaths: string[] = [];
 /** 本文件各用例创建的临时工作区根（afterAll 统一清理）。 */
 const tempRoots: string[] = [];
 const retainedRoots = new Set<string>();
+let unapprovedOrigin: string | undefined;
 
 beforeAll(async () => {
   // 裁定 A：e2e 依赖构建产物先于测试存在；缺失时给可读修复指引（pnpm test 已自动前置构建）。
@@ -96,6 +97,10 @@ beforeAll(async () => {
   // 端口动态，故每用例独立建工作区。
   server = createServer((req, res) => {
     receivedRequests += 1;
+    if (req.url === "/hop" && unapprovedOrigin) {
+      res.writeHead(307, { location: unapprovedOrigin + "/denied" }); res.end();
+      return;
+    }
     if (req.url?.startsWith("/allocated/")) allocatedPaths.push(req.url);
     lastAuthorization = req.headers.authorization;
     if (req.url === "/soap") { soapConnections.push(req.socket.remotePort!); res.setHeader("content-type", "text/xml"); res.end("<Envelope><Body>ok</Body></Envelope>"); return; }
@@ -299,12 +304,43 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
     expect(readLastReport(dir)).toMatchObject({ distributed: { workers: 2 }, iterations: { started: 5, completed: 5, dropped: 0 },
       load: { stopReason: "data-exhausted", dataAllocation: { measurementAssignments: 5, distinctRows: 5 } } });
   }, 30_000);
+  it("RA-01 stops two real workers at an unapproved redirect and retains refusal evidence", async () => {
+    const root = await makeWorkspace("blocked"), state = await fileStorage.load(root);
+    const api = state.workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!;
+    api.contract.request.path = "/hop";
+    api.cases[0]!.requestSettingsOverride = { followRedirects: true };
+    await fileStorage.save(root, state.workspace, { expectedRevision: state.revision, deletions: [] });
+    const dir = join(root, ".apicc", "runs");
+    const before = receivedRequests;
+    let denied = 0;
+    const second = createServer((_req, res) => { denied++; res.end(); });
+    await new Promise<void>(resolve => second.listen(0, "127.0.0.1", resolve));
+    try {
+      unapprovedOrigin = `http://127.0.0.1:${(second.address() as { port: number }).port}`;
+      const result = await spawnCli(["run-stress", API_PATH(OK_API_ID), "--case", OK_CASE_ID, "--env", "dev",
+        "--concurrency", "2", "--iterations", "10", "--shards", "2", "--runs-dir", dir], root);
+      expect(result.code, result.stderr).toBe(1);
+      expect(receivedRequests - before).toBeGreaterThan(0);
+      expect(receivedRequests - before).toBeLessThanOrEqual(2);
+      expect(denied).toBe(0);
+      const report = readLastReport(dir);
+      expect(report).toMatchObject({
+        incomplete: true, verdict: { passed: false }, distributed: { shards: 2 },
+        safety: { targetOrigins: expect.arrayContaining([expect.objectContaining({ origin: unapprovedOrigin, confirmation: "rejected" })]) },
+      });
+      expect((report.failures as Record<string, number>).config).toBeGreaterThan(0);
+    } finally {
+      unapprovedOrigin = undefined;
+      await new Promise<void>(resolve => second.close(() => resolve()));
+    }
+  }, 20_000);
   it("runs strict saved/raw plans with one or two local workers without multiplying the iteration budget", async () => {
     const root = await makeWorkspace("plan"), planDir = mkdtempSync(join(tmpdir(), "apicc-plan-output-")), planFile = join(root, ".apicc", "stress-plans", GROUP_ID, PROJECT_ID, "stress-plan.json"); tempRoots.push(planDir);
     mkdirSync(dirname(planFile), {recursive:true});
     const plan = { formatVersion: 1, target: { kind: "case", collectionId: COLLECTION_ID, apiId: OK_API_ID, caseId: OK_CASE_ID }, maxVus: 2,
       maxRequestConcurrency: 1, load: { kind: "constant-vus", vus: 2 }, termination: { maxIterations: 3 } };
     let baselineFile: string | undefined;
+    let baselineRunId: string | undefined;
     for (const shards of [1, 2]) {
       writeFileSync(planFile, JSON.stringify(shards === 1 ? plan : { formatVersion: 1, id: "saved-plan", name: "local", updatedAt: Date.now(), plan }));
       const dir = join(root, ".apicc", `runs-plan-${shards}`);
@@ -334,7 +370,18 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
         expect(comparisonSection).toContain('data-en="Not directly comparable"');
         expect(comparisonSection).toContain('data-en="Execution metadata not collected; not directly comparable"');
         expect(comparisonSection).not.toContain('data-en="Comparable recorded configuration"');
-        const metricRows = comparisonSection!.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
+        expect(comparison.sources).toMatchObject({
+          base: { file: basename(baselineFile), runId: baselineRunId },
+          candidate: { runId: report.runId, location: "local" },
+        });
+        const tables = comparisonSection!.match(/<table\b[^>]*>[\s\S]*?<\/table>/g) ?? [];
+        const sources = tables.find(table => table.includes('data-en="Run ID or archive"'));
+        const metrics = tables.find(table => table.includes('data-en="Metric"'));
+        expect(sources?.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr>/g)).toHaveLength(2);
+        expect(sources).toContain(baselineRunId!);
+        expect(sources).toContain(report.runId);
+        expect(sources).toContain('data-en="Local"');
+        const metricRows = metrics?.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
         expect(metricRows?.match(/<tr>/g)).toHaveLength(6);
         for (const label of ["Request RPS", "Request p95", "Request error rate", "Completed iterations", "Iteration p95", "Dropped iteration slots"]) {
           expect(metricRows).toContain(`data-en="${label}"`);
@@ -342,6 +389,8 @@ describe("run-stress 真实子进程多 shard 端到端", () => {
         expect(comparisonSection).not.toContain("Environment definitions not compared");
         expect(html).toContain("Environment fingerprint");
       }
+      expect(report.runId).toEqual(expect.any(String));
+      baselineRunId = report.runId as string;
       baselineFile = join(dir, readdirSync(dir).find((f) => f.endsWith(".json"))!);
     }
   }, 20_000); // Two CLI bootstraps, worker startup, HTML generation and comparison on Windows.

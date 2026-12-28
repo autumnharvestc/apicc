@@ -347,6 +347,15 @@ describe('online stress plan entry', () => {
     const view=mount(OnlineExecutionPanel,{attachTo:document.body,props:{execution:f.store,ai:{prepareReportAnalysis} as never},global:{plugins:[f.i18n]}});
     try{
       await view.get('[data-testid="online-stress-baseline-pin"]').trigger("click");
+      expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(true);
+      expect(view.find('[data-testid="online-stress-comparison"] table').exists()).toBe(false);
+      await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+      expect(prepareReportAnalysis.mock.calls[0]![0].baseline).toBeUndefined();
+      prepareReportAnalysis.mockClear();
+      select(candidate); await flushPromises();
+      for (const report of [base, candidate]) expect(view.get('[data-testid="stress-comparison-sources"]').text()).toContain(report.runId);
+      select(base); await flushPromises();
+      expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(true);
       select(candidate); await flushPromises();
       await view.get('[data-testid="ai-analyze-report"]').trigger("click");
       const input=prepareReportAnalysis.mock.calls[0]![0];
@@ -540,15 +549,22 @@ describe('online stress plan entry', () => {
     expect.soft(view.text()).toContain('执行进程预算: 1');
     const localBaseline = f.store.localResult;
     const pin=view.find('[data-testid="online-stress-baseline-pin"]');expect(pin.exists()).toBe(true);await pin.trigger('click');
+    expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(true);
+    expect(view.find('[data-testid="online-stress-comparison"] table').exists()).toBe(false);
     const reservation={jobs:1,processes:1,vus:1,requestConcurrency:1,maxRps:1000,metricMemoryBytes:67108864};
     const job=OnlineJobSchema.parse({jobId:'99',executionId:'100',agentId:'5',state:'ended',cancelState:'none',executionReleased:true,reportState:'archived',reportKind:'stress',stressMetadata:{location:{kind:'agent',agentId:'5'},executor:{id:'5',name:'Actual selected agent'},workerCount:1,processes:1,resources:{requested:reservation,effective:reservation},runtime,status:{preparation:'ready',execution:'finished',upload:'complete'},contentionHints:[]},task:{protocolVersion:1,jobId:'99',executionId:'100',scope:f.store.context!.scope,submittedByUserId:'7',contractProjectId:f.store.project!.id,snapshotId:'66',manifestHash:'a'.repeat(64),target:{kind:'stress',plan:f.store.project!.stressPlans![0]!.plan},policyVersion:'0',requiredCoreBuildId:'a'.repeat(64),scriptPlanDigest:'c'.repeat(64),executionProfile:'no-script',runtimeCompatibilityId:'compatible',dispatchKind:'dedicated-task',requiredCapabilities:['protocol:http','task:stress','stress:local-workers-v1']}});
     f.store.jobs=[job];f.store.resultSelection={kind:'agent',job};f.store.report={executionId:'100',verdict:'passed',executionFact:'started',output:{kind:'stress',result:core}};await flushPromises();
     expect(view.get('[data-testid="online-selected-run"] dd[title="5"]').text()).toContain('Actual selected agent');
     expect.soft(view.text()).toContain('执行位置不同');expect.soft(view.text()).toContain('不可直接比较');expect.soft(view.text()).toContain('请求吞吐率');
+    // A conflicting origin is not proof of another measurement with the same Core run ID.
+    expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(false);
+    expect(view.find('[data-testid="online-stress-comparison"] table').exists()).toBe(false);
     await view.get('[data-testid="ai-analyze-report"]').trigger("click");
     expect(prepareReportAnalysis.mock.calls[0]![0].baseline).toBeUndefined();
     await view.get('[data-testid="online-stress-baseline-pin"]').trigger('click');
     expect(view.find('[data-testid="online-stress-comparison"]').exists()).toBe(true);
+    expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(true);
+    expect(view.find('[data-testid="online-stress-comparison"] table').exists()).toBe(false);
     const next=OnlineJobSchema.parse({...job,jobId:"101",executionId:"102",task:{...("task" in job?job.task:{}),jobId:"101",executionId:"102"}});
     f.store.jobs=[job,next];f.store.resultSelection={kind:'agent',job:next};
     f.store.report={executionId:'102',verdict:'passed',executionFact:'started',output:{kind:'stress',result:{...core,runId:"10000000-0000-4000-8000-000000000002"}}};await flushPromises();
@@ -642,6 +658,9 @@ describe('online stress plan entry', () => {
       expect(calls.filter(call=>call.operation==='cancel')).toEqual([]);
       await reopened.get('[data-plan-id="saved"]').trigger('click');
       expect(reopened.vm.reveal('saved',trial.runId)).toBe(true); await flushPromises();
+      await reopened.get('[data-testid="all-stress-records"]').trigger('click');
+      expect(reopened.emitted('records')).toHaveLength(1);
+      expect(reopened.findAll(".record-row").some(row => row.text().includes("#701"))).toBe(true);
       await reopened.get('[data-testid="online-stress-record"]').trigger('click');
       expect(reopened.emitted('record')?.[0]).toEqual([trial.runId]);
       await reopened.get('[data-testid="online-stress-stop"]').trigger('click'); await flushPromises();

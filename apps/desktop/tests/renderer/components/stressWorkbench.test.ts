@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
@@ -110,7 +110,7 @@ describe("stress workbench report", () => {
   it('T7 switches the offline report to readable English and keeps raw data collapsed',()=>{
     const report=stressV2Report();
     report.requests.failed=1;report.completeness.metrics={complete:false,reasons:['worker-missing']};report.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(report);
-    const html=renderStressHtml(report,compareStressReports(report,report),{execution:{location:'local',executorId:'local',executorName:'',workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'},limits:{maxVus:1,requestConcurrency:1,maxRps:null}},comparison:{directlyComparable:false,reasons:['metadata']}});
+    const html=renderStressHtml(report,compareStressReports({...report,runId:"baseline"},report),{execution:{location:'local',executorId:'local',executorName:'',workerCount:1,processBudget:1,runtime:{coreBuildId:'a'.repeat(64),scriptApiId:'b'.repeat(64),nodeVersion:'22.19.0',v8Version:'12.4',runtimeCompatibilityId:'compatible'},limits:{maxVus:1,requestConcurrency:1,maxRps:null}},comparison:{directlyComparable:false,reasons:['metadata']}});
     // Optional, test-only artifact output for the controller's concentrated browser review.
     if(process.env.APICC_T7_ARTIFACT_DIR)writeFileSync(join(process.env.APICC_T7_ARTIFACT_DIR,'t7-readable-report.html'),html,'utf8');
     const doc=new DOMParser().parseFromString(html,'text/html');new Function('document',doc.querySelector('script')!.textContent!)(doc);
@@ -192,11 +192,33 @@ describe("stress workbench report", () => {
     expect(view.find('[data-testid="stress-reference-error"]').exists()).toBe(true);
     expect(view.get('[data-testid="stress-plan-start"]').attributes('disabled')).toBeDefined();
   });
+  it("shows the recorded plan for an identical configuration, never the current editor title", async () => {
+    const f = await contractAssetFixture(), report = stressV2Report(); report.projectId = f.projectLocator.projectId;
+    const saved = (id:string) => ({ formatVersion:1 as const, id, name:"Current "+id, updatedAt:7, plan:report.plan });
+    f.api.stressPlansList = async () => [saved("A"),saved("B")];
+    f.api.stressPlansGet = async (_scope,id) => saved(id);
+    f.api.stressRunsList = async () => [{kind:"stress",file:"B.json",runId:report.runId,startedAt:"2026-10-22T12:00:00.000Z",
+      totalRequests:1,ok:1,failed:0,rps:1,planId:"B",planName:"Archived B",planRevision:"2"}];
+    f.api.stressRunsGet = async () => ({kind:"stress",report});
+    const stress = createStressStore({api:f.api,getContext:()=>({root:f.root,locator:null,projectLocator:f.projectLocator})});
+    await stress.openWorkbench(f.projectLocator,report.target); await stress.openPlan("A");
+    const {i18n} = createI18nInstance();
+    const view = mount(StressPanel,{props:{stress,projectLocator:f.projectLocator,workflows:[{id:"workflow",name:"same target"}],cases:[],envs:[],reportError:vi.fn()},global:{plugins:[i18n]}});
+    await flushPromises();
+    expect(view.find('[data-testid="latest-plan-run"]').exists()).toBe(false);
+    await stress.openPlan("B"); await flushPromises();
+    expect(view.get('[data-testid="latest-plan-run"]').text()).toContain("Archived B");
+    await stress.openPlan("A"); await stress.openStressReport("B.json"); await flushPromises();
+    expect(view.get(".result-title h2").text()).toBe("Archived B");
+    expect(view.get('[data-testid="stress-baseline"]').text()).toContain(report.runId);
+    expect(view.get(".result-title").text()).toContain("B / 2");
+    view.unmount();
+  });
   it("keeps the explicit baseline independent of the report filter and exports its exact selection without inventing zero percentages", async () => {
     const f = await contractAssetFixture();
     const s = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
     const report = stressV2Report(); report.projectId = f.projectLocator.projectId;
-    const base = structuredClone(report); base.rps = { availability: 'available', value: 0 };
+    const base = structuredClone(report); base.runId = "baseline"; base.rps = { availability: 'available', value: 0 };
     const exports: unknown[] = [];
     f.api.stressCompare = async (_scope, input) => { expect(input).toEqual({ baseFile: 'base.json', candidateFile: 'candidate.json' }); return compareStressReports(base, report); };
     f.api.stressExport = async (_scope, input) => { exports.push(input); return { saved: false, file: '' }; };
@@ -206,6 +228,12 @@ describe("stress workbench report", () => {
     const { i18n } = createI18nInstance();
     const view = mount(StressPanel, { props: { stress: s, projectLocator: f.projectLocator, workflows: [{ id: 'workflow', name: 'flow' }], cases: [], envs: [], reportError: (e: unknown) => { throw e; } }, global: { plugins: [i18n] } });
     await flushPromises(); await view.findAll('.pane-tabs button')[1]!.trigger('click');
+    await view.get('[data-testid="stress-baseline"]').setValue('candidate.json'); await flushPromises();
+    expect(view.find('[data-testid="stress-baseline-pinned"]').exists()).toBe(true);
+    expect(view.find('[data-testid="stress-comparison"]').exists()).toBe(false);
+    expect(s.comparison).toBeNull();
+    await s.exportReport('json');
+    expect(exports.pop()).toEqual({ file: 'candidate.json', format: 'json' });
     await view.get('[data-testid="stress-baseline"]').setValue('base.json'); await flushPromises();
     expect.soft(view.get('[data-testid="stress-comparison"]').text()).toContain(i18n.global.t('stressPresentation.reasons.metadata'));
     expect.soft(view.get('[data-testid="stress-comparison"]').text()).toContain(i18n.global.t('stressPresentation.environmentNotice'));

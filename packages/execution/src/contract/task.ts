@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DebugInvocationSchema, JsonValueSchema, StressPlanSchema } from "@apicc/core/schema";
+import { DebugInvocationSchema, JsonValueSchema, StressPlanSchema, SuiteRerunSchema } from "@apicc/core/schema";
 import { ConfigVersionSchema } from "./config.js";
 
 export const EntityIdSchema = z.string().regex(/^[1-9]\d*$/).refine(v => /^[1-9]\d*$/.test(v) && BigInt(v) <= 9223372036854775807n, "ID exceeds BIGINT");
@@ -11,7 +11,7 @@ export const DispatchKindSchema = z.enum(["shared-debug", "dedicated-task"]);
 export const TaskTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stress"), plan: StressPlanSchema }).strict(),
   z.object({ kind: z.literal("debug"), invocation: DebugInvocationSchema }).strict(),
-  z.object({ kind: z.literal("suite"), suiteId: z.string().uuid(), datasetId: z.string().uuid().optional(), allowDraft: z.boolean() }).strict(),
+  z.object({ kind: z.literal("suite"), suiteId: z.string().uuid(), datasetId: z.string().uuid().optional(), allowDraft: z.boolean(), rerun: SuiteRerunSchema.optional() }).strict(),
   z.object({ kind: z.literal("workflow"), workflowId: z.string().uuid(), inputs: z.record(z.string(), JsonValueSchema).optional(),
     maxConcurrency:z.number().int().min(1).max(32).optional(), timeoutMs:z.number().int().min(1).max(3600000).optional(), allowDraft:z.literal(true).optional() }).strict(),
 ]);

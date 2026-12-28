@@ -123,14 +123,14 @@ async function change(ctx:OperationContext,input:z.infer<typeof create>|z.infer<
   const changedOnce=prior&&input.rule&&(prior.rule.kind==="once"
     ? input.rule.kind!=="once"||input.rule.atUtc!==prior.rule.atUtc||input.rule.timeZone!==prior.rule.timeZone
     : input.rule.kind==="once");
-  const enabled=editing?(changedOnce?false:input.enabled):undefined;
+  const enabled=editing?(sealed||changedOnce?false:input.enabled):undefined;
   const basic={...(input.name&&{name:input.name}),...(input.rule&&{rule:input.rule}),...(input.policies&&{policies:input.policies}),
     ...(input.notifications&&{notifications:{...input.notifications,channelIds:[]}})};
   const payload=editing?ScheduleUpdateSchema.parse({...basic,expectedVersion:input.expectedVersion,
     ...(enabled!==undefined&&{enabled}),...(sealed&&{execution:sealed,refreshExecution:true})}):
     ScheduleSaveSchema.parse({policies:{},notifications:{inApp:true,eventKinds:["failed","abnormal","expired","paused"],channelIds:[]},
       ...basic,execution:sealed});
-  const challenge=confirmation(ctx,"schedule",[prior?.id,payload]);
+  const challenge=confirmation(ctx,"schedule",[prior?.id,prior?.execution.snapshotId,prior?.manifestHash,payload]);
   if(!input.confirmation)return {state:"preview",confirmation:challenge,scheduleId:prior?.id,
     enabled:enabled??prior?.enabled??false,rule:payload.rule??prior?.rule,name:payload.name??prior?.name,
     ...binding(sealed??prior!.execution),expectedVersion:prior?.version,

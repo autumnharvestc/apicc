@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { selectedProtocolReleases } from "@apicc/execution/host";
 import type { ProtocolRelease } from "@apicc/core";
-import { prepareTestData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
+import { prepareTestData, validateSuiteData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apicc/execution/host";
 import { ExecutionInputsSchema, ProjectRunMaterialsSchema, executionInputsDigestText, logicalNetworkPath, runtimeCompatibilityIdForRuntime, resolveEffectiveConfig, type AgentConfig, type ConfigSource, type ExecutionInputs, type ProjectRunMaterials, type TaskEnvelopeV1, type PolicyConfig, type AgentCommandV1 } from "@apicc/execution/contract";
 import type { BuildIdentity } from "@apicc/execution/buildIdentity";
@@ -83,6 +83,7 @@ export async function withInvocation<T>(raw: InvocationDTO, signal: AbortSignal,
     for (const path of uploads.paths) files.pathFor(path);
     for (const selection of project.prepared.selections) { const driver = selection.testCase?.dataDriver; if (driver && !("kind" in driver)) files.pathFor(driver.sourcePath); }
     const data = await prepareTestData(project.prepared.snapshot, project.prepared.suitePlan?.selections ?? testDataSelectionsForRequests(project.prepared.snapshot, project.prepared.selections, project.prepared.environmentId), { workspaceRoot: files.workspaceRoot });
+    if (project.prepared.suitePlan?.rerun) validateSuiteData(project.prepared.suitePlan, data);
     let network: PreparedNetworkRun | undefined;
     if (inputs.network) {
       const fixed = structuredClone(inputs.network);

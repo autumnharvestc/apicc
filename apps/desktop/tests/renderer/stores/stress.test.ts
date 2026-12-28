@@ -13,6 +13,22 @@ import { stressV2Report } from "../../helpers/stressV2.js";
 
 const root = join(tmpdir(), "apicc-task10b-stress");
 const preflight = async () => ({ ok: true as const, revision: "test", maxVus: 1, maxRequestConcurrency: 1, maxRps: null, origins: [], dynamic: false });
+it("binds clean workbench launches to the selected plan ID and version only", async () => {
+  const f = await contractAssetFixture(), report = stressV2Report(); report.projectId = f.projectLocator.projectId;
+  const saved = (id:string) => ({formatVersion:1 as const,id,name:"same",updatedAt:17,plan:report.plan});
+  f.api.stressPlansList = async () => [saved("A"),saved("B")]; f.api.stressPlansGet = async (_scope,id)=>saved(id);
+  f.api.stressPreflight = preflight;
+  const inputs: unknown[] = [];
+  f.api.stressRun = createStressRunInvoker(async input => {
+    inputs.push(input);
+    return {ok:true,kind:"plan",runId:report.runId,report};
+  });
+  const s = createStressStore({api:f.api,getContext:()=>({root:f.root,locator:null,projectLocator:f.projectLocator})});
+  await s.openWorkbench(f.projectLocator,report.target); await s.openPlan("B");
+  await s.startPlan(); expect(inputs[0]).toMatchObject({savedPlanId:"B",savedPlanVersion:17});
+  s.planName = "draft"; await s.startPlan(); expect(inputs[1]).not.toHaveProperty("savedPlanId");
+  s.planName = "same"; await s.startPlan(false,undefined,true); expect(inputs[2]).not.toHaveProperty("savedPlanId");
+});
 const apiLocator: ApiLocator = {
   workspaceId: "00000000-0000-4000-8000-000000000001",
   groupId: "00000000-0000-4000-8000-000000000002",

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { IDS, makeWorkspace, persistWorkspace } from '../helpers/contract-assets.js';
 import { aiReportDigest } from '../../../src/shared/ai/reportDigest.js';
-import { ContractWorkspaceSchema, encodeContractProjectFiles } from '@apicc/core';
+import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema } from '@apicc/core';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { projectAssetsManifestHash } from '@apicc/execution/host';
 import { defaultPolicyConfig } from '@apicc/execution/contract';
@@ -24,7 +24,7 @@ const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 interface CapturedRequest { url: string; method: string; headers: Record<string, string>; body?: unknown }
 
 /** 组合：createIpcDeps + 注入假 fetch 的 createClient 工厂 + 内存 tokenStore。 */
-function setup(handler: (req: CapturedRequest) => Response) {
+function setup(handler: (req: CapturedRequest) => Response | Promise<Response>) {
   const calls: CapturedRequest[] = [];
   const impl: typeof fetch = async (input, init) => {
     const req: CapturedRequest = {
@@ -136,6 +136,116 @@ describe("online:* 频道接线", () => {
       const reader = change.startsWith('other-window') ? {} : owner;
       if (change.endsWith('-report')) { const read = await f.deps.handle('online:execution', { sender: reader }, { operation: 'report', context, runId, location: { kind: 'local' } }); expect(read).toMatchObject({ location: { kind: 'local' }, runId }); }
       if (change !== 'current') { const after = f.calls.length; await expect(f.deps.handle('online:collaboration', { sender: reader }, { operation: 'preview-local', context, title: 'Old online result', source: { kind: 'online-local', runId } })).rejects.toThrow('collaboration-source-unavailable'); expect(f.calls).toHaveLength(after); }
+    } finally { await f.deps.stopOnlineExecutions(); }
+  });
+  it("rechecks online local suite history against the original window, session and project before returning cached output", async () => {
+    const context = { serverId: "https://control.test/api/v1", ownerId: "7", scope: { workspaceId: "11", groupId: "22", projectId: "33" } };
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const workflowId = randomUUID(), suiteId = randomUUID(), runId = randomUUID(), owner = {};
+    project.workflows = [{ executionVersion: 2, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
+      id: workflowId, name: "No traffic", status: "enabled", nodes: [{ id: "only", kind: "noop" }], edges: [] }];
+    project.suites = [{ formatVersion: 1, id: suiteId, name: "Owned suite", tags: [], failFast: false, reporters: ["json"],
+      selection: { kind: "explicit", entries: [{ id: randomUUID(), kind: "workflow", workflowId }] } }];
+    const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: "1",
+      hash: createHash("sha256").update(content).digest("hex"), size: Buffer.byteLength(content) }));
+    const assets = { ...context.scope, format: "contract-files-v1", contractProjectId: project.id, version: "1", manifestHash: projectAssetsManifestHash(files), files };
+    let projectId = project.id, access = "allowed";
+    let opening!: () => void, resume!: () => void;
+    const snapshotPending = new Promise<void>(resolve => { opening = resolve; });
+    const snapshotRelease = new Promise<void>(resolve => { resume = resolve; });
+    const f = setup(req => {
+      if (req.url.endsWith("/auth/login")) return json(200, { token: "tok", expiresAt: "2099-01-01T00:00:00Z", user: { ...USER, id: "7" } });
+      if (req.url.endsWith("/tree")) return json(200, { workspaceId: "11", rootVersion: 1, files: [], projects: [] });
+      if (req.url.endsWith("/groups")) return json(200, []);
+      if (req.url.endsWith("/execution-agents")) return json(200, { agents: [], defaultAgentId: null, canManageScripts: false, policyVersion: "0", policy: defaultPolicyConfig });
+      if (req.url.endsWith("/execution-snapshots")) {
+        opening();
+        if (access === "preparation-denied") return json(403, { code: "project_forbidden" });
+        return snapshotRelease.then(() => json(200, { snapshotId: "66", createdByUserId: "7", assets }));
+      }
+      if (req.url.includes("/jobs?") && access === "empty-403") return new Response(null,{status:403});
+      if (req.url.includes("/jobs?") && access === "html-403") return new Response("<p>private-marker</p>",{status:403});
+      if (req.url.includes("/jobs?") && access === "large-403") return new Response("private-marker".repeat(500),{status:403});
+      if (req.url.includes("/jobs?") || access === "assets-403" && req.url.endsWith("/assets"))
+        return json(403,{code:"project_forbidden"});
+      if (req.url.includes("/local-materials")) return json(200, { snapshotId: "66", scope: context.scope, credentials: [], attachments: [] });
+      if (req.url.endsWith("/workspaces/11/projects/33/assets")) return json(200, { ...assets, contractProjectId: projectId });
+      if (req.url.endsWith("/workspaces/11/projects/33/access")) return access === "403" ? json(403, { code: "project_forbidden" }) :
+        json(200, { accountEnabled: true, member: true, workspaceRole: "EDITOR", projectOverride: null, overrideState: "inherited",
+          effectiveRole: "EDITOR", capabilities: access === "allowed" ? ["history.read"] : [], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null });
+      return json(400, { code: "unexpected_test_request" });
+    });
+    const login = async () => {
+      await f.deps.handle("online:login", {}, { baseUrl: "https://control.test", username: "alice", password: "password8" });
+      await f.deps.handle("online:workspace:open", {}, { workspaceId: "11", name: "Workspace", myRole: "EDITOR" });
+    };
+    const base = { context, runId, location: { kind: "local" as const } };
+    const read = (operation: "report" | "status" | "cancel", sender = owner) => f.deps.handle("online:execution", { sender }, { ...base, operation });
+    try {
+      await login();
+      const input = { ...base, operation: "run" as const,
+        target: { kind: "suite" as const, suiteId, allowDraft: false }, expectedVersion: "1", runConfig: {},
+        materials: { projectId: "33", credentials: [], attachments: [] }, localOnlyRefIds: [] };
+      const running = f.deps.handle("online:execution", { sender: owner }, input);
+      await snapshotPending;
+      const concurrent = f.calls.length;
+      const other = {};
+      const denied = Promise.allSettled([read("cancel",other), read("report",other), read("status",other),
+        f.deps.handle("online:execution",{sender:other},input)]);
+      await new Promise(resolve => setImmediate(resolve));
+      resume();
+      const [outcome] = await Promise.allSettled([running]);
+      for (const item of await denied) expect(item).toMatchObject({status:"rejected",reason:expect.objectContaining({message:"suite-export-unavailable"})});
+      expect(f.calls.slice(concurrent).filter(request=>request.url.endsWith("/execution-snapshots"))).toHaveLength(0);
+      if (outcome.status === "rejected") throw outcome.reason;
+      const result = outcome.value;
+      expect(result).toMatchObject({ runId, output: { kind: "suite", result: { collectionId: suiteId } } });
+      const afterRun = f.calls.length;
+      await expect(read("report", {})).rejects.toThrow();
+      expect(f.calls).toHaveLength(afterRun);
+      access = "withdrawn";
+      for (const op of ["report", "status", "cancel"] as const) await expect(read(op)).rejects.toThrow(/forbidden|403/);
+      access = "403";
+      await expect(read("report")).rejects.toThrow(/forbidden|403/);
+      access = "assets-403";
+      await expect(read("report")).rejects.toThrow(/forbidden|403/);
+      await expect(f.deps.handle("online:execution", {sender:owner}, {operation:"list",context,limit:20})).rejects.toThrow(/forbidden|403/);
+      for (access of ["empty-403", "html-403", "large-403"]) {
+        await expect.soft(f.deps.handle("online:execution", {sender:owner}, {operation:"list",context,limit:20})).rejects.toThrow(/forbidden|403/);
+      }
+      access = "allowed";
+      projectId = randomUUID();
+      await expect(read("report")).rejects.toThrow();
+      projectId = project.id;
+      await expect(read("report")).resolves.toEqual(result);
+      expect(f.calls.slice(afterRun).every(request => request.method === "GET")).toBe(true);
+      const plan = StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId},
+        load:{kind:"constant-vus",vus:1},maxVus:1,termination:{maxIterations:1}});
+      const savedCalls=f.calls.length;
+      await expect(f.deps.handle("online:execution",{sender:other},{...input,target:{kind:"stress",plan},
+        runConfig:{stress:{workerCount:1,confirmedTargetOrigins:["http://127.0.0.1:1"]}}})).rejects.toThrow("run-already-started");
+      expect(f.calls).toHaveLength(savedCalls);
+      // A rejected duplicate must leave the original owner intact.
+      await expect(f.deps.handle("online:execution",{sender:other},input)).resolves.toMatchObject({kind:"not-submitted"});
+      await expect(read("report")).resolves.toEqual(result);
+      access = "preparation-denied";
+      const failed = randomUUID();
+      await expect(f.deps.handle("online:execution",{sender:other},{...input,runId:failed})).resolves.toMatchObject({kind:"not-submitted"});
+      access = "allowed";
+      for (const operation of ["cancel","report","status"] as const) {
+        await expect.soft(f.deps.handle("online:execution",{sender:owner},{...base,runId:failed,operation})).rejects.toThrow("suite-export-unavailable");
+      }
+      // Fill the actual member cache with independent terminal receipts, then reuse the evicted id.
+      access = "preparation-denied";
+      for (let i=0; i<100; i++) {
+        await expect(f.deps.handle("online:execution",{sender:other},{...input,runId:randomUUID()})).resolves.toMatchObject({kind:"not-submitted"});
+      }
+      access = "allowed";
+      await expect(f.deps.handle("online:execution",{sender:other},input)).resolves.toMatchObject({runId});
+      await expect.soft(read("report")).rejects.toThrow("suite-export-unavailable");
+      await expect(read("report",other)).resolves.toMatchObject({runId});
+      await login();
+      await expect(read("report",other)).rejects.toThrow("online-session-changed");
     } finally { await f.deps.stopOnlineExecutions(); }
   });
   it.each(['collection', 'suite', 'workflow'])('registers the actual native %s return as a window-owned collaboration source without AI', async kind => {

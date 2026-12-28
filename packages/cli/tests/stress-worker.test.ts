@@ -72,6 +72,11 @@ function readLastReport(runsDir: string): Record<string, unknown> {
 beforeAll(async () => {
   server = createServer((req, res) => {
     seenPaths.push(req.url ?? "");
+    if (req.url === "/unapproved-hop") {
+      redirectHops.push(performance.now());
+      res.writeHead(307, {location: baseUrl.replace("127.0.0.1","localhost")+"/f6-final"});
+      res.end(); return;
+    }
     if (req.url === "/f6-redirect" || req.url === "/f6-final") {
       redirectHops.push(performance.now());
       if (req.url === "/f6-redirect") { res.writeHead(302, { location: "/f6-final" }); res.end(); return; }
@@ -412,6 +417,33 @@ describe("run-stress --shards", () => {
     // 裁定 C：shards=1 保持 M2-C 报告原样，不新增 distributed 段。
     expect("distributed" in report).toBe(false);
     expect(logs.join("\n")).toContain("压测完成");
+  });
+
+  it("RA-01 a rejected redirect stops the real CLI worker before the next iteration", async () => {
+    const state = await fileStorage.load(root), project = state.workspace.groups[0]!.projects[0]!;
+    const asset = project.collections[0]!.apis[0]!, originalPath = asset.contract.request.path, originalSettings = asset.cases[0]!.requestSettingsOverride;
+    asset.contract.request.path = "/unapproved-hop";
+    asset.cases[0]!.requestSettingsOverride = {followRedirects:true};
+    await fileStorage.save(root, state.workspace, { expectedRevision: state.revision, deletions: [] });
+    redirectHops.length = 0;
+    const before = seenPaths.length;
+    const dir = join(root, ".apicc", "blocked-redirect");
+    try {
+      const code = await runCli(["run-stress",API_PATH,"--case",CASE_ID,"--concurrency","1","--iterations","4","--runs-dir",dir],createDefaultRegistry());
+      expect(redirectHops).toHaveLength(1);
+      expect(seenPaths.slice(before)).toEqual(["/unapproved-hop"]);
+      expect(code).not.toBe(0);
+      expect(readLastReport(dir)).toMatchObject({
+        incomplete: true, failures: { config: 1, aborted: 0 }, verdict: { passed: false },
+        safety: { targetOrigins: expect.arrayContaining([expect.objectContaining({ confirmation: "rejected" })]) },
+      });
+    } finally {
+      const current = await fileStorage.load(root);
+      const original = current.workspace.groups[0]!.projects[0]!.collections[0]!.apis[0]!;
+      original.contract.request.path = originalPath;
+      original.cases[0]!.requestSettingsOverride = originalSettings;
+      await fileStorage.save(root,current.workspace,{expectedRevision:current.revision,deletions:[]});
+    }
   });
 
   it("gates each redirect hop in the real legacy CLI factory at concurrency one", async () => {

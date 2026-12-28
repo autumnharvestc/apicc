@@ -75,6 +75,22 @@ const { t: scenarioText } = useI18n({ useScope: "local", messages: stressScenari
 const code=(value:string|undefined)=>value===undefined?t('stressPresentation.notCollected'):te(`stressFinal.codes.${value}`)?t(`stressFinal.codes.${value}`):te(`stressPresentation.codes.${value}`)?t(`stressPresentation.codes.${value}`):te(`stressPresentation.states.${value}`)?t(`stressPresentation.states.${value}`):te(`stressTrust.${value}`)?t(`stressTrust.${value}`):te(`stress.failure.${value}`)?t(`stress.failure.${value}`):value;
 function time(value: number) { return recordTime(value, locale.value) ?? t('stressPresentation.timeOutOfRange'); }
 const v2 = computed(() => props.report && 'formatVersion' in props.report ? props.report : null);
+const recordedLimits = computed(() => {
+  const plan = v2.value?.plan;
+  if (!plan) return [];
+  const rows = plan.scenarios?.[0]?.schedule
+    ? plan.scenarios.map(row => ({ name: row.name, load: row.schedule!.load, termination: row.schedule!.termination }))
+    : [{ name: "", load: plan.load, termination: plan.termination }];
+  return rows.map(({ name, load, termination }) => ({ name, iterations: termination.maxIterations,
+    duration: load.kind === "stages" ? load.stages.reduce((sum, stage) => sum + stage.durationMs, 0) : termination.durationMs }));
+});
+const nodeLabels = computed(() => new Map(v2.value?.nodeLabels?.map(row => [row.key, row])));
+function nodePath(node: StressReportV2["nodes"][number]) {
+  const report = v2.value, label = nodeLabels.value.get(node.key);
+  const root = report && !report.scenarios && report.target.kind === "workflow" && report.target.workflowId === node.workflowId;
+  return [label?.workflow || (root && report?.targetLabel), label?.node ||
+    (label ? t("stressRecorded.nodeStep", { n: label.step }) : t("stressRecorded.missingName"))].filter(Boolean).join(" / ");
+}
 const copyState = ref<"copied" | "manual">();
 watch(() => v2.value?.runId, () => { copyState.value = undefined; });
 async function copyRunId() {
@@ -407,7 +423,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <section class="population-card">
           <h4>{{ t('stress.workbench.iterations') }}</h4>
           <p class="population-lead"><strong>{{v2.iterations.passed}} / {{v2.iterations.completed}}</strong> {{t('stressPresentation.logicalIterations')}}</p>
-          <p data-testid="stress-iteration-counts"><span v-for="key in ['planned','started','completed','passed','failed','aborted','dropped'] as const" :key="key">{{t(`stressPresentation.${key}`)}} {{v2.iterations[key]}} · </span> p95 {{ latencyMetric(v2.iterations.latency) }}</p>
+          <p data-testid="stress-iteration-counts"><span v-for="key in ['planned','started','completed','passed','failed','aborted','dropped'] as const" :key="key">{{t(key === 'planned' ? 'stressRecorded.slots' : `stressPresentation.${key}`)}} {{v2.iterations[key]}} · </span> p95 {{ latencyMetric(v2.iterations.latency) }}</p>
         </section>
         <section class="population-card">
           <h4>{{t('stressPresentation.measurementPopulation')}}</h4>
@@ -437,6 +453,12 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
       </section>
       <section class="fact-section">
         <h4>{{t('stress.workbench.capacity')}}</h4>
+        <p v-for="limit in recordedLimits" :key="limit.name" data-testid="stress-recorded-limits">
+          <strong v-if="limit.name">{{ limit.name }} · </strong>{{ t("stressRecorded.limits") }} ·
+          {{ t("stressRecorded.maximum") }} {{ limit.iterations ?? t("stressRecorded.unlimited") }}
+          <template v-if="limit.duration != null"> · {{ t("stressTrust.planned") }} {{ limit.duration }} ms</template>
+          <template v-if="limit.duration != null && limit.iterations != null"> · {{ t("stressRecorded.first") }}</template>
+        </p>
         <p>{{ t('stressTrust.vuCap') }} {{ v2.load.maxVus }} · {{ t('stressTrust.requestCap') }} {{ v2.load.maxRequestConcurrency }} {{t('stressPresentation.requestUnit')}} · {{ t('stress.maxRps') }} {{ v2.load.effectiveMaxRps === undefined ? t('stressPresentation.notCollected') : v2.load.effectiveMaxRps === null ? t('stressPresentation.noRpsLimit') : v2.load.effectiveMaxRps+' '+t('stressPresentation.rpsUnit') }} · {{ t('stress.workbench.arrivalRate') }} {{ arrivalMetric(v2.load.targetArrivalRate) }} · {{ t('stress.workbench.actualStartRate') }} {{ arrivalMetric(v2.load.actualStartRate) }}</p>
         <p>{{ t('stress.workbench.measurement') }} {{ fmtValue(v2.load.measurementDurationMs) }} ms · {{t('stressPresentation.drain')}} {{ fmtValue(v2.load.drainDurationMs) }} ms · {{t('stressPresentation.policyWait')}} {{ fmtValue(v2.load.policyLimitedMs) }} ms</p>
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice"><strong v-if="notice.scenarioNames">{{ notice.scenarioNames.join(" / ") }} · </strong>{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
@@ -473,7 +495,13 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.nodes')"><table data-testid="stress-nodes"><thead><tr>
           <th>{{ t('stress.workbench.node') }}</th><th>{{t('stressReportUi.visits')}}</th><th>{{t('stressPresentation.passed')}}</th><th>{{t('stressPresentation.failed')}}</th><th>{{t('stressPresentation.aborted')}}</th><th>{{t('stressReportUi.skipped')}}</th><th>{{t('stressReportUi.eligibleRequests')}}</th><th>{{t('stressReportUi.failedRequests')}}</th><th>HTTP p95</th><th>{{ t('stress.workbench.node') }} p95</th>
         </tr></thead><tbody><tr v-for="node in v2.nodes" :key="node.key">
-          <td class="business-id" :title="node.key">{{ node.other ? t('stressReportUi.otherNodes') : `${node.workflowId} / ${node.nodeId}` }}</td><td>{{node.visits}}</td><td>{{node.passed}}</td><td>{{node.failed}}</td><td>{{node.aborted}}</td><td>{{node.skipped}}</td><td>{{node.requests.eligibleCompleted}}</td><td>{{node.requests.failed}}</td><td>{{latencyMetric(node.requestLatency)}}</td><td>{{latencyMetric(node.nodeLatency)}}</td>
+          <td class="business-id node-path">
+            <template v-if="node.other">{{ t("stressReportUi.otherNodes") }}</template>
+            <template v-else>
+              <strong>{{ nodePath(node) }}</strong>
+              <details><summary>{{ t("stressRecorded.ids") }}</summary><code>{{ node.workflowId }} / {{ node.nodeId }}</code></details>
+            </template>
+          </td><td>{{node.visits}}</td><td>{{node.passed}}</td><td>{{node.failed}}</td><td>{{node.aborted}}</td><td>{{node.skipped}}</td><td>{{node.requests.eligibleCompleted}}</td><td>{{node.requests.failed}}</td><td>{{latencyMetric(node.requestLatency)}}</td><td>{{latencyMetric(node.nodeLatency)}}</td>
         </tr></tbody></table></div>
       </details>
       <details><summary>{{ t('stress.workbench.lifecycle') }}</summary><div class="table-scroll" tabindex="0" :aria-label="t('stress.workbench.lifecycle')"><table data-testid="stress-lifecycle"><thead><tr><th>{{t('stressReportUi.role')}}</th><th>{{t('stressReportUi.vu')}}</th><th>{{t('stressReportUi.state')}}</th><th>{{t('stressReportUi.duration')}}</th><th>{{t('stressReportUi.failureKind')}}</th></tr></thead><tbody>
@@ -689,6 +717,10 @@ tbody tr:hover td { background: var(--hover); }
 .safety, .generator, .violations { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); min-width: 0; overflow: auto; }
 .safety, .generator, .violations { font-size: 12px; }
 .block-title { margin: 4px 0 0; font-size: 13px; font-weight: 600; }
+.node-path { min-width: 12em; white-space: normal; overflow-wrap: anywhere; }
+.node-path details { padding: 0; margin-top: 4px; }
+.node-path summary { font-size: 12px; color: var(--text-muted); cursor: pointer; }
+.node-path code { user-select: all; overflow-wrap: anywhere; white-space: normal; }
 .no-samples { color: var(--text-muted); }
 .dist { display: flex; gap: 16px; }
 .dist > div { flex: 1; min-width: 0; }

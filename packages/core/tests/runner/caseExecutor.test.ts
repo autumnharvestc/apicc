@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StressSafetyError } from "../../src/stress/safety.js";
 import { createVariableResolver } from "../../src/variables/resolver.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { executeCase, type CaseExecutionDeps, type CaseExecutionInput } from "../../src/runner/caseExecutor.js";
@@ -214,6 +215,29 @@ describe("executeCase", () => {
     expect(transportCalls).toBe(0);
     expect(result).toMatchObject({ requestStarted: false, requestCompleted: false, requestTimeMs: 0, failureKind: "config" });
     expect(result.outcome.error).toBe("denied actual first hop");
+  });
+
+  it("RA-01 distinguishes the refused target from a sibling cancelled by the same stop", async () => {
+    const controller = new AbortController();
+    let sends = 0;
+    const client: ProtocolClient = { name: "controlled", canHandle: () => true, async execute() { sends++; return response; } };
+    const blocked = deps(client, () => {
+      controller.abort();
+      throw new StressSafetyError("target_denied", "denied by policy", "https://denied.example");
+    });
+    const sibling = deps(client);
+    blocked.timeouts = sibling.timeouts = { connectTimeoutMs: 100, totalTimeoutMs: 100, signal: controller.signal };
+    sibling.requestGate = {
+      async enter(_request, signal) {
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+        throw new DOMException("Aborted", "AbortError");
+      },
+      async beforeRedirect() {},
+    };
+    const [cancelled, denied] = await Promise.all([executeCase(input(), sibling), executeCase(input(), blocked)]);
+    expect(denied).toMatchObject({ requestStarted: false, failureKind: "config", outcome: { failureKind: "config" } });
+    expect(cancelled).toMatchObject({ requestStarted: false, failureKind: "aborted", outcome: { failureKind: "aborted" } });
+    expect(sends).toBe(0);
   });
 
   it("F6 cancellation while waiting for the request gate never enters protocol I/O", async () => {

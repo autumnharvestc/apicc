@@ -52,8 +52,8 @@ public class ScheduleService {
         boolean ruleChanged=!save.rule().equals(old.rule());
         boolean revised=reauthorized||refreshed||ruleChanged||!save.policies().equals(old.policies());
         // An exhausted once still needs enabled for its outstanding submission fence.
-        // That authority never transfers to a different instant or to a recurring rule.
-        boolean needsActivation=ruleChanged&&(old.rule() instanceof ScheduleDtos.OnceRule||save.rule() instanceof ScheduleDtos.OnceRule);
+        // That authority never transfers to a different instant, recurring rule or new execution snapshot.
+        boolean needsActivation=refreshed||ruleChanged&&(old.rule() instanceof ScheduleDtos.OnceRule||save.rule() instanceof ScheduleDtos.OnceRule);
         if(needsActivation&&Boolean.TRUE.equals(input.enabled()))
             throw error(org.springframework.http.HttpStatus.BAD_REQUEST,"schedule-enable-separately","请先保存为暂停计划，核对新版本后单独启用");
         boolean enabled=input.enabled()==null?old.enabled()&&!needsActivation:input.enabled();

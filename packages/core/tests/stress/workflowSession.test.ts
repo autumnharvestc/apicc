@@ -102,6 +102,23 @@ describe("stress workflow host wiring", () => {
       gate: createStressRequestGate({ clock, maxConcurrency: prepared.compiled.plan.maxVus, authorizeRequest() {} }) });
   }
 
+  it("records redacted workflow and node names from the prepared definition without changing their metric keys", async () => {
+    const prepared = await noScriptFixture(true, false, project => {
+      project.workflows[0]!.name = "Checkout <order>";
+      project.workflows[0]!.nodes[0]!.label = "Submit secret-credential";
+    });
+    const report = await runLogFixture(prepared);
+    const key = JSON.stringify(["plain", "http"]);
+    expect(report.nodeLabels).toEqual([{ key, workflow: "Checkout <order>", node: "Submit [REDACTED]", step: 1 }]);
+    expect(report.nodes[0]).toMatchObject({ key, workflowId: "plain", nodeId: "http", visits: 1 });
+    const html = renderStressHtml(report);
+    const section = html.match(/data-section="nodes"[\s\S]*?<\/section>/)?.[0];
+    expect(section).toContain("Checkout &lt;order&gt; / Submit [REDACTED]");
+    expect(section).toContain("<code>plain / http</code>");
+    expect(html).not.toContain("secret-credential");
+    expect(() => parseStressReport({ ...report, nodeLabels: [...report.nodeLabels!, ...report.nodeLabels!] })).toThrow();
+  });
+
   it("reserves measurement samples when eight VUs run folder setup before the first request", async () => {
     const prepared = await noScriptFixture(false, false, project => {
       const folder = project.collections[0]!.folders[0]!.folders[0]!;

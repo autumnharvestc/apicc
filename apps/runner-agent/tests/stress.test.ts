@@ -312,6 +312,8 @@ it.each(["cancel", "worker-exit", "coordinator-exit"] as const)("confirms every 
     expect(reservedStressProcesses).toBe(0);
     expect(exitRecords.map(row => row.pid).sort()).toEqual([...pids].sort());
     expect(h.completed.find(row => row.executionId === item.delivery.task.executionId)!.verdict).not.toBe("passed");
+    if (mode === "cancel") expect(h.completed.find(row => row.executionId === item.delivery.task.executionId)!.output)
+      .toMatchObject({kind:"stress", result:{load:{stopReason:"user"}}});
     expect(availableSlots).toBe(2);
     await new Promise(resolve => setTimeout(resolve, 150)); expect(requests.length).toBe(stopped);
     await checkProcessExits(rows);

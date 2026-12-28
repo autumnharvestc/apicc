@@ -7,7 +7,7 @@ import { privateRevision } from "./execution/privateRevision.js";
 // M8 布局层级改造：九平铺视图收敛为「图标导航栏（ModuleRail）→ 树面板（带模块标题
 // 与搜索）→ 内容区」；接口模块（api）内含子视图页签（调试/设计/用例），调试子视图
 // 保持 main-split 上下结构（editor-pane / 可拖拽分割条 / viewer-pane）。
-import { ref, shallowRef, shallowReactive, reactive, computed, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
+import { ref, shallowRef, shallowReactive, reactive, computed, toRaw, provide, watch, onMounted, onBeforeUnmount, nextTick, type ComponentPublicInstance } from "vue";
 import WorkbenchNavigation from "./components/WorkbenchNavigation.vue";
 import ContainerSettingsPanel from "./components/ContainerSettingsPanel.vue";
 import { createContainerTabs, dirty as settingsDirty, plain as copySettings, useContainerSettings } from "./stores/containerSettings.js";
@@ -18,7 +18,8 @@ import { suiteUsageIndex } from "../../shared/workflowUsages.js";
 import { hasOnlinePlanEdits, planEdits } from "./stores/onlinePlanDrafts.js";
 import { useLayerFocus } from "./stores/layerFocus.js";
 import { placeKey, useNavigation, type Place, type DraftLink } from "./stores/navigation.js";
-import { clearReports, reportAvailable, reportForWorkflow } from "./stores/navigationReports.js";
+import { watchOnlineReportAccess, restoreWorkflowReport, reportForWorkflow } from "./stores/navigationReports.js";
+import { evidenceRow, evidenceRowKey } from "./execution/evidenceRows.js";
 import { newWorkbenchPosition, workbenchPositionKey, type PendingLocalLaunch } from "./stores/workbenchPosition.js";
 import { EllipsisOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
@@ -52,7 +53,7 @@ import type { LocalTreeNodeDTO } from "../../shared/tree-dto.js";
 import type { NodeCreatedDTO } from "../../shared/types.js";
 import { LocalWorkspaceError, LocalWorkspaceFailureSchema, localWorkspaceError, type LocalWorkspaceFailure,
   type LocalWorkspaceFailureReason, type WorkspaceObservationResult } from "../../shared/workspace-refresh.js";
-import { guardLocalDiskWrites } from "./diskRefreshPresentation.js";
+import { guardLocalDiskWrites, removalErrorMessage } from "./diskRefreshPresentation.js";
 import { diskApi, diskProject, isRefreshableFailure, type DiskDraftConflict } from "./stores/diskDrafts.js";
 import { caseUnit, type EditorUnit } from "./stores/editorDiskRefresh.js";
 import DraftConflictReview from "./components/DraftConflictReview.vue";
@@ -129,7 +130,8 @@ import { useDebugHistoryStore } from "./stores/debugHistory.js";
 import { useAssetsStore } from "./stores/assets.js";
 import { useCasesStore } from "./stores/cases.js";
 import { createTestingStore } from "./stores/testing.js";
-import type { TestingPane } from "../../shared/testing.js";
+import type { EvidenceDraftGuard, TestingPane } from "../../shared/testing.js";
+import { hasCaseDraft } from "./execution/savedCaseGuard.js";
 import { useEnvsStore } from "./stores/envs.js";
 import { useRunStore } from "./stores/run.js";
 import { useImportWizardStore } from "./stores/importW.js";
@@ -325,7 +327,19 @@ let historyTrigger: HTMLElement | undefined;
 // —— 视图面板 store（任务 8 装配）：与既有 store 同一组合根一次性创建 ——
 const cases = useCasesStore(apicc, editor);
 const envs = useEnvsStore(localApi, localContext);
-const run = useRunStore(apicc);
+const guardEvidence: EvidenceDraftGuard = ({ context: { root, project }, identity }, target) => {
+  const selected = selectedProjectContext.value;
+  if (!target.available || onlineMode.value || !selected || selected.root !== root || !sameProjectLocator(selected.locator, project)
+    || !target.caseTargets || !target.workflowIds) {
+    throw new Error(t(target.rowUnavailable ? "caseEvidence.rowUnavailable" : "caseEvidence.unavailable"));
+  }
+  const changedCase = target.caseTargets.some(item => hasCaseDraft(editor, cases, root,
+    { ...project, collectionId: item.collectionId, folderIds: [...item.folderIds], apiId: item.apiId },
+    { caseId: item.caseId, scope: item.scope }));
+  if (changedCase || target.workflowIds.some(workflowId => workflowDesign.hasWorkflowDraft(root, { ...project, workflowId }))
+    || (identity.workflowId && !target.workflowIds.includes(identity.workflowId))) throw new Error(t("caseEvidence.draftBlocked"));
+};
+const run = useRunStore(apicc, guardEvidence);
 const importW = useImportWizardStore(localApi, workspace);
 const moduleImportW = useImportWizardStore(localApi, {
   get root() { return workspace.root; },
@@ -335,7 +349,7 @@ const moduleImportW = useImportWizardStore(localApi, {
 });
 // —— 工作流设计器 store（M2-B 任务 4 装配）：同一组合根一次性创建 ——
 const wfList = useWfListStore(localApi, localContext);
-const workflowDesign = useWorkflowDesignStore(localApi, localContext);
+const workflowDesign = useWorkflowDesignStore(localApi, localContext, { editor, cases });
 // 压测由项目持有。切换视图只改变显示的会话，后台完成的任务仍回到原项目。
 const localAssetSessions = createAssetSessions();
 const stressSessions = shallowReactive(new Map<string, ReturnType<typeof createStressStore>>());
@@ -464,6 +478,7 @@ const plugins = createPluginsStore({ api: apicc });
 // 钩子 = lastApi 记忆按活跃签项目过滤恢复（restoreLastApiForTab，编排第③步 editor 上下文）；
 // 项目之间暂存各自的编辑位置，关闭时统一确认并驱逐草稿。
 const testing = createTestingStore(localApi, {
+  guardEvidence,
   retainDrafts: true,
   confirmDiscard: () => window.confirm(t('testing.discardConfirm')),
   getActive: () => !isHome.value && !onlineMode.value && selectedProjectContext.value ? { root: selectedProjectContext.value.root, project: selectedProjectContext.value.locator, readOnly: localContext().readOnly } : null,
@@ -790,11 +805,7 @@ async function saveContract(){
   if(savingContract.value||!responseFocus.value||workspace.readOnly||design.hasInvalidControls)return;
   savingContract.value=true;
   try {
-    const pending = responseImpacts.value?.beforeSave();
-    const ids = pending ? await pending : [];
-    if (!ids || !responseFocus.value || workspace.readOnly || design.hasInvalidControls) return;
-    if (ids.length) await design.save(ids);
-    else await design.save();
+    await responseImpacts.value?.beforeSave(ids => ids.length ? design.save(ids) : design.save());
   } catch(error){reportError(error)} finally {savingContract.value=false}
 }
 function responseRows(node:TreeNodeDTO) {
@@ -1771,6 +1782,8 @@ const presentedError = computed(() => {
   if (errorMessage.value === "design-invalid-json") return t("design.fixInvalidJson");
   if (errorMessage.value === "disk-draft-blocked") return t("diskRefresh.blocked");
   if (errorMessage.value === "online-workspace-session-missing") return t("online.sessionErrors.online-workspace-session-missing");
+  const removal = removalErrorMessage(errorMessage.value, t);
+  if (removal) return removal;
   const onlineError = onlineSessionErrorKey(errorMessage.value);
   return onlineError ? t(onlineError) : errorMessage.value;
 });
@@ -2079,6 +2092,8 @@ async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceI
     const selected = editor.api?.cases.find(item => item.id === identity.locator!.caseId && item.scope === identity.locator!.scope);
     if (!selected) { reportError(new Error("当前用例已变化或删除，不能定位到其它同名用例")); return; }
     const caseIdentity = { caseId: selected.id, scope: selected.scope };
+    const rowKey = evidenceRowKey(locator, caseIdentity), row = evidenceRow(identity);
+    if (row) position.value.evidenceRows[rowKey] = row; else delete position.value.evidenceRows[rowKey];
     cases.selectedCase = caseIdentity;
     const requestTab = editor.activeKey ? debug.requestTabForSession(editor.activeKey) : null;
     if (requestTab) debug.requestTabState(requestTab).selectedCase = { ...caseIdentity };
@@ -2362,7 +2377,7 @@ const syncScope = computed<SyncScope | null>(() => {
 });
 const synchronization = createSynchronizationStore(apicc, async () => {
   if (syncScope.value?.kind === 'online') { await online.execution.load(); if (online.execution.error) throw Error(online.execution.error); }
-  else await refreshLocalProject();
+  else await refreshCommittedProject();
 });
 watch(() => online.sessionLocked, locked => {
   if (!locked) return;
@@ -3093,14 +3108,13 @@ async function onTestStress(caseId: string) {
   stress.value.form.envName = projectEnvironmentName.value ?? null;
   try {
     await Promise.all([
-      stress.value.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId }),
+      stress.value.openWorkbench(project.locator, { kind: 'case', collectionId: locator.collectionId, apiId: locator.apiId, caseId }, environment),
       testing.refresh(),
     ]);
     const plan = stress.value.plan;
     const planned = plan?.target;
     if (!plan || intent !== testStressIntent || view.value !== "test" || !testApiReady.value || targetKey !== editor.activeKey
       || planned?.kind !== "case" || planned.collectionId !== locator.collectionId || planned.apiId !== locator.apiId || planned.caseId !== caseId) return;
-    if (environment && !stress.value.savedPlanId) plan.environmentId = environment;
     testStressOpen.value = !!stress.value.planOwner;
   } catch (e) { reportError(e); }
 }
@@ -3641,13 +3655,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
 
 
 // Project-local navigation. Only the identity of an editor travels through the history.
-watch(() => [online.execution.historyRestriction,online.execution.projectAccessLost] as const, ([restriction, lost]) => {
-  if (!restriction && !lost) return;
-  // An access downgrade must also evict resident views for inactive online tabs.
-  for (const { position: page, owner } of positions.values()) {
-    if (owner.includes("://")) clearReports(page);
-  }
-}, { flush:"sync" });
+watchOnlineReportAccess(online.execution, positions);
 const currentDesign = computed(() => onlineMode.value ? onlineProjectAdapter.workflowDesign : workflowDesign);
 const currentTesting = computed(() => onlineMode.value ? onlineProjectAdapter.testing : testing);
 const currentEditor = computed(() => onlineMode.value ? onlineProjectAdapter.editor : editor);
@@ -3776,7 +3784,7 @@ function casePlace(locator: ApiLocator, item?: { caseId: string; scope: string }
   const api = currentEditor.value.sessions[apiSessionKey(ctx.root,locator)]?.api;
   const name = item && api?.cases.find(c => c.id === item.caseId && c.scope === item.scope)?.name;
   return { view: "test", pane: "api-cases", title: [api?.contract.metadata.name || t("nav.cases"), name].filter(Boolean).join(" · "),
-    locator, item, search: position.value.testSearch };
+    locator, item, evidenceRow: item && position.value.evidenceRows[evidenceRowKey(locator, item)], search: position.value.testSearch };
 }
 const currentPlace = computed<Place | null>(() => {
   const p = position.value, ctx = navContext.value, onlineHere = onlineMode.value;
@@ -3828,11 +3836,12 @@ const currentPlace = computed<Place | null>(() => {
     case "envs": return { view, title: p.environmentTitle || t("nav.gvars"), id: p.environmentPane || "gvars" };
     case "run": {
       const { localRecord, onlineRecord, launchTarget, launchSearch, recordQuery,recordFilter,recordKind,recordLocation,recordFrom,recordTo,recordScrollTop, scheduleId, scheduleSearch, scheduleFilter,
-        scheduleListScroll, scheduleDetailScroll, notification, runPane: pane } = p;
+        scheduleListScroll, scheduleDetailScroll, scheduleHistory, notification, runPane: pane } = p;
       const id = pane === "records" ? JSON.stringify(onlineHere ? onlineRecord : localRecord)
         : pane === "notifications" ? notification?.eventId : pane === "schedules" ? scheduleId : launchTarget?.id;
-      return { view, pane, id, title: t("nav." + pane), run: { localRecord, onlineRecord, launchTarget, launchSearch, recordQuery,recordFilter,recordKind,recordLocation,recordFrom,recordTo,recordScrollTop,
-        scheduleId, scheduleSearch, scheduleFilter, scheduleListScroll, scheduleDetailScroll, notification } };
+      const plan = onlineHere && pane === "schedules" && online.schedules.selected?.id === scheduleId ? online.schedules.selected : undefined;
+      return { view, pane, id, title: [t("nav." + pane), plan?.name].filter(Boolean).join(" · "), run: { localRecord, onlineRecord, launchTarget, launchSearch, recordQuery,recordFilter,recordKind,recordLocation,recordFrom,recordTo,recordScrollTop,
+        scheduleId, scheduleSearch, scheduleFilter, scheduleListScroll, scheduleDetailScroll, scheduleHistory, notification } };
     }
   }
 });
@@ -3844,7 +3853,7 @@ async function startWorkflow() {
   document.querySelector<HTMLButtonElement>('[data-testid="wf-open-create"]')?.click();
 }
 provide<import("./execution/launch.js").OpenLaunchTarget>("openLaunchTarget",async(kind,id,choice)=>{
-  if(!navContext.value || !id || view.value!=="run" || navigation.busy.value) return;
+  if(!navContext.value || !id || navigation.busy.value || (view.value!=="run" && !(view.value==="wf" && kind==="case"))) return;
   if(kind==="case" && choice) {
     if(!sameProjectLocator(navContext.value.project,choice.locator)) return;
     const item={caseId:choice.caseId,scope:choice.scope};
@@ -3938,7 +3947,8 @@ async function restorePlace(target: Place, valid: () => boolean) {
   if (dest === "wf") {
     p.reportJump = false;
     const design = currentDesign.value;
-    if (target.report && !reportAvailable(p, target.report)) return false;
+    if (target.report && (!id || !await restoreWorkflowReport(p,target.report,id,apicc,ctx.project,
+      onlineMode.value ? online.execution : null, valid) || !valid())) return false;
     if (id) {
       if (!await design.visit(ctx.root, { ...ctx.project, workflowId: id }, valid, target.node ?? undefined) || !valid()) return false;
       design.selectedNode = target.node ?? null;
@@ -4026,6 +4036,8 @@ async function restorePlace(target: Place, valid: () => boolean) {
         const { collectionId, apiId, folderIds } = target.locator;
         if (!await locateExecutionEvidence({ projectId:ctx.project.projectId, definitionRevision:"", locator:{ collectionId, apiId, folderIds, ...target.item } })) return false;
       }
+      const key = evidenceRowKey(target.locator, target.item);
+      if (target.evidenceRow) p.evidenceRows[key] = { ...target.evidenceRow }; else delete p.evidenceRows[key];
     } else {
       if ((pane === "suites" || pane === "datasets") && id && !await currentTesting.value.select(pane === "suites" ? "suite" : "dataset", id)) return false;
       if (!valid()) return false;
@@ -4062,6 +4074,7 @@ async function restorePlace(target: Place, valid: () => boolean) {
     p.recordListOnly = !p.onlineRecord; p.revealingRecord = false;
     p.runPane = pane === "schedules" || pane === "notifications" || pane === "records" ? pane : "launch";
     if (view.value === "run" && pane === "records") p.recordRestore++;
+    if (onlineMode.value && pane === "schedules") p.scheduleRestore++;
     view.value = dest;
   } else {
     if (id) {
@@ -4083,7 +4096,7 @@ async function restorePlace(target: Place, valid: () => boolean) {
   }
   return valid() && dest === view.value;
 }
-const navigation = useNavigation(position, currentPlace, restorePlace, () => reportError(t("workbenchPosition.unavailable")));
+const navigation = useNavigation(position, currentPlace, restorePlace, place => reportError(t(place?.report ? "wf.report.unavailableVisit" : "workbenchPosition.unavailable")));
 const travel = navigation.active;
 // Retain only a reference to the current suggestion. Never create an analysis or replay a request when navigating.
 let analysisOrigin:{owner:object;key:string;result:typeof ai.businessResult;pending:boolean}|undefined;
@@ -4171,14 +4184,16 @@ const unsaved = computed<DraftLink[]>(() => {
     saving ? t("nav.saving") : conflict ? t("nav.conflict") : failure ? t("nav.failure") : undefined;
   for (const tab of settings.list.value) if (settingsDirty(tab)) result.push({
     key: "container:" + tab.path, place: settings.place(tab), status: status(tab.saving, tab.conflict, tab.error) || t("tabs.draft"),
-    blocked: tab.saving, discard: () => settings.close(tab, true),
+    blocked: tab.saving, discardState: () => tab, discard: () => settings.close(tab, true),
   });
   if (design.dirty && design.workflow && design.locator && design.root === root && sameProjectLocator(project,design.locator)) {
     const id = design.locator.workflowId;
     result.push({ key:"wf:"+id, place:{ view:"wf", title:design.workflow.name, id, node: design.selectedNode, viewport:design.viewport },
       status:status(design.saving,design.diskConflict), blocked:design.saving || !!design.diskConflict,
+      discardState: () => [design.loadEpoch, design.snapshot, design.workflow, design.propertyDrafts],
       discard: () => {
         if (design.workflowId !== id || design.saving || design.diskConflict) return;
+        design.propertyDrafts = {};
         design.workflow = JSON.parse(design.snapshot);
         design.past = []; design.future = []; design.validationErrors = []; design.warnings = [];
         if (!design.workflow?.nodes.some(node => node.id === design.selectedNode)) design.selectedNode = null;
@@ -4189,13 +4204,13 @@ const unsaved = computed<DraftLink[]>(() => {
     const id = saved.locator.workflowId;
     result.push({ key:"wf:"+id, place:{ view:"wf", title:saved.workflow.name, id, node:saved.node, viewport:saved.viewport },
       blocked: saved.conflict, status: status(false, saved.conflict),
-      discard: () => design.discardShelved(root, saved.locator) });
+      discardState: () => saved, discard: () => design.discardShelved(root, saved.locator) });
   }
   const environmentStore = onlineMode.value ? onlineProjectAdapter.envs : envs;
   for (const row of unsavedEnvironments(environmentStore,root,project)) {
     const { pending, conflict, error } = row.feedback;
     result.push({ key:"env:"+row.id, place:{ view:"envs", id:row.id, title:row.name ?? t("nav."+row.id) },
-      blocked:pending || !!conflict, status:status(pending,conflict,error), discard:() => {
+      blocked:pending || !!conflict, status:status(pending,conflict,error), discardState:row.discardState, discard:() => {
         row.discard(); row.feedback.saved = false; row.feedback.error = null; row.feedback.failure = undefined;
       } });
   }
@@ -4223,23 +4238,23 @@ const unsaved = computed<DraftLink[]>(() => {
       const saved=confirmed?.stressPlans?.find(plan=>plan.id===item.id);
       const conflict=!sameProjectSaveValue(saved,item.baseline);
       result.push({key:"stress:"+item.id, place:{view:"test",pane:"stress",id:item.id,title:item.name || t("nav.stress")},
-        status:status(false,conflict,item.error), blocked:conflict || online.execution.running, discard:()=>edits.delete(item.id)});
+        status:status(false,conflict,item.error), blocked:conflict || online.execution.running, discardState:()=>item, discard:()=>edits.delete(item.id)});
     }
     const selected = onlineAssetsView.value?.stressDraft;
     if (selected) result.push({key:"stress:"+selected.id,
       place:{view:"test", pane:"stress", id:selected.id, title:selected.name || t("nav.stress")},
       status:status(selected.saving,selected.conflict,selected.error), blocked:selected.saving || selected.conflict || online.execution.running,
-      discard:() => onlineAssetsView.value?.discardStress() });
+      discardState:selected.discardState, discard:() => onlineAssetsView.value?.discardStress() });
   } else {
     const owner = projectSessionKey(root, project);
     const network = networkDrafts.get(owner);
     if (network?.dirty) result.push({ key:"network:" + owner, place:{view:"api", pane:"network", id:owner, title:t("quality.tabs.network")},
-      blocked:network.busy, status:status(network.busy, false) ?? t("settings.title"), discard:() => {
+      discardState:()=>networkDrafts.get(owner), blocked:network.busy, status:status(network.busy, false) ?? t("settings.title"), discard:() => {
         networkDrafts.delete(owner);
         topBar.value?.discardNetwork();
       } });
     if (mockDrafts.get(owner)?.changed) result.push({ key:"mock:" + owner, place:{view:"api", pane:"mock", id:owner, title:t("mockPanel.title")},
-      blocked:mockSaves.has(owner), status:status(mockSaves.has(owner), false) ?? t("workbench.projectTools"), discard:() => {
+      discardState:()=>mockDrafts.get(owner), blocked:mockSaves.has(owner), status:status(mockSaves.has(owner), false) ?? t("workbench.projectTools"), discard:() => {
         if (localTool.value === "mock") closeLocalTool();
         mockPanelMounted.value = false;
         mockDrafts.delete(owner);
@@ -4248,7 +4263,7 @@ const unsaved = computed<DraftLink[]>(() => {
       const store = stress.value;
       result.push({ key:"stress:"+draft.key, place:{ view:"test", pane:"stress", id:draft.key,title:draft.name || t("nav.stress") },
         blocked:draft.saving || store.running || store.planSaving || store.planDeleting || draft.conflict,
-        status:status(draft.saving,draft.conflict), discard:() => store.discardDraft(draft.key) });
+        discardState:()=>[store.planDrafts[draft.key], draft.key===store.planDraftKey && store.plan], status:status(draft.saving,draft.conflict), discard:() => store.discardDraft(draft.key) });
     }
   }
   const tests = currentTesting.value, asset = tests.dataset ?? tests.suite;
@@ -4256,13 +4271,13 @@ const unsaved = computed<DraftLink[]>(() => {
     const pane = tests.dataset ? "datasets" : "suites";
     const conflict = tests.diskConflict || tests.onlineConflict || tests.detached;
     result.push({ key:pane+":"+asset.id, place:{ view:"test", pane, id:asset.id, title:asset.name || t("nav."+pane) },
-      status:status(tests.busy, conflict, tests.saveFailure), blocked:tests.busy || !!conflict || tests.projectReadOnly, discard:() => tests.discard() });
+      discardState:()=>[asset, tests.snapshot, tests.invalidCells, tests.pendingDatasetColumns, tests.importText, tests.importFormat], status:status(tests.busy, conflict, tests.saveFailure), blocked:tests.busy || !!conflict || tests.projectReadOnly, discard:() => tests.discard() });
   }
   if (tests.current) for (const other of tests.otherDrafts()) {
     const pane = other.kind === "dataset" ? "datasets" : "suites";
     result.push({ key:pane+":"+other.asset.id, place:{ view:"test", pane, id:other.asset.id, title:other.asset.name || t("nav."+pane) },
       status:status(false, other.detached), blocked:other.detached || tests.projectReadOnly,
-      discard:() => tests.discardDraft(other.key) });
+      discardState:()=>other.asset, discard:() => tests.discardDraft(other.key) });
   }
   const edit = currentEditor.value, group = currentCases.value;
   for (const [key, session] of Object.entries(edit.sessions)) {
@@ -4284,6 +4299,8 @@ const unsaved = computed<DraftLink[]>(() => {
       const blocked = !!session.diskConflicts?.[unit] || group.savingKeys.includes(key) || unresolved;
       result.push({ key: JSON.stringify([key,unit]), place: { ...link, title:session.api.contract.metadata.name + " · " + row.name },
         status: unresolved ? t("nav.unconfirmed") : status(group.savingKeys.includes(key),session.diskConflicts?.[unit]) ?? (removed ? t("nav.removed") : undefined),
+        discardState: () => [session.generation, session.snapshot, row, group.pendingDeletes[key],
+          group.pendingRestoreFields[key], session.caseJsonDrafts?.get(unit), group.overrideDrafts],
         blocked, discard: () => {
           const i = live.findIndex(c => c.id === row.id && c.scope === row.scope);
           if (original) {
@@ -4372,7 +4389,7 @@ watch([view,position], ([next,owner],[last,previous])=>{
 function dirtyPlace(place:Place) { return unsaved.value.some(item => placeKey(item.place) === placeKey(place)); }
 function discardItem(item:DraftLink) {
   const current = unsaved.value.find(entry => entry.key === item.key);
-  if (!current || current.blocked || current.place.title !== item.place.title) return;
+  if (!current || current.blocked || toRaw(current) !== toRaw(item) || current.place.title !== item.place.title) return;
   current.discard?.();
 }
 watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, { flush:"post" });
@@ -4393,6 +4410,12 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
         <strong>{{ t(task.launch.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>
         <button type="button" data-testid="background-run-open" @click="showBackgroundTask(task).catch(reportError)">{{ launchLabel("inspect") }}</button>
         <button v-if="task.launch.kind === 'module'" type="button" data-testid="background-run-cancel" :disabled="task.launch.stopping || !run.running" @click="cancelBackgroundModule(task)">{{ launchLabel("cancel") }}</button>
+      </div>
+      <div v-if="workflowDesign.running && workflowDesign.activeRun && (onlineMode || view !== 'wf' || workflowDesign.activeRun.epoch !== workflowDesign.loadEpoch)"
+        class="background-task" role="status" data-testid="background-workflow">
+        <span>{{ workflowDesign.activeRun.name }} · {{ t('onlineExecution.local') }}</span>
+        <strong>{{ t(workflowDesign.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>
+        <button type="button" :disabled="workflowDesign.stopping" @click="workflowDesign.cancel().catch(reportError)">{{ t("wf.control.stop") }}</button>
       </div>
       <button v-if="backgroundStress && (backgroundStress !== stress || view !== 'test' || !testStressOpen)"
         data-testid="background-stress" class="background-stress" @click="showBackgroundStress().catch(reportError)">
@@ -4634,8 +4657,9 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 </a-radio-button>
               </a-radio-group>
               <span class="head-spacer"></span>
-              <ContractImpactReview v-if="responseFocus" ref="responseImpacts" :session="editor.sessions[editor.activeKey ?? '']"
-                :context="editor.activeKey ?? ''" :models="assets.models" :components="assets.components" :disabled="workspace.readOnly || design.hasInvalidControls" />
+              <ContractImpactReview v-if="responseFocus" ref="responseImpacts" :session="() => editor.sessions[editor.activeKey ?? '']"
+                :context="() => [responseFocus, design.content, design.activeControlDrafts]" :models="assets.models" :components="assets.components"
+                :disabled="() => !responseFocus || workspace.readOnly || design.hasInvalidControls" />
               <a-button v-if="responseFocus" type="primary" size="small" data-testid="contract-save" :loading="savingContract" :disabled="workspace.readOnly||design.hasInvalidControls" @click="saveContract">{{t('common.save')}}</a-button>
               <a-button v-else-if="apiSubView === 'design'" size="small" data-testid="debug-history-open"
                 @click="openDebugHistory($event.currentTarget as HTMLElement)">{{ t("debugLoop.historyTitle") }}</a-button>

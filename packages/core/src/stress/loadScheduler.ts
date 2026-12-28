@@ -41,6 +41,15 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
   const changed = () => wake?.();
   const mark = (part: keyof StressCompleteness, reason: StressCompletenessReason) => { completeness[part].complete = false; if (!completeness[part].reasons.includes(reason)) completeness[part].reasons.push(reason); };
   const fail = (reason: StressCompletenessReason = "execution-failed") => { fatal = true; stopReason = "execution-failed"; mark("execution", reason); controller.abort(); changed(); };
+  // A later hop can be rejected after a mutating request already reached the server.
+  // Preserve that evidence and stop admission before the next iteration on every host.
+  const gate: StressExecutionDeps["gate"] = {
+    ...deps.gate,
+    recordTarget(target) {
+      deps.gate.recordTarget?.(target);
+      if (target.confirmation === "rejected" && !controller.signal.aborted) fail();
+    },
+  };
   const observe = (event: StressMetricEvent) => {
     if (event.phase === "drain") observedDrainStages.add(event.stageId);
     try { deps.metrics.observe(event); }
@@ -98,7 +107,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     changePhase(role); const begin = offset();
     let result: StressLifecycleResult;
     try { if (!deps.runLifecycle) throw new Error("Lifecycle host is missing"); result = await deps.runLifecycle(role, StringRecordSchema(JsonValueSchema).parse(step.inputs ?? {}), controller.signal,
-      { runId: deps.runId, signal: controller.signal, gate: deps.gate, clock: deps.clock, observation, observationAt, observe: (event) => observe({ ...event, stageId: null }) }); }
+      { runId: deps.runId, signal: controller.signal, gate, clock: deps.clock, observation, observationAt, observe: (event) => observe({ ...event, stageId: null }) }); }
     catch { result = { state: controller.signal.aborted ? "aborted" : "failed", durationMs: Math.max(0, offset() - begin), outputs: {}, failureKind: "config" }; }
     lifecycle.push({ role, vuId: null, state: result.state, durationMs: result.durationMs, ...(result.failureKind ? { failureKind: result.failureKind } : {}) });
     addWindow({ phase, stageId: null, startOffsetMs: begin, endOffsetMs: offset() });
@@ -337,7 +346,7 @@ export async function runStressSchedule(schedule: StressSchedule, deps: StressEx
     changePhase("vu-setup"); const vuSetupBegin = offset(); pendingVuSetupStart = vuSetupBegin;
     for (let n = 0; n < schedule.maxVus && !controller.signal.aborted && !fatal; n++) {
       const id = `${n + 1}`, reported = new Set<string>(); let vuInputs: Readonly<Record<string, JsonValue>> = inputs;
-      const session = await deps.createVu(id, inputs, { runId: deps.runId, vuId: id, runStart, signal: controller.signal, gate: deps.gate, clock: deps.clock, lifecycle: deps.execution?.lifecycle,
+      const session = await deps.createVu(id, inputs, { runId: deps.runId, vuId: id, runStart, signal: controller.signal, gate, clock: deps.clock, lifecycle: deps.execution?.lifecycle,
         observation, observationAt, observe: (event) => observe({ ...event, stageId: null, vuId: id }),
         reportLifecycle(role, result) {
           if (reported.has(role)) throw new Error("VU lifecycle reported twice"); reported.add(role);

@@ -89,7 +89,9 @@ const variablesIssue=computed(()=>{
       </select>
       <a-radio-group v-else class="kinds" size="small" data-testid="body-kind" :value="body.kind" :disabled="readOnly && retained.length < 2"
         :aria-label="t('editor.bodyKind')" @update:value="v=>switchTo(String(v))">
-        <a-radio-button v-for="k in visibleKinds" :key="k" :value="k">{{t('contract.body.'+k)}}</a-radio-button>
+        <a-radio-button v-for="k in visibleKinds" :key="k" :value="k">
+          {{ t('contract.body.' + k) }}<span v-if="reviewing && retained.length > 1 && k === request.body.kind"> · {{ zh ? '删除时' : 'At deletion' }}</span>
+        </a-radio-button>
       </a-radio-group>
       <label v-if="body.kind==='json'||body.kind==='xml'||body.kind==='text'||body.kind==='urlencoded'||body.kind==='multipart'" class="required">
         <input v-model="body.required" :disabled="readOnly" type="checkbox" :data-testid="design?'design-body-required':'body-required'">

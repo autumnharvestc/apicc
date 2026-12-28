@@ -66,6 +66,23 @@ async function fixture(project = projectFixture(), gate?: Promise<void>) {
   return { store, panel, input, click, calls, update, i18n, launch, view };
 }
 
+it("RA-14 protects both a parked edit and a different current edit from deletion", async () => {
+  const f = await fixture();
+  try {
+    await f.input("name").setValue("Changed A");
+    await f.panel.get('[data-plan-id="B"]').trigger("click"); await flushPromises();
+    await f.input("name").setValue("Changed B");
+    await f.panel.get('[data-more-id="A"]').trigger("click");
+    expect(f.input("delete").attributes("disabled")).toBeDefined();
+    expect(f.panel.find(field("delete-confirm")).exists()).toBe(false);
+    await f.panel.get('[data-plan-id="A"]').trigger("click"); await flushPromises();
+    expect(f.input("name").element.value).toBe("Changed A");
+    await f.panel.get('[data-plan-id="B"]').trigger("click"); await flushPromises();
+    expect(f.input("name").element.value).toBe("Changed B");
+    expect(f.calls.filter(item => item.operation === "saveProject")).toHaveLength(0);
+  } finally { f.store.setVisible(false); }
+});
+
 it("follows an applied rename without a write and closes a clean remotely deleted plan", async () => {
   const f = await fixture();
   try {

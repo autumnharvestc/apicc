@@ -7,6 +7,7 @@ import { projectSessionKey } from "./localIdentity.js";
 import type { LocalWorkspaceContext } from "./localIdentity.js";
 import { currentDiskRead, diskProject, jsonCopy, sameDiskValue, type DiskDraftConflict } from "./diskDrafts.js";
 import { localTestingDependencies } from "../../../shared/workspace-testing-dependencies.js";
+import { assertWorkflowCases, type CaseDraftSource, type WorkflowRunChoice } from "../execution/savedCaseGuard.js";
 
 const RUN_HISTORY_LIMIT = 2;
 
@@ -29,17 +30,22 @@ function refreshState(receipt: WorkspaceRefreshResult, locator: WorkflowLocator,
   return { next, conflict };
 }
 
-export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false })) {
+export type WorkflowPropertyDraft = {
+  nodeId: string | null; field: string; raw: string; message?: string;
+};
+
+export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWorkspaceContext = () => ({ root: "", readOnly: false }),
+  caseSource?: CaseDraftSource) {
   type ParkedWorkflow = {
     locator: WorkflowLocator; workflow: Workflow; snapshot: string;
-    conflict: boolean;
+    conflict: boolean; propertyDrafts: Record<string, WorkflowPropertyDraft>;
     past: Workflow[]; future: Workflow[]; validationErrors: string[]; warnings: string[];
     node: string | null; edge: string | null; viewport: { x: number; y: number; zoom: number };
   };
   const parked = shallowReactive(new Map<string, ParkedWorkflow>());
   const shelves = shallowReactive(new Map<string, ParkedWorkflow>());
   const shelfKey = (root: string, locator: WorkflowLocator) => JSON.stringify([projectSessionKey(root, locator), locator.workflowId]);
-  const changed = (saved: ParkedWorkflow) => JSON.stringify(saved.workflow) !== saved.snapshot;
+  const changed = (saved: ParkedWorkflow) => Object.keys(saved.propertyDrafts).length > 0 || JSON.stringify(saved.workflow) !== saved.snapshot;
   let intent = 0;
   let owner = "";
   return defineStore("workflowDesign", {
@@ -53,6 +59,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       future: shallowRef<Workflow[]>([]),
       workflow: shallowRef<Workflow | null>(null),
       snapshot: "",
+      propertyDrafts: {} as Record<string, WorkflowPropertyDraft>,
       saving: false,
       validationErrors: [] as string[],
       warnings: [] as string[],
@@ -70,13 +77,15 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
     }),
     getters: {
       workflowId(): string | null { return this.locator?.workflowId ?? null; },
-      dirty: (state) => state.workflow !== null && JSON.stringify(state.workflow) !== state.snapshot,
+      invalidProperties: state => Object.keys(state.propertyDrafts).length > 0,
+      dirty: (state) => state.workflow !== null && (Object.keys(state.propertyDrafts).length > 0 || JSON.stringify(state.workflow) !== state.snapshot),
     },
     actions: {
       capture(): ParkedWorkflow | null {
         if (!this.locator || !this.workflow) return null;
         return {
           locator: this.locator, workflow: this.workflow, snapshot: this.snapshot, conflict: !!this.diskConflict,
+          propertyDrafts: this.propertyDrafts,
           past: this.past, future: this.future, validationErrors: this.validationErrors, warnings: this.warnings,
           node: this.selectedNode, edge: this.selectedEdge, viewport: this.viewport,
         };
@@ -84,6 +93,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       resume(root: string, saved: ParkedWorkflow) {
         this.root = root; this.locator = saved.locator;
         this.workflow = saved.workflow; this.snapshot = saved.snapshot;
+        this.propertyDrafts = saved.propertyDrafts;
         this.past = saved.past; this.future = saved.future;
         this.validationErrors = saved.validationErrors; this.warnings = saved.warnings;
         this.selectedNode = saved.node; this.selectedEdge = saved.edge; this.viewport = saved.viewport;
@@ -98,6 +108,12 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (saved && changed(saved)) return true;
         const other = parked.get(projectSessionKey(root, locator));
         return !!other && sameLocator(other.locator, locator) && changed(other);
+      },
+      hasInvalidProperties(root: string, locator: WorkflowLocator): boolean {
+        if (this.root === root && sameLocator(this.locator, locator)) return this.invalidProperties;
+        const other = parked.get(projectSessionKey(root, locator));
+        const saved = shelves.get(shelfKey(root, locator)) ?? (other && sameLocator(other.locator, locator) ? other : undefined);
+        return !!saved && Object.keys(saved.propertyDrafts).length > 0;
       },
       discardShelved(root: string, locator: WorkflowLocator) { shelves.delete(shelfKey(root, locator)); },
       hasParkedDraft(root: string, project: ProjectLocator) {
@@ -125,7 +141,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (!saved) return;
         parked.delete(target);
         const current = workflows?.find(item => item.id === saved.locator.workflowId);
-        const dirty = JSON.stringify(saved.workflow) !== saved.snapshot;
+        const dirty = changed(saved);
         if (workflows && !dirty && !current) { this.positionUnavailable = true; return; }
         this.resume(root, saved);
         if (workflows) this.reconcileOnline(workflows, saved.conflict);
@@ -154,6 +170,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           if (epoch !== this.loadEpoch || revision !== this.diskEpoch) return;
           if (!remote) { this.unload(); this.positionUnavailable = true; return; }
           this.past=[]; this.future=[];
+          this.propertyDrafts = {};
           this.workflow = jsonCopy(remote);
           this.snapshot = JSON.stringify(this.workflow);
           this.runResult = null;
@@ -162,7 +179,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           if (!remote.nodes.some(n => n.id === this.selectedNode)) this.selectedNode = null;
           if (!remote.edges.some(e => e.id === this.selectedEdge)) this.selectedEdge = null;
         };
-        if (this.dirty && !sameDiskValue(this.workflow, remote)) {
+        if (this.dirty && (this.invalidProperties || !sameDiskValue(this.workflow, remote))) {
           this.onlineConflictSource = remote ? jsonCopy(remote) : null;
           this.diskConflict = { reason: remote ? "changed" : "deleted", name: this.workflow.name, restore };
         } else restore();
@@ -221,6 +238,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.locator = fixed;
         this.selectedNode = null; this.selectedEdge = null; this.viewport = { x: 0, y: 0, zoom: 1 }; this.positionUnavailable = false;
         this.past=[]; this.future=[];
+        this.propertyDrafts = {};
         this.workflow = JSON.parse(JSON.stringify(detail.workflow)) as Workflow;
         this.snapshot = JSON.stringify(this.workflow);
         this.diskConflict = null;
@@ -244,7 +262,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.assertCurrentRoot();
         const from=forward?"future":"past", to=forward?"past":"future";
         const target=this[from].at(-1);
-        if (!target || !this.workflow || this.saving) return;
+        if (!target || !this.workflow || this.saving || this.invalidProperties) return;
         this[to]=[...this[to].slice(-49),this.workflow];
         this[from]=this[from].slice(0,-1);
         this.workflow={...target,status:this.workflow.status};
@@ -260,6 +278,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.root = null;
         this.locator = null;
         this.past=[]; this.future=[];
+        this.propertyDrafts = {};
         this.workflow = null;
         this.snapshot = "";
         this.onlineConflictSource = null;
@@ -273,6 +292,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (!this.workflow || !this.locator) return;
         this.assertWritable();
         this.assertCurrentRoot();
+        if (this.invalidProperties) throw new Error("workflow-properties-invalid");
         if (this.diskConflict) throw new Error("disk-draft-blocked");
         const epoch = this.loadEpoch;
         const diskEpoch = this.diskEpoch;
@@ -294,6 +314,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (!this.locator) return;
         this.assertWritable();
         this.assertCurrentRoot();
+        if (this.invalidProperties) throw new Error("workflow-properties-invalid");
         if (this.diskConflict) throw new Error("disk-draft-blocked");
         const epoch = this.loadEpoch;
         const diskEpoch = this.diskEpoch;
@@ -346,6 +367,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           if (this.root !== root || getContext().root !== root || !sameLocator(this.locator, locator) || this.diskEpoch !== epoch) return;
           this.runResult = null;
           this.past=[]; this.future=[];
+          this.propertyDrafts = {};
           this.workflow = next ? jsonCopy(next) : null;
           this.snapshot = next ? JSON.stringify(next) : "";
           this.diskConflict = null;
@@ -383,12 +405,18 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.runResult=null;
         this.progress=null;
       },
-      async run(envName?: string, inputs?: Readonly<Record<string, JsonValue>>, saved?: { root: string; locator: WorkflowLocator; workflow: Workflow; revision: string }) {
+      caseSource() { return caseSource; },
+      readRunCatalog(root: string, project: ProjectLocator) {
+        return api.listTestingAssets({ root, project: { ...project } });
+      },
+      async run(envName?: string, inputs?: Readonly<Record<string, JsonValue>>, saved?: WorkflowRunChoice & { workflow: Workflow }) {
         const workflow = saved?.workflow ?? this.workflow;
-        const target = saved?.locator ?? this.locator;
-        const root = saved?.root ?? this.root;
+        const context = saved?.catalog.context;
+        const target = context && workflow ? { ...context.project, workflowId: workflow.id } : this.locator;
+        const root = context?.root ?? this.root;
         if (this.running || !workflow || !target || !root) return;
         this.assertCurrentRoot(root);
+        if (this.hasInvalidProperties(root, target)) return;
         if (root === this.root && sameLocator(this.locator, target) && (this.dirty || this.saving || this.diskConflict)) {
           this.validationErrors = ["工作流有未保存修改，请先保存"];
           return;
@@ -396,6 +424,11 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         if (workflow.status === "draft") {
           this.validationErrors = ["工作流为草稿，请先发布启用"];
           return;
+        }
+        if (caseSource) {
+          if (!saved || envName !== saved.catalog.environments.find(env => env.id === saved.environmentId)?.name)
+            throw new Error("run-launch-preview-changed");
+          assertWorkflowCases(caseSource, workflow.id, saved);
         }
         const epoch = this.loadEpoch;
         const locator = copyLocator(target);
@@ -419,7 +452,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
           finally { reading=false; }
         },350);
         try {
-          const result = await api.wfRun({ locator, envName, invocationId, root, ...(saved ? { previewRevision: saved.revision } : {}), ...(inputs ? { inputs: JSON.parse(JSON.stringify(inputs)) } : {}) });
+          const result = await api.wfRun({ locator, envName, invocationId, root, ...(context ? { previewRevision: context.revision } : {}), ...(inputs ? { inputs: JSON.parse(JSON.stringify(inputs)) } : {}) });
           this.runHistory.push({ locator, root, invocationId, result });
           if (this.runHistory.length > RUN_HISTORY_LIMIT) this.runHistory.splice(0, this.runHistory.length - RUN_HISTORY_LIMIT);
           if (belongs() && getContext().root === root && definition === this.snapshot) this.runResult = result;

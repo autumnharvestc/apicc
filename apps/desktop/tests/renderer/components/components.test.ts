@@ -554,7 +554,7 @@ describe("SideTree", () => {
     expect(list.text()).toContain("创建订单"); // 节点 label
     // 规格给定警示文案（tree.impactWarning）随插槽渲染进对话框（impact-warning 与
     // impact-list 同为插槽内容；confirm-dialog testid 不被 a-modal 透传，不作钩子）
-    expect(expectBody("impact-warning").text()).toContain("该用例被以下工作流引用");
+    expect(expectBody("impact-warning").text()).toContain("以下工作流仍引用这个接口。请先解除引用，再删除接口。");
     // 确认后删除执行
     const originalDelete = tree.deleteNode.bind(tree);
     let deleteTask: ReturnType<typeof originalDelete> | null = null;
@@ -2216,6 +2216,14 @@ describe("DebugHistory filters", () => {
     await expectBody("debug-history-filter").trigger("click");
     expect(history.filter).not.toHaveProperty("projectId");
     expect(history.filter).not.toHaveProperty("apiId");
+    expect(expectBody("debug-history-clear-filters").element.parentElement!.textContent).toContain("没有符合筛选条件");
+    history.refresh.mockClear();
+    await expectBody("debug-history-clear-filters").trigger("click");
+    expect(history.filter).toEqual({limit:50,offset:0});
+    expect(history.refresh).toHaveBeenCalledExactlyOnceWith(true);
+    expect(bodyFind("debug-history-clear-filters")).toBeNull();
+    expect((expectBody("debug-history-from").element as HTMLInputElement).value).toBe("");
+    expect((expectBody("debug-history-to").element as HTMLInputElement).value).toBe("");
   });
 
   it("rejects a reversed date range and disables scopes without current context", async () => {

@@ -1,6 +1,6 @@
 import { shallowReactive } from 'vue';
 import { ScheduleOptionsSchema, SchedulePageSchema, ScheduleViewSchema, type ScheduleOptions, type ScheduleView, type ScheduleSave } from '@apicc/execution/contract';
-import { OnlineSchedulePreparationSchema, type OnlineSchedulingPort, type OnlineSchedulePreparationInput } from '../../../shared/online/scheduling.js';
+import { OnlineSchedulePreparationSchema, OnlineScheduleReviewSchema, type OnlineSchedulingPort, type OnlineSchedulePreparationInput } from '../../../shared/online/scheduling.js';
 import type { OnlineExecutionContext } from '../../../shared/online/execution.js';
 import { SchedulePreviewSchema, type ScheduleRule, type ScheduleUpdate } from '@apicc/execution/contract';
 import { ScheduleHistoryPageSchema, type ScheduleHistoryPage } from '@apicc/execution/contract';
@@ -112,8 +112,10 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     },
     async loadMore() {
       const context = store.context && plain(store.context); const beforeId = store.nextBeforeId; if (!context || !beforeId) return; const token = generation;
-      try { const page = SchedulePageSchema.parse(await api.onlineScheduling({ operation: 'list', context, limit: 25, beforeId })); if (current(token, context)) { store.items = [...store.items, ...page.items]; store.nextBeforeId = page.nextBeforeId; } }
-      catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
+      const version = listSequence;
+      const live = () => current(token, context) && version === listSequence && beforeId === store.nextBeforeId;
+      try { const page = SchedulePageSchema.parse(await api.onlineScheduling({ operation: 'list', context, limit: 25, beforeId })); if (live()) { store.items = [...store.items, ...page.items]; store.nextBeforeId = page.nextBeforeId; } }
+      catch (error) { if (live()) store.error = error instanceof Error ? error.message : String(error); }
     },
     async loadMaterialOptions() {
       const context = store.context && plain(store.context); if (!context) return; const token = generation;
@@ -168,28 +170,43 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     invalidatePreview() { previewGeneration++; store.previewResult = null; },
     async loadHistory(paging: { beforeId?: string; missedBeforeId?: string } = {}) {
       const row = store.selected; const context = store.context && plain(store.context); if (!row || !context) return;
-      const token = generation;
+      const token = generation, selection = selectionGeneration;
+      const live = () => current(token, context) && selection === selectionGeneration && store.selected?.id === row.id;
       try {
         const result = ScheduleHistoryPageSchema.parse(await api.onlineScheduling({ operation: 'history', context, id: row.id, limit: 25, ...paging }));
         if(result.scheduleId!==row.id||result.workspaceId!==context.scope.workspaceId||result.projectId!==context.scope.projectId)throw Error('fixed-input-mismatch');
-        if (current(token, context) && store.selected?.id === row.id) {
+        if (live()) {
           const prior = store.history;
           store.history = prior && paging.beforeId ? { ...result, items: [...prior.items, ...result.items], missedWindows: prior.missedWindows, nextMissedBeforeId: prior.nextMissedBeforeId } : prior && paging.missedBeforeId ? { ...result, items: prior.items, nextBeforeId: prior.nextBeforeId, missedWindows: [...prior.missedWindows, ...result.missedWindows] } : result;
         }
       }
-      catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
+      catch (error) { if (live()) store.error = error instanceof Error ? error.message : String(error); }
     },
     async loadNotifications(beforeId?: string) {
       const context = store.context && plain(store.context); if (!context) return;
       const token = generation; const intent = ++notificationGeneration;
+      store.error = '';
       try {
         const page = NotificationPageSchema.parse(await api.onlineScheduling({ operation: 'notifications', context, limit: 25, ...(beforeId ? { beforeId } : {}) }));
         if (current(token, context) && intent === notificationGeneration) {
-          const items = page.items.filter(event => event.workspaceId === context.scope.workspaceId).map(event => acknowledgedReads.has(event.id) ? { ...event, read: true } : event);
+          if (beforeId && page.nextBeforeId && BigInt(page.nextBeforeId) >= BigInt(beforeId)) {
+            store.error = 'notification-cursor-stalled';
+            return false;
+          }
+          const seen = new Set(beforeId ? store.notifications?.items.map(item => item.id) : []);
+          const items = page.items.filter(event => event.workspaceId === context.scope.workspaceId && !seen.has(event.id)).map(event => acknowledgedReads.has(event.id) ? { ...event, read: true } : event);
           store.notifications = { ...page, items: beforeId && store.notifications ? [...store.notifications.items, ...items] : items };
           store.notificationPages = beforeId ? store.notificationPages + 1 : 1;
+          return true;
         }
-      } catch (error) { if (current(token, context) && intent === notificationGeneration) store.error = error instanceof Error ? error.message : String(error); }
+      } catch (error) {
+        if (current(token, context) && intent === notificationGeneration) {
+          const denied = /forbidden|unauthorized|access[-_]lost|permission|session[-_]expired|\b40[13]\b/i.test(String(error));
+          if (denied || !beforeId) { store.notifications = null; store.notificationPages = 0; }
+          store.error = denied ? 'notification-access-denied' : 'notification-query-failed';
+          return false;
+        }
+      }
     },
     async markRead(id: string) {
       const context = store.context && plain(store.context); if (!context) return;
@@ -205,15 +222,17 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     },
     async loadNotificationHistory(paging: { beforeId?: string; sourceBeforeId?: string } = {}) {
       const row = store.selected; const context = store.context && plain(store.context); if (!row || !context) return;
-      const token = generation;
+      const token = generation, selection = selectionGeneration;
+      const live = () => current(token, context) && selection === selectionGeneration && store.selected?.id === row.id;
       try {
         const page = NotificationHistoryPageSchema.parse(await api.onlineScheduling({ operation: 'notificationHistory', context, id: row.id, limit: 25, ...paging }));
-        if (current(token, context) && store.selected?.id === row.id) {
+        if (page.scheduleId !== row.id || page.workspaceId !== context.scope.workspaceId || page.projectId !== context.scope.projectId) throw Error("fixed-input-mismatch");
+        if (live()) {
           const prior = store.notificationHistory;
           store.notificationHistory = prior && paging.beforeId ? { ...prior, items: [...prior.items, ...page.items], nextBeforeId: page.nextBeforeId, pauseSource: page.pauseSource } : prior && paging.sourceBeforeId ? { ...prior, sources: [...prior.sources, ...page.sources], nextSourceBeforeId: page.nextSourceBeforeId, pauseSource: page.pauseSource } : page;
         }
       }
-      catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
+      catch (error) { if (live()) store.error = error instanceof Error ? error.message : String(error); }
     },
     async preview(rule: ScheduleRule) {
       const context = store.context && plain(store.context); if (!context) return;
@@ -239,6 +258,16 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       } catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
       finally { finishMutation(context, operation); }
     },
+    async reviewSaved() {
+      const row = store.selected, context = store.context && plain(store.context), token = generation;
+      if (!context || !row || !current(token, context) || !store.options?.canManageSchedules ||
+          row.workspaceId !== context.scope.workspaceId || row.projectId !== context.scope.projectId) throw Error('schedule-permission-denied');
+      const summary = OnlineScheduleReviewSchema.parse(await api.onlineScheduling({ operation: 'review', context, id: row.id, expectedVersion: row.version }));
+      if (!current(token, context) || !store.options?.canManageSchedules || store.selected !== row ||
+          summary.id !== row.id || summary.version !== row.version || summary.snapshotId !== row.execution.snapshotId ||
+          summary.snapshotVersion !== row.snapshotVersion || summary.manifestHash !== row.manifestHash) throw Error('fixed-input-mismatch');
+      return summary;
+    },
     async prepareRefresh(input: OnlineSchedulePreparationInput) {
       const row = store.selected; const context = store.context && plain(store.context); if (!row || !context) return;
       const token = generation; const intent = ++refreshGeneration; store.refreshCandidate = null; store.error = '';
@@ -251,7 +280,7 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     },
     async confirmRefresh() {
       const candidate = store.refreshCandidate; if (!candidate || candidate.id !== store.selected?.id || candidate.version !== store.selected.version) return;
-      await store.update({ execution: candidate.preparation.execution, refreshExecution: true });
+      await store.update({ execution: candidate.preparation.execution, refreshExecution: true, enabled: false });
     },
     async create(input: Omit<ScheduleSave, 'execution'>, preparation: OnlineSchedulePreparationInput) {
       if (store.requiresPreview) return;

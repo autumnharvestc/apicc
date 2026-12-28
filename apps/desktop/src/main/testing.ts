@@ -1,15 +1,15 @@
 import { displayCollections } from "../shared/directoryOrder.js";
 import { workflowArchive } from "./workflowArchive.js";
-import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
+import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, readPreparedCaseData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
 import { writeRunScope } from "./runs.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { CollectionRunner, WorkflowRunner, createEventBus, createHttpSession, testDataSelectionsForRequests, resolveExecutionEnvironment, selectEffectiveCases, type CredentialRequestSelection, type RunResult } from "@apicc/core";
-import { EvidenceInvocationSchema, testingWorkflows, testingEnvironments, type EvidenceInvocation } from "../shared/testing.js";
+import { EvidenceInvocationSchema, testingWorkflows, testingEnvironments, type EvidenceInvocation, type EvidenceTarget } from "../shared/testing.js";
 import { DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema, TestingReadInputSchema, stressLinks, suiteCaseChoices, type TestingApi, type TestingAssets, type SuiteInvocation } from "../shared/testing.js";
 import type { createSession } from "./session.js";
 import type { DebugCredentialHost } from "./credentialHost.js";
-import { createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
+import { createCollectionEvidence, createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
 import { validateWorkflowRunOptions } from "@apicc/core";
 import { importDatasetContent, exportDatasetContent } from "./datasetExchange.js";
 import type { ProjectLocator } from "../shared/locations.js";
@@ -28,7 +28,8 @@ export function createTestingController(session: ReturnType<typeof createSession
     if (!found || !session.revision) throw new Error("Testing project not found");
     const project = found.project;
     const cases = suiteCaseChoices(project, input.project);
-    return Promise.resolve(plain({ context: { ...input, revision: session.revision }, readOnly: session.readOnly, datasets: project.datasets ?? [], suites: project.suites ?? [], cases, stressLinks:stressLinks(project),
+    return Promise.resolve(plain({ context: { ...input, revision: session.revision }, definitionRevision: createProjectSnapshot(project).definitionRevision,
+      readOnly: session.readOnly, datasets: project.datasets ?? [], suites: project.suites ?? [], cases, stressLinks:stressLinks(project),
       environments: testingEnvironments(project), collections: displayCollections(project).map(({ id, name }) => ({ id, name })), workflows: testingWorkflows(project) }));
   }
   function check(input: SuiteInvocation) {
@@ -153,19 +154,65 @@ export function createTestingController(session: ReturnType<typeof createSession
       return !!asset && !!testCase;
     };
     let available = false;
+    let workflowIds: readonly string[] = [];
     if (input.identity.workflowId) {
       const workflow = snapshot.project.workflows.find((item) => item.id === input.identity.workflowId);
       available = !!workflow && workflow.status !== "draft";
       if (available) {
-        try { validateWorkflowRunOptions(workflow!); selections.push(...workflowPlanRequests(snapshot, compileWorkflowPlan(snapshot, input.identity.workflowId, { environmentId: input.identity.environmentId }))); }
+        try {
+          validateWorkflowRunOptions(workflow!);
+          const plan = compileWorkflowPlan(snapshot, input.identity.workflowId, { environmentId: input.identity.environmentId });
+          workflowIds = plan.workflowIds;
+          selections.push(...workflowPlanRequests(snapshot, plan));
+        }
         catch { available = false; }
       }
     } else if (input.identity.locator) available = exact(input.identity.locator);
-    return { input, snapshot, selections, target: { available, changed: snapshot.definitionRevision !== input.identity.definitionRevision, definitionRevision: snapshot.definitionRevision, ...(available ? {} : { reason: "当前精确资源已删除、scope 不匹配或工作流不可运行" }) } };
+    const caseTargets = available ? testDataSelectionsForRequests(snapshot, selections, input.identity.environmentId).map(item => item.locator) : [];
+    return { input, snapshot, selections, target: { available, caseTargets, workflowIds, changed: snapshot.definitionRevision !== input.identity.definitionRevision, definitionRevision: snapshot.definitionRevision, ...(available ? {} : { reason: "当前精确资源已删除、scope 不匹配或工作流不可运行" }) } };
   }
-  async function inspectEvidence(raw: EvidenceInvocation) { return plain(evidenceTarget(raw).target); }
+  function prepareRerunData({ input, snapshot, selections }: ReturnType<typeof evidenceTarget>) {
+    const selected = testDataSelectionsForRequests(snapshot, selections, input.identity.environmentId);
+    return prepareTestData(snapshot, selected.map(item => ({ ...item, datasetId: input.identity.datasetId })), { workspaceRoot: input.context.root });
+  }
+  function checkRerunRow({ input, snapshot }: ReturnType<typeof evidenceTarget>, data: Awaited<ReturnType<typeof prepareRerunData>>) {
+    const { workflowId, locator, suiteRow, rowIndex, datasetId } = input.identity;
+    // A workflow entry uses its outer suite row. Its child may have a separate
+    // case-level driver, which cannot select a single iteration of the workflow.
+    const index = workflowId ? suiteRow : rowIndex ?? suiteRow;
+    if (workflowId && index === undefined && !datasetId) return;
+    const count = workflowId
+      ? snapshot.project.datasets?.find(item => item.id === datasetId)?.rows.length
+      : readPreparedCaseData(snapshot, data, locator!)?.rows.length;
+    if ((!workflowId && suiteRow !== undefined && rowIndex !== undefined && rowIndex !== suiteRow)
+      || (suiteRow !== undefined && !datasetId)
+      || (index === undefined ? count !== undefined || !!datasetId : count === undefined || index >= count)) {
+      throw new Error("evidence-row-unavailable");
+    }
+  }
+  // The invocation ID changes at dispatch. The owner, selected historical row,
+  // inspected definition and actual file/dataset contents must all stay identical.
+  function evidencePreviewDigest({input,snapshot}:ReturnType<typeof evidenceTarget>,dataDigest:string) {
+    return createHash("sha256").update(JSON.stringify([
+      input.context,input.identity,snapshot.definitionRevision,dataDigest
+    ])).digest("hex");
+  }
+  async function inspectEvidence(raw: EvidenceInvocation):Promise<EvidenceTarget> {
+    const captured = evidenceTarget(raw);
+    if (!captured.target.available) return plain(captured.target);
+    let data:Awaited<ReturnType<typeof prepareRerunData>>;
+    try {
+      data=await prepareRerunData(captured);
+      checkRerunRow(captured,data);
+    } catch { return { ...captured.target, available:false, rowUnavailable:true }; }
+    session.assertTestingContext(captured.input.context);
+    const original=captured.input.identity.dataDigest;
+    return plain({...captured.target,previewDigest:evidencePreviewDigest(captured,data.digest),
+      dataChanged:!!original && original!==data.digest});
+  }
   async function rerunEvidence(raw: EvidenceInvocation, owner = defaultOwner) {
-    const { input, snapshot, selections, target } = evidenceTarget(raw);
+    const captured = evidenceTarget(raw);
+    const { input, snapshot, selections, target } = captured;
     if (!target.available) throw new Error(target.reason);
     if (evidenceRuns.has(input.invocationId)) throw new Error("Evidence invocation already active");
     const abort = new AbortController(); evidenceRuns.set(input.invocationId, { owner, input, abort });
@@ -174,12 +221,20 @@ export function createTestingController(session: ReturnType<typeof createSession
     let output = createExecutionOutputBoundary([]); const httpSession = createHttpSession();
     let evidence: ReturnType<typeof createExecutionEvidenceCollector> | undefined;
     try {
-      const data = await prepareTestData(snapshot, testDataSelectionsForRequests(snapshot, selections, input.identity.environmentId).map((selection) => ({ ...selection, datasetId: input.identity.datasetId })), { workspaceRoot: input.context.root });
+      const data = await prepareRerunData(captured);
       ensureCurrent();
+      checkRerunRow(captured, data);
+      if(input.expectedPreviewDigest!==evidencePreviewDigest(captured,data.digest))
+        throw new Error("evidence-preview-changed");
+      if (abort.signal.aborted) throw new Error("evidence-cancelled");
       const prepared = await credentials.prepareRunForRequests(input.context.project, snapshot, selections, { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, signal: abort.signal });
       output = createExecutionOutputBoundary(prepared.markers); ensureCurrent();
       const registry = await registrySource(); ensureCurrent();
-      evidence = createExecutionEvidenceCollector({ ...input.identity, definitionRevision: snapshot.definitionRevision, dataDigest: data.digest }, prepared.markers, input.identity.workflowId ? { mode:"summary" } : {});
+      const identity = { ...input.identity, definitionRevision: snapshot.definitionRevision, dataDigest: data.digest };
+      // A single-case rerun has its own invocation. WorkflowRunner supplies its own trace identities.
+      evidence = input.identity.workflowId
+        ? createExecutionEvidenceCollector(identity, prepared.markers, { mode: "summary" })
+        : createCollectionEvidence(identity, prepared.markers, input.invocationId);
       const collected = evidence;
       const run = { ...prepared.run, preparedTestData: data };
       let result;
@@ -189,17 +244,23 @@ export function createTestingController(session: ReturnType<typeof createSession
         result = workflowArchive(evidence.projectWorkflow(workflow));
       } else {
         const locator = input.identity.locator!;
-        const source = data.selections.find((selection) => JSON.stringify(selection.locator) === JSON.stringify(locator))?.sourceKey;
-        if (!source && (input.identity.rowIndex ?? 0) > 0) throw new Error("当前资源已没有所选数据行");
         result = evidence.projectRun(await new CollectionRunner({ registry, bus: createEventBus(), failFast: false, timeouts: { signal: abort.signal, connectTimeoutMs: 10000, totalTimeoutMs: 30000 } }).run(run, locator.collectionId,
-          { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, httpSession, caseSelection: locator, preparedRowIndex: source ? input.identity.rowIndex : undefined, observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe }));
+          { workspaceRoot: input.context.root, environmentId: input.identity.environmentId, httpSession, caseSelection: locator, preparedRowIndex: input.identity.rowIndex ?? input.identity.suiteRow, observeContainerConsole: evidence.observeContainerConsole, observeCaseExecution: evidence.observe }));
       }
+      if (abort.signal.aborted && !input.identity.workflowId) result.moduleStopped = true;
       if (target.changed) result.warnings = [...(result.warnings ?? []), "资源定义已变化；使用当前资源和当前凭据重跑"];
       ensureCurrent();
-      const path = join(input.context.root, ".apicc", "runs", `rerun-${input.invocationId}.json`);
-      const persisted = storage ? storage.persist(path, result) : persistExecutionJson(path, result, output, () => "安全 JSON 报告保存失败");
-      if (persisted.warning) { persisted.value.reportFailure = true; persisted.value.warnings = [...(persisted.value.warnings ?? []), evidence.boundary().redactText(persisted.warning)]; }
-      return persisted.value;
+      const filename = "rerun-" + input.invocationId + ".json";
+      const path = join(input.context.root, ".apicc", "runs", filename);
+      const report = { ...result, projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision };
+      const persisted = storage ? storage.persist(path, report, input.context.project) : persistExecutionJson(path, report, output, () => "安全 JSON 报告保存失败");
+      const warning = persisted.warning || (!storage && !writeRunScope(input.context.root, filename, input.context.project) ? "重跑报告的项目归属信息保存失败" : undefined);
+      ensureCurrent();
+      if (warning) {
+        persisted.value.reportFailure = true;
+        persisted.value.warnings = [...(persisted.value.warnings ?? []), evidence.boundary().redactText(warning)];
+      }
+      return { ...persisted.value, ...(warning ? {} : { archiveFile: filename }) };
     } catch (error) {
       if (evidence) {
         if (error && typeof error === "object" && "partialResult" in error) error.partialResult = evidence.projectRun(error.partialResult as RunResult);

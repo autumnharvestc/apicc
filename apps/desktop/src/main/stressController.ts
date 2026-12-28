@@ -25,7 +25,7 @@ import {
 } from "@apicc/core";
 import { resolveSnapshotEnvironment, findSnapshotApi, workspaceRunsDir, prepareDesktopTestData } from "./executionContext.js";
 import type { DebugCredentialHost, PreparedDesktopExecutionRun } from "./credentialHost.js";
-import { createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
+import { createExecutionOutputBoundary, executionOutputForEvidence, persistExecutionJson } from "./executionOutput.js";
 import { writeStressRunScope } from "./runs.js";
 import type { createSession } from "./session.js";
 import { validStressTrial } from "@apicc/execution/contract";
@@ -295,12 +295,7 @@ export function createStressControllerWithHost(
         const abort = () => { clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); };
         const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, Math.min(2147000000, Math.max(1, ms))); signal?.addEventListener("abort", abort, { once: true });
       }); } };
-      const admission = createStressRequestGate({ clock, maxConcurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined, authorizeRequest() {} });
-      const gate = { ...admission, recordTarget(target: Parameters<NonNullable<typeof admission.recordTarget>>[0]) {
-        admission.recordTarget?.(target);
-        // Dynamic templates/redirects can only be checked at the first real hop. End this attempt immediately.
-        if (target.confirmation === "rejected") controller.abort();
-      } };
+      const gate = createStressRequestGate({ clock, maxConcurrency: compiled.schedule.effective.maxRequestConcurrency, maxRps: compiled.schedule.effective.maxRps ?? undefined, authorizeRequest() {} });
       const host = createPreparedStressHost(execution, { registry, evidence, trial: input.trial, workspaceRoot: root,
         ...(deps.createManagedClient ? { createManagedClient: (id: string) => deps.createManagedClient!(Number(id), plan.connectionMode) } : {}) }, { confirmedTargetOrigins });
       try {
@@ -314,13 +309,15 @@ export function createStressControllerWithHost(
           const code = (["invalid_target_origin", "target_confirmation_required", "target_denied", "concurrency_policy_exceeded", "max_rps_policy_exceeded", "invalid_stress_policy"] as const).find((value) => value === rejected.policy);
           if (code) throw new StressSafetyError(code, "压测目标需要本次确认或被项目策略拒绝", rejected.origin);
         }
-        const file = `stress-plan-${runId}.json`, boundary = createExecutionOutputBoundary(evidence.markers());
+        const file = `stress-plan-${runId}.json`, boundary = executionOutputForEvidence(evidence.boundary());
+        const historyPlan = planIdentity && { ...planIdentity, planName: boundary.text(planIdentity.planName) };
+        if (planIdentity) report.recordedPlan = { id: planIdentity.planId, revision: planIdentity.planRevision };
         const persisted = persistExecutionJson(join(workspaceRunsDir(root), file), report, boundary, () => "压测报告落盘失败", deps.writeReport);
         let saved = !persisted.warning;
-        if (saved) { try { (deps.writeReportScope ?? writeStressRunScope)(root, file, projectLocator, planIdentity); } catch { console.warn("压测报告归属旁证落盘失败；安全内存报告已保留"); saved = false; } }
+        if (saved) { try { (deps.writeReportScope ?? writeStressRunScope)(root, file, projectLocator, historyPlan); } catch { console.warn("压测报告归属旁证落盘失败；安全内存报告已保留"); saved = false; } }
         return { ok: true, kind: "plan", runId, report: persisted.value, ...(saved ? { file } : {}) };
       } catch (error) {
-        const boundary = createExecutionOutputBoundary(evidence.markers());
+        const boundary = executionOutputForEvidence(evidence.boundary());
         if (error instanceof StressSafetyError) throw new StressSafetyError(error.code, boundary.text(error.message), error.targetOrigin && boundary.text(error.targetOrigin));
         throw boundary.error(error);
       }

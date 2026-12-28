@@ -541,6 +541,56 @@
           },
           "allowDraft": {
             "type": "boolean"
+          },
+          "rerun": {
+            "type": "object",
+            "properties": {
+              "sourceRunId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "projectId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "definitionRevision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "dataDigest": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              "entryId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 8192
+              },
+              "environmentId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "suiteRow": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              },
+              "rowIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              }
+            },
+            "required": [
+              "sourceRunId",
+              "projectId",
+              "definitionRevision",
+              "dataDigest",
+              "entryId"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

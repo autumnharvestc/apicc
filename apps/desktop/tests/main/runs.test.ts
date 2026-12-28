@@ -2,7 +2,8 @@ import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { listRuns, readRun, readScopedRun, writeRunScope, readScopedStressRun, writeStressRunScope } from "../../src/main/runs.js";
+import { listRuns, listScopedStressRuns, readRun, readScopedRun, writeRunScope, readScopedStressRun, writeStressRunScope } from "../../src/main/runs.js";
+import { stressV2Report } from "../helpers/stressV2.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { createDesktopDebugHistoryStore } from "../../src/main/debugHistory.js";
 import { createSession } from "../../src/main/session.js";
@@ -16,6 +17,20 @@ const sample = {
 };
 
 describe("runs 历史", () => {
+  it("binds workbench history and exported provenance to the exact run's receipt", () => {
+    const root = mkdtempSync(join(tmpdir(), "stress-bindings-")), dir = join(root, ".apicc", "runs"); mkdirSync(dir, { recursive: true });
+    const scope = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+    const plan = { planId:"B", planName:"Orders", planRevision:"123" };
+    for (const file of ["saved.json","draft.json"]) {
+      writeFileSync(join(dir,file), JSON.stringify({ ...stressV2Report(), projectId:scope.projectId, runId:file, recordedPlan:{ id:"A",revision:"1" } }));
+      writeStressRunScope(root,file,scope,file==="saved.json" ? plan : undefined);
+    }
+    const history = listScopedStressRuns(root,scope);
+    expect(history.find(row=>row.file==="saved.json")).toMatchObject({ ...plan,runId:"saved.json" });
+    expect(history.find(row=>row.file==="draft.json")).not.toHaveProperty("planId");
+    expect(readScopedStressRun(root,scope,"saved.json")).toMatchObject({ recordedPlan:{ id:"B",revision:"123" } });
+    expect(readScopedStressRun(root,scope,"draft.json")).not.toHaveProperty("recordedPlan");
+  });
   it("reads explicit v2 unavailable metrics without a legacy numeric projection and rejects unknown versions", () => {
     const dir = mkdtempSync(join(tmpdir(), "f6-v2-history-"));
     const legacy = computeReport([], { concurrency: 1, startedAt: 0, finishedAt: 0 });
@@ -38,9 +53,14 @@ describe("runs 历史", () => {
     const dir = mkdtempSync(join(tmpdir(), "apicc-c1-history-"));
     writeFileSync(join(dir, "old.json"), JSON.stringify(sample));
     writeFileSync(join(dir, "suite.json"), JSON.stringify({ ...sample, kind: "suite", projectId: "project-a", suite: { projectId: "project-a" } }));
-    writeFileSync(join(dir, "workflow.json"), JSON.stringify({ ...sample, kind: "workflow", projectId: "project-b", workflowId: "wf" }));
+    writeFileSync(join(dir, "workflow.json"), JSON.stringify({ ...sample, kind: "workflow", projectId: "project-b", workflowId: "wf",
+      executionIdentity: { projectId: "project-b", definitionRevision: "rev", workflowId: "wf", invocationId: uuid(72) } }));
     expect(listRuns(dir).find((row) => row.file === "suite.json")).toMatchObject({ kind: "suite", projectId: "project-a" });
     expect(listRuns(dir).find((row) => row.file === "workflow.json")).toMatchObject({ kind: "workflow", projectId: "project-b" });
+    expect(listRuns(dir).find((row) => row.file === "workflow.json")).not.toHaveProperty("invocationId");
+    expect(readRun(dir, "workflow.json")).toMatchObject({ executionIdentity: { workflowId: "wf", invocationId: uuid(72) } });
+    writeFileSync(join(dir, "bad-id.json"), JSON.stringify({ ...sample, executionIdentity: { invocationId: {} } }));
+    expect(listRuns(dir).find((row) => row.file === "bad-id.json")).not.toHaveProperty("invocationId");
     expect(readRun(dir, "old.json")).toEqual(sample);
     writeFileSync(join(dir, "v2.json"), JSON.stringify({ ...sample, kind: "workflow", workflowId: "wf", reportingMode: "workflow-invocation-v2", workflowUnits: [{ entryId: "wf", workflowId: "wf", invocationId: "invocation", verdict: "passed" }], workflow: { verdict: "passed" } }));
     expect(listRuns(dir).find((row) => row.file === "v2.json")).toMatchObject({ failed: 1, reportingMode: "workflow-invocation-v2", logicalVerdict: "passed", reportingUnits: { total: 1, passed: 1, failed: 0 } });
@@ -215,9 +235,13 @@ describe("IPC run 频道", () => {
     expect((await deps.handle('runs:list', {})).map(row => row.file).sort()).toEqual(['base.json', 'next.json', 'other-group.json', 'unproved.json']);
     expect(await deps.handle('runs:get', {}, 'unproved.json')).toEqual({ kind: 'stress', report: stressReport });
     expect(await deps.handle("stress:compare", {}, scope, { baseFile: "base.json", candidateFile: "next.json" })).toMatchObject({ metrics: { rps: { absolute: 10, relative: 0.25 } } });
+    expect(await deps.handle("stress:compare", {}, scope, { baseFile: "base.json", candidateFile: "base.json" })).toMatchObject({ sameRun: true, directlyComparable: false });
     let content = "";
     const exporter = createIpcDeps({ session, pickDirectory: async () => dir, saveFile: async (_name, value) => { content = value; return "selected.html"; } });
     expect(await exporter.handle("stress:export", {}, scope, { file: "next.json", baselineFile: "base.json", format: "html" })).toEqual({ saved: true, file: "selected.html" }); expect(content).toContain("Failure evidence");
+    expect(content).toContain("base.json"); expect(content).toContain("next.json");
+    await exporter.handle("stress:export", {}, scope, { file: "next.json", baselineFile: "next.json", format: "json" });
+    expect(JSON.parse(content)).toEqual({ ...value, rps: 50 });
     expect(await reopened.handle("stress:export", {}, scope, { file: "next.json", format: "json" })).toEqual({ saved: false, file: "" });
     expect(await deps.handle("stress-plans:remove", {}, scope, saved.id, { name: saved.name, plan: saved.plan })).toEqual(saved);
     writeFileSync(join(runs, 'next.json'), JSON.stringify({ ...value, rps: 60 }));
@@ -237,6 +261,7 @@ describe("IPC run 频道", () => {
     const run = await deps.handle("run:collection", {}, { locator: collection.locator });
     if (!run) throw new Error("Expected collection run result");
     expect(run.kind ?? "collection").toBe("collection");
+    expect(run.executionIdentity?.invocationId).toBeUndefined();
     expect(run.collectionName).toBe("c");
     expect(run.total).toBe(1);
     expect(run.failed).toBe(1);
@@ -245,10 +270,12 @@ describe("IPC run 频道", () => {
     const summary = list[0];
     if (!summary || summary.kind !== "collection") throw new Error("Expected collection run summary");
     expect(summary.collectionName).toBe("c");
+    expect(summary.invocationId).toBeUndefined();
     expect(summary.failed).toBe(1);
     const detail = await deps.handle("runs:get", {}, summary.file);
     if (!detail || detail.kind === "stress") throw new Error("Expected collection run detail");
     expect(detail.kind ?? "collection").toBe("collection");
+    expect(detail.executionIdentity?.invocationId).toBeUndefined();
     expect(detail.total).toBe(1);
     expect(detail.collectionName).toBe("c");
   });
@@ -290,7 +317,7 @@ it("binds archived report actions to exact bytes, workspace root and complete pr
 it("only the originating sender can stop a module and a zero-failure stop remains stopped in history", async () => {
   const { deps, dir } = setup();
   try {
-    const { collection } = await createRunFixture(deps, dir);
+    const { collection, project } = await createRunFixture(deps, dir);
     const owner = { sender:{} }, identity = { locator:collection.locator, invocationId:crypto.randomUUID() };
     const job = deps.handle("run:collection", owner, identity);
     const denied = deps.handle("run:collection-cancel", {sender:{}}, identity);
@@ -300,8 +327,11 @@ it("only the originating sender can stop a module and a zero-failure stop remain
     expect(deps.hasActiveModule()).toBe(false);
     expect(foreign).toBe(false);
     expect(accepted).toBe(true);
-    expect(report).toMatchObject({moduleStopped:true,total:0,failed:0});
-    expect(listRuns(join(dir,".apicc","runs")).find(r=>r.file===report.archiveFile)).toMatchObject({logicalVerdict:"aborted"});
+    expect(report).toMatchObject({moduleStopped:true,total:0,failed:0,executionIdentity:{invocationId:identity.invocationId}});
+    const history = await deps.handle("runs:list", owner);
+    expect(history).toMatchObject([{kind:"collection",file:report.archiveFile,logicalVerdict:"aborted",invocationId:identity.invocationId}]);
+    const reopened = await deps.handle("runs:get", owner, history[0]!.file, {scope:project.locator,digest:history[0]!.archiveDigest});
+    expect(reopened).toMatchObject({moduleStopped:true,cases:[],executionIdentity:{invocationId:identity.invocationId}});
     expect(report.moduleScope).toMatchObject({started:0,rowsStarted:0,requestsStarted:0});
     expect(await deps.handle("run:collection-cancel", owner, identity)).toBe(false);
   } finally { rmSync(dir,{recursive:true,force:true}); }

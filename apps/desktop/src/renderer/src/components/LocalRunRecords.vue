@@ -27,6 +27,7 @@ import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import RunSummaryView from "./RunSummaryView.vue";
 import StressReportView from "./StressReportView.vue";
+import StressComparisonSources from "./StressComparisonSources.vue";
 import ReportPluginExport from "./ReportPluginExport.vue";
 
 const props = defineProps<{ run: ReturnType<typeof useRunStore>; workspace: ReturnType<typeof useWorkspaceStore>;
@@ -38,12 +39,20 @@ const duration = (value: number) => value.toLocaleString(locale.value, { maximum
 const source = computed(() => ({ kind: "local" as const, project: props.project }));
 const context = computed(() => JSON.stringify([props.workspace.root, props.project.workspaceId, props.project.groupId, props.project.projectId]));
 const position = useWorkbenchPosition(() => context.value);
+const rerunArchive = ref("");
+const ownRerun = computed(() => {
+  const owner = props.run.owner;
+  return props.run.evidenceRunning && owner && owner.root === props.workspace.root &&
+    owner.project.workspaceId === props.project.workspaceId && owner.project.groupId === props.project.groupId &&
+    owner.project.projectId === props.project.projectId;
+});
+watch(context, () => { rerunArchive.value = ""; });
 const rows = shallowRef<RunSummary[]>([]), selected = shallowRef<RunSummary | null>(null);
 const report = shallowRef<RunResult | StressReportDTO | null>(null);
 const runReport = computed(() => report.value?.kind === "stress" ? null : report.value);
 const stress = computed(() => report.value?.kind === "stress" ? report.value.report : null);
 const selectedFile = ref(""), baseline = ref(""), comparison = shallowRef<StressComparison | null>(null);
-const rerunTarget = shallowRef<EvidenceIdentity | null>(null), issue = ref(""), loading = ref(false);
+const rerunTarget = shallowRef<{identity:EvidenceIdentity;previewDigest?:string} | null>(null), issue = ref(""), loading = ref(false);
 const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false);
 const root = ref<HTMLElement>();
 /** 列表筛选：即时过滤，不改 store 数据。 */
@@ -92,7 +101,8 @@ const runIdentity = computed<EvidenceIdentity | undefined>(() => {
   if (run.workflowDetail?.workflowId) return {...scope, workflowId:run.workflowDetail.workflowId};
   const single = run.cases.length === 1 ? run.cases[0] : undefined;
   const locator = single?.locator ?? single?.evidence?.identity?.locator;
-  if (locator) return {...scope, locator};
+  if (locator) return {...scope, locator, rowIndex:single?.evidence?.identity?.rowIndex ?? single?.row,
+    suiteRow:single?.suiteRow ?? single?.evidence?.identity?.suiteRow, datasetId:single?.evidence?.identity?.datasetId};
 });
 const workflowResult = computed(() => {
   const run = runReport.value;
@@ -194,29 +204,54 @@ watch(() => position.value.recordRestore, () => {
 });
 watch([baseline, stress, context], async (_, __, cleanup) => {
   comparison.value = null; let live = true; cleanup(() => { live = false; });
-  if (!baseline.value || !stress.value || !selected.value || !trusted.value) return;
+  if (!baseline.value || !stress.value || !selected.value || baseline.value === selected.value.file || !trusted.value) return;
   try { const result = await props.run.compareArchivedStress({ ...props.project }, baseline.value, selected.value.file); if (live) comparison.value = result; }
   catch (e) { if (live) props.reportError(e); }
 });
 const metric = (key: string, value: number | null) => value === null ? t("stress.workbench.notComputable") : key === "errorRate" ? (value*100).toFixed(2)+"%" : key.endsWith("Ms") ? value.toFixed(2)+" ms" : key === "rps" ? value.toFixed(2)+" "+t("stressPresentation.rpsUnit") : String(value);
 const inspect = (identity: EvidenceIdentity) => props.run.inspectEvidence(identity, { root: props.workspace.root, project: { ...props.project } });
-const askRerun = async (identity: EvidenceIdentity) => { rerunTarget.value = identity; };
+const askRerun = async (identity: EvidenceIdentity,previewDigest?:string) => {
+  rerunTarget.value = {identity,previewDigest};
+  // CaseEvidencePanel already confirmed the row, dependencies and any revision change.
+  if (identity.suiteRunId || identity.entryId) await rerun();
+};
 async function rerun() {
-  const identity = rerunTarget.value; if (!identity || !trusted.value || props.workspace.readOnly) return;
-  rerunTarget.value = null; const token = detailGeneration;
-  try { await props.run.rerunEvidence(identity, { root: props.workspace.root, project: { ...props.project } }); if (token === detailGeneration) await refresh(); }
-  catch (e) { if (token === detailGeneration) props.reportError(e); }
+  if (!rerunTarget.value || !trusted.value || props.workspace.readOnly) return;
+  const {identity,previewDigest}=rerunTarget.value;
+  rerunTarget.value = null; const token = detailGeneration, owner = context.value;
+  rerunArchive.value = "";
+  try {
+    const result = await props.run.rerunEvidence(identity, { root: props.workspace.root, project: { ...props.project } }, previewDigest);
+    if (token !== detailGeneration) return;
+    await refresh();
+    if (owner !== context.value) return;
+    if (result?.archiveFile && current.value.some(row => row.file === result.archiveFile && row.archiveDigest)) rerunArchive.value = result.archiveFile;
+    else if (result) issue.value = t("caseEvidence.rerunNotSaved");
+  }
+  catch (e) {
+    if(token!==detailGeneration)return;
+    if(String(e).includes("evidence-preview-changed")){
+      if(selected.value)await refresh(selected.value.file);
+      if(owner===context.value)issue.value=t("caseEvidence.previewChanged");
+    }else props.reportError(e);
+  }
 }
 const guardReport = useReportGuard([context, runReport, showReport, trusted]);
 function analyze() {
   const displayed = runReport.value, row = selected.value, key = context.value;
   if (!trusted.value || !displayed || !row || !props.ai) return;
-  void props.ai.prepareReportAnalysis({ source: source.value, report: { kind: "run", file: row.file }, displayed,
+  void props.ai.prepareReportAnalysis({ source: source.value, report: { kind: "run", file: row.file, archiveDigest: row.archiveDigest,
+      workflowId: displayed.workflowId, invocationId: displayed.executionIdentity?.invocationId }, displayed,
     isCurrent: guardReport(() => showReport.value && trusted.value && context.value === key && runReport.value === displayed),
     canLocateEvidence: (e, allowed) => !!caseEvidenceIdentity(e, allowed, displayed.cases),
     locateEvidence: (e, allowed) => { const id = caseEvidenceIdentity(e, allowed, displayed.cases); if (id) emit('locate-evidence', id); } });
 }
-async function exportStress() { if (selected.value && trusted.value) try { await props.run.exportArchivedStress({ ...props.project }, selected.value.file, baseline.value || undefined); } catch (e) { props.reportError(e); } }
+async function exportStress() {
+  if (!selected.value || !trusted.value) return;
+  const include = baseline.value && baseline.value !== selected.value.file && !comparison.value?.sameRun;
+  try { await props.run.exportArchivedStress({ ...props.project }, selected.value.file, include ? baseline.value : undefined); }
+  catch (e) { props.reportError(e); }
+}
 /** 摘要里的失败项定位到用例明细：展开对应条目并滚动到可见位置。 */
 function caseDetailId(index: number) { return 'run-record-case-' + index; }
 function locateCase(index: number) {
@@ -246,6 +281,11 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
       <header class="record-heading"><h2>{{ t("runImprovements.records") }}</h2><div class="record-tools">
         <button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ msg("refresh") }}</button>
       </div></header>
+      <div v-if="ownRerun" class="record-actions" role="status">{{ t('caseEvidence.rerunning') }}
+        <span v-if="run.evidenceCancelUnconfirmed" role="alert">{{ t("caseEvidence.cancelUnconfirmed") }}</span>
+        <button data-testid="record-rerun-stop" @click="run.cancelEvidence(workspace.root, project)">{{ t('testing.cancel') }}</button>
+      </div>
+      <button v-else-if="rerunArchive" data-testid="record-rerun-open" @click="refresh(rerunArchive)">{{ t('caseEvidence.openRerun') }}</button>
       <RecordFilters :position="position" :items="items.map(facet)" />
       <p v-if="loading" class="record-loading" role="status">{{ t('runReports.loading') }}</p>
       <template v-if="!loading && !items.length && !position.pendingLocalLaunch"><div class="record-empty">
@@ -300,7 +340,8 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <div v-if="runReport?.workflow && runReport.requestFacts"><dt>{{ t("onlineExecution.requestFact") }}</dt><dd>{{ t("wf.control.requestFacts",{started:runReport.requestFacts.requestStarted,completed:runReport.requestFacts.requestCompleted,http:runReport.requestFacts.httpExchanges}) }}</dd></div>
           <div><dt>{{ t("run.duration") }}</dt><dd class="record-elapsed">{{ facts.elapsed }}</dd></div>
         </dl>
-        <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="selected.kind === 'stress' && selected.planId">{{ selected.planId }} · {{ selected.planRevision }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
+        <p v-if="selected.kind === 'stress' && !selected.planId">{{ t("stressHistory.unbound") }}</p>
+        <details><summary>{{ t('onlineExecution.raw') }}</summary><p class="record-path">{{ selected.file }}</p><p v-if="selected.kind === 'stress' && selected.runId">{{ t("stressHistory.run") }} · {{ selected.runId }}</p><p v-if="selected.kind === 'stress' && selected.planId">{{ selected.planId }} · {{ selected.planRevision }}</p><p v-if="facts.rawReason" class="record-raw-reason">{{ facts.rawReason }}</p><p>{{ t('onlineExecution.startedAt') }} · {{ recordTime(selected.startedAt,locale) }}</p></details>
         <header v-if="report" class="record-heading report-heading"><h3>{{ t(stress ? 'runImprovements.stressReport' : runReport?.suite ? 'runImprovements.suiteReport' : runReport?.workflow ? 'wf.report.timeline' : 'runRecords.caseResults') }}</h3>
           <button class="record-back" :aria-expanded="showReport" @click="showReport = !showReport">{{ t(showReport ? 'runImprovements.hideReport' : 'runRecords.openReport') }}</button></header>
         <div v-show="showReport">
@@ -311,8 +352,23 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           <ReportPluginExport v-if="selected.archiveDigest && typeof run.archiveReporter==='function'"
             :input="{root:workspace.root,scope:project,file:selected.file,digest:selected.archiveDigest}" :dispatch="run.archiveReporter" />
         </div>
-        <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline ? {kind:'stress',file:baseline} : undefined" />
-        <section v-if="stress && comparison"><h4>{{ t("stress.workbench.comparison") }}</h4><p>{{ t("stress.workbench.baseline") }} · {{ baseline }}</p><p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p><p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p><dl><div v-for="(v,k) in comparison.metrics" :key="k"><dt>{{ t("stressPresentation.metrics."+k) }}</dt><dd>{{ metric(k,v.base) }} → {{ metric(k,v.candidate) }}</dd></div></dl></section>
+        <p v-if="stress && trusted && baseline && (baseline === selected.file || comparison?.sameRun)" data-testid="stress-baseline-pinned">{{ t("stressPair.pinned") }}</p>
+        <StressReportView v-if="stress" :report="stress" :ai="trusted ? ai : undefined" :source="source" :report-ref="{kind:'stress',file:selected.file}" :baseline-ref="baseline && comparison?.directlyComparable ? {kind:'stress',file:baseline} : undefined" />
+        <section v-if="stress && trusted && comparison && !comparison.sameRun" data-testid="record-comparison">
+          <h4>{{ t("stress.workbench.comparison") }}</h4>
+          <StressComparisonSources :sources="comparison.sources" />
+          <p v-if="!comparison.sources">{{ t("stress.workbench.baseline") }} · {{ baseline }}</p>
+          <p v-if="!comparison.directlyComparable">{{ t("stress.workbench.notComparable") }}</p>
+          <p v-for="code in [...comparison.mismatches,...comparison.notices]" :key="code">{{ code==='environment-definition-not-compared' ? t('stressPresentation.environmentNotice') : te('stressPresentation.coreReasons.'+code) ? t('stressPresentation.coreReasons.'+code) : code }}</p>
+          <div class="record-comparison-scroll"><table>
+            <thead><tr><th>{{ t("stress.metricName") }}</th><th>{{ t("stress.workbench.baseline") }}</th><th>{{ t("stressPair.candidate") }}</th><th>{{ t("stressPair.absolute") }}</th><th>{{ t("stressPair.relative") }}</th></tr></thead>
+            <tbody><tr v-for="(v,k) in comparison.metrics" :key="k" :data-metric="k">
+              <th>{{ t("stressPresentation.metrics."+k) }}</th><td>{{ metric(k,v.base) }}</td><td>{{ metric(k,v.candidate) }}</td>
+              <td>{{ k === "errorRate" && v.absolute !== null ? (v.absolute*100).toFixed(2)+" "+t("stressPair.points") : metric(k,v.absolute) }}</td>
+              <td>{{ metric("errorRate",v.relative) }}</td>
+            </tr></tbody>
+          </table></div>
+        </section>
         <template v-if="runReport">
           <WfResultDrawer :view-scope="position" v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
             :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
@@ -354,3 +410,9 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
   </section>
 </template>
 <style scoped src="../styles/run-records.css"></style>
+<style scoped>
+.record-comparison-scroll { overflow-x: auto; }
+.record-comparison-scroll table { width: 100%; font-variant-numeric: tabular-nums; }
+.record-comparison-scroll :is(th,td) { padding: 5px; text-align: right; white-space: nowrap; }
+.record-comparison-scroll th:first-child { text-align: left; }
+</style>

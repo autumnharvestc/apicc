@@ -1,18 +1,722 @@
 import { describe, expect, it } from "vitest";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
+import { rememberStressLink, readStressLinks } from "../../../src/renderer/src/stores/onlineStressLinks.js";
 import { ONLINE_EXECUTION_CACHE_SETTINGS_KEY } from '../../../src/renderer/src/stores/onlineExecutionCachePreferences.js';
 import type { OnlineExecutionContext, OnlineJob, OnlineLocalResult, OnlineProjectView, FullOnlineJob } from "../../../src/shared/online/execution.js";
 import { ApiRequestSchema, DebugInvocationSchema, ContractWorkspaceSchema, StressPlanSchema } from '@apicc/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { defaultPolicyConfig } from '@apicc/execution/contract';
-import { OnlineLocalResultSchema, type OnlineExecutionInput } from '../../../src/shared/online/execution.js';
+import { OnlineExecutionInputSchema, OnlineLocalResultSchema, type OnlineExecutionInput } from '../../../src/shared/online/execution.js';
 import { stressV2Report } from '../../helpers/stressV2.js';
 const context: OnlineExecutionContext = { serverId: "https://control.test/api/v1", ownerId: "7", scope: { workspaceId: "11", groupId: "22", projectId: "33" } };
 const workflowId = '00000000-0000-4000-8000-000000000091';
+it.each([false, true])("restores a verified agent receipt across windows while withholding unrelated jobs, trial=%s", async trial => {
+  const db = new Map<string,string>(), storage = { getItem:(key:string)=>db.get(key) ?? null, setItem:(key:string,value:string)=>{db.set(key,value);} };
+  const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  const plan = StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId},load:{kind:"constant-vus",vus:1},termination:{maxIterations:1}});
+  project.stressPlans = ["A","B"].map(id => ({formatVersion:1,id,name:"same private name",updatedAt:2,plan}));
+  const remote = job("71","72"); remote.task.contractProjectId = project.id;
+  remote.task.target = {kind:"stress",plan}; if (trial) remote.stressTrial = true;
+  const runId = "10000000-0000-4000-8000-000000000003";
+  rememberStressLink(storage,{context,runId,submittedAt:"2026-12-01T00:00:00.000Z",target:{kind:"stress",stressPlanId:"B",stressVersion:"1",...(trial ? {stressTrial:true} : {})},
+    targetName:"same private name",location:{kind:"agent",agentId:"5"},pending:false,error:"",job:remote},remote.task.manifestHash,project.id);
+  expect(readStressLinks(storage,context)).toHaveLength(1);
+  expect([...db.values()].join("")).not.toMatch(/same private name|constant-vus|workflowId/);
+  for (const other of [{...context,ownerId:"8"},{...context,serverId:"https://other.test"},{...context,scope:{...context.scope,projectId:"44"}}])
+    expect(readStressLinks(storage,other)).toEqual([]);
+  let listed:OnlineJob = remote;
+  const minimum = { jobId:"71", executionId:"72", agentId:"5", scope:context.scope, view:"active-status",
+    state:"ended", cancelState:"none", executionReleased:true, canCancel:false };
+  const reads:string[] = [];
+  const store = createOnlineExecutionStore({onlineExecution:async input=>{
+    if (input.operation==="status" || input.operation==="report") {
+      reads.push(input.operation + ":" + input.runId);
+      return input.operation==="status" ? minimum : {executionId:"72",verdict:"passed"};
+    }
+    expect(input.operation).toBe("list"); return [listed];
+  }},{storage});
+  activateRun(store);
+  try {
+    project.stressPlans[1]!.name = "Renamed B";
+    store.project = project; store.saved = JSON.stringify(project);
+    await store.refresh();
+    expect(store.submissions).toHaveLength(1);
+    expect(store.submissions[0]).toMatchObject({runId, target:{stressPlanId:"B",stressVersion:"1"}, targetName:"Renamed B", agentRef:{jobId:"71",executionId:"72"}});
+    expect(!!store.submissions[0]?.target.stressTrial).toBe(trial);
+    await store.inspect(store.jobs[0]!);
+    expect(store.report?.executionId).toBe("72");
+    await expect(store.selectSubmission(runId)).rejects.toThrow("run-record-unavailable");
+    expect(store.jobs).toEqual([minimum]);
+    expect(store.submissions).toEqual([]);
+    expect(store.resultSelection).toEqual({kind:"agent",job:minimum});
+    expect(store.report).toBeNull();
+    expect(store.historyRestriction).toEqual({job:{agentId:"5",jobId:"71",executionId:"72"}});
+    await expect(store.selectSubmission(runId)).rejects.toThrow("run-record-unavailable");
+    expect(reads).toEqual(["report:71","status:71"]);
+    await store.refresh();
+    expect(store.submissions[0]).toMatchObject({runId, target:{stressPlanId:"B"}, targetName:"Renamed B"});
+    for (const patch of [{snapshotId:"67"},{submittedByUserId:"8"},{manifestHash:"b".repeat(64)}]) {
+      listed = {...remote,task:{...remote.task,...patch}}; await store.refresh();
+      expect(store.submissions).toHaveLength(0);
+    }
+    listed=remote; await store.refresh(); expect(store.submissions).toHaveLength(1);
+    project.stressPlans = project.stressPlans.filter(row=>row.id!=="B"); store.saved=JSON.stringify(project);
+    expect(store.submissions).toHaveLength(0);
+  } finally {store.setVisible(false);}
+});
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 function localResult(runId: string): OnlineLocalResult { return { location: { kind: 'local' }, runId, snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'recorded-local-runtime', scriptTimeoutMs: 3000, output: { kind: 'failure', targetKind: 'workflow', error: 'Safe preparation failure', result: { collectionId: '', collectionName: 'workflow', startedAt: '2026-10-26T16:00:00.000Z', finishedAt: '2026-10-26T16:00:00.001Z', total: 0, passed: 0, failed: 1, cases: [] } } }; }
-function activateRun(store: ReturnType<typeof createOnlineExecutionStore>) { store.activate(context); store.setVisible(true); store.view = { project: null, problems: [], assets: { ...context.scope, format: 'contract-files-v1', contractProjectId: '00000000-0000-4000-8000-000000000018', version: '1', manifestHash: 'a'.repeat(64), files: [] } }; }
+function activateRun(store: ReturnType<typeof createOnlineExecutionStore>, selected = context) { store.activate(selected); store.setVisible(true); store.view = { project: null, problems: [], assets: { ...selected.scope, format: 'contract-files-v1', contractProjectId: '00000000-0000-4000-8000-000000000018', version: '1', manifestHash: 'a'.repeat(64), files: [] } }; }
 function job(jobId: string, executionId: string): FullOnlineJob { return { jobId, executionId, agentId: '5', state: 'ended', cancelState: 'none', executionReleased: true, reportState: 'archived', task: { protocolVersion: 1, jobId, executionId, scope: context.scope, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'recorded-agent-runtime', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } }; }
+describe("online local suite history", () => {
+  const suiteId = "00000000-0000-4000-8000-000000000080", projectId = "00000000-0000-4000-8000-000000000018";
+  const target = { kind: "suite", suiteId, allowDraft: false } as const;
+  const location = { kind: "local" } as const;
+  const source = (runId: string) => ({ runId, location, suiteId, projectId, suiteRunId: runId });
+  const receipt = (runId: string) => OnlineLocalResultSchema.parse({ ...localResult(runId), output: { kind: "suite", result: {
+    collectionId: suiteId, collectionName: "Private", projectId, startedAt: "2026-11-01T00:00:00Z", finishedAt: "2026-11-01T00:00:02Z",
+    total: 0, passed: 0, failed: 0, cases: [], suite: { suiteRunId: runId, projectId, definitionRevision: "rev", verdict: "passed", total: 0, passed: 0, failed: 0, skipped: 0 }
+  } } });
+  const minimum: OnlineJob = { jobId: "71", executionId: "72", agentId: "5", scope: context.scope, view: "active-status",
+    state: "ended", cancelState: "none", executionReleased: true, canCancel: false };
+
+  it.each(["local", "agent"] as const)("EX3-15 preserves the saved named suite environment on replay via %s", async kind => {
+    const submitted: OnlineExecutionInput[] = [];
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation !== "run") throw Error("Unexpected operation");
+      submitted.push(OnlineExecutionInputSchema.parse(input));
+      const remote = job("71","72");
+      remote.task.target = input.target;
+      return input.location.kind === "local" ? receipt(input.runId) : remote;
+    }}, {storage: null});
+    activateRun(store);
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const alternate = "00000000-0000-4000-8000-000000000019";
+    project.environments = ["stage", "other", alternate].map(id => ({id, name: id.toUpperCase(), variables: {}, baseUrls: {}}));
+    project.suites = [{id: suiteId, formatVersion: 1, name: "Suite", environmentId: "stage", tags: [],
+      selection: {kind: "query"}, failFast: false, reporters: ["html"]}];
+    store.project = project;
+    store.saved = JSON.stringify(project);
+    if (kind === "agent") store.selectLocation({kind, agentId: "5"});
+    const rerun = {sourceRunId: crypto.randomUUID(), projectId: project.id, definitionRevision: "a".repeat(64),
+      dataDigest: "sha256:" + "b".repeat(64), entryId: "case", environmentId: "stage", rowIndex: 1};
+    try {
+      store.environmentId = "stage";
+      await store.run({...target, rerun});
+      expect(submitted[0]).not.toHaveProperty("environmentId");
+      expect(submitted[0]).toMatchObject({location: {kind}, target: {...target, rerun}});
+      expect(store.submissions[0]).toMatchObject({environmentId: "stage", environmentName: "STAGE", pending: false, error: ""});
+      const selected = store.resultSelection;
+      store.environmentId = "other";
+      await expect(store.run(target)).rejects.toThrow("run-launch-environment-unavailable");
+      expect(submitted).toHaveLength(1);
+      expect(store.submissions).toHaveLength(1);
+      expect(store.resultSelection).toBe(selected);
+      store.environmentId = alternate;
+      await store.run(target);
+      expect(submitted[1]).toMatchObject({environmentId: alternate, target});
+      expect(store.submissions).toHaveLength(2);
+    } finally { store.setVisible(false); }
+  });
+
+  it.each(["denied", "status-only", "missing", "full", "wrong-project", "wrong-job"])(
+    "EX3-14 handles a late %s agent status after reselecting a local suite", async response => {
+      const gate = deferred<void>(), remote = job("71","72"), reads: string[] = [];
+      const store = createOnlineExecutionStore({onlineExecution: async input => {
+        if (input.operation === "run") return input.location.kind === "local" ? receipt(input.runId) : remote;
+        reads.push(input.operation);
+        if (input.operation !== "status") throw Error("Unexpected read");
+        await gate.promise;
+        if (response === "denied") throw Error("HTTP 403");
+        if (response === "missing") throw Error("HTTP 404");
+        if (response === "wrong-project") return {...minimum, scope: {...context.scope, projectId: "44"}};
+        if (response === "wrong-job") return {...minimum, executionId: "99"};
+        return response === "full" ? remote : minimum;
+      }}, {storage: null});
+      activateRun(store);
+      try {
+        await store.run(target);
+        const a = store.submissions[0]!, allowed = store.captureHistoryAccess(a.runId);
+        store.selectLocation({kind: "agent", agentId: "5"});
+        await store.run({kind: "workflow", workflowId});
+        const b = store.submissions[0]!;
+        const pending = store.selectSubmission(b.runId);
+        expect(reads).toEqual(["status"]);
+        await store.selectSubmission(a.runId);
+        expect(store.localResult?.runId).toBe(a.runId);
+        gate.resolve();
+        await pending;
+        const revoked = response === "denied" || response === "status-only";
+        expect(allowed()).toBe(!revoked);
+        expect(store.resultSelection).toEqual({kind: "local", runId: a.runId});
+        expect(store.localResult).toEqual(revoked ? null : receipt(a.runId));
+        expect(a.result).toEqual(revoked ? undefined : receipt(a.runId));
+        const visibleJob = response === "status-only" ? minimum : revoked || response === "missing" ? undefined : remote;
+        expect(b.job).toEqual(visibleJob);
+        expect(store.jobs).toEqual(visibleJob ? [visibleJob] : []);
+        expect(store.report).toBeNull();
+        expect(store.error).toBe("");
+        expect(reads).toEqual(["status"]);
+      } finally { gate.resolve(); store.setVisible(false); }
+    });
+
+  it.each([
+    ["refresh", "denied"], ["earlier", "denied"], ["refresh", "success"], ["earlier", "success"],
+    ["status", "denied"], ["status", "status-only"], ["status", "success"], ["cancel", "status-only"],
+    ["report", "denied"], ["report", "success"], ["prepareSuiteExport", "denied"]
+  ])("EX3-14 handles a late %s %s after a single archive went missing", async (page, result) => {
+    const gate = deferred<void>(), remote = job("71","72"), reads: string[] = [];
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return receipt(input.runId);
+      reads.push(input.operation);
+      if (reads.length === 2) throw Error("HTTP 404");
+      await gate.promise;
+      if (result === "denied") throw Error("HTTP 403");
+      if (result === "status-only") return minimum;
+      if (input.operation === "status") return remote;
+      if (input.operation === "report") return {executionId: remote.executionId, verdict: "passed"};
+      return [remote];
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const local = store.submissions[0]!, allowed = store.captureHistoryAccess(local.runId);
+      store.jobs = [remote];
+      store.olderCursor = "100";
+      const status = () => store.inspectJobStatus(context, remote);
+      const report = () => store.readAgentArchive(remote);
+      const pending = page === "refresh" ? store.refresh() : page === "earlier" ? store.loadEarlier()
+        : page === "status" ? status() : page === "report" ? report() : page === "cancel" ? store.cancel(remote)
+        : store.exportSuite({...source(remote.jobId), suiteRunId: crypto.randomUUID(), executionId: remote.executionId,
+          location: {kind: "agent", agentId: remote.agentId}}, "en", new AbortController().signal);
+      await expect(page === "report" ? status() : report()).rejects.toThrow("HTTP 404");
+      expect(reads).toEqual([page === "refresh" || page === "earlier" ? "list" : page, page === "report" ? "status" : "report"]);
+      expect(store.historyRestriction?.missing).toBe(remote.jobId);
+      expect(allowed()).toBe(true);
+      expect(store.localResult?.runId).toBe(local.runId);
+      gate.resolve();
+      if (page === "earlier" && result === "denied") await expect(pending).rejects.toThrow("HTTP 403");
+      else if (page === "status") await expect(pending).rejects.toThrow("run-record-unavailable");
+      else await expect(pending).resolves.toBeUndefined();
+      expect(allowed()).toBe(result === "success");
+      expect(local.result).toEqual(result === "success" ? receipt(local.runId) : undefined);
+      expect(store.localResult).toEqual(local.result ?? null);
+      expect(store.jobs).toEqual([]);
+      expect(store.loadingOlder).toBe(false);
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it.each(["list", "report", "status", "status-only", "stressBatch"])("EX3-14 applies a late %s restriction after hiding and reopening the page", async cause => {
+    const gate = deferred<void>(), remote = job("71","72"), reads: string[] = [];
+    if (cause.startsWith("status")) { remote.state = "running"; remote.executionReleased = false; remote.reportState = "pending"; }
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return input.location.kind === "local" ? receipt(input.runId) : remote;
+      reads.push(input.operation);
+      await gate.promise;
+      if (cause === "status-only") return minimum;
+      throw Error("HTTP 403");
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const a = store.submissions[0]!;
+      store.selectLocation({kind: "agent", agentId: "5"});
+      await store.run({kind: "workflow", workflowId});
+      await store.selectSubmission(a.runId);
+      const pending = cause === "list" ? store.refresh() : cause === "report" ? store.readAgentArchive(remote)
+        : cause === "stressBatch" ? store.readStressBatch(remote.jobId) : store.refreshActive();
+      expect(reads).toEqual([cause === "status-only" ? "status" : cause]);
+      store.setVisible(false);
+      store.setVisible(true);
+      expect(store.localResult?.runId).toBe(a.runId);
+      gate.resolve();
+      if (cause === "stressBatch") await expect(pending).rejects.toThrow("HTTP 403");
+      else await pending;
+      expect(a.result).toBeUndefined();
+      expect(store.localResult).toBeNull();
+      expect(store.jobs).toEqual(cause === "status-only" ? [minimum] : []);
+      expect(store.error).toBe("");
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it.each([
+    ["denied", "reselect"], ["status-only", "reselect"], ["wrong-agent", "reselect"],
+    ["denied", "switch"], ["status-only", "switch"]
+  ])("EX3-14 handles a late %s intent lookup after %s", async (response, change) => {
+    const gate = deferred<void>(), reads: string[] = [];
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") {
+        if (input.location.kind === "local") return receipt(input.runId);
+        throw Error("lost response");
+      }
+      if (input.operation !== "findIntent") throw Error("Unexpected operation");
+      reads.push(input.intentId);
+      await gate.promise;
+      if (response === "denied") throw Error("HTTP 403");
+      return [response === "wrong-agent" ? {...minimum, agentId: "8"} : minimum];
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const a = store.submissions[0]!;
+      store.selectLocation({kind: "agent", agentId: "5"});
+      await expect(store.run({kind: "workflow", workflowId})).rejects.toThrow("lost response");
+      const b = store.submissions[0]!;
+      const pending = store.selectSubmission(b.runId);
+      if (change === "switch") {
+        activateRun(store, {...context, ownerId: "8"});
+        await store.run(target);
+      } else await store.selectSubmission(a.runId);
+      const selected = store.resultSelection, visible = store.localResult;
+      gate.resolve();
+      await pending;
+      expect(reads).toEqual([b.runId]);
+      expect(store.resultSelection).toBe(selected);
+      expect(b.agentRef).toBeUndefined();
+      if (change === "switch" || response === "wrong-agent") expect(store.localResult).toBe(visible);
+      else expect(store.localResult).toBeNull();
+      store.activate(context);
+      expect(a.result).toEqual(response === "wrong-agent" ? receipt(a.runId) : undefined);
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it.each([
+    ["prepare", "cancel"], ["save", "cancel"], ["prepare", "switch"], ["save", "switch"],
+    ["prepare", "reopen"], ["save", "leave-again"]
+  ])("EX3-14 applies a late export %s denial only to its original visit after %s", async (phase, change) => {
+    const started = deferred<void>(), gate = deferred<void>(), controller = new AbortController();
+    const other = {...context, scope: {...context.scope, projectId: "44"}};
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return receipt(input.runId);
+      if (input.operation === "prepareSuiteExport" && phase === "save") return {state: "ready", ticket: suiteId};
+      if (input.operation === "finishSuiteExport" && !input.save) return {state: "cancelled"};
+      started.resolve();
+      await gate.promise;
+      throw Error("HTTP 403");
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const original = store.submissions[0]!;
+      const pending = store.exportSuite(source(original.runId), "en", controller.signal);
+      await started.promise;
+      if (change === "cancel") controller.abort();
+      else {
+        activateRun(store, other);
+        await store.run(target);
+      }
+      const visible = store.localResult;
+      const revisited = change === "reopen" || change === "leave-again";
+      if (revisited) {
+        activateRun(store);
+        await store.run(target);
+        if (change === "leave-again") activateRun(store, other);
+      }
+      const current = store.submissions[0]!, allowed = store.captureHistoryAccess(current.runId);
+      gate.resolve();
+      await expect(pending).resolves.toBeUndefined();
+      expect(store.error).toBe("");
+      expect(allowed()).toBe(change !== "cancel");
+      if (change !== "cancel") {
+        expect(store.historyRestriction).toBeNull();
+        expect(store.localResult?.runId).toBe(current.runId);
+        if (change !== "reopen") expect(store.localResult).toBe(visible);
+      }
+      store.activate(context);
+      if (revisited) {
+        expect(store.historyRestriction).toBeNull();
+        expect(store.localResult?.runId).toBe(store.submissions[0]?.runId);
+        expect(store.localResult?.runId).not.toBe(original.runId);
+        expect(original.result?.runId).toBe(original.runId);
+      } else {
+        expect(store.historyRestriction).not.toBeNull();
+        expect(original.result).toBeUndefined();
+        expect(store.localResult).toBeNull();
+      }
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it("keeps the restored 100th receipt restricted after refusal overlaps access loss", async () => {
+    let refuse!: () => void;
+    const blocked = new Promise<void>(resolve => { refuse=resolve; });
+    let admitted = 0, reads = 0;
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      if(input.operation==="run"){
+        if (++admitted<=100) return receipt(input.runId);
+        await blocked;
+        return {kind:"not-submitted",reason:"preparation-failed"};
+      }
+      if(input.operation==="report")reads++;
+      throw Error("HTTP 403");
+    }},{storage:null});
+    activateRun(store);
+    try {
+      for(let i=0;i<100;i++) await store.run(target);
+      const oldest = store.submissions[99]!;
+      expect(oldest.result?.runId).toBe(oldest.runId);
+      const pending = store.run(target);
+      expect(store.submissions).toHaveLength(100);
+      expect(store.submissions).not.toContain(oldest);
+      await store.refresh();
+      refuse();
+      await expect(pending).rejects.toThrow("preparation-failed");
+      expect(store.submissions).toHaveLength(100);
+      expect(store.submissions[99]).toBe(oldest);
+      expect(oldest.result).toBeUndefined();
+      await expect(store.selectSubmission(oldest.runId)).rejects.toThrow("403");
+      expect(reads).toBe(1);
+    } finally {refuse();store.setVisible(false);}
+  });
+
+  it.each([
+    ["project", {...context, scope: {...context.scope, projectId: "44"}}],
+    ["account", {...context, ownerId: "8"}]
+  ] as const)("restricts only the submitting context when a status-only receipt arrives after switching %s", async (_, other) => {
+    const response = deferred<OnlineJob>();
+    const reads: string[] = [];
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") {
+        if (input.location.kind === "local") return receipt(input.runId);
+        return input.target.kind === "workflow" ? job("81","82") : response.promise;
+      }
+      if (input.operation === "report") {
+        expect(input.context).toEqual(context);
+        reads.push(input.runId);
+        throw Error("HTTP 403");
+      }
+      throw Error("Unexpected operation");
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const original = store.submissions[0]!;
+      expect(original.result?.runId).toBe(original.runId);
+      store.selectLocation({kind: "agent", agentId: "5"});
+      await store.run({kind: "workflow", workflowId});
+      const pending = store.run(target);
+      activateRun(store, other);
+      await store.run(target);
+      const current = store.submissions[0]!, allowed = store.captureHistoryAccess(current.runId);
+      response.resolve(minimum);
+      await pending;
+      expect(allowed()).toBe(true);
+      expect(store.historyRestriction).toBeNull();
+      expect(store.jobs).toEqual([]);
+      expect(store.localResult?.runId).toBe(current.runId);
+      expect(current.result?.runId).toBe(current.runId);
+      store.activate(context);
+      expect(store.submissions[0]?.job).toEqual(minimum);
+      expect(store.submissions[1]?.agentRef?.jobId).toBe("81");
+      expect(store.submissions[1]?.job).toBeUndefined();
+      expect(store.submissions[2]).toBe(original);
+      expect(original.result).toBeUndefined();
+      expect(store.historyRestriction?.job).toEqual({agentId: "5", jobId: "71", executionId: "72"});
+      await expect(store.selectSubmission(original.runId)).rejects.toThrow("HTTP 403");
+      expect(store.localResult).toBeNull();
+      expect(reads).toEqual([original.runId]);
+      store.activate(other);
+      expect(store.localResult?.runId).toBe(current.runId);
+    } finally { response.resolve(minimum); store.setVisible(false); }
+  });
+
+  it.each(["list", "report", "status", "status-only", "cancel-status-only", "cancel-denied", "cancel-wrong-job"])("applies a late %s restriction to the project that requested history", async cause => {
+    const gate = deferred<void>(), remote = job("71","72");
+    const cancelling = cause.startsWith("cancel-");
+    if (cancelling) { remote.state = "running"; remote.executionReleased = false; remote.reportState = "pending"; }
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return input.location.kind === "local" ? receipt(input.runId) : remote;
+      expect(input.operation).toBe(cancelling ? "cancel" : cause === "status-only" ? "status" : cause);
+      await gate.promise;
+      if (cause === "status-only" || cause === "cancel-status-only") return minimum;
+      if (cause === "cancel-wrong-job") return {...minimum, executionId: "99"};
+      throw Error(cause === "report" ? "HTTP 401" : "HTTP 403");
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run(target);
+      const local = store.submissions[0]!;
+      store.selectLocation({kind: "agent", agentId: "5"});
+      await store.run({kind: "workflow", workflowId});
+      const reading = cause === "list" ? store.refresh() : cause === "report" ? store.readAgentArchive(remote)
+        : cancelling ? store.cancel(remote) : store.inspectJobStatus(context, remote);
+      activateRun(store, {...context, ownerId: "8"});
+      await store.run(target);
+      const visible = store.localResult, allowed = store.captureHistoryAccess();
+      gate.resolve();
+      if (cause === "cancel-denied") await expect(reading).rejects.toThrow("HTTP 403");
+      else await reading;
+      expect(store.historyRestriction).toBeNull();
+      expect(allowed()).toBe(true);
+      expect(store.localResult).toBe(visible);
+      store.activate(context);
+      expect(store.submissions[1]).toBe(local);
+      if (cause === "cancel-denied" || cause === "cancel-wrong-job") {
+        expect(local.result?.runId).toBe(local.runId);
+        expect(store.submissions[0]?.job).toEqual(remote);
+        expect(store.historyRestriction).toBeNull();
+        return;
+      }
+      expect(local.result).toBeUndefined();
+      expect(store.submissions[0]?.agentRef?.jobId).toBe("71");
+      expect(store.submissions[0]?.job).toBeUndefined();
+      expect(store.historyRestriction).not.toBeNull();
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it("ignores an earlier visit's denial once the project has been reopened and left again", async () => {
+    const gate = deferred<void>();
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return receipt(input.runId);
+      await gate.promise;
+      throw Error("HTTP 403");
+    }}, {storage: null});
+    activateRun(store);
+    const other = {...context, ownerId: "8"};
+    try {
+      const oldRead = store.refresh();
+      store.activate(other);
+      activateRun(store);
+      await store.run(target);
+      const result = store.localResult;
+      store.activate(other);
+      gate.resolve();
+      await oldRead;
+      store.activate(context);
+      expect(store.historyRestriction).toBeNull();
+      expect(store.localResult).toBe(result);
+    } finally { gate.resolve(); store.setVisible(false); }
+  });
+
+  it.each(["export", "list", "status", "submit"])("drops all suite output on %s denial and recovers only the authorized receipt", async cause => {
+    let denied = true;
+    const reads: string[] = [];
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return input.location.kind === "agent" ? minimum :
+        input.target.kind === "suite" ? receipt(input.runId) : localResult(input.runId);
+      if (input.operation === "status") return minimum;
+      if (input.operation === "report") {
+        expect(input.context).toEqual(context);
+        expect(input.location).toEqual(location);
+        reads.push(input.runId);
+        if (!denied) return receipt(input.runId);
+      }
+      if (input.operation === "list" && !denied) return [];
+      throw Error("HTTP 403");
+    }}, {storage: null});
+    activateRun(store);
+    try {
+      await store.run({kind:"workflow", workflowId});
+      await store.run(target);
+      await store.run(target);
+      const [a,b,workflow] = store.submissions;
+      const allowed = store.captureHistoryAccess(a!.runId);
+      if (cause === "export") await expect(store.exportSuite(source(a!.runId), "en", new AbortController().signal)).rejects.toThrow("HTTP 403");
+      if (cause === "list") await store.refresh();
+      if (cause === "status") await store.inspectJobStatus(context, minimum);
+      if (cause === "submit") { store.selectLocation({kind:"agent",agentId:"5"}); await store.run(target); }
+      expect(allowed()).toBe(false);
+      expect(a!.result).toBeUndefined();
+      expect(b!.result).toBeUndefined();
+      expect(workflow!.result?.output.kind).toBe("failure");
+      expect(store.localResult).toBeNull();
+      expect(store.report).toBeNull();
+      await expect(store.selectSubmission(a!.runId)).rejects.toThrow("HTTP 403");
+      expect(store.localResult).toBeNull();
+      denied = false;
+      await store.refresh();
+      await store.selectSubmission(b!.runId);
+      expect(reads).toEqual([a!.runId, b!.runId]);
+      expect(store.localResult?.runId).toBe(b!.runId);
+      expect(b!.result?.output.kind).toBe("suite");
+      expect(a!.result).toBeUndefined();
+      expect(allowed()).toBe(false);
+    } finally { store.setVisible(false); }
+  });
+
+  it("invalidates just a missing local archive and preserves unrelated receipts on either side", async () => {
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") return receipt(input.runId);
+      throw Error("HTTP 404");
+    }}, {storage: null});
+    activateRun(store);
+    await store.run(target);
+    await store.run(target);
+    const [a,b] = store.submissions;
+    const remote = job("76","77");
+    store.jobs = [remote];
+    await expect(store.exportSuite(source(b!.runId),"zh-CN",new AbortController().signal)).rejects.toThrow("HTTP 404");
+    expect(b!.result).toBeUndefined();
+    expect(store.localResult?.runId).toBe(a!.runId);
+    await expect(store.selectSubmission(b!.runId)).rejects.toThrow("HTTP 404");
+    expect(a!.result?.runId).toBe(a!.runId);
+    expect(store.jobs).toEqual([remote]);
+    await expect(store.readAgentArchive(remote)).rejects.toThrow("HTTP 404");
+    expect(a!.result?.runId).toBe(a!.runId);
+  });
+
+  it.each(["revoke", "switch", "late-denial"])("discards a stale receipt after %s", async change => {
+    const pending = deferred<void>();
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") throw Error("lost response");
+      if (input.operation === "report") {
+        await pending.promise;
+        if (change !== "late-denial") return receipt(input.runId);
+      }
+      throw Error("HTTP 403");
+    }}, {storage:null});
+    activateRun(store);
+    await expect(store.run(target)).rejects.toThrow("lost response");
+    const original = store.submissions[0]!;
+    const reading = store.selectSubmission(original.runId);
+    if (change === "revoke") await store.refresh();
+    else store.activate({...context,scope:{...context.scope,projectId:"44"}});
+    pending.resolve();
+    await reading;
+    expect(original.result).toBeUndefined();
+    expect(store.localResult).toBeNull();
+    if (change !== "revoke") expect(store.historyRestriction).toBeNull();
+  });
+
+  it("clears a recovered report too and refuses a mismatched suite on a receipt read", async () => {
+    let reads = 0;
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") throw Error("lost response");
+      if (input.operation === "report") {
+        const output = receipt(input.runId).output;
+        if (output.kind !== "suite") throw Error("unexpected output");
+        if (!reads++) return {executionId: input.runId, verdict: "passed", output};
+        output.result.collectionId = workflowId;
+        return {...receipt(input.runId), output};
+      }
+      throw Error("forbidden");
+    }}, {storage: null});
+    activateRun(store);
+    await expect(store.run(target)).rejects.toThrow("lost response");
+    const run = store.submissions[0]!;
+    await store.selectSubmission(run.runId);
+    expect(store.report?.output?.kind).toBe("suite");
+    await store.refresh();
+    expect(store.report).toBeNull();
+    expect(run.localReport).toBeUndefined();
+    await expect(store.selectSubmission(run.runId)).rejects.toThrow("fixed-input-mismatch");
+    expect(store.localResult).toBeNull();
+  });
+
+  it("forgets the displayed output even if its submission was evicted", async () => {
+    const store = createOnlineExecutionStore({onlineExecution: async () => { throw Error("HTTP 403"); }}, {storage:null});
+    activateRun(store);
+    store.localResult = receipt(crypto.randomUUID());
+    store.resultSelection = {kind:"local",runId:store.localResult.runId};
+    await store.refresh();
+    expect(store.localResult).toBeNull();
+  });
+
+  it("does not publish an in-flight local completion after history access was withdrawn", async () => {
+    const gate = deferred<void>();
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation === "run") { await gate.promise; return receipt(input.runId); }
+      if (input.operation === "report") return receipt(input.runId);
+      throw Error("HTTP 403");
+    }}, {storage:null});
+    activateRun(store);
+    const running = store.run(target);
+    await store.refresh();
+    gate.resolve();
+    await running;
+    const run = store.submissions[0]!;
+    expect(run.pending).toBe(false);
+    expect(run.result).toBeUndefined();
+    expect(store.localResult).toBeNull();
+    await store.selectSubmission(run.runId);
+    expect(store.localResult?.runId).toBe(run.runId);
+  });
+});
+it.each(["full","denied"])("rejects a late restored stress status after polling downgraded the same job (%s)", async late => {
+  const db = new Map<string,string>(), storage = {getItem:(key:string)=>db.get(key) ?? null,setItem:(key:string,value:string)=>{db.set(key,value);}};
+  const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  const plan = StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId},load:{kind:"constant-vus",vus:1},termination:{maxIterations:2}});
+  project.stressPlans = [{formatVersion:1,id:"saved",name:"Private plan",updatedAt:1,plan}];
+  const runId = "10000000-0000-4000-8000-000000000003", remote = job("71","72");
+  remote.state = "running"; remote.executionReleased = false; remote.reportState = "pending";
+  remote.task.contractProjectId = project.id; remote.task.target = {kind:"stress",plan};
+  const location = {kind:"agent" as const,agentId:"5"};
+  rememberStressLink(storage,{context,runId,submittedAt:"2026-12-01T00:00:00.000Z",target:{kind:"stress",stressPlanId:"saved",stressVersion:"1"},
+    location,pending:false,error:"",job:remote},remote.task.manifestHash,project.id);
+  const minimum:OnlineJob = {jobId:"71",executionId:"72",agentId:"5",scope:context.scope,view:"active-status",
+    state:"running",cancelState:"none",executionReleased:false,canCancel:true};
+  const gate = deferred<void>(), reads:string[] = [];
+  let statuses = 0;
+  const store = createOnlineExecutionStore({onlineExecution:async input=>{
+    reads.push(input.operation);
+    if (input.operation==="list") return [remote];
+    if (input.operation!=="status" || input.runId!=="71") throw Error("Unexpected read");
+    const call = ++statuses;
+    if (call===1) {
+      await gate.promise;
+      if (late==="denied") throw Error("HTTP 403");
+    }
+    return call===2 ? minimum : remote;
+  }},{storage});
+  activateRun(store);
+  try {
+    store.project=project;store.saved=JSON.stringify(project);
+    await store.refresh();
+    expect(store.submissions[0]).toMatchObject({runId,targetName:"Private plan",restoredStress:true});
+    const pending = store.selectSubmission(runId);
+    await store.refreshActive();
+    expect(reads).toEqual(["list","status","status"]);
+    expect(store.jobs).toEqual([minimum]);
+    expect(store.submissions).toEqual([]);
+    const restriction = store.historyRestriction;
+    gate.resolve();
+    await expect(pending).rejects.toThrow("run-record-unavailable");
+    expect(store.historyRestriction).toBe(restriction);
+    expect(store.jobs).toEqual([minimum]);
+    expect(store.submissions).toEqual([]);
+    expect(store.report).toBeNull();
+    expect(store.resultSelection).toBeNull();
+    await store.refresh();
+    await store.selectSubmission(runId);
+    expect(store.submissions[0]).toMatchObject({runId,targetName:"Private plan"});
+    expect(store.resultSelection).toEqual({kind:"agent",job:remote});
+    expect(reads).toEqual(["list","status","status","list","status"]);
+  } finally {gate.resolve();store.setVisible(false);}
+});
+it("drops other agent selections and pending history reads when a workflow visit loses project history access", async () => {
+  const a=job("10","30"), b=job("11","31"), c=job("12","32");
+  const page=deferred<OnlineJob[]>(), report=deferred<unknown>();
+  const store=createOnlineExecutionStore({onlineExecution:async input=>{
+    if(input.operation==="list") return page.promise;
+    if(input.operation==="run") return c;
+    if(input.operation==="report") {
+      if(input.runId===a.jobId) throw Error("HTTP 403");
+      if(input.runId===b.jobId) return report.promise;
+      return {executionId:c.executionId,verdict:"passed"};
+    }
+    throw Error("Unexpected operation");
+  }},{storage:null});
+  activateRun(store);
+  try {
+    const location={kind:"agent" as const,agentId:"5"};
+    store.selectLocation(location);
+    await store.run({kind:"workflow",workflowId});
+    store.jobs=[b,c];
+    await store.inspect(c);
+    expect(store.report?.executionId).toBe(c.executionId);
+    const refreshing=store.refresh(), inspecting=store.inspect(b,()=>true,true);
+    await expect(store.readWorkflowReport(context,location,a.jobId,a.executionId)).rejects.toThrow("HTTP 403");
+    expect.soft(store.resultSelection).toBeNull();
+    expect.soft(store.report).toBeNull();
+    expect.soft(store.submissions[0]?.job).toBeUndefined();
+    expect(store.submissions[0]?.agentRef?.jobId).toBe(c.jobId);
+    page.resolve([b,c]); report.resolve({executionId:b.executionId,verdict:"passed"});
+    await Promise.all([refreshing,inspecting]);
+    expect(store.jobs).toEqual([]);
+    expect(store.report).toBeNull();
+    expect(store.resultSelection).toBeNull();
+    expect(store.submissions[0]?.job).toBeUndefined();
+  } finally {store.setVisible(false);}
+});
 it("keeps just the fixed versions still bound by paths and reports preflight rejection without adding history", async () => {
   const store = createOnlineExecutionStore({ onlineExecution: async () => ({kind:"not-submitted",reason:"attachment-unavailable",paths:["used.csv"]}) }, {storage:null});
   activateRun(store);
@@ -32,6 +736,78 @@ it("keeps just the fixed versions still bound by paths and reports preflight rej
     expect(store.materials.attachments).toEqual([]);
   } finally { store.setVisible(false); }
 });
+it.each([true, false])("RA-24 consumes only the submitted binding after a stopped local invocation (new binding %s)", async changed => {
+  const old = { refId: "before", version: "1", hash: "a".repeat(64) };
+  const next = { refId: "after", version: "2", hash: "b".repeat(64) };
+  const seen: unknown[] = [];
+  const store: ReturnType<typeof createOnlineExecutionStore> = createOnlineExecutionStore({ onlineExecution: async input => {
+    if (input.operation === "cancel") return { executionId: input.runId, verdict:"cancelled", executionFact:"uncertain" };
+    if (input.operation !== "run") throw Error("unexpected");
+    seen.push(input.materials.attachmentPaths);
+    if (seen.length > 1) return localResult(input.runId);
+    if (changed) store.updateAttachmentPaths({ "new.csv": next });
+    await store.cancelLocal();
+    return { executionId: input.runId, verdict: "cancelled", executionFact: "started", reasonCode: "local-run-cancelled" };
+  } }, { storage:null });
+  activateRun(store);
+  try {
+    store.updateAttachmentPaths({ "before.csv": old });
+    const locator = {workspaceId:"ws",groupId:"group",projectId:"project",collectionId:"collection",folderIds:[],apiId:"api"};
+    const request = ApiRequestSchema.parse({ protocol: "http", method: "GET", baseUrl: "https://synthetic.test", path: "/slow", pathParams: [], cookies: [], headers: [], query: [], auth: { kind: "none" }, body: { kind: "none" } });
+    const invocation = DebugInvocationSchema.parse({ mode: "request", locator, request, parameters: {}, fields: [] });
+    await store.run({kind:"debug", invocation});
+    expect(store.submissions[0]?.localReport?.verdict).toBe("cancelled");
+    expect(store.temporaryBindings).toBe(changed);
+    await store.run({kind:"workflow", workflowId});
+    expect(seen).toEqual([{ "before.csv": old }, changed ? { "new.csv": next } : {}]);
+  } finally { store.setVisible(false); }
+});
+it.each(["add", "stop-and-add", "replace", "reselect", "unbind"] as const)(
+  "consumes submitted temporary paths without discarding later edits through the materials dialog (%s)", async change => {
+    const original = { refId: "orig", version: "1", hash: "a".repeat(64) };
+    const first = { refId: "first", version: "1", hash: "b".repeat(64) };
+    const next = { refId: "next", version: "2", hash: "c".repeat(64) };
+    const defaults = { version: "5", attachmentPaths: { "case.csv": original } };
+    const sent: unknown[] = [];
+    const store: ReturnType<typeof createOnlineExecutionStore> = createOnlineExecutionStore({ onlineExecution: async input => {
+      if (input.operation === "materials") return {
+        credentials: [], attachments: [original, first, next].map(row => ({ ...row, kind: "file", size: 1 })),
+        capabilities: ["task.execute", "material.read", "attachment.manage"], defaults,
+      };
+      if (input.operation === "cancel") return { executionId: input.runId, verdict: "cancelled", executionFact: "uncertain" };
+      if (input.operation !== "run") throw Error("unexpected write");
+      sent.push(input.materials.attachmentPaths);
+      if (sent.length === 1) {
+        if (change === "unbind") store.unbindAttachment("case.csv");
+        else if (change === "replace" || change === "reselect") store.bindAttachment("case.csv", change === "replace" ? "next" : "first");
+        else store.bindAttachment("later.csv", "next");
+        if (change === "stop-and-add") {
+          await store.cancelLocal();
+          return { executionId: input.runId, verdict: "cancelled", executionFact: "started", reasonCode: "local-run-cancelled" };
+        }
+      }
+      return localResult(input.runId);
+    } }, { storage: null });
+    activateRun(store);
+    try {
+      await store.reloadMaterials();
+      store.bindAttachment("case.csv", "first");
+      store.bindAttachment("once.csv", "first");
+      const locator = {workspaceId:"ws",groupId:"group",projectId:"project",collectionId:"collection",folderIds:[],apiId:"api"};
+      const request = ApiRequestSchema.parse({ protocol: "http", method: "GET", baseUrl: "https://synthetic.test", path: "/slow",
+        pathParams: [], cookies: [], headers: [], query: [], auth: { kind: "none" }, body: { kind: "none" } });
+      const invocation = DebugInvocationSchema.parse({ mode: "request", locator, request, parameters: {}, fields: [] });
+      await store.run({kind:"debug", invocation});
+      expect(store.temporaryBindings).toBe(true);
+      await store.run({kind:"workflow", workflowId});
+      const wanted = change === "unbind" ? {} : change === "replace" ? { "case.csv": next } :
+        change === "reselect" ? { "case.csv": first } : { "case.csv": original, "later.csv": next };
+      expect(sent).toEqual([{ "case.csv": first, "once.csv": first }, wanted]);
+      expect(store.temporaryBindings).toBe(false);
+      expect(store.materials.attachmentPaths).toEqual(defaults.attachmentPaths);
+    } finally { store.setVisible(false); }
+  },
+);
 it("keeps a one-run override out of the saved defaults and clears it when a run starts", async () => {
   const original={refId:"rows",version:"1",hash:"b".repeat(64)};
   const current={refId:"new",version:"2",hash:"c".repeat(64)};
@@ -453,6 +1229,34 @@ describe("online execution renderer state", () => {
       expect.soft(store.jobs[0]).toEqual(minimum);expect.soft(store.resultSelection).toEqual({kind:'agent',job:minimum});expect.soft(store.report).toBeNull();
       expect(calls.some(call=>call.operation==='report')).toBe(false);
     }finally{store.setVisible(false);}
+  });
+  it.each(["partial", "uncertain", "not-started"])("ST-06 publishes a %s stress cancellation before visiting the record", async mode => {
+    let release!: (error: Error) => void, entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const plan = StressPlanSchema.parse({ formatVersion:1,target:{kind:"workflow",workflowId},load:{kind:"constant-vus",vus:1},termination:{maxIterations:2} });
+    project.stressPlans = [{formatVersion:1,id:"saved",name:"Saved",updatedAt:0,plan}];
+    const store = createOnlineExecutionStore({ onlineExecution: async input => {
+      if (input.operation === "run") return new Promise<never>((_, reject) => { release = reject; entered(); });
+      if (input.operation !== "cancel") throw Error("unexpected-operation");
+      if (mode !== "partial") return { executionId:input.runId,verdict:"cancelled",executionFact:mode,reasonCode:"local-run-cancelled" };
+      const result = stressV2Report(); result.plan=plan; result.target=plan.target; result.projectId=project.id;
+      result.verdict={status:"aborted",passed:false,violations:[]};
+      result.completeness.execution={complete:false,reasons:["cancelled"]};
+      // The desktop host projects the worker result to JSON before validating the IPC envelope.
+      return OnlineLocalResultSchema.parse({ ...localResult(input.runId), output: JSON.parse(JSON.stringify({ kind: "stress", result })) });
+    } });
+    activateRun(store); store.project=project; store.saved=JSON.stringify(project);
+    try {
+      store.confirmStressOrigins(plan, ["http://127.0.0.1:8123"]);
+      const run = store.run({kind:"stress",plan}); await started;
+      const id = store.activeStressLocalRunId;
+      await store.cancelLocal();
+      release(new Error("local-run-cancelled")); await run;
+      expect(store.submissions[0]).toMatchObject({runId:id,pending:false,error:"",stopRequested:true});
+      if (mode === "partial") expect(store.submissions[0]?.result).toMatchObject({runId:id,output:{kind:"stress",result:{verdict:{status:"aborted"}}}});
+      else expect(store.submissions[0]?.localReport).toMatchObject({executionId:id,verdict:"cancelled",executionFact:mode});
+    } finally { store.setVisible(false); }
   });
   // Parsing a failed replacement must not leave the previously confirmed A authorized.
   it('revokes the previous stress consent when a replacement confirmation is invalid', async () => {

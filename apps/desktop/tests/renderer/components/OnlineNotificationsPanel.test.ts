@@ -12,7 +12,7 @@ import OnlineProjectAssets from '../../../src/renderer/src/components/online/Onl
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import type { ApiccApi } from '../../../src/shared/types.js';
 import { scheduleContext as context, scheduleOptions, scheduleView } from '../../helpers/scheduling.js';
-import { NotificationPageSchema } from '@apicc/execution/contract';
+import { NotificationPageSchema, type NotificationPage, type NotificationEvent } from '@apicc/execution/contract';
 import { NotificationDeliverySchema } from '@apicc/execution/contract';
 import OnlineDeliveryList from '../../../src/renderer/src/components/online/OnlineDeliveryList.vue';
 import type { OnlineJob } from '../../../src/shared/online/execution.js';
@@ -39,7 +39,8 @@ const terminalReasons = [
   ['schedule-rejected', '计划触发已拒绝', 'Scheduled trigger rejected'], ['schedule-cancelled', '计划触发已取消', 'Scheduled trigger cancelled'],
   ['schedule-deleted', '计划已删除', 'Schedule deleted'],
 ] as const;
-function fixture(crossProject = false, runInput?: (input: Record<string, any>) => Promise<unknown>) {
+function fixture(crossProject = false, runInput?: (input: Record<string, any>) => Promise<unknown>,
+  pages?: (cursor: string | undefined, original: NotificationEvent) => NotificationPage | Promise<NotificationPage>) {
   const page = JSON.parse(readFileSync(resolve('../../server/src/test/resources/notifications/center.json'), 'utf8'));
   const delivery = JSON.parse(readFileSync(resolve('../../server/src/test/resources/notifications/history.json'), 'utf8')).items[0].deliveries[0];
   const response = NotificationPageSchema.parse({ ...page, items: page.items.map((item: any) => ({ ...item, workspaceId: '11', projectId: '33', link: '/workspaces/11/projects/33/schedules/' + item.scheduleId, notificationState: 'failed', deliveries: [delivery] })) });
@@ -59,6 +60,7 @@ function fixture(crossProject = false, runInput?: (input: Record<string, any>) =
     if (input.operation === 'detail') return {...scheduleView(),id:input.id,workspaceId:input.context.scope.workspaceId,projectId:input.context.scope.projectId,name:'Linked schedule'};
     if (input.operation === 'originalJob' && jobGate) await jobGate;
     if (input.operation === 'originalJob') return {jobId:input.jobId,executionId:input.executionId,agentId:'5'};
+    if (input.operation === 'notifications' && pages) return pages(input.beforeId, response.items[0]!);
     if (crossProject && input.operation === 'notifications' && input.beforeId) return {items:[{...response.items[0],id:'5',projectId:'44',jobId:'701',executionId:'702',scheduleName:'Other project schedule',link:'/workspaces/11/projects/44/schedules/6'}],nextBeforeId:null};
     if (input.operation === 'notifications' && listGate) await listGate; return input.operation === 'markNotificationRead' ? { id: input.id, read: true } : input.beforeId ? { items: [], nextBeforeId: null } : response; } } as unknown as ApiccApi;
   const online = createOnlineStore({ api }); const execution = online.execution;
@@ -234,6 +236,55 @@ it.each(['zh-CN', 'en'] as const)('P3f distinguishes loaded empty notifications 
     expect(f.view.get('.notifications').text()).not.toContain(empty);
     f.online.schedules.error = ''; f.online.schedules.notifications = null; await flushPromises();
     expect(f.view.get('.notifications').text()).not.toContain(empty);
+  } finally { f.execution.setVisible(false); }
+});
+
+it("finds a formerly last-row notification across multiple newly inserted pages without marking it read", async () => {
+  let newest = 30;
+  const f = fixture(false, undefined, (cursor, original) => {
+    const first = cursor ? Number(cursor) - 1 : newest;
+    return { items: Array.from({ length: Math.min(first,25) }, (_, i) => ({ ...original,
+      id: String(first - i), scheduleName: "Event " + (first - i) })), nextBeforeId: first > 25 ? String(first - 24) : null };
+  });
+  try {
+    await f.view.get('[data-testid="run-pane-notifications"]').trigger('click'); await flushPromises();
+    await f.view.get('[data-event="6"]').trigger('click');
+    await f.view.get('[data-testid="notification-plan"]').trigger('click'); await flushPromises();
+    newest = 57;
+    await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'notifications').map(c => c.beforeId)).toEqual([undefined,undefined,'33','8']);
+    expect(f.view.get('.notice-detail h2').text()).toBe('Event 6');
+    expect(f.view.get('.event-list article[aria-current=true] [data-event]').attributes('data-event')).toBe('6');
+    expect(f.online.schedules.error).toBe('');
+    expect(f.calls.some(c => ['run','report','markNotificationRead'].includes(c.operation))).toBe(false);
+  } finally { f.execution.setVisible(false); }
+});
+
+it.each(['removed','denied','network','stuck'] as const)("distinguishes %s during notification recovery and retries incomplete lookups", async reason => {
+  let moved = false;
+  const f = fixture(false, undefined, (cursor, original) => {
+    if (!moved) return { items:[original], nextBeforeId:null };
+    if (!cursor) return { items:[{...original,id:"15",scheduleName:"Newer"}], nextBeforeId:"15" };
+    if (reason === "network") throw Error("network-error");
+    if (reason === "denied") throw Error("forbidden");
+    return { items:[], nextBeforeId: reason === "removed" ? "4" : "15" };
+  });
+  try {
+    await f.view.get('[data-testid="run-pane-notifications"]').trigger('click'); await flushPromises();
+    await f.view.get('[data-testid="notification-plan"]').trigger('click'); await flushPromises();
+    moved = true;
+    await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'notifications' && c.beforeId)).toHaveLength(1);
+    expect(f.view.get('.notice-detail [role=alert]').text()).toContain(
+      reason === "removed" ? "不可用" : reason === "denied" ? "无权" : reason === "network" ? "读取失败" : "分页");
+    expect(f.view.find('.notice-detail h2').exists()).toBe(false);
+    if (reason === "denied") expect(f.view.find('[data-event="15"]').exists()).toBe(false);
+    if (reason === "network" || reason === "stuck") {
+      moved = false;
+      await f.view.get('[data-testid="notification-refresh"]').trigger('click'); await flushPromises();
+      expect(f.view.get('.event-list article[aria-current=true] [data-event]').attributes('data-event')).toBe('6');
+      expect(f.online.schedules.error).toBe('');
+    }
   } finally { f.execution.setVisible(false); }
 });
 

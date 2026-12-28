@@ -5,7 +5,9 @@
 // position 写回的数据层语义在 wfCanvas.test.ts 锁定。组件内不加测试后门。
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { computed, nextTick } from "vue";
+import { newWorkbenchPosition, workbenchPositionKey, type WorkbenchPosition } from "../../../src/renderer/src/stores/workbenchPosition.js";
+import { retainReport } from "../../../src/renderer/src/stores/navigationReports.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import type { ProjectLocator } from "../../../src/shared/locations.js";
@@ -66,7 +68,7 @@ beforeAll(() => {
 enableAutoUnmount(afterEach);
 
 /** 显式装配辅助（组合根约定的测试形态）：memory 种子 → 各 store 一次创建 → props 注入。 */
-async function mountDesigner() {
+async function mountDesigner(position?:WorkbenchPosition, guardCases = false) {
   const api = createMemoryApi();
   api.seedWorkspace();
   let lastWfCreate: ReturnType<typeof api.wfCreate> | null = null;
@@ -97,7 +99,8 @@ async function mountDesigner() {
   const context = { root: localRoot, readOnly: false };
   const wfList = useWfListStore(api, () => context);
   await wfList.load(localRoot, project.locator);
-  const workflowDesign = useWorkflowDesignStore(api, () => context);
+  const source = guardCases ? localLaunchProps(api, workspace, project.locator) : undefined;
+  const workflowDesign = useWorkflowDesignStore(api, () => context, source);
   const bindIndex: WfBindIndex = await buildBindIndex(workspace.tree, project.locator, (locator) => api.apiGet(locator));
   const seededApi = (await api.apiGet(apiNode.locator)).api;
   const caseName = seededApi.cases[0]!.name;
@@ -113,11 +116,11 @@ async function mountDesigner() {
       bindIndex,
       reportError: (e: unknown) => errors.push(e),
     },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n],...(position && {provide:{[workbenchPositionKey as symbol]:computed(()=>position)}}) },
   });
   await flushPromises();
   return {
-    wrapper, api, workspace, wfList, design: workflowDesign, bindIndex, errors, context,
+    wrapper, api, workspace, wfList, design: workflowDesign, bindIndex, errors, context, source,
     projectLocator: project.locator, apiNode, caseId, caseName, root: localRoot,
     getLastWfCreate: () => lastWfCreate,
     getLastWfGet: () => lastWfGet,
@@ -134,7 +137,7 @@ async function mountDesigner() {
   };
 }
 
-type DesignerContext = Awaited<ReturnType<typeof mountDesigner>>;
+type DesignerContext = ReturnType<typeof mountDesigner> extends Promise<infer Context> ? Context : never;
 
 async function waitForTrackedPromise<T>(getPromise: () => Promise<T> | null): Promise<T> {
   await vi.waitFor(() => expect(getPromise()).not.toBeNull());
@@ -270,6 +273,41 @@ describe("WfDesigner 装配", () => {
     expect(body().scrollTop).toBe(380);
     await vi.waitFor(()=> expect(document.activeElement).toBe(body().querySelector('[data-testid="wf-expand-all"]')));
     previous.unmount();
+  });
+  it("returns focus to the exact view-case button despite changed header actions", async () => {
+    const { i18n } = createI18nInstance();
+    const viewScope = {}, projectLocator = { workspaceId:"w", groupId:"g", projectId:"p" };
+    const result: WorkflowRunResult = { workflowId: "flow", workflowName: "Orders", invocationId: "call", status: "enabled",
+      startedAt: "now", finishedAt: "now", total: 2, passed: 2, failed: 0, skipped: 0, verdict: "passed", warnings: [],
+      nodeResults: ["a","b"].map(nodeId => ({ nodeId, kind: "request", state: "passed",
+        outcomes:[{ apiId:"api",apiName:"API",caseId:nodeId,caseName:nodeId,passed:true,durationMs:1,assertions:[],
+          locator:{collectionId:"c",folderIds:[],apiId:"api",caseId:nodeId,scope:"base"} }] })) };
+    const panel = (header: boolean) => mount(WfResultDrawer, { props: { open:true, result, viewScope, projectLocator,
+      ai: header ? {} as never : undefined }, global:{ plugins:[i18n] } });
+    const first = panel(true);
+    await flushPromises();
+    const button = () => document.querySelectorAll<HTMLElement>(".ant-drawer-body [data-testid=wf-view-case]")[1]!;
+    await new DOMWrapper(button()).trigger("click");
+    first.unmount();
+    const second = panel(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(button()));
+    expect(second.emitted("locate")).toBeUndefined();
+    second.unmount();
+  });
+  it("binds local workflow analysis to the displayed archive instead of a more recent module", async () => {
+    const { i18n } = createI18nInstance();
+    const result = { workflowId: "wf", workflowName: "W", status: "enabled" as const, verdict: "passed" as const,
+      startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:00.001Z", total: 0, passed: 0,
+      failed: 0, skipped: 0, warnings: [], nodeResults: [], archiveFile: "workflow-W.json", archiveDigest: "a".repeat(64), invocationId: "W" };
+    const prepareReportAnalysis = vi.fn();
+    const panel = mount(WfResultDrawer, { props: { open: true, embedded: true, result,
+      projectLocator: { workspaceId: "w", groupId: "g", projectId: "p" }, ai: { prepareReportAnalysis } as never }, global: { plugins: [i18n] } });
+    await panel.get('[data-testid="ai-analyze-report"]').trigger("click");
+    const request = prepareReportAnalysis.mock.calls[0]![0];
+    expect(request.report).toEqual({ kind: "run", file: "workflow-W.json", archiveDigest: result.archiveDigest, workflowId: "wf", invocationId: "W" });
+    await panel.setProps({ open: false });
+    expect(request.isCurrent()).toBe(false);
+    panel.unmount();
   });
   it.each(["local", "agent"] as const)("A12 opens only the online %s workflow archive and expires the previous selection", async kind => {
     const { i18n } = createI18nInstance();
@@ -597,6 +635,147 @@ describe("WfDesigner 装配", () => {
     expect(ctx.design.workflow?.nodes).toMatchObject([{ kind: "parallel", join: "any-success" }, { kind: "loop", count: 3, maxIterations: 7 }, { kind: "subflow", workflowId: child.id, inputs: { value1: { kind: 'literal', value: { flag: false, index: 0 } } }, policy: { onError: { workflowId: child.id, mode: 'recover' }, finally: { workflowId: child.id } } }, { kind: 'assign', assignments: { value1: { kind: 'literal', value: 0 } } }, { kind: 'delay', delayMs: 12 }, { kind: 'assert', predicate: { op: 'or' } }]);
     expect(ctx.errors).toEqual([]);
   });
+  it("组合条件有无效原文时只阻止删除会改变其索引的行，修正后可删和撤销", async () => {
+    const ctx=await mountDesigner();
+    await createAndOpenWorkflow(ctx,"组合条件");
+    const {wrapper,design}=ctx;
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-condition"]').trigger("click");
+    await nextTick();
+    await selectNode(wrapper,0);
+    await wrapper.get('[data-testid="wf-predicate-op"]').setValue("and");
+    const add=wrapper.get('[data-editor="predicate"] > .row-add');
+    await add.trigger("click");
+    await add.trigger("click");
+    const literals=()=>wrapper.findAll('[data-testid="wf-value-literal"]');
+    const deletes=()=>wrapper.findAll('[data-testid="wf-condition-delete"]');
+    expect(literals()).toHaveLength(3);
+    await literals()[1]!.setValue('{"unfinished":');
+    const dirtyKey=Object.keys(design.propertyDrafts)[0]!;
+    expect(wrapper.get('[data-testid="wf-predicate-op"]').attributes("disabled")).toBeDefined();
+    expect(deletes().map(button=>button.attributes("disabled")!==undefined)).toEqual([true,true,false]);
+    await deletes()[0]!.trigger("click");
+    expect(literals()).toHaveLength(3);
+    await deletes()[2]!.trigger("click");
+    expect(literals()).toHaveLength(2);
+    await wrapper.get('[data-testid="wf-property-return"]').trigger("click");
+    expect(literals()[1]!.attributes("data-wf-property")).toBe(dirtyKey);
+    expect((literals()[1]!.element as HTMLInputElement).value).toBe('{"unfinished":');
+    await literals()[1]!.setValue("17");
+    expect(design.invalidProperties).toBe(false);
+    await deletes()[0]!.trigger("click");
+    expect(literals()).toHaveLength(1);
+    expect((literals()[0]!.element as HTMLInputElement).value).toBe("17");
+    await wrapper.get('[data-testid="wf-undo"]').trigger("click");
+    expect(literals()).toHaveLength(2);
+    expect((literals()[1]!.element as HTMLInputElement).value).toBe("17");
+  });
+  it("映射值有无效输入时不允许改名、替换类型或删除该值", async () => {
+    const ctx=await mountDesigner();
+    await createAndOpenWorkflow(ctx,"赋值");
+    const {wrapper}=ctx;
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-assign"]').trigger("click");
+    await nextTick();
+    await selectNode(wrapper,0);
+    await wrapper.get('[data-testid="wf-map-add"]').trigger("click");
+    const value=wrapper.get('[data-testid="wf-value-literal"]');
+    await value.setValue("{");
+    const selectors=['[data-testid="wf-map-name"]','[data-testid="wf-value-kind"]','[data-editor="values"] .row-action'];
+    for (const selector of selectors) expect(wrapper.get(selector).attributes("disabled")).toBeDefined();
+    await value.setValue('{"ok":true}');
+    for (const selector of selectors) expect(wrapper.get(selector).attributes("disabled")).toBeUndefined();
+  });
+  it("带错误的节点不能经面板或画布删除，修正后恢复删除与撤销", async () => {
+    const ctx=await mountDesigner();
+    await createAndOpenWorkflow(ctx,"延时草稿");
+    const {wrapper,design}=ctx;
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    await wrapper.get('[data-testid="wf-pick-delay"]').trigger("click");
+    await nextTick();
+    await selectNode(wrapper,0);
+    const id=design.selectedNode!;
+    await wrapper.get('[data-testid="wf-delay"]').setValue("-5");
+    expect(wrapper.get('[data-testid="wf-node-delete"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-testid="wf-undo"]').attributes("disabled")).toBeDefined();
+    wrapper.findComponent(VueFlow).vm.$emit("nodesChange",[{type:"remove",id}]);
+    await nextTick();
+    expect(design.workflow!.nodes.map(node=>node.id)).toEqual([id]);
+    expect((wrapper.get('[data-testid="wf-delay"]').element as HTMLInputElement).value).toBe("-5");
+    await wrapper.get('[data-testid="wf-delay"]').setValue("45");
+    expect(design.invalidProperties).toBe(false);
+    await wrapper.get('[data-testid="wf-node-delete"]').trigger("click");
+    expect(design.workflow!.nodes).toHaveLength(0);
+    await wrapper.get('[data-testid="wf-undo"]').trigger("click");
+    expect(design.workflow!.nodes[0]).toMatchObject({id,delayMs:45});
+  });
+  it("保留不同节点的无效原文并拦截保存、发布和按旧定义运行", async () => {
+    const ctx = await mountDesigner();
+    await createAndOpenWorkflow(ctx, "属性");
+    const { wrapper, design } = ctx;
+    for (const kind of ["delay", "condition"]) {
+      await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+      await wrapper.get('[data-testid="wf-pick-' + kind + '"]').trigger("click");
+      await nextTick();
+    }
+    await saveWorkflowFromUi(ctx);
+    await selectNode(wrapper, 0);
+    const saved = design.snapshot;
+    await wrapper.get('[data-testid="wf-delay"]').setValue("-3");
+    expect(design.snapshot).toBe(saved);
+    expect(design.dirty).toBe(true);
+    expect(wrapper.get('[data-testid="wf-delay"]').attributes("aria-invalid")).toBe("true");
+    await selectNode(wrapper, 1);
+    await wrapper.get('[data-testid="wf-value-path"]').setValue('["unfinished"');
+    await wrapper.get('[data-testid="wf-value-literal"]').setValue('{"missing":');
+    expect(Object.keys(design.propertyDrafts)).toHaveLength(3);
+    expect(wrapper.get('[data-testid="wf-save"]').attributes("disabled")).toBeDefined();
+    await expect(design.save()).rejects.toThrow("workflow-properties-invalid");
+    await expect(design.setStatus("published")).rejects.toThrow("workflow-properties-invalid");
+    ctx.clearLastWfRun();
+    await design.run();
+    expect(ctx.getLastWfRun()).toBeFalsy();
+    expect(design.snapshot).toEqual(saved);
+    const capture = design.capture()!;
+    const root = design.root!;
+    design.unload();
+    design.resume(root, capture);
+    await nextTick();
+    await wrapper.get('[data-testid="wf-property-return"]').trigger("click");
+    await nextTick();
+    const delay = wrapper.get('[data-testid="wf-delay"]');
+    expect((delay.element as HTMLInputElement).value).toBe("-3");
+    await delay.setValue("42");
+    await selectNode(wrapper, 1);
+    const path = wrapper.get('[data-testid="wf-value-path"]');
+    const literal = wrapper.get('[data-testid="wf-value-literal"]');
+    expect((path.element as HTMLInputElement).value).toBe('["unfinished"');
+    expect((literal.element as HTMLInputElement).value).toBe('{"missing":');
+    await path.setValue('["ready"]');
+    expect(wrapper.get('[data-testid="wf-save"]').attributes("disabled")).toBeDefined();
+    await literal.setValue("false");
+    expect(Object.keys(design.propertyDrafts)).toHaveLength(0);
+    await saveWorkflowFromUi(ctx);
+    expect(design.workflow!.nodes[0]).toMatchObject({ delayMs: 42 });
+  });
+  it("节点搜索选词回车不添加节点，确认一次只添加一个", async () => {
+    const ctx = await mountDesigner();
+    await createAndOpenWorkflow(ctx, "输入法");
+    const { wrapper, design } = ctx;
+    await wrapper.get('[data-testid="wf-add-node"]').trigger("click");
+    const input = wrapper.get(".wf-palette input");
+    const enter = (extra: KeyboardEventInit) => input.element.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", bubbles: true, cancelable: true, ...extra,
+    }));
+    expect(enter({ isComposing: true })).toBe(true);
+    await input.setValue("delay");
+    expect(enter({ keyCode: 229 })).toBe(true);
+    expect(design.workflow!.nodes).toHaveLength(0);
+    expect(enter({})).toBe(false);
+    await nextTick();
+    expect(design.workflow!.nodes.map(node => node.kind)).toEqual(["delay"]);
+    expect(wrapper.find(".wf-palette").exists()).toBe(false);
+  });
   it("只读工作区禁用工作流写控件并拒绝直接属性变更", async () => {
     const ctx = await mountDesigner();
     const { wrapper, design, workspace } = ctx;
@@ -747,6 +926,14 @@ describe("WfDesigner 装配", () => {
     await wrapper.get('[data-testid="wf-visit"]').trigger("click");
     await nextTick();
     expect(wrapper.find('[data-testid="wf-panel"] [role="alert"]').exists()).toBe(false);
+    ctx.workspace.readOnly = true;
+    await nextTick();
+    const readLink = wrapper.get('[data-testid="wf-visit"]');
+    expect(readLink.element.closest("[inert]")).toBeNull();
+    expect(wrapper.get(".wf-property-interaction").attributes("inert")).toBeDefined();
+    await readLink.trigger("click");
+    expect(wrapper.emitted("locate-evidence")!.at(-1)![0]).toEqual(visit[0]);
+    expect(design.runResult).toBeNull();
     expect(design.dirty).toBe(true);
   });
 
@@ -934,7 +1121,7 @@ describe("WfDesigner 离开与切项目", () => {
   }
 
   /** 追加第二个项目并刷新树，返回其节点。 */
-  async function addProjectB(ctx: Awaited<ReturnType<typeof mountDesigner>>) {
+  async function addProjectB(ctx: DesignerContext) {
     const parent = { workspaceId: ctx.projectLocator.workspaceId, groupId: ctx.projectLocator.groupId };
     const groupId = parent.groupId;
     await ctx.api.nodeCreate({ kind: "project", parent, name: "项目B" });
@@ -1005,11 +1192,11 @@ describe("WfDesigner 生命周期与校验错误", () => {
   }
 
   /** 经顶栏按钮推进生命周期（点击后 flush），返回设计器缓冲工作流。 */
-  async function clickStatus(ctx: Awaited<ReturnType<typeof mountWithFlow>>, testid: string) {
+  async function clickStatus(ctx: DesignerContext, testid: string) {
     await setStatusFromUi(ctx, testid);
   }
 
-  function lifecycleButtons(ctx: Awaited<ReturnType<typeof mountWithFlow>>) {
+  function lifecycleButtons(ctx: DesignerContext) {
     return {
       publish: ctx.wrapper.find('[data-testid="wf-publish"]'),
       enable: ctx.wrapper.find('[data-testid="wf-enable"]'),
@@ -1178,8 +1365,8 @@ describe("WfDesigner 生命周期与校验错误", () => {
 // —— M2-B 任务 7：运行接线（wf:run）+ 画布着色（nodeStates）+ 结果抽屉 ——
 describe("WfDesigner 运行接线与结果抽屉", () => {
   /** 可运行上下文：绑定请求节点 + 占位节点 → 保存 → 发布（memory wfRun 拒绝 draft）。 */
-  async function mountRunnableFlow(name = "运行流") {
-    const ctx = await mountDesigner();
+  async function mountRunnableFlow(name = "运行流",position?:WorkbenchPosition) {
+    const ctx = await mountDesigner(position);
     await createAndOpenWorkflow(ctx, name);
     await ctx.wrapper.get('[data-testid="wf-add-node"]').trigger("click");
     await ctx.wrapper.get('[data-testid="wf-pick-request"]').trigger("click");
@@ -1343,6 +1530,48 @@ describe("WfDesigner 运行接线与结果抽屉", () => {
     const after = ctx.wrapper.findAll('[data-testid="wf-node"]');
     expect(after[0]!.classes()).toContain("wf-node-failed");
     expect(after[1]!.classes()).toContain("wf-node-skipped");
+  });
+
+  it.each(["local","online-local","online-agent"] as const)("keeps the actual recalled drawer and visit key when %s finishes later",async mode=>{
+    const position=newWorkbenchPosition();position.view="wf";
+    const ctx=await mountRunnableFlow("same workflow",position);
+    const result=(name:string):WorkflowRunResult=>({workflowId:ctx.design.workflow!.id,workflowName:name,
+      invocationId:crypto.randomUUID(),status:"published",startedAt:"2026-12-01T00:00:00Z",finishedAt:"2026-12-01T00:00:01Z",
+      total:1,passed:1,failed:0,skipped:0,verdict:"passed",warnings:[],
+      nodeResults:[{nodeId:ctx.design.workflow!.nodes[0]!.id,kind:"request",state:"passed"}]});
+    const a=result("reviewing earlier A"),b=result("later receipt B");
+    const key=retainReport(position,{result:a,location:"earlier location"});
+    let finish!:()=>void;
+    const gate=new Promise<void>(resolve=>{finish=resolve;});
+    const state={runId:"new-job",pending:true,canStop:true,error:"",result:null,location:mode};
+    const submit=vi.fn(async()=>{
+      await ctx.wrapper.setProps({externalState:state});
+      await gate;
+    });
+    if(mode==="local")vi.spyOn(ctx.api,"wfRun").mockImplementation(async()=>{await gate;return b;});
+    else await ctx.wrapper.setProps({externalRun:submit});
+    await ctx.wrapper.get('[data-testid="wf-run"]').trigger("click");
+    await flushPromises();
+    if(mode==="local")expect(ctx.design.running).toBe(true);
+    else expect(submit).toHaveBeenCalledOnce();
+    position.workflowReport=key;
+    await flushPromises();
+    const drawer=()=>document.body.querySelector(".ant-drawer-open")?.textContent;
+    expect(drawer()).toContain(a.workflowName);
+    expect(drawer()).toContain("earlier location");
+    if(mode!=="local")await ctx.wrapper.setProps({externalState:{...state,pending:false,result:b}});
+    finish();
+    await flushPromises();
+    if(mode==="local")await vi.waitFor(()=>expect(ctx.design.runResult?.invocationId).toBe(b.invocationId));
+    expect(position.workflowReport).toBe(key);
+    expect(drawer()).toContain(a.workflowName);
+    expect(drawer()).not.toContain(b.workflowName);
+    await new DOMWrapper(document.body.querySelector(".ant-drawer-close")!).trigger("click");
+    await flushPromises();
+    expect(drawerState()).toBe("closed");
+    await ctx.wrapper.get('[data-testid="wf-results"]').trigger("click");await flushPromises();
+    expect(drawer()).toContain(b.workflowName);
+    expect(position.workflowReport).not.toBe(key);
   });
 
   it("运行完成 → 结果抽屉自动打开：节点行 label/状态/耗时；关闭后「结果」按钮可重开", async () => {
@@ -1852,6 +2081,65 @@ it("chooses and selects a new node, appends in context, then undoes and redoes b
   expect(ctx.design.workflow!.edges).toHaveLength(1);
 });
 
+it("RA-13 guards both designer buttons and rechecks case drafts between input groups", async () => {
+  const ctx = await mountDesigner(undefined, true);
+  const child = await createAndOpenWorkflow(ctx, "Child");
+  ctx.design.update({ ...ctx.design.workflow!, nodes: [{ id: "request", kind: "request", apiId: ctx.apiNode.locator.apiId, caseId: ctx.caseId }] });
+  await saveWorkflowFromUi(ctx);
+  await setStatusFromUi(ctx, "wf-publish");
+  ctx.design.unload();
+  await createAndOpenWorkflow(ctx, "Parent");
+  ctx.design.update({ ...ctx.design.workflow!, inputs: { item: { required: false } },
+    nodes: [{ id: "call", kind: "subflow", workflowId: child.id, inputs: {}, outputs: {} }] });
+  await saveWorkflowFromUi(ctx);
+  await setStatusFromUi(ctx, "wf-publish");
+  const { editor, cases } = ctx.source!;
+  await editor.load(ctx.apiNode.locator);
+  const key = editor.activeKey!, owner = JSON.stringify([key, editor.sessions[key]!.generation]);
+  const unit = JSON.stringify([owner, ctx.caseId, "base"]);
+  cases.overrideDrafts.set(unit, { text: "{", error: "invalid" });
+  const design = ctx.design;
+  const groupKey = JSON.stringify([design.root, design.locator]);
+  design.inputSets[groupKey] = ["first", "second"].map(name => ({ name, values: { item: name } }));
+  await flushPromises();
+  const single = ctx.wrapper.get('[data-testid="wf-run"]'), all = ctx.wrapper.get('[data-testid="wf-run-sets"]');
+  const start = vi.spyOn(ctx.api, "wfRun");
+  expect(single.attributes("disabled")).toBeDefined();
+  expect(all.attributes("disabled")).toBeDefined();
+  await single.trigger("click"); await all.trigger("click");
+  expect(start).not.toHaveBeenCalled();
+  const consent = await vi.waitFor(() => ctx.wrapper.get<HTMLInputElement>('[data-testid="wf-saved-only"]'));
+  expect(ctx.wrapper.text()).toContain(ctx.caseName);
+  await consent.setValue(true);
+  expect(single.attributes("disabled")).toBeUndefined();
+  await single.trigger("click");
+  await vi.waitFor(() => expect(design.runHistory).toHaveLength(1));
+  expect(consent.element.checked).toBe(false);
+  expect(all.attributes("disabled")).toBeDefined();
+  expect(start.mock.calls[0]![0]).toMatchObject({ locator: design.locator,
+    previewRevision: (await ctx.api.listTestingAssets({ root: ctx.root, project: ctx.projectLocator })).context.revision });
+  await consent.setValue(true);
+  await all.trigger("click");
+  cases.overrideDrafts.get(unit)!.text = "[";
+  cases.overrideDrafts.get(unit)!.text = "{";
+  await vi.waitFor(() => expect(design.inputSets[groupKey]).toMatchObject([
+    { name: "first", status: "passed" }, { name: "second", status: "cancelled" },
+  ]));
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(start.mock.calls[1]![0].inputs).toEqual({ item: "first" });
+  expect(consent.element.checked).toBe(false);
+  expect(cases.overrideDrafts.get(unit)?.text).toBe("{");
+  await consent.setValue(true);
+  await all.trigger("click");
+  cases.overrideDrafts.set(JSON.stringify([owner, ctx.caseId, "other"]), { text: "[", error: "invalid" });
+  await vi.waitFor(() => expect(design.inputSets[groupKey]).toMatchObject([
+    { name: "first", status: "passed" }, { name: "second", status: "passed" },
+  ]));
+  expect(start).toHaveBeenCalledTimes(4);
+  expect(consent.element.checked).toBe(false);
+  expect(all.attributes("disabled")).toBeDefined();
+});
+
 it("runs each remembered input once with its declared type and preserves the submitted definition",async()=>{
   const ctx=await mountDesigner();
   await createAndOpenWorkflow(ctx,"sets");
@@ -1878,4 +2166,37 @@ it("runs each remembered input once with its declared type and preserves the sub
   await vi.waitFor(()=>expect(ctx.design.running).toBe(false));
   expect(ctx.design.snapshot).toBe(before);
   expect(ctx.design.dirty).toBe(false);
+});
+
+it.each(["environment", "unmount"] as const)("keeps the completed group's verdict and record after %s", async action => {
+  const ctx = await mountDesigner();
+  await createAndOpenWorkflow(ctx, "Groups");
+  ctx.design.update({ ...ctx.design.workflow!, inputs: { item: { required: true } }, nodes: [{ id: "step", kind: "noop" }] });
+  await saveWorkflowFromUi(ctx);
+  await setStatusFromUi(ctx, "wf-publish");
+  const key = JSON.stringify([ctx.design.root, ctx.design.locator]);
+  ctx.design.inputSets[key] = ["alpha", "beta"].map(name => ({ name, values: { item: name } }));
+  let finish!: () => void;
+  const settled = new Promise<void>(resolve => { finish = resolve; });
+  const original = ctx.api.wfRun.bind(ctx.api);
+  const start = vi.spyOn(ctx.api, "wfRun").mockImplementation(async input => {
+    const result = await original(input);
+    await settled;
+    return { ...result, archiveFile: "alpha.json" };
+  });
+  await nextTick();
+  await ctx.wrapper.get('[data-testid="wf-run-sets"]').trigger("click");
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  if (action === "unmount") ctx.wrapper.unmount();
+  else await ctx.wrapper.setProps({ projectEnvironment: { owner: "group", value: "changed",
+    options: [{ key: "changed", name: "new environment" }], select() {} } });
+  finish();
+  await vi.waitFor(() => expect(ctx.design.inputSets[key]).toMatchObject([
+    { name: "alpha", status: "passed", record: "alpha.json" }, { name: "beta", status: "cancelled" },
+  ]));
+  expect(start).toHaveBeenCalledOnce();
+  if (action === "environment") {
+    await ctx.wrapper.get(".set-row .wf-action").trigger("click");
+    expect(ctx.wrapper.emitted("open-run-record")?.[0]?.[0]).toMatchObject({ id: "alpha.json" });
+  }
 });

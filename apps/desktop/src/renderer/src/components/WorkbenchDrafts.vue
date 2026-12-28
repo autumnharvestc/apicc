@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { onBeforeUnmount, ref, shallowRef, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Popover as APopover } from "ant-design-vue";
 import { UpOutlined } from "@ant-design/icons-vue";
@@ -9,14 +9,32 @@ const props = defineProps<{ items: DraftLink[]; owner: object }>();
 const emit = defineEmits<{ visit: [item: DraftLink]; discard: [item: DraftLink] }>();
 const { t } = useI18n();
 const opened = ref(false);
-const target = ref<DraftLink>();
+const target = shallowRef<DraftLink>();
+const stale = ref(false);
+let stop: (() => void) | undefined;
+function cancel() {
+  stop?.();
+  stop = undefined;
+  target.value = undefined;
+}
+function ask(item: DraftLink) {
+  close();
+  cancel();
+  stale.value = false;
+  target.value = item;
+  stop = watch([() => props.items.find(entry => entry.key === item.key), () => item.discardState?.()], () => {
+    stale.value = true;
+    cancel();
+  }, { deep: true, flush: "sync" });
+}
+onBeforeUnmount(cancel);
 const trigger = ref<HTMLButtonElement>();
-watch(() => props.owner, () => { target.value = undefined; opened.value = false; });
+watch(() => props.owner, () => { cancel(); stale.value = false; opened.value = false; }, { flush: "sync" });
 function close() { opened.value = false; trigger.value?.focus(); }
 function discard() {
   const item = target.value;
-  target.value = undefined;
-  if (item) emit("discard", item);
+  cancel();
+  if (item && !item.blocked && props.items.some(current => toRaw(current) === toRaw(item))) emit("discard", item);
 }
 </script>
 <template>
@@ -31,7 +49,7 @@ function discard() {
               <small>{{ item.status || t('nav.' + (item.place.pane || item.place.view)) }}</small>
             </button>
             <button v-if="item.discard" :disabled="item.blocked" class="discard" type="button"
-              @click="close(); target = item">{{ t("common.discardChanges") }}</button>
+              @click="ask(item)">{{ t("common.discardChanges") }}</button>
           </div>
         </section>
       </template>
@@ -39,8 +57,9 @@ function discard() {
         <i />{{ t("nav.count", { n: items.length }) }}<UpOutlined />
       </button>
     </a-popover>
+    <span v-if="stale" role="status"><button type="button" @click="stale=false; opened=true">{{ t('nav.discardStale') }}</button></span>
     <ConfirmDialog :open="!!target" :title="t('common.discardChanges')" danger
-      :confirm-text="t('common.discardChanges')" @cancel="target = undefined" @confirm="discard">
+      :confirm-text="t('common.discardChanges')" @cancel="cancel" @confirm="discard">
       {{ t("nav.discard", { name: target?.place.title }) }}
     </ConfirmDialog>
   </div>

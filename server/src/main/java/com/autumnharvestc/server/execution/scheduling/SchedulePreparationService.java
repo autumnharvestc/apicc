@@ -22,7 +22,7 @@ public class SchedulePreparationService {
     public ExecutionSnapshot validate(UserAccount subject,String ws,String project,ScheduleDtos.Execution e){
         if(e==null||e.preparation()==null||e.preparation().scope()==null||e.runConfig()==null||e.target()==null||e.materials()==null)bad();
         id(e.agentId());id(e.snapshotId());var p=e.preparation();
-        if(!Set.of("suite","workflow").contains(e.target().path("kind").asText())||!"dedicated-task".equals(p.dispatchKind())||e.runConfig().stress()!=null||p.stressBinding()!=null)bad();
+        if(e.target().has("rerun")||!Set.of("suite","workflow").contains(e.target().path("kind").asText())||!"dedicated-task".equals(p.dispatchKind())||e.runConfig().stress()!=null||p.stressBinding()!=null)bad();
         if(e.environmentId()!=null&&!e.environmentId().matches("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"))bad();
         var run=new LinkedHashMap<String,Object>();if(e.runConfig().jobTimeoutMs()!=null)run.put("jobTimeoutMs",e.runConfig().jobTimeoutMs());if(e.runConfig().scriptTimeoutMs()!=null)run.put("scriptTimeoutMs",e.runConfig().scriptTimeoutMs());if(e.runConfig().requestSettings()!=null)run.put("requestSettings",e.runConfig().requestSettings());
         validator.requireValid(e.target(),json.valueToTree(run));

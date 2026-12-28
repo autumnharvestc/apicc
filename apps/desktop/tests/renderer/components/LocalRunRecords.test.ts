@@ -3,7 +3,8 @@ import { computed } from "vue";
 import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { computeReport } from "@apicc/core";
+import { compareStressReports, computeReport } from "@apicc/core";
+import { stressV2Report } from "../../helpers/stressV2.js";
 import LocalRunRecords from "../../../src/renderer/src/components/LocalRunRecords.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 
@@ -59,6 +60,37 @@ it("does not reopen a replacement with the same legacy filename and no digest", 
   expect(position.localRecord).toBeNull();
   expect(readArchive).not.toHaveBeenCalled();
   expect(view.get('[role="alert"]').text()).toBeTruthy();
+  view.unmount();
+});
+
+it("keeps pins for another run and analyzes only one report for an incompatible baseline", async () => {
+  const project = { workspaceId:"w",groupId:"g",projectId:"p" };
+  const rows = ["a.json","b.json","c.json"].map(file => ({kind:"stress",startedAt:"2030-01-01T08:11:22.345Z",totalRequests:1,ok:1,failed:0,rps:1,archiveProject:project,projectId:"p",file}));
+  const report = (file:string) => ({ ...stressV2Report(), runId: file[0]!, projectId: "p", environmentFingerprint: (file === "b.json" ? "b" : "a").repeat(64) });
+  const compareArchivedStress = vi.fn(async (_scope:unknown, base:string, candidate:string) =>
+    compareStressReports(report(base), report(candidate), { base:{file:base,location:"local"},candidate:{file:candidate,location:"local"} }));
+  const exportArchivedStress = vi.fn(), prepareReportAnalysis = vi.fn();
+  const run = {readArchiveList:async()=>rows, readArchive:async (file:string)=>({kind:"stress",report:report(file)}),compareArchivedStress,exportArchivedStress};
+  const {i18n} = createI18nInstance(); i18n.global.locale.value="zh-CN";
+  const view = mount(LocalRunRecords,{props:{run:run as never,workspace:{root:"root"} as never,ai:{prepareReportAnalysis} as never,project,reportError:vi.fn()},global:{plugins:[i18n]}});
+  const open = async (file:string) => { await view.get('[data-file="'+file+'"]').trigger("click"); await flushPromises(); };
+  await flushPromises(); await open("a.json");
+  const action = (key:string) => view.findAll("button").find(item=>item.text()===i18n.global.t(key))!.trigger("click");
+  await action("stressPresentation.pin"); await flushPromises();
+  expect(compareArchivedStress).not.toHaveBeenCalled();
+  expect(view.get('[data-testid="stress-baseline-pinned"]').text()).toContain("另一次");
+  await action("stressPresentation.export");
+  expect(exportArchivedStress).toHaveBeenCalledWith(project,"a.json",undefined);
+  await open("b.json");
+  expect(view.get('[data-testid="record-comparison"] [data-metric="errorRate"]').text()).toContain("不可计算");
+  await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+  expect(prepareReportAnalysis.mock.calls.at(-1)![0].baseline).toBeUndefined();
+  await open("c.json");
+  await view.get('[data-testid="ai-analyze-report"]').trigger("click");
+  expect(prepareReportAnalysis.mock.calls.at(-1)![0].baseline).toEqual({kind:"stress",file:"a.json"});
+  await open("a.json");
+  expect(view.find('[data-testid="record-comparison"]').exists()).toBe(false);
+  expect(compareArchivedStress).toHaveBeenCalledTimes(2);
   view.unmount();
 });
 
@@ -135,4 +167,41 @@ it("U-05 distinguishes all rows and individual rows before opening a case record
     await links[2]!.trigger("click");
     expect(view.emitted("open-debug-record")).toEqual([["history-2"]]);
   } finally { view.unmount(); }
+});
+
+it("uses one confirmation for a suite row and reopens the trusted rerun by file and digest", async () => {
+  const project = { workspaceId: "w", groupId: "g", projectId: "p" };
+  const summary = { kind: "suite", file: "suite.json", collectionName: "Rows", startedAt: "2030-01-01T08:11:22Z",
+    total: 1, passed: 0, failed: 1, archiveProject: project, archiveDigest: "a".repeat(64), projectId: "p" };
+  const next = { ...summary, kind: "collection", file: "row.json", archiveDigest: "b".repeat(64) };
+  const identity = { projectId: "p", definitionRevision: "a".repeat(64), suiteRunId: "run", entryId: "entry", rowIndex: 1,
+    locator: { collectionId: "c", folderIds: [], apiId: "a", caseId: "test", scope: "base" } };
+  const readArchive = vi.fn(async () => ({ ...summary, definitionRevision: identity.definitionRevision, cases: [{
+    apiName: "Orders", caseName: "Beta", passed: false, durationMs: 1, assertions: [], evidence: {
+      state: "collected", identity, bodyUnavailable: true, scriptDiagnostics: "not-collected", truncated: false,
+    },
+  }] }));
+  const inspectEvidence = vi.fn(async () => ({ available: true, changed: false, previewDigest:"a".repeat(64) }));
+  const rerunEvidence = vi.fn(async () => ({ archiveFile: next.file }));
+  const run = { readArchiveList: async () => [summary, next], readArchive, inspectEvidence, rerunEvidence };
+  const consent = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const { i18n } = createI18nInstance(); i18n.global.locale.value = "zh-CN";
+  const view = mount(LocalRunRecords, { props: { project, workspace: { root: "/fixture" } as never, run: run as never,
+    reportError: vi.fn() }, global: { plugins: [i18n] } });
+  try {
+    await flushPromises();
+    await view.get('[data-file="suite.json"]').trigger("click");
+    await flushPromises();
+    await view.get('[data-testid="evidence-rerun"]').trigger("click");
+    expect(consent).toHaveBeenCalledOnce();
+    expect(consent.mock.calls[0]![0]).toContain("第 2 行");
+    expect(rerunEvidence).not.toHaveBeenCalled();
+    await view.get('[data-testid="evidence-rerun"]').trigger("click");
+    await flushPromises();
+    expect(consent).toHaveBeenCalledTimes(2);
+    expect(rerunEvidence).toHaveBeenCalledExactlyOnceWith(identity, { root: "/fixture", project }, "a".repeat(64));
+    await view.get('[data-testid="record-rerun-open"]').trigger("click");
+    await flushPromises();
+    expect(readArchive).toHaveBeenLastCalledWith(next.file, { scope: project, digest: next.archiveDigest });
+  } finally { consent.mockRestore(); view.unmount(); }
 });

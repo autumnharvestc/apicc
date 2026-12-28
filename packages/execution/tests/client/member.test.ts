@@ -341,6 +341,28 @@ describe('member execution client', () => {
       const reused=await f.client.prepare({...input,runId:randomUUID(),debugSessionId:result.debugSessionId},signal());await f.client.discardPrepared(reused);expect(traffic).toBe(1);
     }finally{release?.();await f.client.close();target.closeAllConnections();await new Promise<void>(resolve=>target.close(()=>resolve()));}
   });
+  it("leaves local cancellation evidence opt-in and retains the caller's uncertain receipt",async()=>{
+    const target=await ownedCleanupTarget(),f=fixture(project=>setCleanupTarget(project,target.baseUrl));
+    try {
+      const input=savedCaseInput(f),prepared=await f.client.prepare(input,signal());
+      await f.client.start(prepared,"local-without-debug-history",signal());
+      await vi.waitFor(()=>expect(target.hits).toHaveLength(1));
+      const cancelled=await f.client.cancel(context,input.location,input.runId,signal());
+      expect(cancelled).toMatchObject({executionId:input.runId,verdict:"cancelled",executionFact:"uncertain"});
+      expect(cancelled).not.toHaveProperty("output");
+      expect(await f.client.report(context,input.location,input.runId,signal())).toEqual(cancelled);
+    } finally {target.release();await f.client.close();await target.close();}
+  });
+  it("cancellation during preparation produces no debug exchanges even with history requested",async()=>{
+    const f=fixture();
+    try {
+      const input=savedCaseInput(f);
+      await f.client.prepare(input,signal());
+      const stopped=await f.client.cancel(context,input.location,input.runId,signal(),{retainAbortedDebug:true});
+      expect(stopped).toMatchObject({executionId:input.runId,verdict:"cancelled",executionFact:"not-started"});
+      expect(stopped).not.toHaveProperty("output");
+    } finally {await f.client.close();}
+  });
   it('rejects releasing an actively executing local result without cancelling it',async()=>{
     let entered!:()=>void,release!:()=>void;const active=new Promise<void>(resolve=>{entered=resolve;});let traffic=0;
     const target=createServer((_request,response)=>{traffic++;release=()=>response.end('owned-active-result');entered();});

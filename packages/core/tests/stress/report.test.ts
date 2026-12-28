@@ -8,6 +8,33 @@ import { stressArrivalWindowNotices } from "../../src/stress/arrivalWindow.js";
 import type { StressLoad } from "../../src/stress/plan.js";
 
 describe("stress comparison and offline report", () => {
+  it("shows the configured cap and the actual scheduled slots separately after an early stop", () => {
+    const value = report(); value.plan.termination.maxIterations = 2; value.load.stopReason = "user";
+    const activity = renderStressHtml(value).match(/data-section="activity"[\s\S]*?<\/section>/)?.[0];
+    expect(activity).toMatch(/Maximum logical iterations[\s\S]*?<td>2<\/td>/);
+    expect(activity).toMatch(/Scheduled slots[\s\S]*?<td>1<\/td>/);
+    expect(activity).toContain("Stopped by user");
+  });
+  it("recognizes copies of one run even when the archive filenames differ", () => {
+    const base = report(), candidate = structuredClone(base);
+    const pair = compareStressReports(base, candidate, { base: { file: "one.json" }, candidate: { file: "copy.json" } });
+    expect(pair).toMatchObject({ sameRun: true, directlyComparable: false });
+    for (const delta of Object.values(pair.metrics)) expect(delta).toEqual({ base: null, candidate: null, absolute: null, relative: null });
+    expect(renderStressHtml(candidate, pair)).not.toContain("Relative change %");
+  });
+  it("identifies either baseline independently in offline comparisons with identical values", () => {
+    const candidate = { ...report(), runId: "candidate-C", startedAt: 3000 };
+    for (const runId of ["baseline-A", "baseline-B"]) {
+      const base = { ...report(), runId, startedAt: 1000 };
+      const pair = compareStressReports(base, candidate, { base: { location: "agent", executorId: "<agent>" }, candidate: { location: "local" } });
+      expect(pair).toMatchObject({ directlyComparable: true, sources: { base: { runId, startedAt: 1000 }, candidate: { runId: "candidate-C", startedAt: 3000 } },
+        metrics: { errorRate: { absolute: 0, relative: null } } });
+      const section = renderStressHtml(candidate, pair).match(/data-section="comparison"[\s\S]*?<\/section>/)?.[0];
+      for (const expected of [runId, "candidate-C", "&lt;agent&gt;", "本机", "1970-01-01T00:00:01.000Z", "1970-01-01T00:00:03.000Z", "不可计算", "Relative change %"])
+        expect(section).toContain(expected);
+      expect(section).not.toContain(runId === "baseline-A" ? "baseline-B" : "baseline-A");
+    }
+  });
   it("qualifies individual arrival windows using consumed slots, independently of aggregate starts and VU lanes", () => {
     const run = report();
     const names = ["查询", "订单<短>", "支付", "退款"];
@@ -56,7 +83,7 @@ describe("stress comparison and offline report", () => {
     const trial = report(), baseline = report();
     Object.assign(trial.load, { trial: true });
     expect(renderStressHtml(trial)).toContain("单次试跑");
-    expect(compareStressReports(baseline,trial)).toMatchObject({ directlyComparable: false });
+    expect(compareStressReports(baseline,{ ...trial, runId: "trial" })).toMatchObject({ directlyComparable: false });
   });
   it("identifies capped measurement windows and reports observed peaks separately from limits", () => {
     const run = report();
@@ -67,7 +94,7 @@ describe("stress comparison and offline report", () => {
     expect(html).toContain("提前结束");
   });
   it('T7 exports typed execution facts and an outer comparison warning without hiding Core deltas', () => {
-    const base=report(),candidate=report();candidate.requests.failed=1;candidate.completeness.metrics={complete:false,reasons:['worker-missing']};candidate.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(candidate);
+    const base=report(),candidate=report();candidate.runId="candidate";candidate.requests.failed=1;candidate.completeness.metrics={complete:false,reasons:['worker-missing']};candidate.verdict={status:'incomplete',passed:false,violations:[]};StressReportV2Schema.parse(candidate);
     delete base.environmentFingerprint; // v2 recorded before the environment fingerprint was introduced
     const comparison=compareStressReports(base,candidate);
     expect(comparison.directlyComparable).toBe(false);
@@ -82,12 +109,12 @@ describe("stress comparison and offline report", () => {
   });
   // Losing the delta calculation or rejecting an ordinary revision change must fail this test.
   it("computes absolute and relative differences while allowing revision changes", () => {
-    const base = report(), next = structuredClone(base);
+    const base = report(), next = structuredClone(base); next.runId = "candidate";
     next.definitionRevision = "rev2"; next.rps = { availability: "available", value: 1.5 };
     expect(compareStressReports(base, next)).toMatchObject({ metrics: { rps: { base: 1, candidate: 1.5, absolute: 0.5, relative: 0.5 } }, notices: expect.arrayContaining(["revision-changed"]) });
   });
   it("rejects other projects and marks target/environment/load/data/statistics differences", () => {
-    const base = report(), next = structuredClone(base);
+    const base = report(), next = structuredClone(base); next.runId = "candidate";
     expect(() => compareStressReports(base, { ...next, projectId: "other" })).toThrow(/project/i);
     next.target = { kind: "workflow", workflowId: "other" }; next.environmentId = "env"; next.plan.load = { kind: "constant-vus", vus: 2 };
     next.dataIdentity.digest = "changed"; next.connectionMode = "fresh"; next.statistics.exact = false;
@@ -95,7 +122,7 @@ describe("stress comparison and offline report", () => {
       mismatches: expect.arrayContaining(["target", "environment", "load", "connection", "data", "statistics"]) });
   });
   it("never invents percentages or F6 metrics for zero or historical baselines", () => {
-    const base = report(), next = report(); base.rps = { availability: "available", value: 0 };
+    const base = report(), next = report(); next.runId = "candidate"; base.rps = { availability: "available", value: 0 };
     expect(compareStressReports(base, next)).toMatchObject({ metrics: { rps: { absolute: 1, relative: null } } });
     const old = computeReport([], { concurrency: 1, startedAt: 0, finishedAt: 1000 }); old.projectId = "project";
     expect(compareStressReports(parseStressReport(old), next)).toMatchObject({ directlyComparable: false, metrics: { iterationP95Ms: { base: null, absolute: null, relative: null } } });
@@ -123,7 +150,7 @@ describe("stress comparison and offline report", () => {
     value.timeline.buckets = [{ startOffsetMs: 0, endOffsetMs: 1000, rps: value.rps, caseRows: value.caseRows, requests: value.requests, httpExchanges: value.httpExchanges, latency: value.latency,
       sources: [{ phase: 'measurement', stageId: null, caseRows: value.caseRows, requests: value.requests, httpExchanges: value.httpExchanges }] }];
     const original = JSON.stringify(value);
-    const html = renderStressHtml(value, compareStressReports(value, value));
+    const html = renderStressHtml(value, compareStressReports({ ...value, runId: "baseline" }, value));
     // Readable defaults, rather than raw metadata JSON, must explain this actual rendered report.
     expect(html).toContain('<html lang="zh-CN">');
     expect(html).toContain('压测报告'); expect(html).toContain('逻辑迭代'); expect(html).toContain('协议请求');

@@ -14,6 +14,7 @@ import { useEnvsStore } from "../../../src/renderer/src/stores/envs.js";
 import { environmentDraftsFor, reconcileEnvironmentDrafts, type SaveFeedback } from "../../../src/renderer/src/stores/environmentDrafts.js";
 import { projectSessionKey } from "../../../src/renderer/src/stores/localIdentity.js";
 import { caseUnit } from "../../../src/renderer/src/stores/editorDiskRefresh.js";
+import { editBodyKind, hasAlternateBody } from "../../../src/renderer/src/lib/requestBody.js";
 import { createTestingStore } from "../../../src/renderer/src/stores/testing.js";
 import { useWorkflowDesignStore } from "../../../src/renderer/src/stores/workflowDesign.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
@@ -46,6 +47,38 @@ function editorFixture(before = makeWorkspace()) {
 }
 
 describe("draft recovery after explicit disk refresh", () => {
+  it("retains hidden default and case bodies when a committed sync replaces their visible definitions", async () => {
+    const { editor, before, refresh, apiSave } = editorFixture();
+    const saved = asset(before), request = saved.contract.request;
+    if (request.protocol !== "http") throw Error("Expected HTTP");
+    request.body = { kind: "json", content: "100" };
+    saved.cases[0]!.requestOverride = copy(request);
+    await editor.load(locator);
+    const bodies = () => [editor.api!.contract.request, editor.api!.cases[0]!.requestOverride!];
+    for (const [index, draft] of bodies().entries()) {
+      if (draft.protocol !== "http") throw Error("Expected HTTP");
+      const text = editBodyKind(draft.body, "text");
+      if (text.kind !== "text") throw Error("Expected text");
+      text.content = "unsaved-" + index;
+      draft.body = editBodyKind(text, "json");
+      expect(hasAlternateBody(draft)).toBe(true);
+    }
+    const after = copy(before);
+    const next = asset(after).contract.request;
+    if (next.protocol !== "http") throw Error("Expected HTTP");
+    next.body = { kind: "none" };
+    delete asset(after).cases[0]!.requestOverride;
+    await refresh(after, after);
+    const conflicts = editor.sessions[editor.activeKey!]!.diskConflicts;
+    expect(conflicts?.request?.reason).toBe("changed");
+    expect(conflicts?.[caseUnit({ caseId: IDS.sharedCase, scope: "blue" })]?.reason).toBe("changed");
+    for (const [index, draft] of bodies().entries()) {
+      if (draft.protocol !== "http") throw Error("Expected HTTP");
+      expect(editBodyKind(draft.body, "text")).toMatchObject({ content: "unsaved-" + index });
+    }
+    await expect(editor.save()).rejects.toThrow("disk-draft-blocked");
+    expect(apiSave).not.toHaveBeenCalled();
+  });
   it("unblocks the regular Save button after resolving the only request conflict", async () => {
     const { editor, before, apiSave, refresh } = editorFixture();
     await editor.load(locator);

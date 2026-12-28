@@ -167,6 +167,20 @@ it('clears a prior error when the current project reload succeeds', async () => 
   await store.load(context); expect(store.error).toBe('temporary-connection-failure'); fail = false; await store.load(context); expect(store.error).toBe('');
 });
 
+it("ignores a history error from an earlier visit even after returning to the same schedule ID", async () => {
+  const old = deferred<unknown>();
+  const store = createOnlineSchedulesStore({ onlineScheduling: async input => input.operation === "detail"
+    ? { ...scheduleView(), id: input.id } : old.promise });
+  store.activate(context);
+  await store.inspect("3");
+  const pending = store.loadHistory();
+  await store.inspect("4");
+  await store.inspect("3");
+  old.resolve({ invalid: true }); await pending;
+  expect(store.selected?.id).toBe("3");
+  expect(store.error).toBe("");
+});
+
 function notificationPage(name = 'Original notification', cursor: string | null = '6') {
   const capture = JSON.parse(readFileSync(resolve('../../server/src/test/resources/notifications/center.json'), 'utf8'));
   return NotificationPageSchema.parse({ items: capture.items.map((event: any) => ({ ...event, workspaceId: '11', projectId: '33', link: '/workspaces/11/projects/33/schedules/6', scheduleName: name })), nextBeforeId: cursor });

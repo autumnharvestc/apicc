@@ -79,6 +79,7 @@ export interface RunnerOptions {
     caseId: string;
     caseName: string;
     scope: string;
+    isDataDriven?: boolean;
     rowIndex: number;
     settings: RequestSettings;
     parameters: Readonly<Record<string, string>>;
@@ -306,7 +307,7 @@ export class CollectionRunner {
             caseId: tc.id,
             caseName: tc.name,
             scope: tc.scope,
-            rowIndex,
+            rowIndex, isDataDriven,
             settings: observationSettings,
             parameters: rowParameters,
           });

@@ -99,7 +99,7 @@ export function prepareExecution(input: PrepareExecutionInput): PreparedExecutio
     debugPlan = prepareDebugExecution(snapshot, target.invocation); snapshot = debugPlan.snapshot; selections = debugPlan.credentialSelections;
     scriptRequirements = collectionScriptRequirements(snapshot, debugPlan.collectionId, { environmentId, caseSelection: debugPlan.caseSelection });
   } else if (target.kind === "suite") {
-    suitePlan = resolveSuitePlan(snapshot, target.suiteId, { environmentId, datasetId: target.datasetId, allowDraft: target.allowDraft }); selections = suiteCaseRequests(snapshot, suitePlan);
+    suitePlan = resolveSuitePlan(snapshot, target.suiteId, { environmentId, datasetId: target.datasetId, allowDraft: target.allowDraft, rerun: target.rerun }); selections = suiteCaseRequests(snapshot, suitePlan);
     scriptRequirements = suitePlan.entries.flatMap(entry => entry.kind === "workflow" ? workflowScriptRequirements(snapshot, entry.workflowId!, suitePlan!.environmentId) : entry.cases.flatMap(({ locator }) => collectionScriptRequirements(snapshot, locator.collectionId, { environmentId: suitePlan!.environmentId, caseSelection: locator })));
   } else if (target.kind === "stress") {
     if (input.environmentId && target.plan.environmentId && input.environmentId !== target.plan.environmentId) throw new Error("Stress environment mismatch");

@@ -12,7 +12,7 @@ import OnlineApiEditor from "../../../src/renderer/src/components/OnlineApiEdito
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
-import { requestRevision } from "../../../src/renderer/src/lib/requestBody.js";
+import { hasAlternateBody, requestRevision } from "../../../src/renderer/src/lib/requestBody.js";
 
 const PATH = `${ONLINE_SEED_PROJECT_ID}/collections/示例集合/apis/示例接口/api.yaml`;
 function asset(): ApiAsset {
@@ -60,6 +60,28 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it("XR-09 switching away from populated saved inputs and back without edits keeps the request clean", async () => {
+    const f = await fixture();
+    await f.tab("body");
+    await f.choose("body-kind", "json");
+    await f.wrapper.get('[data-testid="body-content"]').setValue('{"saved":1}');
+    await f.saved();
+    await f.choose("body-kind", "none");
+    expect(hasAlternateBody(f.online.editorApi!.contract.request)).toBe(false);
+    await f.choose("body-kind", "json");
+    expect(f.online.editorDirty).toBe(false);
+    await f.choose("body-kind", "multipart");
+    await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    const panel = f.wrapper.get('[role="tabpanel"].ant-tabs-tabpane-active');
+    await panel.get('[data-testid="kv-key"]').setValue("caption");
+    await panel.get('[data-testid="kv-value"]').setValue("saved caption");
+    await f.saved();
+    await f.choose("body-field-kind-0", "file");
+    expect(hasAlternateBody(f.online.editorApi!.contract.request)).toBe(false);
+    await f.choose("body-field-kind-0", "text");
+    expect(f.online.editorDirty).toBe(false);
+  });
+
   it("XR-09 删除后只读查看其他 GraphQL 操作变量，离开原账户时不再显示", async () => {
     const f = await fixture();
     await f.tab("body");
@@ -163,6 +185,7 @@ describe("在线接口真实契约编辑", () => {
     buffer.removed = true;
     await flushPromises();
     expect(f.wrapper.get('[data-testid="online-removed-draft"]').text()).toContain("cannot send or save");
+    expect(f.wrapper.get('[data-testid="body-kind"]').text()).toContain("At deletion");
     expect(f.wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
     expect(f.wrapper.find('[data-testid="body-kind"] input[value="xml"]').exists()).toBe(false);
     await f.choose("body-kind", "urlencoded");

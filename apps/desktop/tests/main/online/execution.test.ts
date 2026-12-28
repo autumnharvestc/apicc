@@ -13,7 +13,7 @@ import { createDesktopDebugHistoryStore } from "../../../src/main/debugHistory.j
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import type { OnlineDirectoryWrite, OnlineExecutionContext, OnlineExecutionInput } from "../../../src/shared/online/execution.js";
-import { ContractWorkspaceSchema, encodeContractProjectFiles } from "@apicc/core";
+import { ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema, encodeContractProjectFiles } from "@apicc/core";
 import { projectSaveDependencies } from "@apicc/core/collaboration/project-save";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { projectAssetsManifestHash } from "@apicc/execution/host";
@@ -26,7 +26,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPluginsRuntime } from "../../../src/main/plugins/runtime.js";
-import { OnlineLocalResultSchema } from "../../../src/shared/online/execution.js";
+import { OnlineLocalResultSchema, OnlineReportSchema } from "../../../src/shared/online/execution.js";
+import { debugSubmissionLink } from "../../../src/renderer/src/stores/onlineDebugHistory.js";
 import { createIpcDeps } from "../../../src/main/ipc.js";
 import { createSession } from "../../../src/main/session.js";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
@@ -759,6 +760,43 @@ describe("online execution main boundary", () => {
       expect(f.requests.find(row => row.url.endsWith('/jobs') && row.method === 'POST')?.body).toMatchObject({ runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } }, preparation: { dispatchKind: 'dedicated-task', stressBinding: { stage: 'compiled-limits', reservation: { jobs: 1, processes: 3, vus: 2, requestConcurrency: 8, maxRps: 1000, metricMemoryBytes: 201326592 } } } });
     } finally { await f.host.close(); }
   });
+  it("ST-06 retains a cancelled stress report after the first observed request with no second iteration", async () => {
+    let received = 0;
+    const target = createServer(() => { received++; });
+    await new Promise<void>(resolve => target.listen(0, "127.0.0.1", resolve));
+    const address = target.address(); if (!address || typeof address === "string") throw Error("Missing test listener");
+    const origin = "http://127.0.0.1:" + address.port;
+    const { project, assets } = assetsFixture(project => {
+      const collection = project.collections[0]!, asset = collection.apis[0]!;
+      asset.contract.request.baseUrl = origin; asset.contract.request.path = "/slow"; asset.contract.request.auth = { kind: "none" };
+      if (asset.contract.request.protocol === "http") asset.contract.request.body = { kind: "none" };
+      project.stressPolicy = { ...project.stressPolicy, trustedOrigins: [origin] };
+      const plan = StressPlanSchema.parse({ formatVersion:1, target:{kind:"case",collectionId:collection.id,apiId:asset.contract.id,caseId:asset.cases[0]!.id},
+        load:{kind:"constant-vus",vus:1},maxVus:1,gracefulStopMs:300,termination:{maxIterations:2} });
+      project.stressPlans = [{ formatVersion:1,id:"stop-local",name:"Two iterations",updatedAt:1,plan }];
+    });
+    const f = await fixture(url => url.endsWith("/execution-agents") ? Response.json({ agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:"0",policy:defaultPolicyConfig })
+      : url.endsWith("/execution-snapshots") ? Response.json({ snapshotId:"66",createdByUserId:"7",assets })
+      : url.endsWith("/local-materials") ? Response.json({ snapshotId:"66",scope:context.scope,credentials:[],attachments:[] }) : undefined);
+    const runId = randomUUID(), location = { kind:"local" as const };
+    try {
+      const pending = f.host.handle({ context,operation:"run",runId,location,target:{kind:"stress",plan:project.stressPlans![0]!.plan},
+        expectedVersion:"1",runConfig:{jobTimeoutMs:30000,stress:{workerCount:1,confirmedTargetOrigins:[origin]}},
+        materials:{projectId:"33",credentials:[],attachments:[]},localOnlyRefIds:[] }).catch(error => error);
+      await vi.waitFor(() => expect(received).toBe(1), { timeout:15000 });
+      const receipt = await f.host.handle({context,operation:"cancel",runId,location});
+      expect(receipt).toMatchObject({ runId, output:{kind:"stress",result:{projectId:project.id,verdict:{status:"aborted"},load:{stopReason:"user"},iterations:{started:1},requests:{started:1}}} });
+      expect(await pending).toEqual(receipt);
+      await expect(f.host.handle({context,operation:"run",runId,location,target:{kind:"suite",suiteId:randomUUID(),allowDraft:false},
+        expectedVersion:"1",runConfig:{},materials:{projectId:"33",credentials:[],attachments:[]},localOnlyRefIds:[]})).rejects.toThrow("run-already-started");
+      expect(await f.host.handle({context,operation:"report",runId,location})).toEqual(receipt);
+      expect(received).toBe(1);
+      expect(f.host.hasActiveLocalStress()).toBe(false);
+    } finally {
+      await f.host.close(); target.closeAllConnections();
+      await new Promise<void>(resolve => target.close(() => resolve()));
+    }
+  });
   // Ignoring stressRun or executing in main silently loses topology and process ownership.
   it.each([1, 2])('uses an exclusive real local stress process tree for workerCount=%i and waits for every exit', async workerCount => {
     let observedPids: number[] = []; let requests = 0;
@@ -850,6 +888,87 @@ describe("online execution main boundary", () => {
       expect(received).toEqual([Buffer.alloc(5)]);
     } finally { await f.host.close(); target.closeAllConnections(); await new Promise<void>(resolve => target.close(() => resolve())); }
   });
+  it("RA-24 links a stopped online-local debug exchange to exactly one persisted row without allowing automatic resubmission", async () => {
+    const hits: string[] = [];
+    let entered!: () => void;
+    const received = new Promise<void>(resolve => { entered = resolve; });
+    const target = createServer((request, response) => {
+      hits.push(request.method + " " + request.url);
+      if (request.url === "/slow") entered();
+      else response.end("ok");
+    });
+    await new Promise<void>(resolve => target.listen(0, "127.0.0.1", resolve));
+    const address = target.address(); if (!address || typeof address === "string") throw Error("Expected test receiver");
+    const { project, assets } = assetsFixture(project => {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      request.baseUrl = "http://127.0.0.1:" + address.port; request.path = "/saved";
+      if (request.protocol === "http") { request.method = "GET"; request.body = { kind: "none" }; }
+    });
+    const f = await fixture(url => {
+      if (url.endsWith("/execution-agents")) return Response.json({ agents: [], defaultAgentId: null, canManageScripts: false, policyVersion: "0", policy: defaultPolicyConfig });
+      if (url.endsWith("/execution-snapshots")) return Response.json({ snapshotId: "66", createdByUserId: "7", assets });
+      if (url.endsWith("/local-materials")) return Response.json({ snapshotId: "66", scope: context.scope, credentials: [], attachments: [] });
+      if (url.endsWith("/assets")) return Response.json(assets);
+    });
+    const privateRoot = mkdtempSync(join(tmpdir(), "apicc-ra24-history-"));
+    const history = () => createDesktopDebugHistoryStore({ privateRoot, partition: "online" });
+    const host = createOnlineExecutionHost({ session: f.session, fetch: f.fetcher, debugHistory: history });
+    const collection = project.collections[0]!, asset = collection.apis[0]!;
+    const locator = { workspaceId: "11", groupId: "22", projectId: project.id, collectionId: collection.id, folderIds: [], apiId: asset.contract.id };
+    const list = async () => DebugHistoryPageSchema.parse(await host.handle({ operation: "debugHistoryList", context, locator, offset: 0 })).items;
+    const confirmNewSubmission = vi.fn((_previousRunId: string) => false);
+    const store = createOnlineExecutionStore({ onlineExecution: input => host.handle(input) }, { confirmNewSubmission });
+    const send = (path: string) => store.run({ kind: "debug", invocation: { mode: "request", locator,
+      request: { ...asset.contract.request, path }, parameters: {}, fields: [] } });
+    try {
+      store.activate(context);
+      store.visible = true;
+      expect(store.acceptDirectoryView(context, { assets: structuredClone(assets), project, problems: [] })).toBe(true);
+      expect(await list()).toEqual([]);
+      store.updateAttachmentPaths({});
+      expect(store.temporaryBindings).toBe(true);
+      const run = send("/slow");
+      await Promise.race([received, run]);
+      expect(hits).toEqual(["GET /slow"]);
+      const runId = store.activeLocalRunId;
+      await Promise.all([store.cancelLocal(), run]);
+      const submission = store.submissions[0]!;
+      expect(submission).toMatchObject({ runId, pending: false, localReport: {
+        executionId: runId, verdict: "cancelled", executionFact: "uncertain", reasonCode: "local-run-cancelled",
+      } });
+      expect(store.temporaryBindings).toBe(false);
+      const linked = debugSubmissionLink(submission);
+      expect(linked).toMatchObject({ result: "aborted", runId: expect.any(String) });
+      const query = { context, location: { kind: "local" as const }, runId };
+      const report = OnlineReportSchema.parse(await host.handle({ ...query, operation: "report" }));
+      expect(report.output).toMatchObject({ kind: "debug", result: { runId: linked!.runId, exchangeTotal: 1 } });
+      const rows = await list();
+      expect(rows).toMatchObject([{ mode: "request", result: "aborted", runId: linked!.runId, apiId: locator.apiId, exchangeTotal: 1 }]);
+      const detail = DebugHistoryReadResultSchema.parse(await host.handle({ context, locator, operation: "debugHistoryGet", historyId: rows[0]!.historyId }));
+      expect(detail.record?.result).toMatchObject({ runId: linked!.runId, outcomes: [{ failureKind: "aborted" }],
+        exchanges: [{ request: { method: "GET", url: expect.stringContaining("/slow") } }] });
+      await send("/after");
+      expect(confirmNewSubmission).toHaveBeenCalledExactlyOnceWith(runId);
+      expect(hits).toEqual(["GET /slow"]);
+      expect(await list()).toEqual(rows);
+      confirmNewSubmission.mockReturnValueOnce(true);
+      await send("/after");
+      expect(hits).toEqual(["GET /slow", "GET /after"]);
+      const complete = store.submissions[0]!;
+      expect(complete.result?.output.kind).toBe("debug");
+      expect(await host.handle({ ...query, operation: "cancel", runId: complete.runId })).toEqual(complete.result);
+      expect(await list()).toHaveLength(2);
+      expect(f.requests.some(entry => entry.method === "PUT")).toBe(false);
+      expect(await host.handle({ context, operation: "assets" })).toMatchObject({ assets: { manifestHash: assets.manifestHash } });
+    } finally {
+      store.setVisible(false);
+      await host.close(); await f.host.close();
+      target.closeAllConnections();
+      await new Promise<void>(resolve => target.close(() => resolve()));
+      rmSync(privateRoot, { recursive: true, force: true });
+    }
+  });
+
   it("keeps active debug sessions alive across the idle horizon and starts idle expiry after the final release", async () => {
     let releaseTarget!: () => void; let entered!: () => void; let requests = 0; let materialReads = 0; let now = 0;
     const enteredTarget = new Promise<void>(resolve => { entered = resolve; });

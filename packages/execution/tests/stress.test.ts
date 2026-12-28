@@ -14,6 +14,11 @@ beforeAll(async () => {
     const path = new URL(request.url!, baseUrl).pathname; const row = path.split("/").at(-1)!;
     const vuId = request.headers["x-test-vu"] as string | undefined;
     seen.push({ row, cookie: request.headers.cookie, ...(vuId ? { vuId } : {}) });
+    if (path.startsWith("/guard/")) {
+      response.writeHead(307, { location: baseUrl.replace("127.0.0.1", "localhost") + "/not-authorized" });
+      response.end();
+      return;
+    }
     if (path.startsWith("/isolation/")) {
       response.setHeader("content-type", "text/plain"); response.setHeader("set-cookie", `session=cookie-private-${vuId}-${row}; Path=/`);
       const end = () => response.end(`other cookie-private-${vuId === "1" ? "2" : "1"}-a`);
@@ -67,6 +72,30 @@ it("reserves delayed timed windows even alongside count-only scenarios", () => {
   expect(() => assertStressExecutionDeadline(prepared, 390000)).not.toThrow();
 });
 const credentialBindings = { versions: { [ids.credential]: "1" }, resolve: () => "credential-private" };
+it.each([1, 2])("RA-01 stops on the first rejected redirect without repeating the initial request (%i workers)", async workerCount => {
+  const { project, plan } = fixture(workerCount);
+  const api = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+  api.contract.request.path = "/guard/{{row}}";
+  api.cases[0]!.requestSettingsOverride = { followRedirects: true, maxRedirects: 2 };
+  // One active VU, including in multi-process mode, so any second receipt is a replay.
+  plan.load = { kind: "constant-vus", vus: 1 };
+  const prepared = prepareExecution({ snapshot: createProjectSnapshot(project), target: { kind: "stress", plan }, profile: "no-script",
+    stressRun: { workerCount, confirmedTargetOrigins: [] } });
+  const data = await prepareTestData(prepared.snapshot, testDataSelectionsForRequests(prepared.snapshot, prepared.selections, prepared.environmentId), { workspaceRoot: process.cwd() });
+  const before = seen.length;
+  const output = await invokeExecution(prepared, { credentialBindings, preparedTestData: data }, { stress: { workers: {
+    count: workerCount, timeoutMs: 15000,
+    configuration: { project, plan, data, token: "credential-private", credentialVersions: credentialBindings.versions, requestSettings: prepared.requestSettings, profile: prepared.profile },
+    argsFor: identity => [fileURLToPath(new URL("./fixtures/stress-worker.mjs", import.meta.url)), identity.runId, identity.workerId],
+  } } });
+  expect.soft(seen.slice(before).map(item => item.row)).toEqual(["a"]);
+  expect(output).toMatchObject({ kind: "stress", result: {
+    incomplete: true, completeness: { execution: { complete: false, reasons: expect.arrayContaining(["execution-failed"]) } },
+    verdict: { passed: false }, load: { stopReason: "execution-failed" },
+    safety: { targetOrigins: expect.arrayContaining([expect.objectContaining({ confirmation: "rejected" })]) },
+  } });
+}, 30000);
+
 it("keeps trial scripts, including VU container setup and cleanup, in the returned report", async () => {
   const { project, plan } = fixture();
   const folder = project.collections[0]!.folders[0]!.folders[0]!;

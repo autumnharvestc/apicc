@@ -61,7 +61,7 @@ export const ReportViewDtoSchema = z.object({ sourceCategory: z.enum(["run", "st
   nodes: z.array(z.object({ id: z.string(), name: z.string(), state: z.string(), durationMs: z.number().nonnegative().optional(), failureKind: z.string().optional(), message: z.string().optional() }).strict()),
   trace: z.array(z.object({ nodeId: z.string().optional(), type: z.string(), state: z.string().optional(), message: z.string().optional(), delayMs: z.number().optional(), attempt: z.number().optional() }).strict()),
   evidence: z.array(z.object({ nodeId: z.string(), status: z.enum(["available", "missing", "not-collected", "masked", "truncated", "unsupported"]), requestBody: z.string().optional(), responseBody: z.string().optional() }).strict()),
-  stress: publicStress.optional(), comparison: StressComparisonSchema.optional(),
+  stress: publicStress.optional(), comparison: StressComparisonSchema.omit({ sources: true, sameRun: true }).optional(),
 }).strict();
 const caseLocator = z.object({ collectionId: z.string(), folderIds: z.array(z.string()), apiId: z.string(), caseId: z.string(), scope: z.string() }).strict();
 const invocationPath = z.array(z.object({ workflowId: z.string(), nodeId: z.string().optional(), branchId: z.string().optional(), iteration: z.number().optional(), handler: z.enum(["onError", "finally"]).optional() }).strict());

@@ -57,6 +57,14 @@ function parseJson(raw: string): unknown | null {
   }
 }
 
+const moduleInvocationId = z.string().uuid();
+/** Module launch IDs help correlate a receipt. Reading a trusted report still requires its scope and digest. */
+export function runSummaryIdentity(report: RunResult): Pick<RunSummaryDTO, "kind" | "invocationId"> {
+  const kind = report.suite ? "suite" : report.workflowId ? "workflow" : report.kind ?? "collection";
+  const id = report.executionIdentity?.invocationId;
+  return kind === "collection" && id && moduleInvocationId.safeParse(id).success ? { kind, invocationId: id } : { kind };
+}
+
 /**
  * 按内容判别单文件摘要（规格 §2 D11，修复 2B 账本「listRuns 对非运行 JSON 产出
  * undefined 摘要」缺口）：先按 RunResult 最小形状（命中 → kind collection），再按
@@ -69,13 +77,13 @@ function summarize(runsDir: string, file: string): RunSummary | null {
     const provenance = evidence ? { archiveProject: evidence.scope, archiveDigest: evidence.sha256 } : {};
     const r = parseRunResult(raw);
     if (r) {
-      return { kind: r.suite ? "suite" : r.workflowId ? "workflow" : r.kind ?? "collection", projectId: r.projectId ?? r.suite?.projectId, ...provenance, file, collectionName: r.collectionName, startedAt: r.startedAt, total: r.total, passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, reportingUnits: r.reportingUnits ?? reportingUnits(r).summary,
+      return { ...runSummaryIdentity(r), projectId: r.projectId ?? r.suite?.projectId, ...provenance, file, collectionName: r.collectionName, startedAt: r.startedAt, total: r.total, passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, reportingUnits: r.reportingUnits ?? reportingUnits(r).summary,
         reportingMode: r.reportingMode, logicalVerdict: r.moduleStopped === true ? "aborted" : r.suite?.verdict ?? r.workflow?.verdict };
     }
     const s = parseStressReport(raw);
     if (s) {
       // 压测报告 startedAt 为 epoch ms，摘要统一为 ISO 字符串（与集合行同口径排序）。
-      return { ...summarizeStressReport(s, file), ...provenance, ...evidence?.plan };
+      return { ...summarizeStressReport(s, file), ...provenance, ...(isStressReportV2(s) && s.load.trial ? undefined : evidence?.plan) };
     }
     return null;
   } catch {
@@ -86,7 +94,7 @@ function summarize(runsDir: string, file: string): RunSummary | null {
 function summarizeStressReport(s: ReadableStressReport, file: string): StressRunSummaryDTO {
   return { kind: "stress", projectId: s.projectId, file, startedAt: new Date(s.startedAt).toISOString(), totalRequests: s.totalRequests, ok: s.ok, failed: s.failed,
     rps: isStressReportV2(s) ? s.rps.availability === "available" ? s.rps.value : null : s.rps,
-    ...(isStressReportV2(s) ? { formatVersion: 2 as const, ...(s.targetLabel ? { targetLabel: s.targetLabel } : {}), ...(s.load.trial ? { trial: true as const } : {}), verdict: s.verdict.status, target: s.target, completeness: s.completeness, rpsMetric: s.rps } : {}) };
+    ...(isStressReportV2(s) ? { formatVersion: 2 as const, runId: s.runId, ...(s.targetLabel ? { targetLabel: s.targetLabel } : {}), ...(s.load.trial ? { trial: true as const } : {}), verdict: s.verdict.status, target: s.target, completeness: s.completeness, rpsMetric: s.rps } : {}) };
 }
 
 /** Project workbench history is derived only from the same proof used by compare/export. */
@@ -94,7 +102,10 @@ export function listScopedStressRuns(root: string, scope: ProjectLocator): Stres
   const actualRoot = realpathSync(root), parsedScope = ProjectLocatorSchema.parse(scope);
   let files: string[]; try { files = readdirSync(join(actualRoot, '.apicc', 'runs')); } catch { return []; }
   return files.filter(file => file.endsWith('.json')).flatMap(file => {
-    try { return [summarizeStressReport(readScopedStressRun(actualRoot, parsedScope, file), file)]; } catch { return []; }
+    try {
+      const { report, plan } = readScopedStressArchive(actualRoot, parsedScope, file);
+      return [{ ...summarizeStressReport(report, file), ...plan }];
+    } catch { return []; }
   }).sort((a,b) => a.startedAt < b.startedAt ? 1 : -1);
 }
 
@@ -138,19 +149,25 @@ function readArchiveScope(runsDir: string, file: string, content: string) {
   } catch { /* Archives predating scope receipts remain readable. */ }
 }
 export function writeRunScope(root: string, file: string, scope: ProjectLocator): boolean {
+  return !!writeRunScopeDigest(root, file, scope);
+}
+export function writeRunScopeDigest(root: string, file: string, scope: ProjectLocator): string | undefined {
   try {
     const actualRoot = realpathSync(root), name = StressReportFileSchema.parse(file);
     const path = join(actualRoot, '.apicc', 'runs', name);
     const content = readFileSync(path, 'utf8'), report = parseRunResult(content);
-    if (!report || (report.projectId ?? report.suite?.projectId) !== scope.projectId) return false;
-    atomicStressWrite(path + '.scope', JSON.stringify(scopeEvidenceSchema.parse({ formatVersion: 1, root: actualRoot, scope, sha256: contentHash(content) })));
-    return true;
-  } catch { return false; }
+    if (!report || (report.projectId ?? report.suite?.projectId) !== scope.projectId) return;
+    const sha256 = contentHash(content);
+    atomicStressWrite(path + '.scope', JSON.stringify(scopeEvidenceSchema.parse({ formatVersion: 1, root: actualRoot, scope, sha256 })));
+    return sha256;
+  } catch { return undefined; }
 }
-export function readScopedRun(root: string, scope: ProjectLocator, file: string, maxBytes: number): RunResult {
+export function readScopedRun(root: string, scope: ProjectLocator, file: string, maxBytes: number, expectedDigest?: string): RunResult {
   const runs = join(realpathSync(root), '.apicc', 'runs');
   const content = readStressFile(join(runs, StressReportFileSchema.parse(file)), maxBytes);
-  const verified = readArchiveScope(runs, file, content)?.scope;
+  const receipt = readArchiveScope(runs, file, content);
+  const verified = receipt?.scope;
+  if (expectedDigest && receipt?.sha256 !== expectedDigest) throw new Error("ai-report-changed");
   const report = parseRunResult(content);
   if (!report || !verified || verified.workspaceId !== scope.workspaceId || verified.groupId !== scope.groupId || verified.projectId !== scope.projectId
       || (report.projectId ?? report.suite?.projectId) !== scope.projectId) throw new Error('ai-report-unattributable');
@@ -180,6 +197,9 @@ function readStressFile(path: string, maxBytes?: number): string {
   } finally { closeSync(fd); }
 }
 export function readScopedStressRun(root: string, scope: ProjectLocator, file: string, trusted: { maxBytes: number } | undefined = undefined): ReadableStressReport {
+  return readScopedStressArchive(root, scope, file, trusted).report;
+}
+function readScopedStressArchive(root: string, scope: ProjectLocator, file: string, trusted?: { maxBytes: number }) {
   StressReportFileSchema.parse(file); const parsedScope = ProjectLocatorSchema.parse(scope), actualRoot = realpathSync(root);
   const reportPath = join(actualRoot, ".apicc", "runs", file);
   try {
@@ -187,6 +207,11 @@ export function readScopedStressRun(root: string, scope: ProjectLocator, file: s
     if (evidence.root !== actualRoot || evidence.scope.workspaceId !== parsedScope.workspaceId || evidence.scope.groupId !== parsedScope.groupId || evidence.scope.projectId !== parsedScope.projectId || evidence.sha256 !== contentHash(content)) throw new Error("scope mismatch");
     const report = parseCoreStressReport(JSON.parse(content));
     if (report.projectId && report.projectId !== parsedScope.projectId) throw new Error("project mismatch");
-    return report;
+    // Only use the receipt covering these exact bytes, never a plan ID copied into imported content.
+    if (isStressReportV2(report)) {
+      delete report.recordedPlan;
+      if (evidence.plan && !report.load.trial) report.recordedPlan = { id: evidence.plan.planId, revision: evidence.plan.planRevision };
+    }
+    return { report, plan: isStressReportV2(report) && report.load.trial ? undefined : evidence.plan };
   } catch { throw new Error("压测报告归属未证明或内容已改变；请选择当前项目已保存的报告"); }
 }

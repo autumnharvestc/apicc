@@ -1,16 +1,21 @@
+import { evidenceStop } from "./evidenceStop.js";
 import { reactive } from "vue";
 import type { DatasetAsset, EvidenceIdentity, SuiteAsset, SuiteRunOverrides } from "@apicc/core";
 import type { ApiccApi, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
-import type { AssertionOperatorDTO, EvidenceInvocation, LocalSuitePreview, SuiteInvocation, SuiteOutput, TestingAssets } from "../../../shared/testing.js";
+import type { AssertionOperatorDTO, EvidenceDraftGuard, EvidenceInvocation, LocalSuitePreview, SuiteInvocation, SuiteOutput, TestingAssets } from "../../../shared/testing.js";
 import { LocalWorkspaceError, type LocalWorkspaceFailure } from "../../../shared/workspace-refresh.js";
 import { currentDiskRead, diskProject, sameDiskValue, type DiskDraftConflict } from "./diskDrafts.js";
 import { localTestingDependencies } from "../../../shared/workspace-testing-dependencies.js";
 import { mergeTestingDraft, type TestingDraftConflict } from "./onlineTestingDraft.js";
 
+type SuiteReport = SuiteOutput & {
+  rerun?: { input: EvidenceInvocation; result?: Awaited<ReturnType<ApiccApi["rerunEvidence"]>>; failed?: boolean; cancelUnconfirmed?: boolean };
+};
+
 type SavedSuiteLaunch = { context: TestingAssets["context"]; suiteId: string; preview: LocalSuitePreview };
 
-export function createTestingStore(api: ApiccApi, options: { retainDrafts?: boolean; onlineView?: () => TestingAssets; confirmDiscard: () => boolean; getActive?: () => { root: string; project: ProjectLocator; readOnly: boolean } | null }) {
+export function createTestingStore(api: ApiccApi, options: { guardEvidence?: EvidenceDraftGuard; retainDrafts?: boolean; onlineView?: () => TestingAssets; confirmDiscard: () => boolean; getActive?: () => { root: string; project: ProjectLocator; readOnly: boolean } | null }) {
   let generation = 0;
   let activeKey = "";
   let readonlyOverride = false;
@@ -88,7 +93,7 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
     resultBasis: "",
     preview: null as LocalSuitePreview | null,
     previewing: false,
-    result: null as SuiteOutput | null,
+    result: null as SuiteReport | null,
     evidenceMode: "failures" as "none" | "failures" | "all",
     importText: "", importFormat:"json" as "json" | "csv",
     importPreview: null as Pick<DatasetAsset, "columns" | "rows"> | null,
@@ -552,15 +557,44 @@ export function createTestingStore(api: ApiccApi, options: { retainDrafts?: bool
       if (!store.current || !store.view) throw new Error("当前项目不可用");
       return api.inspectEvidence({ context: clone(store.view.context), identity: clone(identity), invocationId: crypto.randomUUID() });
     },
-    async rerunEvidence(identity: EvidenceIdentity) {
+    async rerunEvidence(identity: EvidenceIdentity, expectedPreviewDigest?: string) {
       if (activeRun || changing) return;
       if (!store.current || !store.view || store.dirty) throw new Error("请先保存或丢弃当前草稿；重跑不会自动保存");
-      const input: EvidenceInvocation = clone({ context: store.view.context, identity, invocationId: crypto.randomUUID() }); const token = generation;
-      const execution = { input, completion: Promise.resolve(), cancel: () => api.cancelEvidence(clone(input)) };
-      activeRun = execution; store.running = true;
+      const input: EvidenceInvocation = clone({ context: store.view.context, identity, invocationId: crypto.randomUUID(), expectedPreviewDigest }); const token = generation;
+      let started = false, cancelled = false;
+      const suiteReport = store.result;
+      if (!suiteReport || !store.suite) return;
+      const requestCancel=evidenceStop(async()=>{
+        if(!started){cancelled=true;return true;}
+        return api.cancelEvidence(clone(input));
+      });
+      const execution = { input, completion: Promise.resolve(), cancel: async () => {
+        const accepted=await requestCancel();
+        const attempt=suiteReport.rerun;
+        if(attempt && attempt.input.invocationId===input.invocationId && !attempt.result && !attempt.failed)
+          attempt.cancelUnconfirmed=!accepted;
+        return accepted;
+      } };
+      activeRun = execution;
+      store.runningSuiteId = store.suite.id;
+      store.running = true;
+      suiteReport.rerun = { input };
+      const current = () => token === generation && store.current && store.result === suiteReport;
       execution.completion = (async () => {
-        try { const result = await api.rerunEvidence(input); if (token === generation && store.current) { store.result = { context: input.context, invocationId: input.invocationId, result }; store.error = ""; } }
-        catch (error) { if (token === generation && store.current) store.error = message(error); throw error; }
+        try {
+          if (options.guardEvidence) {
+            const scope = await api.inspectEvidence(input);
+            if (cancelled || !current()) { delete suiteReport.rerun; return; }
+            options.guardEvidence(input, scope);
+          }
+          started = true;
+          const result = await api.rerunEvidence(input);
+          if (current()) { suiteReport.rerun = { input, result }; store.error = ""; }
+        }
+        catch (error) {
+          if (current()) { store.error = message(error); suiteReport.rerun = { input, failed: true }; }
+          throw error;
+        }
         finally { if (activeRun === execution) { activeRun = null; store.runningSuiteId=""; store.running = false; } }
       })();
       return execution.completion;

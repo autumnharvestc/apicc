@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import * as core from "../../src/index.js";
 import { createContractExecutionProject, contractExecutionIds as ids, workflowReportScenarios } from "../helpers/contractExecutionFixtures.js";
 import { jsScriptEngine } from "../../src/sandbox/jsEngine.js";
@@ -264,5 +267,92 @@ describe("B2 suite selection and orchestration", () => {
     const changed = JSON.parse(JSON.stringify(data)); changed.sources[0].rows[0].values.value = "modified";
     await expect(new core.SuiteRunner({ registry: registry(seen) }).run({ snapshot, credentialBindings: credentials, preparedTestData: changed }, plan)).rejects.toThrow();
     expect(seen).toEqual([]);
+  });
+});
+
+describe("exact row suite replay", () => {
+  it("pins query-selected case input bytes across host staging directories", async () => {
+    const { project, testCase } = fixture();
+    delete project.suites![0]!.datasetId;
+    project.suites![0]!.selection = { kind: "query", caseTags: ["smoke"] };
+    testCase.dataDriver = { sourcePath: "rows.csv", format: "csv" };
+    const snapshot = core.createProjectSnapshot(project);
+    const seen: string[] = [];
+    const temp = resolve(tmpdir());
+    const execute = async (plan: ReturnType<typeof core.resolveSuitePlan>, content: string) => {
+      const root = mkdtempSync(join(temp, "apicc-suite-input-"));
+      try {
+        writeFileSync(join(root, "rows.csv"), content);
+        const data = await core.prepareTestData(snapshot, plan.selections, { workspaceRoot: root });
+        return await new core.SuiteRunner({ registry: registry(seen) }).run({ snapshot, credentialBindings: credentials, preparedTestData: data }, plan);
+      } finally {
+        if (dirname(root) !== temp) throw new Error("Unsafe fixture cleanup");
+        rmSync(root, { recursive: true, force: true });
+      }
+    };
+    const csv = "value\nalpha\nbeta\n";
+    const original = await execute(core.resolveSuitePlan(snapshot, suiteId), csv);
+    const entry = original.entries[0]!;
+    const plan = core.resolveSuitePlan(snapshot, suiteId, { rerun: {
+      sourceRunId: original.suiteRunId, projectId: project.id, definitionRevision: snapshot.definitionRevision,
+      dataDigest: entry.rerunDigest!, entryId: entry.entryId, rowIndex: 1,
+    } });
+    expect(entry.entryId).toContain(ids.contract);
+    seen.length = 0;
+    for (const changed of ["value\nbeta\nalpha\n", "value\nalpha\n", "value\n"]) {
+      await expect(execute(plan, changed)).rejects.toThrow();
+      expect(seen).toEqual([]);
+    }
+    const replay = await execute(plan, csv);
+    expect(replay.cases.map(outcome => outcome.row)).toEqual([1]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("/beta|");
+  });
+
+  it.each(["outer", "inner", "plain"] as const)("selects only the original %s source and entry, including index zero", async mode => {
+    const { project, testCase } = fixture();
+    if (mode !== "outer") delete project.suites![0]!.datasetId;
+    if (mode === "inner") testCase.dataDriver = { kind: "dataset", datasetId };
+    const snapshot = core.createProjectSnapshot(project);
+    const seen: string[] = [];
+    const run = async (plan: ReturnType<typeof core.resolveSuitePlan>) => {
+      const data = await core.prepareTestData(snapshot, plan.selections, { workspaceRoot: process.cwd() });
+      return new core.SuiteRunner({ registry: registry(seen) }).run({ snapshot, credentialBindings: credentials, preparedTestData: data }, plan);
+    };
+    const original = await run(core.resolveSuitePlan(snapshot, suiteId));
+    seen.length = 0;
+    for (const i of mode === "plain" ? [0] : [1, 0]) {
+      const suiteRow = mode === "outer" ? i : undefined;
+      const rowIndex = mode === "inner" ? i : undefined;
+      const entry = original.entries.find(e => e.entryId === entryId && e.suiteRow === suiteRow)!;
+      const rerun = { sourceRunId: original.suiteRunId, projectId: project.id, definitionRevision: snapshot.definitionRevision,
+        dataDigest: entry.rerunDigest!, environmentId: original.environmentId, entryId,
+        ...(suiteRow !== undefined ? { suiteRow } : {}), ...(rowIndex !== undefined ? { rowIndex } : {}) };
+      const plan = core.resolveSuitePlan(snapshot, suiteId, { rerun });
+      expect(plan.entries.map(x => x.id)).toEqual([entryId]);
+      const replay = await run(plan);
+      expect(replay.suiteRunId).not.toBe(original.suiteRunId);
+      expect(replay.total).toBe(1);
+      expect(replay.cases).toHaveLength(1);
+      expect(replay.cases[0]!.entryId).toBe(entryId);
+      expect(replay.cases[0]!.suiteRow).toBe(suiteRow);
+      if (mode !== "plain") expect(replay.cases[0]!.row).toBe(i);
+      expect(core.suiteToRunResult(replay).suite?.rerun).toEqual(rerun);
+      expect(seen).toHaveLength(1);
+      if (mode !== "plain") expect(seen[0]).toContain(i === 1 ? "/two|" : "/one|");
+      expect(replay.entries[0]!.rerunDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(replay.entries[0]!.rerunDigest).not.toBe(entry.rerunDigest);
+      seen.length = 0;
+      for (const invalid of [
+        { entryId: workflowEntryId }, { entryId: "missing" }, { dataDigest: "sha256:" + "0".repeat(64) },
+        { definitionRevision: "a".repeat(64) }, { environmentId: datasetId }, { projectId: datasetId },
+        { sourceRunId: entryId }, { rowIndex: 2 }, { suiteRow: 2 }, { rowIndex: 0, suiteRow: 0 },
+        ...(mode === "plain" ? [{ rowIndex: 0 }, { suiteRow: 0 }] : [{ suiteRow: undefined, rowIndex: undefined }]),
+        ...(mode === "outer" ? [{ suiteRow: 1 - i }] : []),
+      ]) {
+        await expect((async () => run(core.resolveSuitePlan(snapshot, suiteId, { rerun: { ...rerun, ...invalid } })))()).rejects.toThrow();
+        expect(seen).toEqual([]);
+      }
+    }
   });
 });

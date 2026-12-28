@@ -47,12 +47,14 @@ const props = defineProps<{
   openExternalRecord?: () => void;
   externalStop?: () => Promise<void>;
   onlineDraft?: import("../stores/requestCapture.js").RequestSource;
-  externalRun?: (identity: import("../stores/cases.js").CaseIdentity,version?:string,rowIndex?:number) => Promise<void>;
+  externalRun?: (identity: import("../stores/cases.js").CaseIdentity, version?: string, rowIndex?: number, definitionRevision?: string) => Promise<void>;
+  onlineCaseRevision?: string;
   externalRunIssue?: string;
   stressDisabled?: boolean;
   externalSuiteStatus?: { runId: string; state: string; previous?: boolean };
   externalSuitePreview?: (allowDraft: boolean) => import("../execution/launch.js").SuitePlanPreview;
   suiteEnvironmentId?: string;
+  suiteExecution?: import("../stores/onlineExecution.js").OnlineExecutionStore;
   externalSuiteRun?: (allowDraft: boolean) => Promise<void>;
   suggestCases?: () => void;
   caseAvailable?: (identity: import("../stores/cases.js").CaseIdentity) => boolean;
@@ -132,7 +134,10 @@ function showResult() {
 <template>
   <section class="test-view" data-testid="test-view">
     <DatasetPanel v-if="pane === 'datasets' && testing?.current" :testing="testing" :refreshing-disk="refreshingDisk" />
-    <SuitePanel v-else-if="pane === 'suites' && testing?.current" :ai="ai" :external-status="externalSuiteStatus" @external-record="emit('suite-record', $event)" :external-preview="externalSuitePreview" :environment-id="suiteEnvironmentId" :external-run="externalSuiteRun" :external-run-issue="externalRunIssue" :testing="testing" :project-environment="projectEnvironment" :refreshing-disk="refreshingDisk" @open-run-record="emit('open-run-record', $event)" @locate-evidence="emit('locate-evidence', $event)" />
+    <SuitePanel v-else-if="pane === 'suites' && testing?.current" :editor="editor" :case-store="cases" :execution-location="executionLocation" :suite-execution="suiteExecution"
+      :ai="ai" :external-status="externalSuiteStatus" @external-record="emit('suite-record', $event)" :external-preview="externalSuitePreview" :environment-id="suiteEnvironmentId" :external-run="externalSuiteRun" :external-run-issue="externalRunIssue" :testing="testing" :project-environment="projectEnvironment" :refreshing-disk="refreshingDisk" @open-run-record="emit('open-run-record', $event)" @locate-evidence="emit('locate-evidence', $event)">
+      <template #suite-export><slot name="suite-export" /></template>
+    </SuitePanel>
     <!-- 单接口用例：用例面板 + 运行结果内嵌上屏 -->
     <template v-else-if="pane === 'api-cases'">
       <p v-if="interfaceReady === false && interfaceError" class="interface-error" role="alert">{{ t("testWorkbench.loadApiFailed", { error: interfaceError }) }}</p>
@@ -141,7 +146,8 @@ function showResult() {
       </div>
       <EmptyState v-else-if="interfaceReady === false || !editor.api" :text="t(interfaceLoading ? 'testWorkbench.loadingApi' : 'testPresentation.pickInterface')" />
       <template v-else>
-        <CasePanel workbench :import-dataset="importDataset" :refresh-cases="testing?.refreshCases" :online-draft="onlineDraft" :run-context="runContext" :external-stop="externalStop" :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
+        <CasePanel workbench :refresh-rows="testing?.refresh" :definition-revision="externalRun ? onlineCaseRevision : testing?.current ? testing.view?.definitionRevision : undefined"
+          :import-dataset="importDataset" :refresh-cases="testing?.refreshCases" :online-draft="onlineDraft" :run-context="runContext" :external-stop="externalStop" :external-case-run="externalCaseRun" :case-available="caseAvailable" :case-unavailable="caseUnavailable" :external-run="externalRun" :external-run-issue="externalRunIssue" :stress-disabled="stressDisabled" :suggest-cases="suggestCases" :project-environment="projectEnvironment" :can-operate="canOperate" :interface-path="interfacePath" :ai="ai" :editor="editor" :cases="cases" :debug="debug" :report-error="reportError" :read-only="readOnly" :operators="testing?.operators" :datasets="testing?.view?.datasets" :refresh-disk="refreshDisk" :refreshing-disk="refreshingDisk" @stress="(caseId: string) => emit('stress', caseId)" @show-result="showResult">
           <template #after-cases="{previous}">
             <section v-if="run" ref="resultRegion" class="asset-region result-region" data-testid="test-result" tabindex="-1" role="region" :aria-label="t('testWorkbench.result')">
               <div class="region-head">

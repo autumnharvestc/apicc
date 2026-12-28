@@ -195,7 +195,7 @@ describe("StressRunner", () => {
         execute: async () => {
           calls += 1;
           const request = httpRequest("http://example.com/");
-          if (calls === 1) {
+          if (calls === 2) {
             return {
               request, requestStarted: false, requestCompleted: false,
               requestTimeMs: 0, scriptTimeMs: 0, iterationTimeMs: 1,
@@ -220,7 +220,9 @@ describe("StressRunner", () => {
       }),
     });
 
-    const report = await runner.run({ concurrency: 1, maxIterations: 2 });
+    const report = await runner.run({ concurrency: 1, maxIterations: 3 });
+    expect(calls).toBe(2);
+    expect(report.incomplete).toBe(true);
     expect(report.totalRequests).toBe(2);
     expect(report.ok).toBe(1);
     expect(report.failures.config).toBe(1);

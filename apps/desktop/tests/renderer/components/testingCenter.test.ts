@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { computed } from "vue";
+import { evidenceRowKey } from "../../../src/renderer/src/execution/evidenceRows.js";
+import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
+import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
+import { createRequestTabsStore } from "../../../src/renderer/src/stores/requestTabs.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createTestingStore } from "../../../src/renderer/src/stores/testing.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
@@ -11,6 +16,10 @@ import { contractAssetFixture } from "../helpers/contract-assets.js";
 import DatasetPanel from "../../../src/renderer/src/components/DatasetPanel.vue";
 import CaseRequestFields from "../../../src/renderer/src/components/CaseRequestFields.vue";
 import SuitePanel from "../../../src/renderer/src/components/SuitePanel.vue";
+import TestView from "../../../src/renderer/src/components/TestView.vue";
+import LocalRunLaunch from "../../../src/renderer/src/components/LocalRunLaunch.vue";
+import { localLaunchProps } from "../../helpers/localLaunchProps.js";
+import { useRunStore } from "../../../src/renderer/src/stores/run.js";
 import TestSidebar from "../../../src/renderer/src/components/TestSidebar.vue";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 enableAutoUnmount(afterEach);
@@ -66,6 +75,29 @@ describe("current project testing center", () => {
     store.dataset!.rows.push({value:9});
     store.applyImport();
     expect(store.dataset!.rows).toEqual([{value:9}]);
+    expect(store.importPreview).toBeNull();
+  });
+  it.each(["json", "csv"] as const)("keeps a pending %s import on collapse until explicitly cancelled", async format => {
+    const { store, mountDataset } = await testingCenter();
+    await store.newDataset("Fold");
+    const panel = mountDataset(), details = panel.get("details.exchange");
+    const source = format === "csv" ? "name\nalpha" : '[{"name":["alpha"]}]';
+    await panel.get(".exchange select").setValue(format);
+    await panel.get('[data-testid="dataset-import-content"]').setValue(source);
+    await panel.get('[data-testid="dataset-import-preview"]').trigger("click");
+    await flushPromises();
+    const preview = store.importPreview;
+    expect(preview?.rows).toHaveLength(1);
+    for (const open of [true, false, true]) {
+      (details.element as HTMLDetailsElement).open = open;
+      await details.trigger("toggle");
+      expect(store.importText).toBe(source);
+      expect(store.importPreview).toEqual(preview);
+      expect(store.dataset!.rows).toEqual([]);
+      expect(store.dirty).toBe(true);
+    }
+    await panel.get('[data-testid="dataset-import-cancel"]').trigger("click");
+    expect(store.importText).toBe("");
     expect(store.importPreview).toBeNull();
   });
   it('audit repair invalidates import preview and its in-flight response when the source text changes', async () => {
@@ -245,9 +277,11 @@ describe("current project testing center", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       i18n.global.locale.value = locale; await flushPromises();
       const table = panel.get('[data-testid="dataset-import-table"]');
-      expect(table.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text()))).toEqual([
-        ['0', 'null'], ['false', locale === 'zh-CN' ? '缺字段' : 'Missing'], ['""', '{"label":"passed"}'],
+      expect(table.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.find('summary').exists() ? cell.get('summary').text() : cell.text()))).toEqual([
+        ['0', 'null'], ['false', locale === 'zh-CN' ? '缺字段' : 'Missing'], ['""', locale === 'zh-CN' ? '对象 · 1 个字段' : 'Object · 1 field'],
       ]);
+      expect((table.get('details').element as HTMLDetailsElement).open).toBe(false);
+      expect(table.get('details code').text()).toEqual('{"label":"passed"}');
       expect(store.dataset!.rows).toEqual([]);
     }
     await panel.get('[data-testid="dataset-import-apply"]').trigger('click');
@@ -297,6 +331,85 @@ describe("current project testing center", () => {
     expect(panel.find('button[aria-label="Delete row 101"]').exists()).toBe(false);
     store.view!.readOnly = true; await flushPromises();
     expect(panel.get('button[aria-label="Delete row 1"]').attributes('disabled')).toBeDefined();
+  });
+  it.each(["test", "launch"])("RA-13 local %s checks resolved suite members, including the first run without a preview", async entry => {
+    const sent: string[] = [];
+    const { store, api, root, apiLocator, projectLocator, i18n } = await testingCenter({
+      name: "saved-suite", canHandle: () => true, close: async () => {},
+      execute: async request => {
+        sent.push(new URL(request.url).pathname);
+        return { status: 200, headers: {}, bodyText: "", timeMs: 1 };
+      },
+    });
+    const detail = await api.apiGet(apiLocator);
+    const selected = detail.api.cases[0]!;
+    selected.requestOverride = { ...detail.api.contract.request, path: "/saved-case" };
+    await api.apiSave(apiLocator, detail.api, detail.sourceApiRevision);
+    await store.refresh();
+    await store.newSuite("Saved query");
+    store.suite!.selection = { kind: "query" };
+    await store.save();
+    const workspace = useWorkspaceStore(api);
+    await workspace.open(root);
+    const launch = localLaunchProps(api, workspace, projectLocator);
+    const { editor, cases } = launch;
+    await editor.load(apiLocator);
+    const key = editor.activeKey!;
+    const owner = JSON.stringify([key, editor.sessions[key]!.generation]);
+    const unit = JSON.stringify([owner, selected.id, selected.scope]);
+    cases.overrideDrafts.set(unit, { text: "{", error: "invalid" });
+    i18n.global.locale.value = "zh-CN";
+    const locate = vi.fn();
+    const global = { plugins: [i18n], provide: entry === "test" ? { openTestUsage: locate } : { openLaunchTarget: locate } };
+    const panel = entry === "test"
+      ? mount(TestView, { props: { editor, cases, testing: store, pane: "suites", reportError: vi.fn() }, global })
+      : mount(LocalRunLaunch, { props: { ...launch, workspace, run: useRunStore(api), testing: store,
+        selectedCollectionLocator: null, reportError: vi.fn() }, global });
+    const start = vi.spyOn(api, "runSuite");
+    if (entry === "launch") {
+      await flushPromises();
+      await panel.get('[data-testid="launch-kind"]').setValue("suite");
+      await panel.get('[data-testid="launch-target"]').setValue(true);
+    }
+    const run = panel.get(entry === "test" ? '[data-testid="suite-run"]' : '[data-testid="run-btn"]');
+    const consent = entry === "test" ? '[data-testid="suite-saved-only"]' : '[data-testid="launch-saved-only"]';
+    if (entry === "test") await run.trigger("click");
+    await vi.waitFor(() => expect(panel.find(consent).exists()).toBe(true));
+    expect(run.attributes("disabled")).toBeDefined();
+    await panel.get('[data-testid="suite-draft-target"]').trigger("click");
+    expect(locate).toHaveBeenCalledWith("case", selected.id, { locator: apiLocator, caseId: selected.id, scope: selected.scope });
+    await run.trigger("click");
+    expect(start).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    expect(await api.runsList()).toEqual([]);
+    const choice = panel.get<HTMLInputElement>(consent);
+    await choice.setValue(true);
+    if (entry === "launch") {
+      const preview = api.previewSuite.bind(api);
+      vi.spyOn(api, "previewSuite").mockImplementationOnce(async input => {
+        const result = await preview(input);
+        cases.overrideDrafts.get(unit)!.text = "{{";
+        return result;
+      });
+      await run.trigger("click");
+    } else cases.overrideDrafts.get(unit)!.text = "{{";
+    await vi.waitFor(() => expect(choice.element.checked).toBe(false));
+    expect(start).not.toHaveBeenCalled();
+    await choice.setValue(true);
+    await Promise.all([run.trigger("click"), run.trigger("click")]);
+    await vi.waitFor(() => expect(store.result?.archiveFile).toBeTruthy());
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual(["/saved-case"]);
+    expect(await api.runsList()).toHaveLength(1);
+    expect((await api.apiGet(apiLocator)).api.cases[0]?.requestOverride?.path).toBe("/saved-case");
+    expect(cases.overrideDrafts.get(unit)?.text).toBe("{{");
+    expect(choice.element.checked).toBe(false);
+    expect(run.attributes("disabled")).toBeDefined();
+    cases.overrideDrafts.delete(unit);
+    cases.overrideDrafts.set(JSON.stringify([owner, selected.id, "other-scope"]), { text: "{", error: "invalid" });
+    await flushPromises();
+    expect(panel.find(consent).exists()).toBe(false);
+    expect(run.attributes("disabled")).toBeUndefined();
   });
   it.each([false, true])("U-01 binds a file-backed test preview to its exact data, options and owner (readonly=%s)", async readOnly => {
     const sent: string[] = [];
@@ -411,6 +524,47 @@ describe("current project testing center", () => {
     expect(table.get('tbody [title]').attributes('title')).toContain(item.locator.apiId);
     expect(table.get('tbody tr').findAll('td')[1]!.text()).toBe(String(store.preview!.entries[0]!.plannedExecutions));
     i18n.global.locale.value = 'zh-CN'; await flushPromises(); expect(table.text()).toContain('用例');
+  });
+  it.each([false, true])("keeps the suite verdict, row and cancellation handle separate from a rerun (cancel=%s)", async cancel => {
+    const { store, api, mountSuite, i18n } = await testingCenter();
+    i18n.global.locale.value = "zh-CN";
+    await store.newSuite("Original");
+    await store.save();
+    const context = store.view!.context;
+    const suiteRunId = crypto.randomUUID();
+    const identity = { projectId: context.project.projectId, definitionRevision: "rev", rowIndex: 1, suiteRunId,
+      entryId: crypto.randomUUID(), locator: { ...store.view!.cases[0]!.locator, caseId: store.view!.cases[0]!.caseId, scope: 'base' } };
+    const prior = { collectionName: "Original", total: 2, passed: 1, failed: 1, cases: [],
+      suite: { suiteRunId, projectId: identity.projectId, definitionRevision: "rev", verdict: "failed", total: 2, passed: 1, failed: 1, skipped: 0, entries: [] } } as const;
+    store.result = { invocationId: suiteRunId, context, result: JSON.parse(JSON.stringify(prior)) };
+    const wait = deferred<Awaited<ReturnType<typeof api.rerunEvidence>>>();
+    const start = vi.spyOn(api, "rerunEvidence").mockReturnValue(wait.promise);
+    const stop = vi.spyOn(api, "cancelEvidence").mockResolvedValue(true);
+    const panel = mountSuite();
+    const running = store.rerunEvidence(identity);
+    await flushPromises();
+    expect(start).toHaveBeenCalledOnce();
+    expect(panel.get('[data-testid="suite-rerun"]').text()).toContain("第 2 行");
+    expect(panel.get('[data-testid="suite-run-status"]').text()).toContain("失败");
+    const button = panel.get('[data-testid="suite-cancel"]');
+    if (cancel) {
+      stop.mockRejectedValueOnce(new Error("transport"));
+      await button.trigger("click");await flushPromises();
+      expect(stop).toHaveBeenCalledExactlyOnceWith(start.mock.calls[0]![0]);
+      expect(panel.get('[data-testid="suite-rerun"]').text()).toContain("取消未确认");
+      await button.trigger("click");await flushPromises();
+      expect(stop).toHaveBeenCalledTimes(2);
+      expect(stop).toHaveBeenLastCalledWith(start.mock.calls[0]![0]);
+    }
+    wait.resolve({ collectionId: "module", collectionName: "row", startedAt: "2026-01-01", finishedAt: "2026-01-01", cases: [],
+      total: cancel ? 0 : 1, failed: 0, passed: cancel ? 0 : 1, ...(cancel ? { moduleStopped: true as const } : {}), archiveFile: "row.json" });
+    await running;
+    await flushPromises();
+    expect(store.result?.result).toEqual(prior);
+    expect(panel.find('[data-testid="suite-cancel"]').exists()).toBe(false);
+    expect(panel.get('[data-testid="suite-rerun"]').text()).toContain(cancel ? "已停止" : "通过");
+    await panel.get('[data-testid="suite-rerun-open"]').trigger("click");
+    expect(panel.emitted("open-run-record")?.[0]?.[0]).toMatchObject({ id: "row.json" });
   });
   it("does not offer either cancellation control when a different suite is running", async () => {
     const { store, i18n } = await testingCenter(); await store.newSuite("B"); await store.save();
@@ -893,4 +1047,159 @@ it("uses the revision after a case save when making the next dataset",async()=>{
   await store.newDataset("after-edit");await store.save();
   expect(store.diskConflict).toBeFalsy();
   expect(store.view!.datasets.some(d=>d.name==="after-edit")).toBe(true);
+});
+
+async function locatedDatasetCase(withTab = false, manual = false) {
+  const { store, api, root, apiLocator, projectLocator, group, i18n } = await testingCenter();
+  await store.newDataset("Orders");
+  store.dataset!.columns = ["name"];
+  store.dataset!.rows = [{ name: "alpha" }, { name: "beta" }];
+  await store.save();
+  const detail = await api.apiGet(apiLocator), item = detail.api.cases[0]!;
+  item.dataDriver = { kind: "dataset", datasetId: store.dataset!.id };
+  await api.apiSave(apiLocator, detail.api, detail.sourceApiRevision);
+  await store.refresh();
+  const workspace = useWorkspaceStore(api);
+  await workspace.open(root);
+  const launch = localLaunchProps(api, workspace, projectLocator);
+  const { editor, cases } = launch;
+  await editor.load(apiLocator);
+  const tabs = withTab ? createRequestTabsStore({
+    getContext: () => ({ root, project: projectLocator }), isDirty: () => false, isRunning: () => false,
+    confirmClose: async () => true, cancelRun: async () => true, evict: () => {},
+  }) : undefined;
+  tabs?.open({ kind: "asset", locator: apiLocator });
+  const debug = tabs ? useDebugStore(api, editor, () => ({ root, readOnly: false }), tabs) : launch.debug;
+  const position = newWorkbenchPosition(), identity = { caseId: item.id, scope: item.scope };
+  const revision = (await api.apiGet(apiLocator)).sourceProjectRevision;
+  if (!manual) position.evidenceRows[evidenceRowKey(apiLocator, identity)] = { index: 1, outer: false, revision };
+  i18n.global.locale.value = "zh-CN";
+  const start = vi.spyOn(api, "debugStart");
+  const panel = mount(TestView, { props: { editor, cases, debug, testing: store, pane: "api-cases", interfaceReady: true, reportError: vi.fn() },
+    global: { plugins: [i18n], provide: { [workbenchPositionKey]: computed(() => position) } } });
+  await flushPromises();
+  const selector = () => panel.get<HTMLSelectElement>('[data-testid="case-rows"]');
+  const run = () => panel.get('[data-testid="case-run-' + item.id + '"]');
+  if (manual) {
+    expect(panel.find('[data-testid="case-evidence-range"]').exists()).toBe(false);
+    expect(selector().element.value).toBe("");
+    await selector().setValue("1");
+  }
+  expect(selector().element.value).toBe("1");
+  expect(start).not.toHaveBeenCalled();
+  return { panel, selector, run, start, store, api, apiLocator, editor, debug, identity, revision, group };
+}
+
+it.each([false, true])("WQ-10 keeps unchanged rows across unrelated workspace writes and requires a verified source (manual %s)", async manual => {
+  const { api, group, panel, selector, run, store, start } = await locatedDatasetCase(false, manual);
+  const before = store.view!.context.revision;
+  await panel.setProps({ pane: "datasets" });
+  await api.nodeCreate({ kind: "project", parent: group.locator, name: "Other project" });
+  await store.refresh();
+  await panel.setProps({ pane: "api-cases" });
+  await flushPromises();
+  expect(store.view!.context.revision).not.toBe(before);
+  expect(selector().element.value).toBe("1");
+  await run().trigger("click");
+  await flushPromises();
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "case", rowIndex: 1 }), store.view!.context);
+  delete store.view!.definitionRevision;
+  await flushPromises();
+  expect(selector().element.value).toBe("pending");
+  expect(selector().element.disabled).toBe(true);
+  expect(run().attributes("disabled")).toBeDefined();
+});
+
+it.each([
+  ["reorder", false], ["replace", false], ["reorder", true], ["replace", true],
+] as const)("WQ-10 invalidates a range on same-size dataset %s with an open editor (manual %s)", async (change, manual) => {
+  const { panel, selector, run, start, store, api, apiLocator, editor, revision } = await locatedDatasetCase(false, manual);
+  await store.refresh();
+  await flushPromises();
+  expect(selector().element.value).toBe("1");
+  if (change === "replace" && !manual) {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    try { await selector().setValue(""); } finally { confirm.mockRestore(); }
+    expect(selector().element.value).toBe("");
+  }
+  await panel.setProps({ pane: "datasets" });
+  if (change === "reorder") store.dataset!.rows.reverse();
+  else store.dataset!.rows[1] = { name: "gamma" };
+  await store.save();
+  expect((await api.apiGet(apiLocator)).sourceProjectRevision).not.toBe(revision);
+  expect(store.view!.datasets.find(d => d.id === store.dataset!.id)!.rows).toEqual(change === "reorder"
+    ? [{ name: "beta" }, { name: "alpha" }] : [{ name: "alpha" }, { name: "gamma" }]);
+  await editor.load(apiLocator);
+  await panel.setProps({ pane: "api-cases" });
+  await flushPromises();
+  expect(selector().element.value).toBe("pending");
+  if (manual) expect(panel.find('[data-testid="case-evidence-range"]').exists()).toBe(false);
+  else expect(panel.get('[data-testid="case-evidence-range"]').text()).toContain("第 2 行");
+  expect(panel.get(".run-reason").text()).toContain("重新选择执行范围");
+  expect(run().attributes("disabled")).toBeDefined();
+  expect(start).not.toHaveBeenCalled();
+  await selector().setValue("0");
+  await run().trigger("click");
+  await flushPromises();
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "case", rowIndex: 0 }), store.view!.context);
+});
+
+it.each([
+  [false, false], [true, false], [false, true], [true, true],
+] as const)("WQ-10 rechecks the source at dispatch with a request tab %s (manual %s)", async (withTab, manual) => {
+  const { selector, run, start, store, api, editor, debug, identity } = await locatedDatasetCase(withTab, manual);
+  if (withTab && !manual) {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+    try { await selector().setValue(""); } finally { confirm.mockRestore(); }
+    expect(selector().element.value).toBe("");
+  }
+  const read = api.listTestingAssets.bind(api), gate = deferred<void>();
+  const lookup = vi.spyOn(api, "listTestingAssets").mockImplementationOnce(async input => {
+    await gate.promise;
+    return read(input);
+  });
+  try {
+    await run().trigger("click");
+    expect(lookup).toHaveBeenCalledTimes(1);
+    store.dataset!.rows.reverse();
+    await store.save();
+  } finally { gate.resolve(); lookup.mockRestore(); }
+  await flushPromises();
+  expect(start).not.toHaveBeenCalled();
+  expect(debug.caseRunFor(editor, identity)).toMatchObject({ pending: false, error: expect.stringMatching(/重新选择|select a run scope/i) });
+  expect(selector().element.value).toBe("pending");
+  expect(run().attributes("disabled")).toBeDefined();
+  expect(await api.runsList()).toHaveLength(0);
+});
+
+it("WQ-10 rejects a bare row index with no verified selection revision", async () => {
+  const { api, editor, debug, identity, start } = await locatedDatasetCase(false, true);
+  await debug.runCase(editor, identity, undefined, undefined, 1);
+  expect(start).not.toHaveBeenCalled();
+  expect(debug.caseRunFor(editor, identity)).toMatchObject({ pending: false, error: expect.stringMatching(/重新选择|select a run scope/i) });
+  expect(await api.runsList()).toHaveLength(0);
+});
+
+it("WQ-10 refreshes a stale manual choice rejected at dispatch after another editor saves", async () => {
+  const { api, editor, debug, identity, selector, run, store, start } = await locatedDatasetCase(false, true);
+  const context = store.view!.context, other = createTestingStore(api, { confirmDiscard: () => true });
+  await other.activate(context.root, context.project);
+  await other.select("dataset", store.dataset!.id);
+  other.dataset!.rows.reverse();
+  await other.save();
+  expect(store.view!.definitionRevision).not.toBe(other.view!.definitionRevision);
+  expect(selector().element.value).toBe("1");
+  await run().trigger("click");
+  await vi.waitFor(() => expect(debug.caseRunFor(editor, identity)).toMatchObject({ pending: false, error: expect.stringMatching(/重新选择|select a run scope/i) }));
+  await flushPromises();
+  expect(selector().element.value).toBe("pending");
+  expect(run().attributes("disabled")).toBeDefined();
+  expect(start).not.toHaveBeenCalled();
+  expect(await api.runsList()).toHaveLength(0);
+  await vi.waitFor(() => expect(store.view!.definitionRevision).toBe(other.view!.definitionRevision));
+  expect(store.view!.datasets.find(d => d.id === store.dataset!.id)!.rows).toEqual([{ name: "beta" }, { name: "alpha" }]);
+  await selector().setValue("0");
+  await run().trigger("click");
+  await flushPromises();
+  expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "case", rowIndex: 0 }), other.view!.context);
 });

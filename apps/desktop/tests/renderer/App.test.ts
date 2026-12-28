@@ -12,7 +12,7 @@
 //    app-error-close）仍在组件 DOM 内，照旧 wrapper.find。
 // TopBar 现代化（计划 2C 任务 2）适配：3. a-dropdown（语言切换）展开的菜单同样
 //    传送门渲染到 body，菜单项用 langOption（data-locale）查询。
-import { describe, expect, it, beforeAll, afterAll, afterEach, vi } from "vitest";
+import { describe, expect, it, beforeAll, afterAll, afterEach, onTestFinished, vi } from "vitest";
 import { openSchema } from "./components/schemaActions.js";
 import { createStressRunInvoker } from "../../src/shared/types.js";
 import { LocalWorkspaceError } from "../../src/shared/workspace-refresh.js";
@@ -46,6 +46,9 @@ import { createAiBusinessFixture } from './fixtures/aiBusiness.js';
 import OnlineLoginDialog from '../../src/renderer/src/components/OnlineLoginDialog.vue';
 import OnlineProjectAssets from '../../src/renderer/src/components/online/OnlineProjectAssets.vue';
 import ProjectRevisions from '../../src/renderer/src/components/ProjectRevisions.vue';
+import SyncPanel from '../../src/renderer/src/components/sync/SyncPanel.vue';
+import { candidateView as syncCandidate, source as syncSource, receipt as syncReceipt } from "./components/sync/fixtures.js";
+import { defaultSyncPolicyValues } from "@apicc/core/sync/shared";
 import CollaborationPanel from '../../src/renderer/src/components/online/CollaborationPanel.vue';
 import { port as collaborationPort } from './components/collaboration-fixtures.js';
 import { useDebugHistoryStore } from '../../src/renderer/src/stores/debugHistory.js';
@@ -170,7 +173,8 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
 }
 
 /** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
-async function mountOnlineRequestApp(withStress = false, parameterId?: string, destinationId?: string, caseFolder?: string) {
+async function mountOnlineRequestApp(withStress = false, parameterId?: string, destinationId?: string, caseFolder?: string,
+  initialBody: Extract<import("@apicc/core").ApiRequest, { protocol: "http" }>["body"] = { kind: "none" }) {
   const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
   const originals = new Map(names.map(name => [name, failingApi[name]]));
   const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
@@ -179,7 +183,7 @@ async function mountOnlineRequestApp(withStress = false, parameterId?: string, d
   const collection = project.collections[0]!;
   const first = collection.apis[0]!;
   first.contract.metadata.name = 'First request';
-  first.contract.request = { protocol: 'http', method: 'GET', baseUrl: '', path: '/first', pathParams: [], query: [], headers: [], cookies: [], auth: { kind: 'none' }, body: { kind: 'none' } };
+  first.contract.request = { protocol: 'http', method: 'GET', baseUrl: '', path: '/first', pathParams: [], query: [], headers: [], cookies: [], auth: { kind: 'none' }, body: initialBody };
   first.contract.responses = []; first.cases = [];
   const second = structuredClone(first);
   second.contract.id = '00000000-0000-4000-8000-000000000030';
@@ -425,6 +429,86 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     await flushPromises();
     expect(wrapper.get('[data-testid="sync-panel"]').text()).toContain('当前电脑');
     await wrapper.get('[data-testid="topbar-home"]').trigger('click'); await flushPromises(); expect(wrapper.find('[data-testid="sync-panel"]').exists()).toBe(false);
+  });
+
+  it("refreshes the open local API and case after a sync receipt without losing an independent edit", async () => {
+    const transport = failingApi.synchronization;
+    onTestFinished(() => { failingApi.synchronization = transport; });
+    const candidate = syncCandidate();
+    let commit: () => Promise<void>;
+    failingApi.synchronization = async input => {
+      if (input.operation === "sources") return [syncSource];
+      if (input.operation === "settings") return { maxRedirects: 5, policy: defaultSyncPolicyValues, git: "missing", ssh: "missing" };
+      if (input.operation === "check") return candidate;
+      if (input.operation === "apply") {
+        await commit();
+        const result = syncReceipt(input.intentId);
+        result.projectId = result.afterStamp.projectId = candidate.candidate.stamp.projectId;
+        return result;
+      }
+      return [];
+    };
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    const editor = wrapper.getComponent(RequestEditor).props("editor");
+    const locator = editor.locator!;
+    const original = await failingApi.apiGet(locator);
+    try {
+      const request = editor.api!.contract.request;
+      if (request.protocol !== "http") throw Error("Expected HTTP");
+      request.method = "POST";
+      request.body = { kind: "json", content: "4", schema: { kind: "scalar", type: "integer", maximum: 100 } };
+      const generated = editor.api!.cases[0]!;
+      generated.name = "原上界";
+      generated.tags = ["OpenAPI", "maximum"];
+      generated.requestOverride = { ...request, body: { kind: "json", content: "100" } };
+      editor.api!.cases.push({ ...generated, id: crypto.randomUUID(), name: "手写上界", tags: [] });
+      await editor.save();
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await flushPromises();
+      const input = async () => {
+        await wrapper.findAll(".case-choice").find(row => row.text().includes("原上界"))!.trigger("click");
+        await wrapper.get('[data-testid="custom-body"]').trigger("click");
+        return wrapper.get<HTMLTextAreaElement>('[data-testid="case-request-fields"] textarea').element.value;
+      };
+      expect(await input()).toBe("100");
+      editor.api!.cases[1]!.name = "手写草稿";
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await flushPromises();
+      // The synchronization host updates the main process session before
+      // delivering a receipt. Keep the renderer and its real disk refresh active.
+      candidate.candidate.stamp.projectId = locator.projectId;
+      commit = async () => {
+        const { api, sourceApiRevision } = await failingApi.apiGet(locator);
+        if (api.contract.request.protocol !== "http") throw Error("Expected HTTP");
+        api.contract.request.body = { kind: "json", content: "4", schema: { kind: "scalar", type: "integer", maximum: 50 } };
+        api.cases[0]!.requestOverride = { ...api.contract.request, body: { kind: "json", content: "51" } };
+        api.cases[0]!.tags = ["OpenAPI", "above"];
+        await failingApi.apiSave(locator, api, sourceApiRevision);
+      };
+      await openProjectTool(wrapper, "sync-entry");
+      const store = wrapper.getComponent(SyncPanel).props("store");
+      await store.check();
+      store.decide({ changeId: candidate.candidate.changes[0]!.changeId, decision: "take-source" });
+      await store.apply();
+      expect(store.receipt?.status, store.error).toBe("committed");
+      expect(store.refreshError).toBe("");
+      await wrapper.get(".sync-workbench").trigger("keydown", { key: "Escape" });
+      const saved = await failingApi.apiGet(locator);
+      expect(saved.api.cases[0]!.requestOverride).toMatchObject({ body: { content: "51" } });
+      expect(saved.api.cases[1]!.name).toBe("手写上界");
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await flushPromises();
+      expect(await input()).toBe("51");
+      expect(editor.api!.contract.request).toMatchObject({ body: { schema: { maximum: 50 } } });
+      expect(editor.api!.cases[1]!.name).toBe("手写草稿");
+      expect(editor.dirty).toBe(true);
+      expect(editor.sessions[editor.activeKey!]!.sourceApiRevision).toBe(saved.sourceApiRevision);
+    } finally {
+      wrapper.unmount();
+      await failingApi.apiSave(locator, original.api, (await failingApi.apiGet(locator)).sourceApiRevision);
+    }
   });
 
   it("R7 项目工具随目录布局迁移，A 到 B 时同步面板关闭并清旧作用域", async () => {
@@ -1446,6 +1530,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     const scheduling = failingApi.onlineScheduling;
     const execution = failingApi.onlineExecution;
     const reads: string[] = [];
+    const reviews: Array<[string, string]> = [];
     const unexpected: string[] = [];
     const click = async (id: string) => {
       await wrapper.get('[data-testid="' + id + '"]').trigger('click');
@@ -1456,6 +1541,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         if (input.operation === 'options') return scheduleOptions();
         if (input.operation === 'list') return { items: [saved], nextBeforeId: null };
         if (input.operation === 'detail') return saved;
+        if (input.operation === 'review') {
+          reviews.push([input.id, input.expectedVersion]);
+          return { id: saved.id, version: saved.version, snapshotId: saved.execution.snapshotId,
+            snapshotVersion: saved.snapshotVersion, manifestHash: saved.manifestHash,
+            targetName: 'Workflow A', environment: null, destinations: [] };
+        }
         if (input.operation === 'history') {
           const { workspaceId, projectId } = input.context.scope;
           const owner = { workspaceId, projectId, scheduleId: input.id };
@@ -1489,9 +1580,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await click('schedule-original-report');
       expect(wrapper.get('[data-testid="run-pane-records"]').attributes('aria-current')).toBe('page');
       expect(reads).toEqual(['78/79', '78/79']);
+      expect(reviews.length).toBeGreaterThan(0);
+      for (const review of reviews) expect(review).toEqual([saved.id, saved.version]);
       expect(unexpected).toEqual([]);
     } finally {
       failingApi.onlineScheduling = scheduling;
+      failingApi.onlineExecution = execution;
       online.execution.setVisible(false);
       fixture.dispose();
     }
@@ -2998,8 +3092,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { finishRead(); finishWrite(); failingApi.synchronization = synchronization; dispose(); }
   });
 
-  it.each(["path", "hidden JSON"])("XR-09 keeps input entered after online delete confirmation visible but disables the removed target (%s)", async input => {
-    const { wrapper, online, firstPath, dispose } = await mountOnlineRequestApp();
+  it.each(["path", "hidden JSON", "first JSON switch", "first multipart switch"])("XR-09 keeps input entered after online delete confirmation visible but disables the removed target (%s)", async input => {
+    const multipart = input === "first multipart switch";
+    const { wrapper, online, firstPath, dispose } = await mountOnlineRequestApp(false, undefined, undefined, undefined,
+      input === "first JSON switch" ? { kind: "json", content: '{"saved":true}' } : multipart ? { kind: "multipart", entries: [] } : undefined);
     const original = failingApi.onlineExecution;
     const first = online.sessions["11"]!.buffers[firstPath]!;
     let finish!: () => void, deletes = 0;
@@ -3027,20 +3123,37 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(deletes).toBe(1));
       const json = '{"keep":"entered after confirmation"}';
       const kind = (value: string) => wrapper.get<HTMLInputElement>(`[data-testid="body-kind"] input[value="${value}"]`);
+      const partText = () => wrapper.get<HTMLTextAreaElement>('[data-testid="retained-multipart-parts"] textarea').element;
       if (input === "path") await wrapper.get('[data-testid="online-editor-url"]').setValue("/entered-after-confirmation");
       else {
         await wrapper.get('[data-testid="online-tab-body"]').trigger("click");
         await flushPromises();
-        await kind("json").setValue(true);
-        await wrapper.get('[data-testid="body-content"]').setValue(json);
-        await kind("none").setValue(true);
-        expect(first.api!.contract.request).toMatchObject({ body: { kind: "none" } });
+        if (multipart) {
+          await wrapper.get('[data-testid="add-form-row"]').trigger("click");
+          const panel = wrapper.get('[role="tabpanel"].ant-tabs-tabpane-active');
+          await panel.get('[data-testid="kv-key"]').setValue("caption");
+          await panel.get('[data-testid="kv-value"]').setValue("before first switch");
+          await panel.get('[data-testid="body-field-kind-0"]').setValue("file");
+          expect(first.api!.contract.request).toMatchObject({ body: { kind: "multipart", entries: [{ kind: "file" }] } });
+        } else {
+          if (input === "hidden JSON") await kind("json").setValue(true);
+          else expect(wrapper.get<HTMLTextAreaElement>('[data-testid="body-content"]').element.value).toBe('{"saved":true}');
+          await wrapper.get('[data-testid="body-content"]').setValue(json);
+          await kind("none").setValue(true);
+          expect(first.api!.contract.request).toMatchObject({ body: { kind: "none" } });
+        }
       }
       finish();
       await vi.waitFor(() => expect(wrapper.get('[data-testid="online-removed-draft"]').text()).toContain("已删除"));
       if (input === "path") expect(wrapper.get('[data-testid="online-editor-url"]').element).toHaveProperty("value", "/entered-after-confirmation");
+      else if (multipart) {
+        await wrapper.get('[data-testid="online-tab-body"]').trigger("click");
+        expect(partText()).toMatchObject({ value: "before first switch", readOnly: true, disabled: false });
+        expect(first.api!.contract.request).toMatchObject({ body: { entries: [{ kind: "file" }] } });
+      }
       else {
         await wrapper.get('[data-testid="online-tab-body"]').trigger("click");
+        expect(wrapper.get('[data-testid="body-kind"]').text()).toContain("删除时");
         expect(kind("json").element.disabled).toBe(false);
         await kind("json").setValue(true);
         const content = wrapper.get<HTMLTextAreaElement>('[data-testid="body-content"]').element;
@@ -3064,6 +3177,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="online-request-tabs"] .request-tab-close').trigger("click");
       await expectBody("dialog-cancel").trigger("click");
       if (input === "path") expect(first.api!.contract.request.path).toBe("/entered-after-confirmation");
+      else if (multipart) expect(partText().value).toBe("before first switch");
       else {
         await kind("none").setValue(true);
         await kind("json").setValue(true);
@@ -3484,6 +3598,68 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       wrapper.unmount();
       if (saved) await failingApi.nodeDelete({ kind: "api", locator: saved.locator });
     }
+  });
+
+  it("D-04 localizes a rejected endpoint deletion without changing workflow or node names", async () => {
+    const locale = initI18n();
+    locale.setLocale("zh-CN");
+    const wrapper = await mountApp(document.body);
+    const names = "下单 (order-1: 创建, 核对), API: regression (node-2: retry)";
+    const remove = vi.spyOn(failingApi, "nodeDelete").mockRejectedValueOnce(new Error(
+      "Error invoking remote method 'node:delete': Error: Cannot delete referenced API/case; workflow callers remain: " + names));
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const before = wrapper.getComponent(RequestEditor).props("editor").locator!;
+      const saved = await failingApi.apiGet(before);
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("node-delete").trigger("click");
+      await flushPromises();
+      await expectBody("dialog-confirm").trigger("click");
+      const message = () => wrapper.get('[data-testid="app-error"]').text();
+      await vi.waitFor(() => expect(message()).toContain("工作流 · " + names));
+      expect(message()).toContain("仍被使用");
+      expect(message()).not.toMatch(/invoking remote|workflow callers remain|node:delete/);
+      locale.setLocale("en");
+      await flushPromises();
+      expect(message()).toContain("Workflow · " + names);
+      expect(message()).toContain("Resolve these references first");
+      expect(remove).toHaveBeenCalledOnce();
+      expect(await failingApi.apiGet(before)).toEqual(saved);
+    } finally { remove.mockRestore(); wrapper.unmount(); locale.setLocale("zh-CN"); }
+  });
+
+  it("D-04 keeps pending case deletions and names the suite both inline and in the app alert", async () => {
+    const wrapper = await mountApp(document.body);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const name = "回归 / {order}: 测试, 第二组";
+    const save = vi.spyOn(failingApi, "caseDraftSave").mockRejectedValueOnce(new Error(
+      "Error invoking remote method 'case:draft:save': Error: Cannot delete referenced API/case; suite callers remain: " + name));
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="case-name"]').exists()).toBe(true));
+      const panel = wrapper.getComponent(CasePanel);
+      const cases = panel.props("cases"), editor = panel.props("editor");
+      const target = editor.api!.cases[0]!, locator = editor.locator!;
+      const before = await failingApi.apiGet(locator);
+      const kept = cases.addCase({ name: "留在草稿", scope: "base" });
+      expect(cases.removeCase(target.id, target.scope)).toBe(true);
+      cases.select(kept.id, kept.scope);
+      await flushPromises();
+      await wrapper.get('[data-testid="case-commit-deletions"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="case-save-error"]').exists()).toBe(true));
+      for (const id of ["case-save-error", "app-error"]) {
+        const text = wrapper.get(`[data-testid="${id}"]`).text();
+        expect(text).toContain("测试套件 · " + name);
+        expect(text).not.toMatch(/invoking remote|suite callers remain|case:draft:save/);
+      }
+      expect(save).toHaveBeenCalledOnce();
+      expect(save.mock.calls[0]![3]).toEqual([{ caseId: target.id, scope: target.scope }]);
+      expect(cases.pendingNames()).toContain(`${target.name} (${target.scope})`);
+      expect(await failingApi.apiGet(locator)).toEqual(before);
+    } finally { confirm.mockRestore(); save.mockRestore(); wrapper.unmount(); }
   });
 
   it("XR-09 closes the deleted API's tab, retaining the original and never dispatching a request", async () => {
@@ -6080,7 +6256,7 @@ describe("App 测试模块装配（M9-D）", () => {
     const first = editor.api!.cases[0]!;
     const target = cases.addCase({ name: "迟到证据目标", scope: "base" });
     const draft = JSON.stringify(editor.api);
-    const identity = { projectId: locator.projectId, definitionRevision: "historical", locator: {
+    const identity = { projectId: locator.projectId, definitionRevision: "historical", rowIndex: 1, suiteRow: 1, locator: {
       collectionId: locator.collectionId, folderIds: locator.folderIds, apiId: locator.apiId, caseId: target.id, scope: target.scope,
     } };
     await wrapper.get('[data-testid="rail-api"]').trigger("click");
@@ -6134,7 +6310,7 @@ describe("App 测试模块装配（M9-D）", () => {
     const tab = debug.requestTabForSession(editor.activeKey!)!;
     debug.requestTabState(tab).selectedCase = { caseId: editor.api!.cases[0]!.id, scope: "base" };
     const draft = JSON.stringify(editor.api);
-    const identity = { projectId: locator.projectId, definitionRevision: "historical", locator: {
+    const identity = { projectId: locator.projectId, definitionRevision: "historical", rowIndex: 1, suiteRow: 1, locator: {
       collectionId: locator.collectionId, folderIds: locator.folderIds, apiId: locator.apiId, caseId: target.id, scope: target.scope,
     } };
     await wrapper.get('[data-testid="test-tab-suites"]').trigger("click"); await flushPromises();
@@ -6143,6 +6319,8 @@ describe("App 测试模块装配（M9-D）", () => {
     const assertLocated = () => {
       expect(wrapper.get('[data-testid="test-tab-api-cases"]').classes()).toContain("active");
       expect(wrapper.get('[data-testid="case-row"].active .case-choice-name').text()).toBe(target.name);
+      expect(wrapper.get('[data-testid="case-evidence-range"]').text()).toContain("套件第 2 行");
+      expect((wrapper.get('[data-testid="case-rows"]').element as HTMLSelectElement).value).toBe("pending");
       expect(editor.locator).toEqual(locator); expect(JSON.stringify(editor.api)).toBe(draft); expect(editor.dirty).toBe(true);
       expect(memory.test.apiLocator).toEqual(locator); expect(memory.apiTree.lastApiLocator).toEqual(locator);
       expect(wrapper.find('[data-testid="test-navigation-list"] .api-item.active').exists()).toBe(true);

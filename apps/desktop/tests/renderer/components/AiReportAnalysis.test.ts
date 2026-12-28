@@ -526,7 +526,8 @@ it('binds a selected online report row to the exact project, run and case before
   const l=editor.locator!, item=editor.api!.cases[0]!;
   const projectLocator={workspaceId:l.workspaceId,groupId:l.groupId,projectId:l.projectId};
   const execution=createOnlineExecutionStore(api);
-  execution.activate({serverId:"https://member.example.test/api/v1",ownerId:"7",scope:{workspaceId:"11",groupId:"22",projectId:"33"}});
+  const context={serverId:"https://member.example.test/api/v1",ownerId:"7",scope:{workspaceId:"11",groupId:"22",projectId:"33"}};
+  execution.activate(context);
   const locator={collectionId:l.collectionId,folderIds:[...l.folderIds],apiId:l.apiId,caseId:item.id,scope:item.scope};
   const result={collectionId:l.collectionId,collectionName:"report",startedAt:"2026-10-31T01:00:00.000Z",finishedAt:"2026-10-31T01:00:00.001Z",total:1,passed:1,failed:0,
     cases:[{apiId:l.apiId,apiName:"API",caseId:item.id,caseName:item.name,locator,passed:true,durationMs:1,assertions:[],evidence:{state:"collected",response:{status:200}}}]};
@@ -538,6 +539,47 @@ it('binds a selected online report row to the exact project, run and case before
   expect(ai.assertionObservation?.target).toMatchObject({...projectLocator,...locator});
   expect(ai.assertionObservation?.basis).toMatchObject({report:{kind:"online",runId:"owned-online-run"},caseIndex:0});
   expect(ai.assertionObservation?.isCurrent()).toBe(true);
+  const previous=ai.assertionObservation!;
+  const casePanel=mount(CasePanel,{props:{editor,cases:useCasesStore(api,editor),ai},global:{plugins:[createI18nInstance().i18n]}});
+  const basisDisabled=()=>casePanel.get<HTMLOptionElement>('[data-testid="ai-assertion-basis"] option[value="observation"]').element.disabled;
+  await flushPromises();
+  expect(basisDisabled()).toBe(false);
+  execution.setVisible(true);
+  try {
+    api.onlineExecution=async()=>{throw Error("HTTP 403");};
+    await execution.refresh();await flushPromises();
+    expect(previous.isCurrent()).toBe(false);
+    expect(basisDisabled()).toBe(true);
+    const job: import("../../../src/shared/online/execution.js").OnlineJob = {jobId:"11",executionId:"31",agentId:"5",state:"ended",cancelState:"none",executionReleased:true,reportState:"archived",
+      task:{protocolVersion:1,jobId:"11",executionId:"31",scope:context.scope,submittedByUserId:"7",contractProjectId:l.projectId,
+        snapshotId:"66",manifestHash:"a".repeat(64),target:{kind:"suite",suiteId:"00000000-0000-4000-8000-000000000091",allowDraft:false},
+        policyVersion:"0",requiredCoreBuildId:"b".repeat(64),scriptPlanDigest:"c".repeat(64),executionProfile:"no-script",
+        runtimeCompatibilityId:"compatible",dispatchKind:"dedicated-task",requiredCapabilities:["task:suite"]}};
+    const preview={text:"",truncated:false};
+    const evidence={state:"collected" as const,identity:{projectId:l.projectId,definitionRevision:"revision",locator},truncated:false,
+      scriptDiagnostics:"not-collected" as const,response:{status:200,headers:preview,body:preview}};
+    api.onlineExecution=async input=>{
+      if(input.operation==="list") return [job];
+      if(input.operation==="report" && input.runId==="11") return {executionId:"31",verdict:"passed",output:{kind:"suite",
+        result:{...result,cases:[{...result.cases[0]!,evidence}]}}};
+      throw Error("Unexpected operation");
+    };
+    await execution.refresh();
+    expect(execution.jobs).toEqual([job]);
+    await execution.inspect(execution.jobs[0]!);await flushPromises();
+    expect(execution.error).toBe("");
+    expect(basisDisabled()).toBe(true);
+    await panel.get('[data-testid="ai-select-observation"]').trigger('click');
+    const authorized=ai.assertionObservation!;
+    expect(previous.isCurrent()).toBe(false);
+    expect(authorized.basis.report).toMatchObject({kind:"online",runId:"11",location:{kind:"agent",agentId:"5"}});
+    expect(authorized.isCurrent()).toBe(true);
+    expect(basisDisabled()).toBe(false);
+    execution.activate({...context,scope:{...context.scope,projectId:"44"}});
+    execution.activate(context);await flushPromises();
+    expect(authorized.isCurrent()).toBe(false);
+    expect(basisDisabled()).toBe(true);
+  } finally { execution.setVisible(false); }
   execution.activate(null);
   expect(ai.assertionObservation?.isCurrent()).toBe(false);
 });

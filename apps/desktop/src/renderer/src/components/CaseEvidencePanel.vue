@@ -15,7 +15,10 @@ const props = defineProps<{
   caseName?: string;
   disabled?: boolean;
   inspect?: (identity: EvidenceIdentity) => Promise<EvidenceTarget>;
-  rerun?: (identity: EvidenceIdentity) => Promise<unknown>;
+  rerunIssue?: string;
+  rerunScope?: string;
+  rerunRow?: number | null;
+  rerun?: (identity: EvidenceIdentity, previewDigest?:string) => Promise<unknown>;
 }>();
 const emit = defineEmits<{ (event: "locate", identity: EvidenceIdentity): void }>();
 const { t, te, locale } = useI18n();
@@ -29,6 +32,11 @@ const caseLabel = computed(() => props.caseName || identity.value?.locator?.case
 const canInspect = computed(() => !!props.inspect && !!identity.value && !requestOnly.value);
 const target = ref<EvidenceTarget | null>(null);
 const error = ref("");
+const replayIssue = computed(() => {
+  if (props.rerunIssue) return props.rerunIssue;
+  if (!props.rerunScope || !target.value?.available || (!target.value.changed && target.value.definitionRevision)) return;
+  return zh.value ? "无法核对原版本，请重新运行套件" : "Cannot confirm the original revision. Run the suite again.";
+});
 const busy = ref(false);
 let epoch = 0;
 watch(() => [props.evidence, props.inspect, canInspect.value] as const, async () => {
@@ -45,22 +53,34 @@ watch(() => [props.evidence, props.inspect, canInspect.value] as const, async ()
   }
 }, { immediate: true });
 async function rerunTarget() {
-  if (!props.evidence || !props.rerun || !canInspect.value || !target.value?.available || busy.value || props.disabled) return;
+  if (!props.evidence || !props.rerun || replayIssue.value || !canInspect.value || !target.value?.available || busy.value || props.disabled) return;
   const token = epoch;
+  const reviewedIdentity=props.evidence.identity;
   busy.value = true;
   error.value = "";
   try {
-    const i=props.evidence.identity;
-    const row=i.workflowId?i.suiteRow:i.rowIndex;
-    if((i.suiteRunId || i.entryId) && !window.confirm([rerunLabel.value, row===undefined?t("quality.entire"):t("quality.oneRow",{n:row+1}),t("quality.dependencies"), target.value.changed ? t("caseEvidence.changed"):""].filter(Boolean).join("\n")))return;
-    await props.rerun(i);
+    const i=reviewedIdentity;
+    const reviewed=target.value;
+    const row=props.rerunRow !== undefined ? props.rerunRow ?? undefined : i.workflowId ? i.suiteRow : i.suiteRow ?? i.rowIndex;
+    if((i.suiteRunId || i.entryId) && !window.confirm([rerunLabel.value, props.rerunScope, row===undefined?t("quality.entire"):t("quality.oneRow",{n:row+1}),t("quality.dependencies"), reviewed.changed ? t("caseEvidence.changed"):"", reviewed.dataChanged?t("caseEvidence.dataChanged"):""].filter(Boolean).join("\n")))return;
+    if(token!==epoch || reviewed!==target.value)return;
+    if(reviewed.previewDigest)await props.rerun(i,reviewed.previewDigest);
+    else await props.rerun(i);
   }
-  catch (failure) { if (token === epoch) error.value = failure instanceof Error ? failure.message : String(failure); }
+  catch (failure) {
+    if(token!==epoch)return;
+    if(String(failure).includes("evidence-preview-changed")){
+      target.value=null;
+      error.value=t("caseEvidence.previewChanged");
+      const fresh=await props.inspect?.(reviewedIdentity).catch(()=>null);
+      if(token===epoch)target.value=fresh??null;
+    }else error.value=failure instanceof Error?failure.message:String(failure);
+  }
   finally { if (token === epoch) busy.value = false; }
 }
 const rerunLabel = computed(() => {
   if (identity.value?.workflowId) return t("caseEvidence.rerunWorkflow");
-  if (identity.value?.rowIndex !== undefined) return t("caseEvidence.rerunCase");
+  if (props.rerunRow !== null && (identity.value?.rowIndex !== undefined || identity.value?.suiteRow !== undefined)) return t("caseEvidence.rerunCase");
   return zh.value ? "重跑用例" : "Rerun case";
 });
 async function copy() { if (!props.evidence) return; try { await navigator.clipboard.writeText(JSON.stringify(props.evidence, null, 2)); } catch { error.value = t('caseEvidence.copyFailed'); } }
@@ -108,8 +128,10 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
         <span v-for="(part, index) in timingParts" :key="index" class="stat-chip">{{ part }}</span>
       </div>
       <p v-if="target?.available && target.reason==='unverified'" class="notice">{{ t("quality.unverified") }}</p>
-      <p v-if="target?.changed" class="notice warn" data-testid="evidence-revision-changed">{{ t('caseEvidence.changed') }}</p>
-      <p v-if="target && !target.available" class="notice warn">{{ target.reason && target.reason!=="unverified" ? target.reason : t('caseEvidence.unavailable') }}</p>
+      <p v-if="target?.dataChanged" class="notice warn">{{ t("caseEvidence.dataChanged") }}</p>
+      <p v-if="replayIssue" class="notice warn" data-testid="suite-replay-issue">{{ replayIssue }}</p>
+      <p v-else-if="target?.changed" class="notice warn" data-testid="evidence-revision-changed">{{ t('caseEvidence.changed') }}</p>
+      <p v-if="target && !target.available" class="notice warn">{{ target.rowUnavailable ? t('caseEvidence.rowUnavailable') : target.reason && target.reason!=="unverified" ? target.reason : t('caseEvidence.unavailable') }}</p>
       <p v-if="evidence.state === 'omitted' || evidence.truncated" class="notice warn">{{ t('caseEvidence.truncated') }}</p>
 
       <details v-if="!mode && (evidence.consoleStatus || evidence.console?.length)" class="row-console" data-testid="evidence-console">
@@ -196,8 +218,8 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
       <p v-if="!mode && !evidence.consoleStatus && !evidence.console?.length" class="scripts-note">{{ t('caseEvidence.scripts') }} · {{ t(evidence.scriptDiagnostics === 'not-collected' ? 'caseEvidence.scriptNotCollected' : 'caseEvidence.scriptAssertionsOnly') }}</p>
 
       <div v-if="canInspect" class="evidence-actions">
-        <button type="button" :disabled="disabled || busy || !target?.available" data-testid="evidence-locate" @click="emit('locate', evidence.identity)">{{ t('caseEvidence.locate') }}</button>
-        <button v-if="props.rerun" type="button" :disabled="disabled || busy || !target?.available" data-testid="evidence-rerun" @click="rerunTarget">{{ rerunLabel }}</button>
+        <button type="button" :disabled="disabled || busy || (!target?.available && !target?.rowUnavailable)" data-testid="evidence-locate" @click="emit('locate', evidence.identity)">{{ t('caseEvidence.locate') }}</button>
+        <button v-if="props.rerun || rerunIssue" type="button" :title="replayIssue" :disabled="disabled || busy || !!replayIssue || !target?.available" data-testid="evidence-rerun" @click="rerunTarget">{{ rerunLabel }}</button>
       </div>
 
       <details class="raw-data">

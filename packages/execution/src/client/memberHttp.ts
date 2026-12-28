@@ -20,14 +20,18 @@ export function createBoundedMemberFetch(fetcher: typeof fetch = globalThis.fetc
     const response=await fetcher(input,init);const signal=init?.signal;
     signal?.throwIfAborted();
     const limit=response.ok?64*1024*1024:4096;
+    const tooLarge = (): never => {
+      if (response.status===401 || response.status===403) throw new ExecutionHttpError(response.status, 'execution-request-failed');
+      throw new Error('execution-response-too-large');
+    };
     const declared=Number(response.headers.get('content-length'));
-    if(Number.isFinite(declared)&&declared>limit){await response.body?.cancel();throw new Error('execution-response-too-large');}
+    if(Number.isFinite(declared)&&declared>limit){await response.body?.cancel().catch(()=>{});tooLarge();}
     if(!response.body)return response;
     const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
     const abort=()=>{void reader.cancel(signal?.reason).catch(()=>{});};signal?.addEventListener('abort',abort,{once:true});
     try{
       while(true){signal?.throwIfAborted();const part=await reader.read();signal?.throwIfAborted();if(part.done)break;
-        if(part.value.byteLength>limit-size){await reader.cancel();throw new Error('execution-response-too-large');}
+        if(part.value.byteLength>limit-size){await reader.cancel().catch(()=>{});tooLarge();}
         size+=part.value.byteLength;chunks.push(part.value);
       }
       const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
@@ -56,7 +60,12 @@ export function createMemberExecutionRequest(binding: Pick<MemberBinding,'server
       const authenticationDenied = response.status === 401 || response.status === 403;
       signal.throwIfAborted(); if (!authenticationDenied) binding.assertCurrent();
       let raw:unknown;
-      try{raw=response.status===204?undefined:await response.json();}catch{throw new Error('execution-invalid-response');}
+      try { raw=response.status===204?undefined:await response.json(); }
+      catch {
+        if (!authenticationDenied) throw new Error('execution-invalid-response');
+        // Gateways may deny access without a JSON body. Preserve the status only.
+        raw=undefined;
+      }
       signal.throwIfAborted(); if (!authenticationDenied) binding.assertCurrent();
       if (!response.ok) {
         const code = typeof raw === 'object' && raw !== null && 'code' in raw && typeof raw.code === 'string' && (/^[a-z][a-z0-9_-]{0,95}$/.test(raw.code) || (!authenticationDenied && finiteErrorCodes.has(raw.code))) ? raw.code : 'execution-request-failed';

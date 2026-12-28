@@ -173,6 +173,10 @@ const columnKinds = computed(() => {
   }
   return result;
 });
+function nestedSummary(value: JsonValue | undefined) {
+  return Array.isArray(value) ? t("testing.importArray", { count: value.length })
+    : t("testing.importObject", { count: Object.keys(value ?? {}).length });
+}
 function cellText(row: Record<string, JsonValue>, column: string) {
   if (!Object.hasOwn(row, column)) return "";
   return typeof row[column] === "string" ? row[column] : JSON.stringify(row[column]);
@@ -328,7 +332,7 @@ function download() {
       </tbody></table></div>
       <div v-if="pages > 1" class="pagination"><button :aria-label="t('testingUi.previousPage')" :title="t('testingUi.previousPage')" :disabled="page === 0" @click="page--">‹</button><span>{{ page + 1 }} / {{ pages }} · {{ dataset.rows.length }} {{ t('testing.rows') }}</span><button :aria-label="t('testingUi.nextPage')" :title="t('testingUi.nextPage')" data-testid="dataset-page-next" :disabled="page + 1 >= pages" @click="page++">›</button></div>
       <p v-if="!dataset.rows.length" class="hint">{{ t('testing.emptyDraft') }}</p>
-      </div><details class="exchange form-card fold" @toggle="!($event.target as HTMLDetailsElement).open && cancelImport()"><summary>{{ t('testing.importExport') }}</summary>
+      </div><details class="exchange form-card fold"><summary>{{ t('testing.importExport') }}</summary>
         <div class="exchange-controls"><label>{{ t('testingUi.format') }}<select v-model="format"><option>json</option><option>csv</option></select></label>
         <input :aria-label="t('testingUi.sourceFile')" ref="sourceFile" type="file" accept=".csv,.json" :disabled="testing.readOnly" @change="event => loadSource(() => readFile(event))" /></div>
         <textarea v-model="content" :disabled="testing.readOnly" rows="4" data-testid="dataset-import-content" :aria-label="t('testing.importContent')" />
@@ -343,7 +347,11 @@ function download() {
           <p v-if="testing.importPreview.rows.length > importPreviewLimit" role="status" data-testid="dataset-import-limit">
             {{ t(importMode === 'append' ? 'testing.importAppendLimit' : 'testing.importReplaceLimit', { count: testing.importPreview.rows.length, limit: importPreviewLimit }) }}
           </p>
-          <div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,importPreviewLimit)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
+          <div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,importPreviewLimit)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column" :title="t('testAssets.types.' + kindOf(row, column))">
+            <span v-if="!Object.hasOwn(row, column)" class="hint">{{ t('testing.missing') }}</span>
+            <details v-else-if="kindOf(row, column) === 'json'"><summary>{{ nestedSummary(row[column]) }}</summary><code>{{ JSON.stringify(row[column]) }}</code></details>
+            <span v-else>{{ row[column] === '' ? '""' : cellText(row, column) }}</span>
+          </td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
         <button :title="t('testing.exportSaved')" :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
         <p class="hint">{{ t('testing.csvHint') }}</p>
         <template v-if="exported"><p>{{ t('quality.download',{format:exported.format.toUpperCase(),count:dataset.rows.length}) }}</p><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCollection as runMemoryCollection } from "../../../main/debug.js";
+import { runSummaryIdentity } from "../../../main/runs.js";
 import { previewCollectionLaunch } from "../../../main/collectionLaunch.js";
 import {
   renderDocumentHtml,
@@ -215,7 +216,7 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
   let runSeq = 0;
   // 压测历史（M2-D3 任务 1）：stressRun/stop 收尾产出（文件名与主进程同构 stress-<apiId>-<ts>.json）。
   const stressRuns: Array<{ file: string; report: ReadableStressReport }> = [];
-  const stressRunOwners = new Map<string, { root: string; scope: ProjectLocator }>();
+  const stressRunOwners = new Map<string, { root: string; scope: ProjectLocator; plan?: Pick<StressRunSummaryDTO, 'planId'|'planName'|'planRevision'> }>();
   const stressMemoryScope = (locator: ProjectLocator, write = false): string => {
     if (!session.root || !session.locateProject(locator)) throw new Error("未找到当前压测项目");
     if (write && session.readOnly) throw new Error("工作区处于只读模式，不能写入");
@@ -415,7 +416,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     },
     createManagedClient: () => stressClient,
     writeReport: () => {},
-    writeReportScope: (savedRoot, file, scope) => { stressRunOwners.set(file, { root: realpathSync(savedRoot), scope: structuredClone(scope) }); },
+    writeReportScope: (savedRoot, file, scope, plan) => { stressRunOwners.set(file, { root: realpathSync(savedRoot), scope: structuredClone(scope), plan }); },
   }, createCredentialHost(session, () => secretStore));
   const testingRegistry = createDefaultRegistry();
   for (const name of ["http", "websocket", "soap"] as const) testingRegistry.registerProtocol({ name, canHandle: (request) => request.protocol === name, execute: (request, context) => stressClient.execute(request, context) });
@@ -1205,6 +1206,9 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       const { workspaceId, groupId, projectId } = input.locator;
       const run = {
         projectId,
+        ...(input.invocationId ? { executionIdentity: {
+          projectId, invocationId: input.invocationId, definitionRevision: createProjectSnapshot(location.project).definitionRevision,
+        } } : {}),
         collectionId: collection.id,
         collectionName: collection.name,
         ...(input.envName == null ? {} : { envName: input.envName }),
@@ -1222,7 +1226,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async runsList(): Promise<Array<RunSummaryDTO | StressRunSummaryDTO>> {
       const collectionRows: RunSummaryDTO[] = runs.map(({ file, result, archiveProject }) => ({
-        kind: result.suite ? "suite" : result.workflowId ? "workflow" : result.kind ?? "collection",
+        ...runSummaryIdentity(result),
         projectId: result.projectId ?? result.suite?.projectId,
         archiveProject,
         archiveDigest: archiveProject ? onlineHash(JSON.stringify(result)) : undefined,
@@ -1234,7 +1238,8 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         failed: result.failed,
         skipped: result.skipped ?? 0,
         reportingUnits: result.reportingUnits ?? reportingUnits(result).summary,
-        ...(result.reportingMode ? { reportingMode: result.reportingMode, logicalVerdict: result.suite?.verdict ?? result.workflow?.verdict } : {}),
+        ...(result.reportingMode ? { reportingMode: result.reportingMode } : {}),
+        logicalVerdict: result.moduleStopped ? "aborted" : result.suite?.verdict ?? result.workflow?.verdict,
       }));
       // 压测行（M2-D3 任务 1）：startedAt 由 epoch ms 格式化为 ISO，与主进程 listRuns 同口径。
       const stressRows: StressRunSummaryDTO[] = stressRuns.map(({ file, report }) => ({
@@ -1248,7 +1253,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         archiveProject: stressRunOwners.get(file)?.scope,
         archiveDigest: stressRunOwners.has(file) ? onlineHash(JSON.stringify(report)) : undefined,
         rps: isStressReportV2(report) ? report.rps.availability === "available" ? report.rps.value : null : report.rps,
-        ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}),
+        ...(isStressReportV2(report) ? { formatVersion: 2 as const, runId: report.runId, ...stressRunOwners.get(file)?.plan, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}),
       }));
       return [...collectionRows, ...stressRows].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
     },
@@ -1333,7 +1338,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
           const report = memoryStressReport(scope, file);
           return [{ kind: 'stress' as const, file, projectId: report.projectId, startedAt: new Date(report.startedAt).toISOString(), totalRequests: report.totalRequests, ok: report.ok, failed: report.failed,
             rps: isStressReportV2(report) ? report.rps.availability === 'available' ? report.rps.value : null : report.rps,
-            ...(isStressReportV2(report) ? { formatVersion: 2 as const, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}) }];
+            ...(isStressReportV2(report) ? { formatVersion: 2 as const, runId: report.runId, ...stressRunOwners.get(file)?.plan, ...(report.targetLabel ? { targetLabel: report.targetLabel } : {}), ...(report.load.trial ? { trial: true as const } : {}), verdict: report.verdict.status, target: report.target, completeness: report.completeness, rpsMetric: report.rps } : {}) }];
         } catch { return []; }
       }).sort((a,b) => a.startedAt < b.startedAt ? 1 : -1);
     },
@@ -1350,10 +1355,13 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       assertStressPlanBaseline(saved, baseline);
       savedStressPlans.set(key, current.filter((p) => p.id !== id)); return structuredClone(saved);
     },
-    async stressCompare(scope, value) { await ensureReady(); const input = StressCompareInputSchema.parse(value); return compareStressReports(memoryStressReport(scope, input.baseFile), memoryStressReport(scope, input.candidateFile)); },
+    async stressCompare(scope, value) { await ensureReady(); const input = StressCompareInputSchema.parse(value); return compareStressReports(memoryStressReport(scope, input.baseFile), memoryStressReport(scope, input.candidateFile),
+      { base: { file: input.baseFile, location: "local" }, candidate: { file: input.candidateFile, location: "local" } }); },
     async stressExport(scope, value) {
       await ensureReady(); const input = StressExportInputSchema.parse(value), report = memoryStressReport(scope, input.file);
-      const comparison = input.baselineFile ? compareStressReports(memoryStressReport(scope, input.baselineFile), report) : undefined;
+      const pair = input.baselineFile && input.baselineFile !== input.file ? compareStressReports(memoryStressReport(scope, input.baselineFile), report,
+        { base: { file: input.baselineFile, location: "local" }, candidate: { file: input.file, location: "local" } }) : undefined;
+      const comparison = pair?.sameRun ? undefined : pair;
       const file = `${input.file.slice(0, -5)}.${input.format}`, content = input.format === "html" ? renderStressHtml(report, comparison) : JSON.stringify(comparison ? { report, comparison } : report, null, 2);
       designExportCalls.push({ file, content }); return { saved: true, file };
     },

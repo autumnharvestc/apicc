@@ -60,6 +60,21 @@ export const DatasetAssetSchema = z.object({
   });
 });
 export type DatasetAsset = z.output<typeof DatasetAssetSchema>;
+/** An explicitly selected case in one previous suite execution. Not a permission or a credential. */
+export const SuiteRerunSchema = z.object({
+  sourceRunId: z.string().uuid(),
+  projectId: z.string().uuid(),
+  definitionRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  dataDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  // Query selections use the canonical case locator as their entry id.
+  entryId: z.string().min(1).max(8192),
+  // Snapshot environment IDs may be names. This is a consistency check, never a new override.
+  environmentId: z.string().min(1).optional(),
+  suiteRow: z.number().int().min(0).max(9999).optional(),
+  rowIndex: z.number().int().min(0).max(9999).optional(),
+}).strict();
+export type SuiteRerun = z.infer<typeof SuiteRerunSchema>;
+
 export const SuiteEntrySchema = z.discriminatedUnion("kind", [
   z.object({ id: z.string().uuid(), kind: z.literal("case"), collectionId: z.string().uuid(), folderIds: z.array(z.string().uuid()), apiId: z.string().uuid(), caseId: z.string() }).strict(),
   z.object({ id: z.string().uuid(), kind: z.literal("workflow"), workflowId: z.string() }).strict(),

@@ -3,6 +3,9 @@
 // 独立 Pinia 实例，这里按组合根约定一次性装配 editor/cases 后经 props 注入被测组件。
 // 本文件补任务 5 待办：CasePanel 组件测试（挂载后添加用例、保存成功路径），
 // 并钉住任务 8 新增的可选 reportError 通道（case-save 拒绝不再静默吞没）。
+import { computed } from "vue";
+import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
+import { evidenceRowKey } from "../../../src/renderer/src/execution/evidenceRows.js";
 import { openSchema, applySchema } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
@@ -60,12 +63,13 @@ async function mountCasePanel(props: Record<string, unknown> = {}, withDebug = f
   const cases = useCasesStore(api, editor);
   const debug = withDebug ? useDebugStore(api, editor, () => ({ root: workspace.root, readOnly: workspace.readOnly })) : undefined;
   const { i18n } = createI18nInstance();
+  const position = newWorkbenchPosition();
   const wrapper = mount(CasePanel, {
     props: { editor, cases, ...(debug ? { debug } : {}), ...props },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], provide: { [workbenchPositionKey]: computed(() => position) } },
   });
   await flushPromises();
-  return { wrapper, api, editor, cases, debug, workspace, apiLocator: apiNode.locator };
+  return { wrapper, api, editor, cases, debug, workspace, position, apiLocator: apiNode.locator };
 }
 
 function deferred<T>() {
@@ -755,4 +759,83 @@ describe("CasePanel", () => {
     expect(debug.results).toEqual({});
     expect(editor.dirty).toBe(true);
   });
+});
+
+it.each([0, 1])("restores evidence row %d, confirms expansion and blocks an unverified range", async index => {
+  const datasetId = crypto.randomUUID();
+  const externalRun = vi.fn(async () => {});
+  const { wrapper, editor, position, apiLocator } = await mountCasePanel({ workbench: true, externalRun,
+    datasets: [{ id: datasetId, name: "Rows", columns: ["name"], rows: [{ name: "alpha" }, { name: "beta" }] }] });
+  const item = editor.api!.cases[0]!;
+  const session = editor.sessions[editor.activeKey!]!;
+  item.dataDriver = { kind: "dataset", datasetId };
+  session.snapshot = JSON.stringify(editor.api);
+  const key = evidenceRowKey(apiLocator, { caseId:item.id, scope:item.scope });
+  position.evidenceRows[key] = { revision: session.sourceProjectRevision, outer: false, index };
+  await wrapper.setProps({ definitionRevision: session.sourceProjectRevision });
+  await flushPromises();
+  const selector = wrapper.get('[data-testid="case-rows"]');
+  const run = wrapper.get('[data-testid="case-run-' + item.id + '"]');
+  expect((selector.element as HTMLSelectElement).value).toBe(String(index));
+  expect(externalRun).not.toHaveBeenCalled();
+  await run.trigger("click");
+  expect(externalRun).toHaveBeenCalledExactlyOnceWith({ caseId: item.id, scope: item.scope }, expect.any(String), index, session.sourceProjectRevision);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    await selector.setValue("");
+    expect((selector.element as HTMLSelectElement).value).toBe(String(index));
+    await selector.setValue("");
+    expect(confirm).toHaveBeenCalledTimes(2);
+    await run.trigger("click");
+    expect(externalRun).toHaveBeenLastCalledWith({ caseId: item.id, scope: item.scope }, expect.any(String), undefined, session.sourceProjectRevision);
+    await wrapper.setProps({ definitionRevision: "changed" });
+    await flushPromises();
+    expect((selector.element as HTMLSelectElement).value).toBe("pending");
+    expect(run.attributes("disabled")).toBeDefined();
+    expect(externalRun).toHaveBeenCalledTimes(2);
+  } finally { confirm.mockRestore(); }
+});
+
+it("WQ-10 binds manual toolbar and menu choices to the data revision, including an explicit all-row choice", async () => {
+  const datasetId = crypto.randomUUID(), externalRun = vi.fn(async () => {});
+  const dataset = { formatVersion: 1 as const, id: datasetId, name: "Orders", columns: ["name"], rows: [{ name: "alpha" }, { name: "beta" }] };
+  const { wrapper, editor } = await mountCasePanel({ workbench: true, externalRun, datasets: [dataset], definitionRevision: "first" });
+  const item = editor.api!.cases[0]!, identity = { caseId: item.id, scope: item.scope };
+  item.dataDriver = { kind: "dataset", datasetId };
+  editor.sessions[editor.activeKey!]!.snapshot = JSON.stringify(editor.api);
+  await flushPromises();
+  const selector = wrapper.get<HTMLSelectElement>('[data-testid="case-rows"]');
+  const run = wrapper.get<HTMLButtonElement>('[data-testid="case-run-' + item.id + '"]');
+  const menu = wrapper.get(".case-more");
+  const menuRun = () => document.querySelector<HTMLButtonElement>('[data-testid="case-menu-run"]')!;
+  expect(selector.element.value).toBe("");
+  await selector.setValue("1");
+  expect(wrapper.find('[data-testid="case-evidence-range"]').exists()).toBe(false);
+  await wrapper.setProps({ definitionRevision: "second", datasets: [{ ...dataset, rows: [...dataset.rows].reverse() }] });
+  expect(selector.element.value).toBe("pending");
+  expect(selector.element.selectedOptions[0]!.textContent).toContain("重新选择执行范围");
+  expect(run.element.disabled).toBe(true);
+  await menu.trigger("click");
+  await flushPromises();
+  expect(menuRun().disabled).toBe(true);
+  expect(menuRun().textContent).toContain("重新选择执行范围");
+  menuRun().click();
+  await menu.trigger("click");
+  expect(externalRun).not.toHaveBeenCalled();
+  await selector.setValue("0");
+  await menu.trigger("click");
+  await flushPromises();
+  expect(menuRun().textContent).toContain("仅第 1 行");
+  menuRun().click();
+  expect(externalRun).toHaveBeenCalledExactlyOnceWith(identity, expect.any(String), 0, "second");
+  await selector.setValue("");
+  await run.trigger("click");
+  expect(externalRun).toHaveBeenLastCalledWith(identity, expect.any(String), undefined, "second");
+  await wrapper.setProps({ definitionRevision: "third", datasets: [{ ...dataset, rows: [{ name: "gamma" }] }] });
+  expect(selector.element.value).toBe("pending");
+  expect(run.element.disabled).toBe(true);
+  await wrapper.setProps({ definitionRevision: undefined });
+  expect(selector.element.disabled).toBe(true);
+  expect(run.element.disabled).toBe(true);
+  expect(externalRun).toHaveBeenCalledTimes(2);
 });

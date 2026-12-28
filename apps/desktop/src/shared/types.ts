@@ -253,12 +253,12 @@ export interface ArchiveReporterResult {
   status:"ready"|"cancelled"|"saved";
   items:{id:string;name:string;version:string}[];
 }
-export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "collection" | "suite" | "workflow"; projectId?: string; file: string; collectionName: string; startedAt: string; total: number; passed: number; failed: number; skipped?: number; reportingUnits?: RunResult["reportingUnits"]; reportingMode?: RunResult["reportingMode"]; logicalVerdict?: "passed" | "failed" | "aborted" }
+export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "collection" | "suite" | "workflow"; invocationId?: string; projectId?: string; file: string; collectionName: string; startedAt: string; total: number; passed: number; failed: number; skipped?: number; reportingUnits?: RunResult["reportingUnits"]; reportingMode?: RunResult["reportingMode"]; logicalVerdict?: "passed" | "failed" | "aborted" }
 /**
  * runs:list 行摘要（压测，M2-D3 任务 1）：startedAt 为 report.startedAt（epoch ms）格式化的
  * ISO 字符串，与集合行的 startedAt 同口径排序。
  */
-export interface StressRunSummaryDTO { planId?: string; planName?: string; planRevision?: string; archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
+export interface StressRunSummaryDTO { runId?: string; planId?: string; planName?: string; planRevision?: string; archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
   formatVersion?: 2; trial?: true; targetLabel?: string; verdict?: import("@apicc/core").StressReportV2["verdict"]["status"]; target?: import("@apicc/core").StressTarget; completeness?: import("@apicc/core").StressCompleteness; rpsMetric?: import("@apicc/core").StressNumericMetric }
 export type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
 
@@ -367,7 +367,7 @@ export type DesktopStressReport = Omit<StressReport, "failures" | "scriptLatency
 export interface StressReportDTO { kind: "stress"; report: DesktopStressReport | import("@apicc/core").StressReportV2 }
 export const StressReportFileSchema = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/);
 export const StressReportDTOSchema = z.object({ kind: z.literal('stress'), report: z.union([StressReportV2Schema, StressReportSchema]) }).strict();
-export const StressRunSummaryDTOSchema = z.object({ planId:z.string().optional(), planName:z.string().optional(), planRevision:z.string().optional(), kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
+export const StressRunSummaryDTOSchema = z.object({ runId:z.string().min(1).optional(), planId:z.string().optional(), planName:z.string().optional(), planRevision:z.string().optional(), kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
   startedAt: z.string().datetime(), totalRequests: z.number().int().nonnegative(), ok: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), rps: z.number().finite().nonnegative().nullable(),
   formatVersion: z.literal(2).optional(), trial: z.literal(true).optional(), targetLabel: z.string().optional(), verdict: StressReportV2Schema.shape.verdict.shape.status.optional(), target: StressReportV2Schema.shape.target.optional(),
   completeness: StressReportV2Schema.shape.completeness.optional(), rpsMetric: StressReportV2Schema.shape.rps.optional() }).strict();
@@ -573,7 +573,7 @@ export interface ApiccApi extends TestingApi {
   wfSetStatus(locator: WorkflowLocator, next: WorkflowStatus): Promise<WfSetStatusResult>;
   wfImpact(input: WfImpactInput): Promise<WorkflowImpactEntryDTO[]>;
   /** wf:run：draft 拒绝（「工作流为草稿，请先发布启用」）；结果由主进程落盘 .apicc/runs。 */
-  wfRun(input: WfRunInput): Promise<WorkflowRunResult & { archiveFile?: string }>;
+  wfRun(input: WfRunInput): Promise<WorkflowRunResult & { archiveFile?: string; archiveDigest?: string }>;
   wfProgress(input: WfCancelInput): Promise<{ nodeId?: string; completed: number } | null>;
   wfCancel(input: WfCancelInput): Promise<boolean>;
   // —— 在线频道（M3-B 任务 1，规格 §2 D9 / §3）：main 进程 onlineClient 的 IPC 出口 ——

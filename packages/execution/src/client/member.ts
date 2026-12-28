@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
 import { stressPlanProjectionDigest } from '../host/stressPlanProjection.js';
 import { StressPlanSchema } from '@apicc/core/schema';
-import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, testDataSelectionsForRequests, prepareNetworkRun, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
+import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, validateSuiteData, testDataSelectionsForRequests, prepareNetworkRun, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig, type ProjectAssets } from "../contract/index.js";
 import { prepareProjectFiles, assertStressExecutionDeadline, invokeExecution, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget, createExecutionRegistry } from "../host/index.js";
 import { createMemberMaterialsClient } from "./materials.js";
@@ -14,10 +14,10 @@ import { ExecutionHttpError } from "./http.js";
 import { readBuildIdentity } from "@apicc/execution/buildIdentity";
 import { OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, MemberRunInputSchema, type MemberRunInput, type MemberExecutionContext, type MemberExecutionDependencies, type MemberExecutionClient, type PreparedMemberRun, type MemberStartedRun, type ExecutionLocation, type OnlineLocalResult, type OnlineReport, type OnlineJob } from "./memberTypes.js";
 import { createBoundedMemberFetch, createMemberExecutionRequest } from "./memberHttp.js";
-import { onlineJobScope, isFullOnlineJob, MemberStressInputSchema, type MemberStressInput } from './memberTypes.js';
+import { InvocationOutputSchema, onlineJobScope, isFullOnlineJob, MemberStressInputSchema, type MemberStressInput } from './memberTypes.js';
 import { createMemberLocalCredentialStore, memberLocalScope } from "./memberLocal.js";
 
-type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
+type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean; retainAbortedDebug?: boolean };
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (cause: unknown) => void; const promise = new Promise<T>((yes,no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function withCallSignal<T>(signal: AbortSignal, completion: Promise<T>):Promise<T> {
   signal.throwIfAborted();
@@ -44,7 +44,10 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
   const records = new WeakMap<PreparedMemberRun, PreparedRecord>();
   const pending = new Set<PreparedRecord>();
   let closed = false;
-  const trimHistory = () => { const terminal = [...localRuns].filter(([, run]) => run.settled); for (const [id] of terminal.slice(0, Math.max(0, terminal.length - 100))) localRuns.delete(id); };
+  const forgetLocal = (id: string) => {
+    if (localRuns.delete(id)) deps.localRunLifetime?.(id, false);
+  };
+  const trimHistory = () => { const terminal = [...localRuns].filter(([, run]) => run.settled); for (const [id] of terminal.slice(0, Math.max(0, terminal.length - 100))) forgetLocal(id); };
   type LocalDebugSession = { key: string; session: ReturnType<typeof createHttpSession>; refs: number; idleSince: number };
   const debugSessions = new Map<string, LocalDebugSession>();
   const contextKey = (input: { context: MemberExecutionContext }) => JSON.stringify(input.context);
@@ -71,7 +74,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       const cancelled = run?.failure?.verdict === 'cancelled' && run.abort.signal.aborted
         && run.abort.signal.reason instanceof Error && run.abort.signal.reason.message === 'local-run-cancelled';
       if(!run||run.completion!==record.completion||!record.attempted||!run.settled||!(run.result||run.failure?.executionFact==='not-started'||cancelled))throw new Error('local-result-not-releasable');
-      if(localRuns.get(record.input.runId)===run)localRuns.delete(record.input.runId);
+      if(localRuns.get(record.input.runId)===run)forgetLocal(record.input.runId);
       records.delete(prepared);pending.delete(record);
     },
     async discardPrepared(prepared){
@@ -79,7 +82,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       if(record.intentId!==undefined)throw new Error('prepared-member-run-already-started');
       record.discarded=true;record.abort.abort(new Error('prepared-member-run-discarded'));
       await record.completion.catch(()=>{});
-      if(record.input.location.kind==='local')localRuns.delete(record.input.runId);
+      if(record.localRun && localRuns.get(record.input.runId)===record.localRun)forgetLocal(record.input.runId);
     },
     async assets(context, signal) {
       const assets = await requestFor(context,signal)('GET',`${pathFor(context)}/assets`,undefined,ProjectAssetsSchema); assertAssetsScope(assets,context);
@@ -191,9 +194,16 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       if (location.kind === 'local') { const run = localRun(context,runId); return { runId, location, state: run.settled ? 'ended' : run.started ? 'running' : 'preparing' }; }
       return assertJob(await requestFor(context,signal)('GET',`jobs/${runId}`,undefined,OnlineJobSchema),context,location);
     },
-    async cancel(context, location, runId, signal) {
+    async cancel(context, location, runId, signal, options) {
       signal.throwIfAborted();
-      if (location.kind === 'local') { const run = localRun(context,runId); if (!run.settled) run.abort.abort(new Error('local-run-cancelled')); return withCallSignal(signal,Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!))); }
+      if (location.kind === 'local') {
+        const run = localRun(context,runId);
+        if (!run.settled && !run.abort.signal.aborted) {
+          run.retainAbortedDebug = options?.retainAbortedDebug;
+          run.abort.abort(new Error('local-run-cancelled'));
+        }
+        return withCallSignal(signal,Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!)));
+      }
       await client.status(context,location,runId,signal);
       return assertJob(await requestFor(context,signal)('POST',`jobs/${runId}/cancel`,{},OnlineJobSchema),context,location);
     },
@@ -223,7 +233,8 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
     async close() {
       closed = true;
       for (const record of pending) record.abort.abort(new Error('local-run-cancelled'));
-      await Promise.allSettled([...pending].map(record => record.completion)); localRuns.clear();
+      await Promise.allSettled([...pending].map(record => record.completion));
+      for (const id of localRuns.keys()) forgetLocal(id);
       await Promise.allSettled([...debugSessions.values()].map(record => record.session.close())); debugSessions.clear();
     },
   };
@@ -243,6 +254,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       void admitted.promise.catch(()=>{});
       const record: PreparedRecord = { input, abort, release(intent) { intentId = intent; gate.resolve(); }, admitted: admitted.promise, completion: undefined! };
       let run: LocalRun | undefined; let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+      let cancelledDebug: OnlineReport["output"];
       let deadline = input.runConfig.jobTimeoutMs === undefined ? undefined : admittedAt + input.runConfig.jobTimeoutMs;
       const checkAlive = () => { if (deadline !== undefined && performance.now() >= deadline && !abort.signal.aborted) abort.abort(new Error('job-timeout')); abort.signal.throwIfAborted(); };
       const armDeadline = () => { if (deadlineTimer) clearTimeout(deadlineTimer); if (deadline === undefined || abort.signal.aborted) return; const remaining = deadline - performance.now(); if (remaining <= 0) abort.abort(new Error('job-timeout')); else deadlineTimer = setTimeout(armDeadline, Math.min(remaining,2147483647)); };
@@ -341,6 +353,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
               for (const path of uploads.paths) files.pathFor(path);
               for (const selected of prepared.prepared.selections) { const driver = selected.testCase?.dataDriver; if (driver && !('kind' in driver)) files.pathFor(driver.sourcePath); }
               const data = await prepareTestData(prepared.prepared.snapshot, prepared.prepared.suitePlan?.selections ?? testDataSelectionsForRequests(prepared.prepared.snapshot, prepared.prepared.selections, prepared.prepared.environmentId), { workspaceRoot: files.workspaceRoot });
+              if (prepared.prepared.suitePlan?.rerun) validateSuiteData(prepared.prepared.suitePlan, data);
               checkAlive();
               const networkVersions: Record<string,string> = {};
               if (input.network) {
@@ -410,7 +423,24 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
                 });
               });
             });
-            binding.assertCurrent(); checkAlive();
+            binding.assertCurrent();
+            // Keep the cancellation verdict and uncertainty about server effects. A late success,
+            // unstarted request or task cleanup must not become an aborted debug history entry.
+            if (!closed && !agent && run?.started && run.retainAbortedDebug && input.target.kind === "debug"
+              && input.target.invocation.mode !== "free" && abort.signal.reason instanceof Error
+              && abort.signal.reason.message === "local-run-cancelled") {
+              const output = InvocationOutputSchema.safeParse(JSON.parse(JSON.stringify(result)));
+              if (output.success && output.data.kind === "debug") {
+                const debug = output.data.result;
+                if (debug.mode === input.target.invocation.mode && (debug.source.sourceKind === "unavailable"
+                  || debug.source.sourceKind === "asset" && isDeepStrictEqual(debug.source.locator, input.target.invocation.locator))
+                  && (debug.failureKind === "aborted" || debug.outcomes.some(row => row.failureKind === "aborted"))
+                  && debug.exchangeTotal > 0 && debug.exchanges.some(hop =>
+                    hop.transportState === "entered" || hop.transportState === "headers-received" || hop.transportState === "responded"))
+                  cancelledDebug = output.data;
+              }
+            }
+            checkAlive();
             if (agent) return result as z.infer<typeof OnlineJobSchema>;
             return OnlineLocalResultSchema.parse({ ...(Object.keys(input.materials.attachmentPaths ?? {}).length ? { attachmentPaths: input.materials.attachmentPaths } : {}), location: { kind: "local" }, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, runtimeCompatibilityId, scriptTimeoutMs: effective.policy.scriptTimeoutMs, ...(localSession ? { debugSessionId: localSession.id } : {}),
               ...(fixed && { localStress: { workerCount: 1, processBudget: 1, runtime: { coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId } } }),
@@ -419,7 +449,8 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
             if (run) {
               const rawCode = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : error instanceof Error ? error.message.split(":", 1)[0]! : "";
               const reasonCode = /^[a-zA-Z][a-zA-Z0-9_-]{0,95}$/.test(rawCode) ? rawCode : run.started ? "local-execution-failed" : "local-preparation-failed";
-              run.failure = OnlineReportSchema.parse({ executionId: input.runId, verdict: abort.signal.reason instanceof Error && abort.signal.reason.message === "local-run-cancelled" ? "cancelled" : reasonCode === "job-timeout" ? "timed-out" : "failed", executionFact: run.started ? "uncertain" : "not-started", reasonCode });
+              run.failure = OnlineReportSchema.parse({ executionId: input.runId, verdict: abort.signal.reason instanceof Error && abort.signal.reason.message === "local-run-cancelled" ? "cancelled" : reasonCode === "job-timeout" ? "timed-out" : "failed", executionFact: run.started ? "uncertain" : "not-started", reasonCode,
+                ...(cancelledDebug && { output: cancelledDebug }) });
             }
             ready.reject(error); admitted.reject(error); throw error;
           }).finally(async () => {
@@ -433,7 +464,12 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       record.completion = completion as Promise<OnlineLocalResult | OnlineJob>;
       pending.add(record);
       void completion.catch(() => {}).finally(() => { pending.delete(record); });
-      if (input.location.kind === 'local') { run = { context: contextKey(input), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false }; record.localRun=run;localRuns.set(input.runId, run); }
+      if (input.location.kind === 'local') {
+        run = { context: contextKey(input), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false };
+        record.localRun=run;
+        localRuns.set(input.runId, run);
+        deps.localRunLifetime?.(input.runId, true);
+      }
       return ready.promise.finally(()=>signal.removeEventListener('abort',parentAbort));
     }
 }

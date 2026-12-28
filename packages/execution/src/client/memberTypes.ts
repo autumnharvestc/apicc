@@ -88,7 +88,10 @@ export const MemberStressInputSchema = MemberRunInputSchema.extend({
 export type MemberStressInput = z.infer<typeof MemberStressInputSchema>;
 export type MemberExecutionContext = OnlineExecutionContext;
 export interface MemberSession { captureExecution(context: MemberExecutionContext): { serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void } }
-export interface MemberExecutionDependencies { protocolHomeDir?:string; privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
+export interface MemberExecutionDependencies {
+  /** Host-local identity follows actual cache admission/eviction, including failed preparation. */
+  localRunLifetime?: (runId: string, retained: boolean) => void;
+  protocolHomeDir?:string; privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
 declare const preparedMemberRun: unique symbol;
 export interface MemberPreparationSummary {
   readonly runId:string; readonly location:ExecutionLocation; readonly snapshotId:string; readonly manifestHash:string;
@@ -115,7 +118,7 @@ export interface MemberExecutionClient {
   start(prepared: PreparedMemberRun, intentId: string, signal: AbortSignal): Promise<MemberStartedRun>;
   findIntent(context: MemberExecutionContext, intentId: string, signal: AbortSignal): Promise<OnlineJob | null>;
   status(context: MemberExecutionContext, location: ExecutionLocation, runId: string, signal: AbortSignal): Promise<OnlineJob | MemberLocalStatus>;
-  cancel(context: MemberExecutionContext, location: ExecutionLocation, runId: string, signal: AbortSignal): Promise<OnlineJob | OnlineLocalResult | OnlineReport>;
+  cancel(context: MemberExecutionContext, location: ExecutionLocation, runId: string, signal: AbortSignal, options?: { retainAbortedDebug?: boolean }): Promise<OnlineJob | OnlineLocalResult | OnlineReport>;
   report(context: MemberExecutionContext, location: ExecutionLocation, runId: string, signal: AbortSignal): Promise<OnlineReport | OnlineLocalResult>;
   close(): Promise<void>;
 }

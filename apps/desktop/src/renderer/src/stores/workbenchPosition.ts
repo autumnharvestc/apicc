@@ -30,6 +30,7 @@ export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch 
     environmentTitle: "",
     testReveal: 0,
     testSearch: "",
+    evidenceRows: {} as Record<string, import("../execution/evidenceRows.js").CaseRowSelection>,
     onlineCaseApi: "",
     onlineCase: null as { api: string; caseId: string; scope: string } | null,
     runPane: "launch" as "launch" | "records" | "schedules" | "notifications",
@@ -40,6 +41,9 @@ export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch 
     recordRestore: 0,
     recordScrollTop: 0,
     scheduleId: "",
+    scheduleRestore: 0,
+    scheduleHistory: null as null | { scheduleId: string; top: number; left: number; last?: string; occurrenceId?: string;
+      jobId?: string | null; executionId?: string | null },
     scheduleSearch: "",
     scheduleFilter: "all",
     scheduleListScroll: 0,

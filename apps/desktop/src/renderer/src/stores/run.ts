@@ -1,7 +1,8 @@
+import { evidenceStop } from "./evidenceStop.js";
 import { createPinia, defineStore } from "pinia";
 import type { DebugInvocation, EvidenceIdentity, RunResult } from "@apicc/core";
 import type { CollectionLocator, ProjectLocator } from "../../../shared/locations.js";
-import type { TestingContext } from "../../../shared/testing.js";
+import type { EvidenceDraftGuard, TestingContext } from "../../../shared/testing.js";
 import type { RunCollectionInput } from "../../../shared/types.js";
 import type { ApiccApi, ArchiveReadProof, RunSummaryDTO, StressReportDTO, StressRunSummaryDTO } from "../../../shared/types.js";
 
@@ -10,8 +11,8 @@ function copyLocator(locator: CollectionLocator): CollectionLocator {
 }
 
 /** Collection runs capture their full target before any asynchronous work starts. */
-export function useRunStore(api: ApiccApi) {
-  type EvidenceExecution = { input?: import("../../../shared/testing.js").EvidenceInvocation; cancelled: boolean; completion: Promise<void>; cleanup?: Promise<void> };
+export function useRunStore(api: ApiccApi, guardEvidence?: EvidenceDraftGuard) {
+  type EvidenceExecution = { input?: import("../../../shared/testing.js").EvidenceInvocation; cancelled: boolean; completion: Promise<void>; cancel: () => Promise<boolean> };
   let activeEvidence: EvidenceExecution | null = null;
   type SavedCaseAttempt = { root: string; invocation: Extract<DebugInvocation, { mode: "case" }>; runId?: string; cancelled: boolean };
   let activeCase: SavedCaseAttempt | null = null;
@@ -20,14 +21,15 @@ export function useRunStore(api: ApiccApi) {
   let cleanup: Promise<void> = Promise.resolve();
   const stopEvidence = () => {
     const captured = activeEvidence; if (!captured) return cleanup;
-    captured.cancelled = true;
-    captured.cleanup ??= (async () => { try { if (captured.input) await api.cancelEvidence(captured.input); } finally { await captured.completion.catch(() => {}); } })().catch(() => {});
-    cleanup = captured.cleanup;
+    void captured.cancel();
+    cleanup = captured.completion.catch(() => {});
     return cleanup;
   };
   return defineStore("run", {
     state: () => ({
       running: false,
+      evidenceRunning: false,
+      evidenceCancelUnconfirmed: false,
       owner: null as {root:string;project:ProjectLocator}|null,
       caseRunning: false,
       caseOwner: null as { root: string; project: ProjectLocator } | null,
@@ -136,13 +138,31 @@ export function useRunStore(api: ApiccApi) {
         const view = await api.listTestingAssets({ root, project: { workspaceId: project.workspaceId, groupId: project.groupId, projectId: project.projectId } });
         return api.inspectEvidence({ context: view.context, identity, invocationId: crypto.randomUUID() });
       },
-      async rerunEvidence(identity: EvidenceIdentity, archive?: { root: string; project: ProjectLocator }) {
+      cancelEvidence(root: string, project: ProjectLocator) {
+        const owner = this.owner;
+        if (!owner || owner.root !== root || owner.project.workspaceId !== project.workspaceId
+          || owner.project.groupId !== project.groupId || owner.project.projectId !== project.projectId) return;
+        return activeEvidence?.cancel();
+      },
+      async rerunEvidence(identity: EvidenceIdentity, archive?: { root: string; project: ProjectLocator }, expectedPreviewDigest?:string) {
         const target = archive?.project ?? this.target, root = archive?.root ?? this.targetRoot;
         if (this.running || activeEvidence || !target || !root || identity.projectId !== target.projectId) return;
         const token = this.generation; const priorCleanup = cleanup;
-        const capturedIdentity = { ...identity, ...(identity.locator ? { locator: { ...identity.locator, folderIds: [...identity.locator.folderIds] } } : {}) };
-        const execution: EvidenceExecution = { cancelled: false, completion: Promise.resolve() };
+        const capturedIdentity: EvidenceIdentity = JSON.parse(JSON.stringify(identity));
+        const execution: EvidenceExecution = { cancelled: false, completion: Promise.resolve(),cancel:evidenceStop(async()=>{
+          if(!execution.input){execution.cancelled=true;return true;}
+          return api.cancelEvidence(execution.input);
+        }) };
+        const requestCancel=execution.cancel;
+        execution.cancel=async()=>{
+          const accepted=await requestCancel();
+          if(activeEvidence===execution)this.evidenceCancelUnconfirmed=!accepted;
+          return accepted;
+        };
+        let output: (RunResult & { archiveFile?: string }) | undefined;
         activeEvidence = execution;
+        this.evidenceRunning = true;
+        this.evidenceCancelUnconfirmed = false;
         this.owner={root,project:target};
         this.running = true;
         const current = () => activeEvidence === execution && !execution.cancelled && token === this.generation;
@@ -151,12 +171,20 @@ export function useRunStore(api: ApiccApi) {
             await priorCleanup; if (!current()) return;
             const view = await api.listTestingAssets({ root, project: { workspaceId: target.workspaceId, groupId: target.groupId, projectId: target.projectId } });
             if (!current()) return;
-            execution.input = { context: view.context, identity: capturedIdentity, invocationId: crypto.randomUUID() };
-            const value = await api.rerunEvidence(execution.input);
+            const input = { context: view.context, identity: capturedIdentity, invocationId: crypto.randomUUID(),...(expectedPreviewDigest&&{expectedPreviewDigest}) };
+            if (guardEvidence) {
+              const scope = await api.inspectEvidence(input);
+              if (!current()) return;
+              guardEvidence(input, scope);
+            }
+            execution.input = input;
+            const value = await api.rerunEvidence(input);
+            if (current()) output = value;
             if (current() && !archive) { this.result = value; this.resultEnvironmentId = value.executionIdentity?.environmentId; }
-          } finally { if (activeEvidence === execution) { activeEvidence = null; this.running = false; } }
+          } finally { if (activeEvidence === execution) { activeEvidence = null; this.running = false; this.evidenceRunning = false; this.evidenceCancelUnconfirmed = false; } }
         })();
-        return execution.completion;
+        await execution.completion;
+        return output;
       },
     },
   })(createPinia());

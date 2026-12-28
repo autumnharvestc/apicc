@@ -1,7 +1,7 @@
 import {it,expect,vi} from 'vitest';
 const preloadBridge = vi.hoisted(() => ({ api: null as any, invoke: async (..._args: any[]): Promise<any> => undefined }));
 vi.mock('electron', () => ({ contextBridge: { exposeInMainWorld(_name: string, api: unknown) { preloadBridge.api = api; } }, ipcRenderer: { invoke: (...args: any[]) => preloadBridge.invoke(...args), on() {}, send() {}, removeListener() {} } }));
-import {prepareOnlineSchedule,type OnlineSchedulePreparationInput} from '../../src/main/online/scheduling.js';
+import {handleOnlineScheduling,prepareOnlineSchedule,type OnlineSchedulePreparationInput} from '../../src/main/online/scheduling.js';
 import {createOnlineSession} from '../../src/main/online/session.js';
 import {createOnlineClient} from '../../src/main/online/client.js';
 import {ContractWorkspaceSchema,encodeContractProjectFiles,type ContractProject} from '@apicc/core';
@@ -49,6 +49,47 @@ async function fixture(origin='http://127.0.0.1:1'){
   const input:OnlineSchedulePreparationInput={context,expectedVersion:'1',agentId:'5',target:{kind:'workflow',workflowId},runConfig:{jobTimeoutMs:60000},materials:{projectId:'33',attachments:[attachment],attachmentPaths:{'rows.csv':attachment}},credentialBindings:[],localOnlyRefIds:[],network:{revision:'network-1',configuration:{formatVersion:1,profiles:[{id:'proxy',name:'Proxy',kind:'proxy',proxyUrl:'https://proxy.test',username:'user',passwordRef:{id:'proxy-password',policy:'test-auto'},targetTlsBindings:[]}],projectSelection:{kind:'profile',profileId:'proxy'},environmentSelections:[]}}};
   return {session,fetcher,calls,input,identity,project,attachment,revise(change:(project:ContractProject)=>void){version=String(Number(version)+1);change(project);},advance(){version='2';credentialVersion='2';project.collections[0]!.postOperations[0]!.content='throw new Error("CHANGED-MUST-NOT-EXECUTE");';},advanceData(){version='3';project.collections[0]!.apis[0]!.cases[0]!.parameters={row:'changed'};}};
 }
+it('rejects a one-time suite replay before loading schedule inputs',async()=>{
+  const f=await fixture();
+  const before=f.calls.length;
+  f.input.target={kind:'suite',suiteId,allowDraft:false,rerun:{entryId:'row',sourceRunId:suiteId,
+    projectId:f.project.id,definitionRevision:'a'.repeat(64),dataDigest:'sha256:'+'b'.repeat(64),suiteRow:1}};
+  await expect(prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input)).rejects.toThrow();
+  expect(f.calls).toHaveLength(before);
+});
+it.each(['suite','workflow'] as const)('reviews only the immutable %s snapshot, redacting paths and retaining the effective origin after an environment edit',async kind=>{
+  const f=await fixture();
+  const env=f.project.environments[0]!,collection=f.project.collections[0]!;
+  env.name='A';env.baseUrls[collection.id]='https://old.example/private-path';
+  collection.apis[0]!.contract.request.baseUrl='';
+  f.input.environmentId=env.id;
+  if(kind==='suite')f.input.target={kind,suiteId,allowDraft:false};
+  const first=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);
+  const row={...scheduleView(),execution:first.execution,snapshotVersion:first.snapshotVersion,manifestHash:first.manifestHash};
+  const fetcher:typeof fetch=async(url,init)=>String(url).endsWith('/schedules/'+row.id)?Response.json(row):f.fetcher(url,init);
+  const review=()=>handleOnlineScheduling({session:f.session,fetch:fetcher},{operation:'review',context,id:row.id,expectedVersion:row.version});
+  f.revise(()=>{env.name='B';env.baseUrls[collection.id]='https://new.example/other-path';});
+  f.calls.length=0;
+  const summary=await review();
+  expect(summary).toMatchObject({snapshotId:'66',snapshotVersion:'1',environment:{id:env.id,name:'A'},
+    destinations:[{collectionId:collection.id,source:'environment',origin:'https://old.example'}]});
+  expect(JSON.stringify(summary)).not.toMatch(/private-path|api-token|new\.example|proxy-password|MUST-NOT-EXECUTE/);
+  expect(f.calls.map(c=>[c.method,c.url.split('/').at(-1)])).toEqual([['GET','66']]);
+  const second=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},{...f.input,expectedVersion:'2',
+    previous:{execution:first.execution,snapshotVersion:first.snapshotVersion,manifestHash:first.manifestHash}});
+  expect(second.snapshotDiff.areas.find(a=>a.area==='environment')).toMatchObject({
+    changed:true,before:{name:'A',origins:['https://old.example']},after:{name:'B',origins:['https://new.example']}});
+  row.manifestHash='b'.repeat(64);
+  await expect(review()).rejects.toThrow('fixed-input-mismatch');
+});
+it('keeps a dynamic request origin unresolved without echoing template values in the preview',async()=>{
+  const f=await fixture();
+  f.project.collections[0]!.apis[0]!.contract.request.baseUrl='https://{{private-host}}.example';
+  const prepared=await prepareOnlineSchedule({session:f.session,fetch:f.fetcher},f.input);
+  const target=prepared.snapshotDiff.areas.find(a=>a.area==='target')!.after;
+  expect(target.origins).toEqual([null]);
+  expect(JSON.stringify(target)).not.toContain('private-host');
+});
 it.each(['suite','workflow'] as const)('seals only the files used by a scheduled %s and its referenced workflows',async kind=>{
   const f=await fixture();
   f.input.target=kind==='suite'?{kind,suiteId,allowDraft:false}:{kind,workflowId};

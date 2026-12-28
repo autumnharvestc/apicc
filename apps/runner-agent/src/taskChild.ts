@@ -28,7 +28,7 @@ function remoteSession(executionId: string, scope: unknown, sessionHandle?: stri
     close: async () => { if (sessionHandle) await request("close", []); },
   };
 }
-process.on("message", async (message: { kind: string; generation: string; shared?: boolean; lease?: ChildLease; heartbeatIntervalMs: number; executionId: string; scope: unknown; dto: InvocationDTO; permit: StartPermit; requestId: string; value?: unknown; failed?: boolean }) => {
+process.on("message", async (message: { kind: string; generation: string; shared?: boolean; lease?: ChildLease; heartbeatIntervalMs: number; executionId: string; scope: unknown; dto: InvocationDTO; permit: StartPermit; requestId: string; value?: unknown; failed?: boolean; userStop?: true }) => {
   if (!generation && message.kind === "initialize") {
     generation = message.generation; shared = message.shared === true; childLease = message.lease;
     try {
@@ -47,7 +47,11 @@ process.on("message", async (message: { kind: string; generation: string; shared
   if (message.kind === "session-result") { const request = sessionRequests.get(message.requestId); if (request && request.executionId === message.executionId && equal(request.scope, message.scope)) { sessionRequests.delete(message.requestId); if (message.failed) request.reject(new Error("Authorized HTTP session operation failed")); else request.resolve(message.value); } return; }
   if (message.kind === "configure") { configure(message.heartbeatIntervalMs); return; }
   if (message.kind === "shutdown" && !calls.size) { clearInterval(heartbeat); process.disconnect?.(); return; }
-  if (message.kind === "cancel") { const call = calls.get(message.executionId); if (call && equal(call.scope, message.scope)) call.controller.abort(new Error("Invocation cancelled")); return; }
+  if (message.kind === "cancel") {
+    const call = calls.get(message.executionId);
+    if (call && equal(call.scope, message.scope)) call.controller.abort(message.userStop === true ? "user" : new Error("Invocation cancelled"));
+    return;
+  }
   if (message.kind !== "invoke" || calls.has(message.executionId)) return;
   const controller = new AbortController(); calls.set(message.executionId, { controller, scope: message.scope });
   const children = new Set<NativeStressWorkerChannel>();

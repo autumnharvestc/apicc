@@ -14,6 +14,7 @@ const emit = defineEmits<{ navigate: [event: NotificationEvent, dest: 'schedules
 const msg = useRecordMessages();
 const workbench = useWorkbenchPosition(() => JSON.stringify(props.schedules.context));
 const scroll = ref<HTMLElement>(), selected = ref(''), unavailable = ref(false), refreshToken = ref(0);
+const finding = ref(false);
 const events = computed(() => props.schedules.notifications?.items ?? []);
 const current = computed(() => events.value.find(item => item.id === selected.value) ?? (!selected.value && !unavailable.value ? events.value[0] : undefined));
 function select(event: NotificationEvent) {
@@ -33,6 +34,15 @@ function navigate(event: NotificationEvent, dest: 'schedules'|'records') {
   workbench.value.notification = point; emit('navigate', event, dest, point);
 }
 const { t, te, locale } = useI18n();
+const lookupMessage = computed(() => {
+  const zh = locale.value === "zh-CN";
+  switch (props.schedules.error) {
+    case "notification-cursor-stalled": return zh ? "通知分页未前进，请刷新重试。" : "The notification cursor did not advance. Refresh to retry.";
+    case "notification-query-failed": return zh ? "通知读取失败，请刷新重试。" : "Could not load notifications. Refresh to retry.";
+    case "notification-access-denied": return zh ? "当前成员无权查看通知，请核对登录和权限后刷新。" : "Access to notifications was denied. Check your session and permissions, then refresh.";
+    default: return "";
+  }
+});
 const label = (code: string | null) => !code ? t('onlineExecution.notCollected') : te('scheduleDelivery.' + code) ? t('scheduleDelivery.' + code) : te('scheduleCodes.' + code) ? t('scheduleCodes.' + code) : te('onlineExecution.states.' + code) ? t('onlineExecution.states.' + code) : code;
 function executionLabel(value?: string | null) {
   if (!value) return t("onlineExecution.notCollected");
@@ -59,26 +69,40 @@ watch(() => [props.schedules.context, props.schedules.visible, props.schedules.r
   if (previous?.[0] !== context) { selected.value = ""; unavailable.value = false; }
   if (!context || !visible) return;
   if (!restore && previous?.[2] && previous[0]===context && previous[1]===visible && previous[3] === refreshToken.value) return;
-  let live = true; cleanup(() => { live = false; });
+  let live = true; cleanup(() => { live = false; finding.value = false; });
+  const intent = props.schedules.navigationIntent;
+  const valid = () => live && intent === props.schedules.navigationIntent && (!restore || props.schedules.restorePosition === restore);
   const point = restore ?? workbench.value.notification;
-  await props.schedules.loadNotifications();
-  if (!point || !live) return;
-  const seen = new Set<string>();
-  while (live && props.schedules.notificationPages < point.pages && props.schedules.notifications?.nextBeforeId) {
-    const cursor = props.schedules.notifications.nextBeforeId;
-    if (seen.has(cursor)) break;
-    seen.add(cursor); await props.schedules.loadNotifications(cursor);
+  if (point) { selected.value = point.eventId; unavailable.value = false; }
+  finding.value = true;
+  try {
+    if (!await props.schedules.loadNotifications() || !point || !valid()) return;
+    // The server pages by descending event ID, exclusively before the cursor.
+    // Newer events can move the source beyond every previously loaded page.
+    const seen = new Set<string>();
+    while (!events.value.some(item => item.id === point.eventId)) {
+      const cursor = props.schedules.notifications?.nextBeforeId;
+      if (!cursor || BigInt(cursor) <= BigInt(point.eventId)) break;
+      if (seen.has(cursor)) { props.schedules.error = "notification-cursor-stalled"; return; }
+      seen.add(cursor);
+      if (!await props.schedules.loadNotifications(cursor) || !valid()) return;
+    }
+  } finally {
+    if (live) finding.value = false;
   }
-  if (!live || restore && props.schedules.restorePosition !== restore) return;
-  if (!props.schedules.notifications?.items.some(item => item.id === point.eventId)) {
+  if (!point || !valid()) return;
+  if (!events.value.some(item => item.id === point.eventId)) {
     unavailable.value = true; selected.value = ""; workbench.value.notification = null;
     if (restore) props.schedules.restorePosition = null;
     props.schedules.error = "linked-record-unavailable"; return;
   }
   selected.value = point.eventId; await nextTick();
-  if (live && scroll.value) {
+  if (valid() && scroll.value) {
     scroll.value.scrollTop = point.scrollTop;
-    scroll.value.querySelector<HTMLElement>('[aria-current="true"] button')?.focus({ preventScroll: true });
+    const active = scroll.value.querySelector<HTMLElement>('[aria-current="true"] button');
+    active?.focus({ preventScroll: true });
+    active?.scrollIntoView?.({ block: "nearest" });
+    workbench.value.notification = { ...point, scrollTop: scroll.value.scrollTop, pages: props.schedules.notificationPages };
     if (point.unavailable) props.schedules.error='linked-record-unavailable';
     props.schedules.restorePosition = null;
   }
@@ -98,7 +122,7 @@ const currentReport = computed(()=>{
         <button class="btn-ghost" data-testid="notification-refresh" @click="keepScroll(); refreshToken++">{{ t('runRecords.refresh') }}</button>
       </header>
       <div ref="scroll" class="event-scroll" @scroll="keepScroll">
-        <div v-if="schedules.notifications && !events.length && !schedules.error" class="empty-state" role="status">
+        <div v-if="schedules.notifications && !events.length && !schedules.error && !finding" class="empty-state" role="status">
           <BellOutlined aria-hidden="true" />
           <p>{{ t('scheduleNotifications.empty') }}</p>
         </div>
@@ -111,11 +135,12 @@ const currentReport = computed(()=>{
           </button>
         </article>
       </div>
-      <button v-if="schedules.notifications?.nextBeforeId" class="more-events btn-ghost" data-testid="notification-more" @click="schedules.loadNotifications(schedules.notifications.nextBeforeId)">{{ t('schedulePagination.notifications') }}</button>
+      <button v-if="schedules.notifications?.nextBeforeId" :disabled="finding" class="more-events btn-ghost" data-testid="notification-more" @click="schedules.loadNotifications(schedules.notifications.nextBeforeId)">{{ t('schedulePagination.notifications') }}</button>
     </aside>
     <main class="notice-detail card">
-      <p v-if="schedules.error" role="alert" class="notice-error">{{ reason(schedules.error) }}</p>
-      <div v-if="!current && !schedules.error" class="empty-state">
+      <p v-if="schedules.error" role="alert" class="notice-error">{{ lookupMessage || reason(schedules.error) }}</p>
+      <p v-if="finding" role="status">{{ locale === 'zh-CN' ? '正在查找通知…' : 'Finding notifications…' }}</p>
+      <div v-if="!current && !schedules.error && !finding" class="empty-state">
         <BellOutlined aria-hidden="true" />
         <p>{{ t('runRecords.selectEvent') }}</p>
       </div>

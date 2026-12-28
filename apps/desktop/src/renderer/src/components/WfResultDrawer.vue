@@ -1,11 +1,9 @@
 <script lang="ts">
 import type { WorkflowRunResult } from "@apicc/core";
-import type { AiSourceRef, AiReportRef } from "../../../shared/ai/contract.js";
-export type OnlineWorkflowAnalysis = {
-  source: Extract<AiSourceRef, { kind: "online" }>;
-  report: Extract<AiReportRef, { kind: "online" }>;
-};
-type ReportPosition = { expanded: Set<string>; scroll:number; advanced:boolean; limit:number; focus?:number };
+import type { OnlineWorkflowAnalysis } from "../stores/navigationReports.js";
+export type { OnlineWorkflowAnalysis };
+type ReportFocus = { test?: string; step?: string; index: number };
+type ReportPosition = { expanded: Set<string>; scroll:number; advanced:boolean; limit:number; focus?:ReportFocus };
 const positions = new WeakMap<object, Map<string,ReportPosition>>();
 </script>
 <script setup lang="ts">
@@ -28,7 +26,7 @@ import "../styles/workflow-report.css";
 
 const props = defineProps<{
   open: boolean;
-  result: WorkflowRunResult | null;
+  result: (WorkflowRunResult & { archiveFile?: string; archiveDigest?: string }) | null;
   projectLocator?: ProjectLocator | null;
   onlineAnalysis?: OnlineWorkflowAnalysis;
   embedded?: boolean;
@@ -37,7 +35,7 @@ const props = defineProps<{
   issue?: string;
   ai?: import("../stores/ai.js").AiStore;
   inspect?: (identity: EvidenceIdentity) => Promise<EvidenceTarget>;
-  rerun?: (identity: EvidenceIdentity) => Promise<unknown>;
+  rerun?: (identity: EvidenceIdentity, previewDigest?:string) => Promise<unknown>;
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ "after-open":[open:boolean]; close: []; locate: [identity: EvidenceIdentity] }>();
@@ -45,7 +43,11 @@ const { t, te } = useI18n();
 const guardReport = useReportGuard([() => props.result, () => props.open, () => JSON.stringify([props.projectLocator, props.onlineAnalysis])]);
 function analyzeReport() {
   const displayed = props.result, project = props.projectLocator;
-  const target = props.onlineAnalysis ?? (project ? { source: { kind: 'local' as const, project } } : null);
+  const target = props.onlineAnalysis ?? (project ? {
+    source: { kind: 'local' as const, project },
+    ...(displayed?.archiveFile ? { report: { kind: 'run' as const, file: displayed.archiveFile,
+      archiveDigest: displayed.archiveDigest, workflowId: displayed.workflowId, invocationId: displayed.invocationId } } : {}),
+  } : null);
   if (!displayed || !target || !props.ai || !props.open) return;
   const key = JSON.stringify([project, props.onlineAnalysis]);
   const current = guardReport(() => props.result === displayed && props.open && JSON.stringify([props.projectLocator, props.onlineAnalysis]) === key);
@@ -99,12 +101,19 @@ function positionKey(result:WorkflowRunResult) {
   return toRaw(result.invocationId && props.viewScope ? props.viewScope : result);
 }
 function identity(result:WorkflowRunResult) {
-  return JSON.stringify([props.projectLocator, result.workflowId, result.invocationId]);
+  const project = props.projectLocator;
+  return JSON.stringify([project?.workspaceId, project?.groupId, project?.projectId, result.workflowId, result.invocationId]);
 }
-let focusIndex:number | undefined;
+let focusIndex: ReportFocus | undefined;
+function candidates(test?: string, step?: string) {
+  return Array.from(root.value?.querySelectorAll("button") ?? []).filter(button =>
+    button.dataset.testid === test && button.closest<HTMLElement>("[data-step]")?.dataset.step === step);
+}
 function rememberFocus(event:Event) {
   const button = (event.target as Element).closest("button");
-  if (button && root.value) focusIndex = Array.from(root.value.querySelectorAll("button")).indexOf(button);
+  if (!button || !root.value) return;
+  const test = button.dataset.testid, step = button.closest<HTMLElement>("[data-step]")?.dataset.step;
+  focusIndex = { test, step, index: candidates(test,step).indexOf(button) };
 }
 function position(result:WorkflowRunResult) {
   return positions.get(positionKey(result))?.get(identity(result));
@@ -117,7 +126,7 @@ function remember(result = props.result) {
   index.delete(identity(result));
   index.set(identity(result), {expanded:new Set(expanded.value),scroll:body?.scrollTop ?? 0,
     advanced:advanced.value,limit:traceLimit.value,focus:focusIndex});
-  if (index.size>8) index.delete(index.keys().next().value!);
+  if (index.size>60) index.delete(index.keys().next().value!);
   positions.set(scope,index);
 }
 function restore() {
@@ -131,8 +140,13 @@ function restore() {
 }
 function restoreScroll() {
   const body = root.value?.closest(".ant-drawer-body");
-  if (focusIndex !== undefined && props.open)
-    root.value?.querySelectorAll("button")[focusIndex]?.focus({preventScroll:true});
+  if (focusIndex !== undefined && props.open) {
+    const focus = candidates(focusIndex.test, focusIndex.step)[focusIndex.index];
+    for (let el = focus?.parentElement; el && el !== root.value; el = el.parentElement) {
+      if (el instanceof HTMLDetailsElement) el.open = true;
+    }
+    focus?.focus({preventScroll:true});
+  }
   if (body && props.open && props.result && !props.embedded) {
     body.scrollTop = position(props.result)?.scroll ?? 0;
   }
@@ -141,6 +155,14 @@ watch(root, restoreScroll, {flush:"post"});
 function afterOpen(open:boolean) {
   // At mount the portal may still be hidden and its scroll range zero.
   if (open && (focusIndex !== undefined || !root.value?.closest(".ant-drawer-body")?.scrollTop)) restoreScroll();
+  // The portal can return focus to the navigation trigger after its transition.
+  // Repeat only if no one has moved on to another control.
+  const result = props.result, target = focusIndex;
+  if (open && target && !props.embedded) void nextTick(() => window.requestAnimationFrame?.(() => {
+    const current = document.activeElement;
+    if (props.open && props.result === result && target === focusIndex && (!current || current === document.body ||
+      current.closest(".travel") || current.matches(".ant-drawer-content-wrapper, .ant-drawer"))) restoreScroll();
+  }));
   emit("after-open",open);
 }
 watch(() => [props.result,props.open] as const, (_,last) => {
@@ -164,7 +186,7 @@ function locate(step:Step, row?:CaseOutcome) {
     definitionRevision:row?.evidence?.identity?.definitionRevision ?? props.result?.definitionRevision ?? "",
     invocationId:flow.invocationId, parentInvocationId:flow.parentInvocationId, invocationPath:flow.invocationPath,
     nodeVisitId:node.nodeVisitId, attempt:row?.attempt ?? node.attempt, workflowId:flow.workflowId, nodeId:node.nodeId,
-    locator:row?.locator ?? row?.evidence?.identity?.locator, rowIndex:row?.row });
+    locator:row?.locator ?? row?.evidence?.identity?.locator, rowIndex:row?.row ?? row?.evidence?.identity?.rowIndex });
 }
 function eventStep(event:WorkflowTraceEvent) {
   return event.nodeVisitId && report.value?.visits.get(event.nodeVisitId) ||

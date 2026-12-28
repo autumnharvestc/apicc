@@ -9,13 +9,14 @@ import { captureProjectExecutionRun, CollectionRunError, CollectionRunner, type 
 import { WorkflowRunner } from "../workflow/runner.js";
 import { workflowCaseRows } from "../workflow/adapter.js";
 import { validateWorkflowRunOptions } from "../workflow/plan.js";
-import { resolveSuitePlan, suiteCaseRequests, validateSuiteData, type ResolvedSuitePlan } from "./selection.js";
+import { resolveSuitePlan, suiteCaseRequests, suiteEntryDigests, validateSuiteData, type ResolvedSuitePlan } from "./selection.js";
 import { bindPreparedTestData, readPreparedCaseData } from "./data.js";
 import type { RequestSettingsOverride } from "../request/settings.js";
 import { assertScriptRequirements, collectionScriptRequirements, workflowScriptRequirements } from "../runner/scriptRequirements.js";
 
 export interface SuiteCaseOutcome extends CaseOutcome { suiteRunId: string; entryId: string; suiteRow?: number; definitionRevision: string }
 export interface SuiteEntryResult {
+  rerunDigest?: string;
   workflowId?: string;
   caseLocator?: import("../runner/caseExecutor.js").CaseExecutionLocator;
   entryId: string;
@@ -27,6 +28,7 @@ export interface SuiteEntryResult {
   cases: SuiteCaseOutcome[];
 }
 export interface SuiteRunResult {
+  rerun?: import("./model.js").SuiteRerun;
   workflowUnits?: import("../report/types.js").WorkflowReportingUnit[];
   requestFacts?: import("../report/types.js").RequestFacts;
   trace?: import("../workflow/trace.js").WorkflowTrace;
@@ -63,7 +65,7 @@ export interface SuiteRunnerOptions {
 
 /** Shared preflight for run hosts: call before credential/OAuth preparation. */
 export function validateSuiteExecution(snapshot: ProjectSnapshot, plan: ResolvedSuitePlan, registry: PluginRegistry): ResolvedSuitePlan {
-  const actual = resolveSuitePlan(snapshot, plan.suiteId, { environmentId: plan.environmentId, datasetId: plan.datasetId, failFast: plan.failFast, allowDraft: plan.allowDraft, reporters: plan.reporters });
+  const actual = resolveSuitePlan(snapshot, plan.suiteId, { environmentId: plan.environmentId, datasetId: plan.datasetId, failFast: plan.failFast, allowDraft: plan.allowDraft, reporters: plan.reporters, rerun: plan.rerun });
   if (JSON.stringify(actual) !== JSON.stringify(plan)) throw new Error("套件计划与当前快照不匹配");
   for (const entry of plan.entries) if (entry.kind === "workflow") validateWorkflowRunOptions(snapshot.project.workflows.find((flow) => flow.id === entry.workflowId)!);
   for (const entry of plan.entries) {
@@ -88,13 +90,14 @@ export class SuiteRunner {
     const preview = validateSuiteData(plan, data);
     for (const selection of plan.selections) readPreparedCaseData(execution.snapshot, data, selection.locator);
     const suiteRunId = randomUUID(); const startedAt = new Date().toISOString();
+    const digestFor = suiteEntryDigests(plan, data, suiteRunId);
     const entries: SuiteEntryResult[] = []; const cases: SuiteCaseOutcome[] = []; const warnings: string[] = [];
     const workflowUnits: NonNullable<SuiteRunResult["workflowUnits"]> = [];
     const requestFacts = { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 };
     const trace: NonNullable<SuiteRunResult["trace"]> = { events: [], truncated: false, totalEvents: 0 };
     let stopped: "fail-fast" | "aborted" | undefined;
     for (let round = 0; round < preview.outerRows; round++) {
-      const suiteRow = plan.datasetId === undefined ? undefined : round;
+      const suiteRow = plan.datasetId === undefined ? undefined : plan.rerun?.suiteRow ?? round;
       for (const entry of plan.entries) {
         if (options.signal?.aborted) stopped = "aborted";
         const provenance = entry.kind === "workflow" ? { workflowId: entry.workflowId } : { caseLocator: entry.cases[0]?.locator };
@@ -117,7 +120,7 @@ export class SuiteRunner {
             const locator = entry.cases[0]!.locator;
             const runner = new CollectionRunner({ registry: this.deps.registry, bus: createEventBus(), failFast: plan.failFast, requestSettings: options.requestSettings, timeouts: { connectTimeoutMs: 10000, totalTimeoutMs: 30000, signal: options.signal } });
             const value = await runner.run(execution, locator.collectionId, { environmentId: plan.environmentId, workspaceRoot: options.workspaceRoot, httpSession: session,
-              caseSelection: { apiId: locator.apiId, caseId: locator.caseId, folderIds: locator.folderIds, scope: locator.scope }, preparedRowIndex: suiteRow, observeCaseExecution: observer, observeContainerConsole, observeHttp });
+              caseSelection: { apiId: locator.apiId, caseId: locator.caseId, folderIds: locator.folderIds, scope: locator.scope }, preparedRowIndex: suiteRow ?? plan.rerun?.rowIndex, observeCaseExecution: observer, observeContainerConsole, observeHttp });
             actual = value.cases; warnings.push(...(value.warnings ?? []));
             if (value.failed > 0) result.status = "failed";
           } else {
@@ -148,12 +151,14 @@ export class SuiteRunner {
         if (options.signal?.aborted || (entry.kind === "case" && actual.some((outcome) => outcome.failureKind === "aborted"))) { result.status = "aborted"; stopped = "aborted"; }
         result.cases = actual.map((outcome) => ({ ...outcome, suiteRunId, entryId: entry.id, ...(suiteRow === undefined ? {} : { suiteRow }), definitionRevision: plan.definitionRevision }));
         if (unit) { unit.verdict = result.status; unit.error = result.error ?? unit.error; }
+        const rerunDigest = result.cases.length ? digestFor(entry, suiteRow) : undefined;
+        if (rerunDigest) result.rerunDigest = rerunDigest;
         cases.push(...result.cases); entries.push(result);
         if (result.status === "failed" && plan.failFast) stopped = "fail-fast";
       }
     }
     const failed = entries.filter((entry) => entry.status === "failed" || entry.status === "aborted").length;
-    return { kind: "suite", suiteRunId, projectId: plan.projectId, suiteId: plan.suiteId, suiteName: plan.suiteName, definitionRevision: plan.definitionRevision,
+    return { kind: "suite", suiteRunId, ...(plan.rerun ? { rerun: plan.rerun } : {}), projectId: plan.projectId, suiteId: plan.suiteId, suiteName: plan.suiteName, definitionRevision: plan.definitionRevision,
       ...(plan.environmentId === undefined ? {} : { environmentId: plan.environmentId }), ...(plan.datasetId === undefined ? {} : { datasetId: plan.datasetId }), dataDigest: data.digest, allowDraft: plan.allowDraft,
       workflowUnits, requestFacts, trace, startedAt, finishedAt: new Date().toISOString(), verdict: stopped === "aborted" ? "aborted" : failed ? "failed" : "passed",
       total: entries.length, passed: entries.filter((entry) => entry.status === "passed").length, failed, skipped: entries.filter((entry) => entry.status === "skipped").length, entries, cases, warnings };

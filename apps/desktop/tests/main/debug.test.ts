@@ -125,9 +125,19 @@ describe("sendDebug", () => {
     expect(dev.cases[2]).toMatchObject({folderIds:[IDS.folderOne,IDS.folderTwo],dataDriven:true});
     await expect(runCollection(session,{locator, envName:"dev", preview:{root:root.path, revision:"obsolete", environmentId:IDS.environment}})).rejects.toThrow("run-launch-preview-changed");
     expect(serverHits).toBe(before);
-    const result = await runCollection(session,{locator,envName:"dev",preview:{root:root.path,revision:dev.revision,environmentId:IDS.environment}});
+    const invocationId = crypto.randomUUID();
+    const input = {locator,invocationId,envName:"dev",preview:{root:root.path,revision:dev.revision,environmentId:IDS.environment}};
+    const pending = runCollection(session, input);
+    input.invocationId = crypto.randomUUID();
+    const result = await pending;
     expect(serverHits-before).toBe(4);
     expect(result.cases.map(row => row.caseName)).toEqual(["development","different case",nested.cases[0]!.name,nested.cases[0]!.name]);
+    expect(result.executionIdentity).toMatchObject({invocationId, environmentId:IDS.environment, definitionRevision:dev.revision});
+    expect(result.workflowId).toBeUndefined();
+    for (const row of result.cases) {
+      expect(row.evidence?.identity.invocationId).toBe(invocationId);
+      expect(row.evidence?.identity.workflowId).toBeUndefined();
+    }
     expect(result.archiveFile).toMatch(/^run-.+\.json$/);
     expect(JSON.parse(readFileSync(join(root.path,".apicc","runs",result.archiveFile! + ".scope"), "utf8")).scope).toEqual({workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:project.id});
   });
@@ -146,15 +156,50 @@ describe("sendDebug", () => {
     const session = createSession();
     await session.open(root.path);
     const stop = new AbortController(), before = serverHits;
-    const cancel = () => stop.abort();
+    const original = structuredClone(session.workspace);
+    const received: string[] = [];
+    const cancel = (request: import("node:http").IncomingMessage) => {
+      received.push(`${request.method} ${request.url}`);
+      stop.abort();
+    };
     server.once("request", cancel);
     try {
       const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: project.id, collectionId: collection.id };
-      const result = await runCollection(session,{locator},undefined,undefined,undefined,stop.signal);
+      const invocationId = crypto.randomUUID();
+      const result = await runCollection(session,{locator,invocationId},undefined,undefined,undefined,stop.signal);
       expect(serverHits-before).toBe(1);
+      expect(received).toEqual(["GET /items"]);
+      expect((await createSession().open(root.path)).workspace).toEqual(original);
       expect(result.moduleScope).toEqual({started:1,total:1,rowsStarted:1,requestsStarted:1,rowsPlanned:3});
-      expect(JSON.parse(readFileSync(join(root.path,".apicc","runs",result.archiveFile!),"utf8")).moduleScope).toEqual(result.moduleScope);
+      const archived = JSON.parse(readFileSync(join(root.path,".apicc","runs",result.archiveFile!),"utf8"));
+      expect(archived.moduleScope).toEqual(result.moduleScope);
+      for (const report of [result, archived]) {
+        expect(report).toMatchObject({
+          moduleStopped: true, executionIdentity: { invocationId },
+          cases: [{ evidence: { identity: { invocationId, rowIndex: 0 } } }],
+        });
+      }
     } finally { server.off("request", cancel); }
+  });
+
+  it("keeps the module invocation on a partial result and its container evidence before any case starts", async () => {
+    const root = await makeTempRoot("apicc-launch-partial-"); roots.push(root);
+    const workspace = makeWorkspace(), project = projectOne(workspace), collection = project.collections[0]!;
+    collection.preOperations = [{ id:"pre", type:"script", content:'console.log("module started"); throw Error("stop before cases")' }];
+    const api = findApi(project, IDS.sharedApi)!;
+    collection.apis = [api]; collection.folders = [];
+    api.cases = [{ ...api.cases[0]!, scope: "base" }];
+    api.contract.request.baseUrl = baseUrl;
+    api.contract.request.auth = {kind:"none"};
+    await persistWorkspace(root.path, workspace);
+    const session = createSession();
+    await session.open(root.path);
+    const invocationId = crypto.randomUUID(), before = serverHits;
+    const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: project.id, collectionId: collection.id };
+    await expect(runCollection(session, { locator, invocationId })).rejects.toMatchObject({
+      partialResult: { executionIdentity: { invocationId }, cases: [], containerEvidence: [{ identity: { invocationId } }] },
+    });
+    expect(serverHits).toBe(before);
   });
 
   it("B1 desktop debug prepares selected project data and retains single row identity", async () => {

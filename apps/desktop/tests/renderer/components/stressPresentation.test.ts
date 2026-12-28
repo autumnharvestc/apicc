@@ -116,10 +116,32 @@ describe('P3b stress presentation', () => {
     const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
     const table = view.get('[data-testid="stress-nodes"]');
     expect(table.findAll('th').map(cell => cell.text())).toEqual(['节点', '访问次数', '通过', '失败', '已中止', '跳过', '请求合格完成', '请求失败', 'HTTP p95', '节点 p95']);
-    expect(table.findAll('tbody tr')[0]!.findAll('td').map(cell => cell.text())).toEqual(['workflow-business / passed', '15', '5', '4', '3', '3', '9', '4', '10 ms', '无合格样本']);
+    const first = table.findAll('tbody tr')[0]!;
+    expect(first.get("strong").text()).toBe("未记录节点名称");
+    expect(first.get("details").attributes("open")).toBeUndefined();
+    expect(first.get("details code").text()).toBe("workflow-business / passed");
+    expect(first.findAll('td').slice(1).map(cell => cell.text())).toEqual(['15', '5', '4', '3', '3', '9', '4', '10 ms', '无合格样本']);
     expect(table.text()).toContain('其他节点'); expect(table.text()).toContain('未采集');
     i18n.global.locale.value = 'en'; await flushPromises();
     expect(table.text()).toContain('Other nodes'); expect(table.text()).toContain('Eligible requests'); expect(table.text()).toContain('workflow-business / passed');
+  });
+  it("keeps a configured maximum distinct from observed slots and puts snapshot names ahead of raw IDs", async () => {
+    const report = stressV2Report(), i18n = language();
+    report.plan.termination = { maxIterations: 2, durationMs: 4000 };
+    report.load.stopReason = "user";
+    report.nodes = [{ key: "order-key", workflowId: "wf-internal", nodeId: "create", other: false,
+      visits: 1, passed: 1, failed: 0, aborted: 0, skipped: 0, requests: report.requests, nodeLatency: report.latency, requestLatency: report.latency }];
+    report.nodeLabels = [{ key: "order-key", workflow: "订单链路", node: "创建订单", step: 1 }];
+    const view = mount(StressReportView, { props: { report }, global: { plugins: [i18n] } });
+    const limits = view.get('[data-testid="stress-recorded-limits"]');
+    expect(limits.text()).toContain("最大逻辑迭代数 2"); expect(limits.text()).toContain("4000 ms");
+    expect(view.get('[data-testid="stress-iteration-counts"]').text()).toContain("已调度槽数（启动和丢弃） 1");
+    const cell = view.get('[data-testid="stress-nodes"] td');
+    expect(cell.get("strong").text()).toBe("订单链路 / 创建订单");
+    expect(cell.get("details code").text()).toBe("wf-internal / create");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(limits.text()).toContain("Maximum logical iterations 2");
+    expect(cell.get("summary").text()).toBe("Workflow ID / Node ID");
   });
   it('shows lifecycle roles, raw VU IDs, duration and failure kind in named columns without changing the DTO', async () => {
     const report = stressV2Report(), i18n = language();

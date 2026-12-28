@@ -1,10 +1,12 @@
 import { privateRevision } from "../execution/privateRevision.js";
+import { SuiteExportResultSchema, type SuiteExportSource, type OnlineExecutionInput } from "../../../shared/online/execution.js";
+import { readStressLinks, rememberStressLink, recoverStressLinks } from "./onlineStressLinks.js";
 import { JobAttachmentPathsSchema, PreparationRefusalSchema } from "../../../shared/online/execution.js";
 import { requestVersion } from "../lib/requestVersion.js";
 import { fleetApproval, fleetPassed, partitionStress, prepareFleet, type FleetMeasurement } from "../../../shared/online/stressFleet.js";
 import { reactive, shallowReactive, ref, watch } from "vue";
 import { ClientConfigSchema, ProjectExecutionAgentsSchema, StressRunConfigSchema, resolveStressExecutionConfig, type ProjectExecutionAgents, type TaskTarget, type AssetDelta } from "@apicc/execution/contract";
-import type { ContractProject, SavedStressPlan, StressPlan } from "@apicc/core";
+import type { ContractProject, SavedStressPlan, StressPlan, WorkflowRunResult } from "@apicc/core";
 import { StressPlanSchema } from "@apicc/core/schema";
 import { debugTargetFacts, isAgentStressTrial } from "../execution/recordFacts.js";
 import { readAgentReport, type DebugRunLink } from "./onlineDebugHistory.js";
@@ -26,6 +28,7 @@ import { defaultExecutionCacheStorage, readExecutionCachePreferences, OnlineExec
   type ExecutionCacheStorage, type OnlineExecutionCachePreferences } from './onlineExecutionCachePreferences.js';
 type ResultSelection = { kind: 'local'; runId: string; environmentId?: string } | { kind: 'agent'; runId: string } | { kind: 'agent'; job: OnlineJob };
 type JobRef = Pick<OnlineJob,'agentId'|'jobId'|'executionId'>;
+type HistoryRestriction = { job?: JobRef; missing?: string };
 function jobReference({ agentId, jobId, executionId }: JobRef): JobRef { return { agentId, jobId, executionId }; }
 // History can outlive the submitting window. Recover only plans whose
 // explicit budgets and invariant fields agree with this exact shard.
@@ -43,7 +46,7 @@ function matchesPlan(actual: StressPlan, saved: StressPlan) {
 }
 function submissionKey(target: TaskTarget, planId?: string): string {
   if (target.kind === "workflow") return JSON.stringify(["workflow",target.workflowId]);
-  if (target.kind === "suite") return JSON.stringify(["suite",target.suiteId]);
+  if (target.kind === "suite") return JSON.stringify(["suite",target.suiteId,target.rerun]);
   if (target.kind === "stress") return JSON.stringify(["stress",planId]);
   const invocation = target.invocation;
   if (invocation.mode === "free") return JSON.stringify(["free",invocation.draftId]);
@@ -51,9 +54,10 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; rowIndex?:number; debugRequestLocator?: ApiLocator; debugCaseLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
-type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
-  pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
+export type RunRecord = { restoredStress?: true; context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; suiteSourceRunId?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; rowIndex?:number; debugRequestLocator?: ApiLocator; debugCaseLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
+type CachedContext = { context: OnlineExecutionContext; visit: number; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
+  pending: Set<string>; displaced?: RunRecord; pendingRestriction?: HistoryRestriction;
+  uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
 export type OnlineAssetSaveFeedback = { status: "saving" | "superseded" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
   references?: Extract<OnlineAssetEditResult, { status: "conflict" }>["references"];
@@ -120,10 +124,28 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     return memoProject;
   }
   let accessEpoch = 0;
+  // History can be revoked independently of project access. A missing archive only invalidates that run.
+  const historyEpoch = ref(0);
+  const missingRuns = shallowReactive(new Map<string, number>());
+  // Submission lifetimes span project switches. Only invalidate the actual
+  // receipts in this project, including a completion still crossing IPC.
+  const restrictedRuns = new WeakSet<RunRecord>();
+  function historyAccess(runId?: string) {
+    const owner = store.context, epoch = historyEpoch.value, missing = runId && missingRuns.get(runId);
+    // A 404 prevents publishing this run. It cannot invalidate a later project
+    // denial or a status-only response from another request for the same run.
+    const project = () => !!owner && owner === store.context && !store.projectAccessLost && epoch === historyEpoch.value;
+    const allowed = () => project() && (!runId || missing === missingRuns.get(runId));
+    return { project, allowed };
+  }
+  function captureHistoryAccess(runId?: string): () => boolean {
+    return historyAccess(runId).allowed;
+  }
   function loseProjectAccess() {
     accessEpoch++;
     for (const record of assetSaves.get(key(store.context))?.values() ?? []) record.accessLost = true;
     store.projectAccessLost = true;
+    restrictHistory(store.context);
     store.view = null; store.latestView = null; store.project = null; store.saved = "";
     store.projectedDirectoryFiles = [];
     store.projectedDirectoryDeletes = [];
@@ -277,6 +299,26 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     stop();
     if (store.visible && store.context && (store.jobs.some(job => job.state !== "ended" || !job.executionReleased || isFullOnlineJob(job) && job.reportState === "pending") || contexts.get(key(store.context))?.jobs.size)) timer = setTimeout(() => { void store.refreshActive(); }, store.statusRefreshMs);
   };
+  type Paths = Record<string, { refId: string; version: string; hash: string }>;
+  // A temporary binding can be edited after dispatch. Track explicit removals
+  // and reselecting the same version, neither of which can be inferred by diff.
+  let bindingRevision = 0;
+  const bindingEdits = new Map<string, number>();
+  function applyBindings(attachmentPaths: Paths, temporary: boolean): void {
+    const unique = new Map(Object.values(attachmentPaths).map(item => [JSON.stringify([item.refId, item.version, item.hash]), item]));
+    store.materials = { ...store.materials, attachments: [...unique.values()], attachmentPaths };
+    store.temporaryBindings = temporary;
+  }
+  function consumeBindings(submitted: number): void {
+    const next = new Map(Object.entries(plain(store.materialMetadata?.defaults?.attachmentPaths ?? {})));
+    for (const [path, revision] of bindingEdits) {
+      if (revision <= submitted) bindingEdits.delete(path);
+      else if (Object.hasOwn(store.materials.attachmentPaths, path)) next.set(path, store.materials.attachmentPaths[path]!);
+      else next.delete(path);
+    }
+    applyBindings(Object.fromEntries(next), bindingEdits.size > 0);
+  }
+
   const store = shallowReactive({
     context: null as OnlineExecutionContext | null, location: { kind: "local" } as ExecutionLocation,
     environmentId: undefined as string | undefined, visible: false, jobs: [] as OnlineJob[], olderCursor:"", loadingOlder:false, hasOlderPage:false, error: "", statusRefreshMs: 2000,
@@ -291,7 +333,40 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     agents: null as ProjectExecutionAgents | null, project: null as ContractProject | null, saved: "", directoryDraftConflict: false, busy: false, running: false,
     localResult: null as OnlineLocalResult | null, report: null as OnlineReport | null, selectedJobId: "",
     resultSelection: null as ResultSelection | null, submissions: [] as RunRecord[],
-    historyRestriction: null as { job?: JobRef } | null,
+    historyRestriction: null as HistoryRestriction | null,
+    captureHistoryAccess,
+    async exportSuite(source: SuiteExportSource, locale:"zh-CN"|"en", signal:AbortSignal):Promise<string|undefined> {
+      if (!store.context || !store.visible || store.projectAccessLost || signal.aborted) return;
+      const context=plain(store.context), token=generation;
+      const {allowed, project}=historyAccess(source.runId);
+      const valid=()=>!signal.aborted && current(token,context) && allowed();
+      try {
+        const picker=SuiteExportResultSchema.parse(await api.onlineExecution({operation:"prepareSuiteExport",context,source:plain(source),locale}));
+        if (picker.state==="cancelled") return;
+        if (picker.state!=="ready") throw Error("suite-export-unavailable");
+        const finish=(save:boolean)=>api.onlineExecution({operation:"finishSuiteExport",context,ticket:picker.ticket,save});
+        const drop=()=>{ void finish(false).catch(()=>{}); };
+        if (!valid()) { drop(); return; }
+        signal.addEventListener("abort",drop,{once:true});
+        try {
+          const response=SuiteExportResultSchema.parse(await finish(true));
+          if (!valid()) return;
+          if (response.state!=="saved") throw Error("suite-export-unavailable");
+          return response.folder;
+        } finally { signal.removeEventListener("abort",drop); }
+      } catch(error) {
+        // Cancelling a picker or leaving its project only cancels publishing the result.
+        const publish = valid();
+        if (denied(error) && (project() || inactiveVisit(context, token))) {
+          const agent="executionId" in source ? {jobId:source.runId,agentId:source.location.agentId,executionId:source.executionId} : undefined;
+          clearDeniedHistory(error,agent,source.runId,context);
+          // Revocation invalidates the action itself. Surface the reason in
+          // the parent even when the selected report has already gone away.
+          if (publish) store.error=locale==="en" ? "Report unavailable. Check access and refresh." : "当前报告不可用，请检查权限后刷新。";
+        }
+        if (publish) throw error;
+      }
+    },
     localPlugins: null as PluginsListResult | null, activeLocalRunId: "",
     cachePreferences: Object.freeze(initialPreferences), cachePreferenceDiagnostic: initial.diagnostic as string | null,
     cacheUsage: { currentContexts: 0, protectedContexts: 0, inactiveContexts: 0, inactivePayloadBytes: 0, overLimit: false },
@@ -327,10 +402,16 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         selections.set(key(store.context), { location: plain(store.location), environmentId: store.environmentId, localOnlyRefIds: [...store.localOnlyRefIds] });
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
+      bindingEdits.clear();
       generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
       store.temporaryBindings = false;
       store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
+      missingRuns.clear();
+      const cached = context && retain(context);
+      if (cached) { cached.visit = generation; cached.lastUsed = now(); }
+      store.historyRestriction = cached?.pendingRestriction ?? null;
+      if (cached) cached.pendingRestriction = undefined;
       const cachedProject = projectViews.get(key(context));
       if (cachedProject) {
         projectViews.delete(key(context));
@@ -341,7 +422,6 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       store.invalidateStressConfirmation(); store.stressWorkerCount = 1;
       store.materialMetadata = null; store.activeLocalRunId = ''; store.selectedJobId = ''; store.resultSelection = null;
       store.submissions = histories.get(key(context)) ?? [];
-      if (context) retain(context).lastUsed = now();
       prune();
       const selection = selections.get(key(context)); store.location = selection?.location ?? { kind: "local" }; store.environmentId = selection?.environmentId;
       store.localOnlyRefIds = [...(selection?.localOnlyRefIds ?? [])];
@@ -585,9 +665,12 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const context = store.context && plain(store.context), token = generation, beforeJobId = store.olderCursor;
       if (!context || !store.visible || store.loadingOlder || !beforeJobId) return;
       store.loadingOlder = true;
+      // A single missing archive invalidates the old page, but cannot mask a
+      // project-wide refusal from that same page request.
+      const restriction = store.historyRestriction, authorized = captureHistoryAccess();
       try {
-        const page = OnlineJobSchema.array().parse(await api.onlineExecution({ operation:"list", context, limit:statusPageSize, beforeJobId }));
-        if (!current(token,context) || beforeJobId !== store.olderCursor) return;
+        const page = OnlineJobSchema.array().parse(await readHistory({ operation:"list", context, limit:statusPageSize, beforeJobId }));
+        if (!current(token,context) || restriction !== store.historyRestriction || beforeJobId !== store.olderCursor) return;
         const seen = new Set(store.jobs.map(row=>row.jobId));
         const appended:OnlineJob[]=[];
         for (const job of page) {
@@ -602,15 +685,18 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         store.olderCursor = page.length === statusPageSize && cursor && cursor !== beforeJobId ? cursor : "";
         schedule();
       } catch (error) {
-        if (current(token,context)) { clearDeniedHistory(error); throw error; }
+        if (current(token,context) && authorized() && (restriction === store.historyRestriction || denied(error))) {
+          clearDeniedHistory(error);
+          throw error;
+        }
       } finally { if (token === generation) store.loadingOlder = false; }
     },
     async refresh() {
       const context = store.context && plain(store.context); if (!context || !store.visible) return;
-      const token = generation;
+      const token = generation, restriction = store.historyRestriction, authorized = captureHistoryAccess();
       try {
-        const jobs = await api.onlineExecution({ operation: "list", context, limit: statusPageSize });
-        if (!current(token, context)) return;
+        const jobs = await readHistory({ operation: "list", context, limit: statusPageSize });
+        if (!current(token, context) || restriction !== store.historyRestriction || store.projectAccessLost) return;
         const head = OnlineJobSchema.array().parse(jobs);
         const last = head.at(-1)?.jobId;
         const overlap = store.hasOlderPage && head.length === statusPageSize ? store.jobs.findIndex(job=>job.jobId===last) : -1;
@@ -622,8 +708,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         store.connection = "connected";
         for (const job of head) updateJob(job, false);
         prune();
-      } catch (error) { if (current(token, context)) { clearDeniedHistory(error); store.error = error instanceof Error ? error.message : String(error); store.connection = "disconnected"; } }
-      finally { if (current(token, context)) schedule(); }
+      } catch (error) {
+        if (current(token, context) && authorized() && (restriction === store.historyRestriction || denied(error))) {
+          clearDeniedHistory(error);
+          store.error = error instanceof Error ? error.message : String(error);
+          store.connection = "disconnected";
+        }
+      } finally { if (current(token, context)) schedule(); }
     },
     async refreshActive() {
       const context = store.context && plain(store.context); if (!context || !store.visible) return;
@@ -636,12 +727,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const cursor = cached.jobCursor; let statusError = '';
         for (let offset = 0; offset < limit; offset++) {
           const existing = pendingJobs[(cursor + offset) % pendingJobs.length]!;
+          const authorized = captureHistoryAccess(existing.jobId);
           try {
-            const raw = await api.onlineExecution({ operation: "status", context, runId: existing.jobId, location: { kind: "agent", agentId: existing.agentId } });
-            if (!current(token, context)) return;
+            const raw = await readHistory({ operation: "status", context, runId: existing.jobId, location: { kind: "agent", agentId: existing.agentId } }, existing);
+            if (!current(token, context) || !authorized()) return;
             updateJob(OnlineJobSchema.parse(raw));
           } catch (error) {
-            if (!current(token, context)) return;
+            if (!current(token, context) || !authorized()) return;
             clearDeniedHistory(error, existing);
             statusError ||= error instanceof Error ? error.message : String(error);
           } finally {
@@ -706,23 +798,28 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (current(token, context)) await store.reloadMaterials(true);
     },
     resetAttachmentPaths() {
-      store.updateAttachmentPaths(plain(store.materialMetadata?.defaults?.attachmentPaths ?? {}));
-      store.temporaryBindings = false;
+      bindingEdits.clear();
+      applyBindings(plain(store.materialMetadata?.defaults?.attachmentPaths ?? {}), false);
     },
     unbindAttachment(path:string) {
       const paths = { ...store.materials.attachmentPaths };
       delete paths[path];
-      store.updateAttachmentPaths(paths);
+      store.updateAttachmentPaths(paths, path);
     },
     bindAttachment(path: string, refId: string) {
       const attachment = store.materialMetadata?.attachments.find(item => item.refId === refId); if (!attachment) throw new Error('attachment-unavailable');
       const selected = { refId: attachment.refId, version: attachment.version, hash: attachment.hash };
-      store.updateAttachmentPaths({ ...store.materials.attachmentPaths, [path]: selected });
+      store.updateAttachmentPaths({ ...store.materials.attachmentPaths, [path]: selected }, path);
     },
-    updateAttachmentPaths(attachmentPaths: Record<string,{refId:string;version:string;hash:string}>) {
-      store.temporaryBindings = true;
-      const unique = new Map(Object.values(attachmentPaths).map(item => [JSON.stringify([item.refId, item.version, item.hash]), item]));
-      store.materials = { ...store.materials, attachments: [...unique.values()], attachmentPaths };
+    updateAttachmentPaths(attachmentPaths: Paths, editedPath?: string) {
+      bindingRevision++;
+      if (editedPath === undefined) {
+        bindingEdits.clear();
+        for (const path of Object.keys({ ...store.materialMetadata?.defaults?.attachmentPaths, ...attachmentPaths })) {
+          bindingEdits.set(path, bindingRevision);
+        }
+      } else bindingEdits.set(editedPath, bindingRevision);
+      applyBindings(attachmentPaths, true);
     },
     setRefreshMs(value: number) { ClientConfigSchema.shape.statusRefreshMs.max(2147483647).parse(value); store.statusRefreshMs = value; schedule(); },
     setCachePreferences(value: unknown) {
@@ -811,14 +908,23 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const limits = store.stressLimits(runTarget.plan, trial);
         if (limits.unavailable) throw new Error("stress-agent-unavailable");
         const planKey = stressPlanKey(target.plan);
-        if (planKey !== null) savedPlan = savedProject()?.stressPlans?.find(item =>
+        const matches = planKey === null ? undefined : savedProject()?.stressPlans?.filter(item =>
           (savedPlanId === undefined || item.id === savedPlanId) && stressPlanKey(item.plan) === planKey);
+        if (matches?.length === 1) savedPlan = matches[0];
         if (!savedPlan || store.dirty) throw new Error("save-before-running");
         if (store.hasProjectUpdates || !store.isStressConfirmed(target.plan, savedPlan.id, undefined, trial, indices)) throw new Error("stress-confirmation-required");
         if (limits.exceeded || (trial ? 1 : store.stressWorkerCount) > limits.workerLimit) throw new Error("stress-capacity-exceeded");
       } else if (target.kind !== "debug" && store.dirty) throw new Error("save-before-running");
       if (store.location.kind === "agent" && store.localOnlyRefIds.length) throw new Error("local-material-required");
       if (runs.get(key(context))?.pending) throw new Error('online-run-in-progress');
+      const suite = target.kind === "suite" ? savedProject()?.suites?.find(item => item.id === target.suiteId) : undefined;
+      let override = target.kind === "stress" ? target.plan.environmentId ?? store.environmentId : store.environmentId;
+      // A named environment belongs to the saved suite and the rerun identity.
+      // Only UUID overrides can cross the online execution boundary.
+      if (target.kind === "suite" && override !== undefined && !z.string().uuid().safeParse(override).success) {
+        if (!override || override !== suite?.environmentId) throw new Error("run-launch-environment-unavailable");
+        override = undefined;
+      }
       const cached = retain(context);
       const identity = submissionKey(target, savedPlan?.id);
       const prior = cached.uncertain.get(identity);
@@ -832,40 +938,51 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const peers = stress && !trial ? [...store.stressPeerIds] : [];
       if (stress) store.invalidateStressConfirmation();
       const runId = crypto.randomUUID(); const location = plain(store.location); const sessionKey = JSON.stringify([context, location]);
-      const suite = target.kind === 'suite' ? store.project?.suites?.find(item => item.id === target.suiteId) : undefined;
       const invocation = target.kind === 'debug' ? target.invocation : null;
       const targetName = invocation ? debugTargetFacts(invocation, context.scope, store.view.project ?? undefined).name
         : target.kind === 'workflow' ? store.project?.workflows.find(item => item.id === target.workflowId)?.name
         : target.kind === 'stress' ? savedPlan?.name : suite?.name;
-      const environmentId = target.kind === 'stress' ? target.plan.environmentId ?? store.environmentId : store.environmentId ?? suite?.environmentId;
+      const environmentId = override ?? suite?.environmentId;
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
       // A running case pins its endpoint path. Only ordinary requests participate in the request history lookup.
       const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind,
         ...(invocation?.mode === "case" ? {debugCaseLocator:plain(invocation.locator),
           ...(invocation.rowIndex !== undefined ? {rowIndex:invocation.rowIndex} : {})} : {}),
-        ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
+        ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version,
+          ...(target.rerun ? { suiteSourceRunId: target.rerun.sourceRunId, rowIndex: target.rerun.suiteRow ?? target.rerun.rowIndex } : {}) } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
         ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId,location.kind==="local" && store.project ? privateRevision({root:"online:"+JSON.stringify(context),locator:{...context.scope,projectId:store.project.id}}) : 0),
           ...(invocation.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : { debugDraftId: invocation.draftId }) }
         : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });
       cached.pending.add(runId); cached.payloadBytes = undefined;
       // Bound the desktop results to the same terminal history limit as the execution host.
-      // Keep the previous tail until the host has determined whether it admitted this run.
+      // The one displaced receipt is still subject to revocation until admission is known.
       const previousHistory = histories.get(key(context)) ?? [];
-      const history = [run, ...previousHistory].slice(0, 100);
-      histories.set(key(context), history); store.submissions = history;
+      const history = [run, ...previousHistory];
+      cached.displaced = history.length > 100 ? history.pop() : undefined;
+      histories.set(key(context), history); store.submissions = [...history, ...store.submissions.filter(item => item.restoredStress)];
       runs.set(key(context), run); chooseRun(run); store.error = ''; publishRun(run);
-      let refused=false;
-      const submittedMaterials = store.materials;
+      let refused=false, withheld=false;
+      const submittedRevision = store.temporaryBindings ? bindingRevision : undefined;
+      const submittedAssets = store.view.assets;
       try {
-        const raw = await api.onlineExecution({ operation: "run", context, runId, location, ...(peers.length && target.kind==="stress" ? {peerAgentIds:peers,fleetApproval:store.fleetApproval(target.plan)} : {}), target: plain(runTarget), expectedVersion: store.view.assets.version, environmentId: target.kind === 'stress' ? environmentId : store.environmentId, ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
+        const raw = await api.onlineExecution({ operation: "run", context, runId, location, ...(peers.length && target.kind==="stress" ? {peerAgentIds:peers,fleetApproval:store.fleetApproval(target.plan)} : {}), target: plain(runTarget), expectedVersion: store.view.assets.version,
+          ...(override !== undefined ? {environmentId: override} : {}), ...(target.kind === 'debug' && debugSessions.has(sessionKey) ? { debugSessionId: debugSessions.get(sessionKey) } : {}), runConfig: stress ? { stress } : {}, materials: { projectId: context.scope.projectId, ...plain(store.materials) }, localOnlyRefIds: [...store.localOnlyRefIds] });
         const rejection=PreparationRefusalSchema.safeParse(raw);
         if(rejection.success){
           refused=true;
           const reason=rejection.data.reason;
           throw Error(rejection.data.paths?.length ? reason + ": " + rejection.data.paths.join(", ") : reason);
         }
-        if (location.kind === 'local') { const result = OnlineLocalResultSchema.parse(raw); if (result.runId !== runId) throw new Error('fixed-input-mismatch'); run.result = result; if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); } }
+        // The stopped request can return an authenticated report with the actual aborted exchange.
+        if (location.kind === "local" && target.kind === "debug" && run.stopRequested && acceptStop(run, raw)) return;
+        if (location.kind === 'local') {
+          const result = OnlineLocalResultSchema.parse(raw);
+          if (result.runId !== runId) throw new Error('fixed-input-mismatch');
+          if (restrictedRuns.has(run)) { withheld = true; return; }
+          run.result = result;
+          if (result.debugSessionId) { debugSessions.set(sessionKey, result.debugSessionId); cached.debugKeys.add(sessionKey); }
+        }
         else if (peers.length) {
           const jobs = OnlineJobSchema.array().length(peers.length+1).parse(raw);
           const ids = [location.agentId,...peers];
@@ -876,35 +993,53 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           run.fleetJobs = jobs; run.job = jobs[0]!; run.agentRef = jobReference(run.job);
           if (key(context) === key(store.context)) store.jobs = [...jobs,...store.jobs.filter(j=>!jobs.some(item=>item.jobId===j.jobId))];
         }
-        else { run.job = OnlineJobSchema.parse(raw); run.agentRef = jobReference(run.job); observeJob(context, run.job); if (isFullOnlineJob(run.job) && run.job.task.debugSessionId) { debugSessions.set(sessionKey, run.job.task.debugSessionId); cached.debugKeys.add(sessionKey); } }
-        if (store.temporaryBindings && submittedMaterials === store.materials && key(context) === key(store.context)) store.resetAttachmentPaths();
+        else {
+          const job = OnlineJobSchema.parse(raw);
+          run.agentRef = jobReference(job);
+          observeJob(context, job);
+          if (restrictedRuns.has(run) && isFullOnlineJob(job)) { withheld = true; return; }
+          if (!isFullOnlineJob(job)) restrictHistory(context, job, undefined, true);
+          run.job = job;
+          if (isFullOnlineJob(job) && job.task.debugSessionId) { debugSessions.set(sessionKey, job.task.debugSessionId); cached.debugKeys.add(sessionKey); }
+        }
+        const launchedPlan = runTarget.kind === "stress" && runTarget.plan;
+        if (location.kind === "agent" && launchedPlan && savedPlan && submittedAssets.contractProjectId && run.job?.agentId === location.agentId
+          && (run.fleetJobs ?? [run.job]).every(job => !isFullOnlineJob(job) || job.task.target.kind === "stress" && matchesPlan(job.task.target.plan, launchedPlan)))
+          rememberStressLink(storage, run, submittedAssets.manifestHash, submittedAssets.contractProjectId);
       } catch (error) { const failure = error instanceof z.ZodError && error.issues.some(issue => issue.path.includes('output')) ? new Error('invalid-core-output') : error; run.error = failure instanceof Error ? failure.message : String(failure);
         // A rejected local invocation can already have a terminal receipt. Reconcile
         // against the original context, without changing the user's current selection.
-        if (!refused && location.kind === "local" && (target.kind === "workflow" || target.kind==="debug" && target.invocation.mode==="case") && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
-          if (!run.localReport) {
+        if (!refused && location.kind === "local" && (target.kind === "workflow" || target.kind === "stress" || target.kind==="debug" && target.invocation.mode==="case") && (run.stopRequested || run.error.includes("local-run-cancelled"))) {
+          if (!run.localReport && !run.result) {
             try {
               const receipt = await api.onlineExecution({ operation: "report", context, location, runId });
               acceptStop(run, receipt);
             } catch { /* retain the uncertain submission for manual reconciliation */ }
           }
-          if (run.localReport) { run.error = ""; return; }
+          if (run.localReport || run.result) { run.error = ""; return; }
           run.stopRequested = true;
         }
         if (/version_conflict/.test(run.error) && key(context) === key(store.context)) void store.checkForUpdates();
         throw failure;
       }
       finally {
+        // A submitted run may finish through cancel/report instead of the nominal result path.
+        // A rejected preparation or a newer binding must not lose the user's selection.
+        const admitted = withheld || run.result || run.job || run.localReport?.output || run.localReport?.executionFact === "started";
+        if (!refused && admitted && submittedRevision !== undefined && store.temporaryBindings && key(context) === key(store.context)) {
+          consumeBindings(submittedRevision);
+        }
         run.pending = false;
         cached.pending.delete(runId);
+        cached.displaced = undefined;
         cached.payloadBytes = undefined;
-        if (!refused && !run.result && !run.job && (!run.localReport || run.localReport.executionFact === "uncertain")) cached.uncertain.set(identity,run);
+        if (!refused && !withheld && !run.result && !run.job && (!run.localReport || run.localReport.executionFact === "uncertain")) cached.uncertain.set(identity,run);
         publishRun(run);
         if (refused && runs.get(key(context))===run) {
           histories.set(key(context),previousHistory);
           runs.delete(key(context));
           if(key(context)===key(store.context)){
-            store.submissions=previousHistory;
+            store.submissions=[...previousHistory,...store.submissions.filter(item => item.restoredStress)];
             const selected=store.resultSelection;
             if(selected && "runId" in selected && selected.runId===runId)store.resultSelection=null;
           }
@@ -916,13 +1051,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (!store.context || !store.activeLocalRunId) return;
       const context = plain(store.context), runId = store.activeLocalRunId;
       const run = runs.get(key(context));
-      const workflow = run?.runId === runId && (run.target.kind === "workflow" || run.target.kind==="debug") ? run : undefined;
-      if (workflow) workflow.stopRequested = true;
+      const stopping = run?.runId === runId && (run.target.kind === "workflow" || run.target.kind === "stress" || run.target.kind==="debug") ? run : undefined;
+      if (stopping) stopping.stopRequested = true;
       try {
         const receipt = await api.onlineExecution({ operation: 'cancel', context, location: { kind: 'local' }, runId });
-        if (workflow && !workflow.result && acceptStop(workflow, receipt)) publishRun(workflow);
+        if (stopping && !stopping.result && acceptStop(stopping, receipt)) publishRun(stopping);
       } catch (error) {
-        if (workflow?.pending && !workflow.localReport) workflow.stopRequested = false;
+        if (stopping?.pending && !stopping.localReport) stopping.stopRequested = false;
         throw error;
       }
     },
@@ -930,34 +1065,55 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const cached = store.context && contexts.get(key(store.context));
       const unresolved = cached && [...cached.uncertain].find(([,item]) => item.runId === runId);
       const run = store.submissions.find(item => item.runId === runId) ?? unresolved?.[1];
-      if (!run || !store.visible || store.projectAccessLost) throw new Error('run-record-unavailable');
-      if (!run.pending && !run.result && !run.agentRef && (run.error || unresolved)) {
+      if (!run || !store.hasHistoryContext(run.context)) throw new Error('run-record-unavailable');
+      if (!run.pending && !run.result && !run.agentRef && (run.error || unresolved || restrictedRuns.has(run))) {
         chooseRun(run); store.error = run.error;
         const selection = store.resultSelection, token = generation, context = plain(run.context);
+        const {allowed: authorized, project} = historyAccess(runId);
+        const live = () => current(token,context) && authorized() && selection === store.resultSelection;
         if (run.location.kind === "agent") {
           let raw;
           try { raw = await api.onlineExecution({ operation:"findIntent", context, agentId:run.location.agentId, intentId:runId }); }
-          catch (error) { if (!current(token,context) || selection !== store.resultSelection) return; clearDeniedHistory(error); throw error; }
-          if (!current(token,context) || selection !== store.resultSelection) return;
+          catch (error) {
+            const publish = live();
+            if (project() || inactiveVisit(context, token)) clearDeniedHistory(error, undefined, undefined, context);
+            if (publish) throw error;
+            return;
+          }
+          if (!live()) {
+            // Intent lookup has a fixed submitting agent but no known job ID yet.
+            if (Array.isArray(raw) && raw.length === 1) applyLateStatus(raw[0], context, run.location, token, project);
+            return;
+          }
           const [job] = z.array(OnlineJobSchema).max(1).parse(raw);
           if (!job) return;
           const scope = onlineJobScope(job);
           if (job.agentId !== run.location.agentId || scope.workspaceId !== context.scope.workspaceId || scope.groupId !== context.scope.groupId || scope.projectId !== context.scope.projectId) throw new Error("fixed-input-mismatch");
           if (isFullOnlineJob(job) && job.task.target.kind === "stress" && job.task.target.plan.partition) {
             const siblings = await store.readStressBatch(job.jobId, true);
-            if (!current(token,context) || selection !== store.resultSelection) return;
+            if (!live()) return;
             run.fleetJobs = siblings.map(row => row.job);
           }
           run.job = job; run.agentRef = jobReference(job); run.error = "";
           if (unresolved && cached?.uncertain.get(unresolved[0]) === run) cached.uncertain.delete(unresolved[0]);
           await store.inspect(job); return;
         } else {
-          const raw = await api.onlineExecution({operation:"report", context, location:run.location, runId});
-          if (!current(token,context) || selection !== store.resultSelection) return;
+          let raw;
+          try { raw = await readHistory({operation:"report", context, location:run.location, runId}); }
+          catch (error) {
+            if (!current(token,context) || !authorized()) return;
+            const selected = selection === store.resultSelection;
+            clearDeniedHistory(error, undefined, runId);
+            if (selected) throw error;
+            return;
+          }
+          if (!live()) return;
           const result = OnlineLocalResultSchema.safeParse(raw);
           if (!result.success) {
             const report = OnlineReportSchema.parse(raw);
             if (report.executionId !== runId) throw new Error("fixed-input-mismatch");
+            assertSuiteReceipt(run, report.output);
+            restrictedRuns.delete(run);
             run.localReport = report;
             store.report = report;
             store.error = run.error = "";
@@ -966,25 +1122,101 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
             return;
           }
           if (result.data.runId !== runId) throw new Error("fixed-input-mismatch");
+          assertSuiteReceipt(run, result.data.output);
+          restrictedRuns.delete(run);
           run.result = result.data; run.localReport = undefined;
         }
         run.error = "";
         if (unresolved && cached?.uncertain.get(unresolved[0]) === run) cached.uncertain.delete(unresolved[0]);
       }
       if (run.agentRef) {
-        const expected = run.agentRef, context = plain(run.context), token = generation;
         store.report = null; store.localResult = null; store.selectedJobId = '';
         store.resultSelection = { kind: 'agent', runId };
-        const selection = store.resultSelection;
-        let raw;
-        try { raw = await api.onlineExecution({ operation: 'status', context, location: run.location, runId: expected.jobId }); }
-        catch (error) { if (!current(token, context) || selection !== store.resultSelection) return; clearDeniedHistory(error,expected); throw error; }
-        if (!current(token, context) || selection !== store.resultSelection) return;
-        const job = OnlineJobSchema.parse(raw);
-        if (job.jobId !== expected.jobId || job.executionId !== expected.executionId || job.agentId !== expected.agentId) throw new Error('fixed-input-mismatch');
-        await store.inspect(job); return;
+        await store.inspectJobStatus(run.context,run.agentRef,{submission:run});
+        return;
       }
       chooseRun(run); store.localResult = run.result ?? null; store.error = run.error;
+    },
+    async inspectJobStatus(context: OnlineExecutionContext, expected: JobRef,
+      options: { submission?: RunRecord; intentCurrent?: () => boolean; deferSelection?: boolean } = {}): Promise<boolean> {
+      if (!store.hasHistoryContext(context)) throw new Error("run-record-unavailable");
+      const token = generation, {allowed: authorized, project} = historyAccess(expected.jobId);
+      const selection = options.submission && store.resultSelection;
+      const live = () => current(token,context) && (options.intentCurrent?.() ?? true);
+      const canPublish = () => live() && (!selection || selection === store.resultSelection);
+      // Polling can downgrade the very same job without replacing its pending selection.
+      const checkAccess = () => {
+        if (authorized()) return true;
+        if (!canPublish()) return false;
+        if (selection) store.resultSelection = null;
+        throw new Error("run-record-unavailable");
+      };
+      let raw;
+      try {
+        raw = await readHistory({operation:"status",context:plain(context),
+          location:{kind:"agent",agentId:expected.agentId},runId:expected.jobId}, expected);
+      } catch (error) {
+        if (!checkAccess()) return false;
+        const publish = canPublish();
+        clearDeniedHistory(error,expected);
+        if (publish) throw error;
+        return false;
+      }
+      if (!checkAccess()) return false;
+      if (!canPublish()) {
+        // A downgrade affects this visit even when another report is now selected.
+        applyLateStatus(raw, context, expected, token, project);
+        return false;
+      }
+      const job = OnlineJobSchema.parse(raw);
+      if (job.jobId !== expected.jobId || job.executionId !== expected.executionId || job.agentId !== expected.agentId)
+        throw new Error("fixed-input-mismatch");
+      const run = options.submission;
+      if (run?.restoredStress && !restoredStressRuns([job]).some(item => item.runId === run.runId)) {
+        // A status-only reply revokes the old task and its plan link even though it cannot restore the report.
+        if (!isFullOnlineJob(job)) await store.inspect(job);
+        throw new Error("run-record-unavailable");
+      }
+      await store.inspect(job,options.intentCurrent,options.deferSelection);
+      if (!live()) return false;
+      if (isFullOnlineJob(job) && !authorized()) throw new Error("run-record-unavailable");
+      return true;
+    },
+    hasHistoryContext(context: OnlineExecutionContext): boolean {
+      return store.visible && !store.projectAccessLost && key(context) === key(store.context);
+    },
+    // Returning to a workflow must not change the selected task or publish a late reply to another session.
+    async readWorkflowReport(context: OnlineExecutionContext, location: ExecutionLocation, runId: string,
+      executionId: string): Promise<WorkflowRunResult | undefined> {
+      if (!store.hasHistoryContext(context)) return;
+      const token = generation, authorized = captureHistoryAccess(runId);
+      let raw;
+      try { raw = await readHistory({operation:"report", context, location, runId}); }
+      catch (error) {
+        if (!current(token,context) || !authorized()) return;
+        clearDeniedHistory(error, location.kind === "agent" ? {agentId:location.agentId,jobId:runId,executionId} : undefined,runId);
+        throw error;
+      }
+      if (!current(token,context) || !authorized()) return;
+      const local = location.kind === "local" && OnlineLocalResultSchema.safeParse(raw);
+      const archived = local && local.success ? local.data : OnlineReportSchema.parse(raw);
+      if (("runId" in archived ? archived.runId : archived.executionId) !== executionId || archived.output?.kind !== "workflow") return;
+      return archived.output.result;
+    },
+    async readAgentArchive(job: OnlineJob): Promise<OnlineReport | undefined> {
+      const context = store.context && plain(store.context);
+      if (!context || !store.hasHistoryContext(context) || !isFullOnlineJob(job) || job.reportState !== "archived") return;
+      if (!sameProjectSaveValue(job.task.scope,context.scope)) throw new Error("fixed-input-mismatch");
+      const token = generation, authorized = captureHistoryAccess(job.jobId);
+      const live = () => current(token,context) && authorized();
+      try {
+        const report = await readAgentReport({onlineExecution: readHistory},context,job,store.submissions,live);
+        if (live()) return report;
+      } catch (error) {
+        if (!live()) return;
+        clearDeniedHistory(error,job);
+        throw error;
+      }
     },
     async inspect(job: OnlineJob, intentCurrent: () => boolean = () => true, deferSelection = false) {
       const context = store.context && plain(store.context); if (!context) return;
@@ -1002,11 +1234,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (deferSelection && intentCurrent()) select();
         return;
       }
-      const live = () => intentCurrent() && current(token, context) && (deferSelection || store.selectedJobId === job.jobId);
-      let report;
-      try { report = await readAgentReport(api, context, job, store.submissions); }
-      catch (error) { if (!live()) return; clearDeniedHistory(error, job); throw error; }
-      if (!live()) return;
+      const authorized = captureHistoryAccess(job.jobId);
+      const report = await store.readAgentArchive(job);
+      if (!report || !authorized() || !intentCurrent() || !current(token,context) || (!deferSelection && store.selectedJobId !== job.jobId)) return;
       if (deferSelection) select();
       const selected = store.resultSelection;
       if (current(token, context) && selected?.kind === 'agent' && 'job' in selected && isFullOnlineJob(selected.job) && selected.job.reportState === 'archived' && selected.job.jobId === job.jobId && selected.job.executionId === job.executionId) {
@@ -1016,8 +1246,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     async readStressBatch(id: string, statusOnly = false) {
       const context = store.context && plain(store.context), token = generation;
       if (!context || !store.visible) throw new Error("online-project-unavailable");
+      const restriction = store.historyRestriction, authorized = captureHistoryAccess();
+      const live = () => current(token,context) && restriction === store.historyRestriction && !store.projectAccessLost;
+      let reading = id;
       const read = async () => {
-        const jobs = OnlineJobSchema.array().max(8).parse(await api.onlineExecution({operation:"stressBatch", context, jobId:id}));
+        const jobs = OnlineJobSchema.array().max(8).parse(await readHistory({operation:"stressBatch", context, jobId:id}));
         const anchor = jobs.find(job=>job.jobId===id);
         const group = anchor && isFullOnlineJob(anchor) && anchor.task.target.kind==="stress" ? anchor.task.target.plan.partition : null;
         if (!group || !anchor || !isFullOnlineJob(anchor)
@@ -1026,7 +1259,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const seen = new Set<number>();
         const result = [];
         for (const job of jobs) {
-          if (!current(token,context) || !isFullOnlineJob(job) || job.task.target.kind !== "stress"
+          if (!live() || !isFullOnlineJob(job) || job.task.target.kind !== "stress"
             || !sameProjectSaveValue(job.task.scope,context.scope)) throw new Error("fixed-input-mismatch");
           const tag = job.task.target.plan.partition;
           if (tag?.id !== group.id || tag.count !== group.count || seen.has(tag.index)
@@ -1037,7 +1270,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           if (!statusOnly && job.state==="ended" && job.executionReleased && job.reportState==="archived") {
             let report;
             try {
-              report = OnlineReportSchema.parse(await api.onlineExecution({operation:"report",context,location:{kind:"agent",agentId:job.agentId},runId:job.jobId}));
+              reading = job.jobId;
+              report = OnlineReportSchema.parse(await readHistory({operation:"report",context,location:{kind:"agent",agentId:job.agentId},runId:job.jobId}));
             } catch (error) {
               if (denied(error)) throw error;
               result.push({job,index:tag.index,measurement:undefined});
@@ -1053,7 +1287,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           }
           result.push({job,index:tag.index,measurement});
         }
-        if (!current(token,context)) throw new Error("online-project-unavailable");
+        if (!live()) throw new Error("online-project-unavailable");
         const ordered = result.sort((a,b)=>a.index-b.index);
         const siblings = ordered.map(row => row.job);
         for (const job of siblings) observeJob(context, job);
@@ -1064,14 +1298,20 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       };
       try { return await read(); }
       catch (error) {
-        if (current(token,context)) clearDeniedHistory(error);
+        if (current(token, context) && authorized()) clearDeniedHistory(error,undefined,reading);
         throw error;
       }
     },
     async cancel(job: OnlineJob) {
       const context = store.context && plain(store.context); if (!context) return;
-      const token = generation; const raw = await api.onlineExecution({ operation: "cancel", context, runId: job.jobId, location: { kind: "agent", agentId: job.agentId } });
-      if (!current(token, context)) return;
+      const token = generation, {allowed, project} = historyAccess(job.jobId);
+      const raw = await api.onlineExecution({ operation: "cancel", context, runId: job.jobId, location: { kind: "agent", agentId: job.agentId } });
+      if (!current(token, context) || !allowed()) {
+        // A cancellation refusal is not a history refusal. Only a matching
+        // status-only reply proves that this visit lost access to the task.
+        applyLateStatus(raw, context, job, token, project);
+        return;
+      }
       updateJob(OnlineJobSchema.parse(raw)); schedule();
     },
   });
@@ -1087,24 +1327,112 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     const message = error instanceof Error ? error.message : String(error);
     return /\b(?:forbidden|unauthorized|job_not_found)\b|HTTP (?:401|403|404)\b/.test(message);
   }
-  function clearDeniedHistory(error: unknown, ref?: JobRef) {
-    if (!denied(error)) return;
-    store.historyRestriction = { job: ref && jobReference(ref) };
-    const affected = (job: JobRef) => !ref || ref.jobId === job.jobId && ref.executionId === job.executionId && ref.agentId === job.agentId;
-    store.jobs = store.jobs.filter(job => !affected(job));
-    if (!ref) {store.olderCursor=""; store.hasOlderPage=false;}
-    for (const receipt of store.submissions) {
-      if (receipt.job && affected(receipt.job)) receipt.job = undefined;
-      if (receipt.fleetJobs?.some(affected)) receipt.fleetJobs = undefined;
+  // A late history reply cannot publish to the open view. It can still revoke the
+  // previous visit's cache, but never an intervening visit to that same project.
+  function inactiveVisit(context: OnlineExecutionContext, token: number) {
+    const id = key(context);
+    return id !== key(store.context) && (contexts.get(id)?.visit ?? Infinity) <= token;
+  }
+  function applyLateStatus(raw: unknown, context: OnlineExecutionContext, expected: JobRef | Pick<JobRef, "agentId">,
+    token: number, project: () => boolean) {
+    const active = project();
+    if (!active && !inactiveVisit(context, token)) return;
+    const status = OnlineJobSchema.safeParse(raw);
+    if (!status.success || isFullOnlineJob(status.data) || !sameProjectSaveValue(status.data.scope, context.scope)
+      || status.data.agentId !== expected.agentId) return;
+    if ("jobId" in expected && (status.data.jobId !== expected.jobId || status.data.executionId !== expected.executionId)) return;
+    if (active) updateJob(status.data);
+    else restrictHistory(context, status.data, undefined, true);
+  }
+  async function readHistory(input: OnlineExecutionInput, expected?: JobRef) {
+    const { context } = input, token = generation;
+    const runId = "runId" in input ? input.runId : input.operation === "stressBatch" ? input.jobId : undefined;
+    const {allowed, project} = historyAccess(runId);
+    try {
+      const raw = await api.onlineExecution(input);
+      if (input.operation === "status" && expected && (!current(token, context) || !allowed()))
+        applyLateStatus(raw, context, expected, token, project);
+      return raw;
+    } catch (error) {
+      if ((!current(token, context) || !allowed()) && (project() || inactiveVisit(context, token)))
+        clearDeniedHistory(error, expected, runId, context);
+      throw error;
     }
+  }
+  function clearDeniedHistory(error: unknown, ref?: JobRef, runId = ref?.jobId, context = store.context) {
+    if (!denied(error)) return;
+    const missing = /\bjob_not_found\b|HTTP 404\b/.test(error instanceof Error ? error.message : String(error));
+    if (missing && !runId) return;
+    restrictHistory(context, ref, missing ? runId : undefined);
+  }
+  function assertSuiteReceipt(run: RunRecord, output: OnlineReport["output"]) {
+    if (run.target.kind !== "suite" || !output || output.kind === "failure" && output.targetKind === "suite") return;
+    if (output.kind !== "suite" || output.result.collectionId !== run.target.suiteId ||
+        !output.result.suite || output.result.suite.projectId !== store.view?.assets.contractProjectId)
+      throw Error("fixed-input-mismatch");
+  }
+  function restrictVisibleHistory(restriction: HistoryRestriction, statusOnly: boolean) {
+    const { job: ref, missing } = restriction;
+    if (missing) missingRuns.set(missing,(missingRuns.get(missing) ?? 0) + 1);
+    else {
+      historyEpoch.value++;
+      missingRuns.clear();
+      store.olderCursor = "";
+      store.hasOlderPage = false;
+    }
+    // A 403 applies to the project even when the failed request named one job.
+    // Keep the original IDs and local selection so a refresh can reauthorize
+    // that receipt without resubmitting it or replaying a cached output.
+    store.historyRestriction = restriction;
     const selected = store.resultSelection;
-    const selectedRef = selected?.kind !== 'agent' ? undefined : 'job' in selected ? selected.job : store.submissions.find(receipt => receipt.runId === selected.runId)?.agentRef;
-    if (selectedRef && affected(selectedRef)) {
+    const selectedRef = selected?.kind !== "agent" ? undefined : "job" in selected ? selected.job
+      : store.submissions.find(receipt => receipt.runId === selected.runId)?.agentRef;
+    if (selected?.kind === "agent" && (!missing || selectedRef?.jobId === missing) && !(statusOnly && selectedRef?.jobId === ref?.jobId)) {
       store.resultSelection = null; store.selectedJobId = ''; store.report = null;
+    }
+    if (store.localResult?.output.kind === "suite" && (!missing || store.localResult.runId === missing))
+      store.localResult = null;
+    if (selected?.kind === "local" && store.report?.output?.kind === "suite" && (!missing || selected.runId === missing))
+      store.report = null;
+  }
+  function restrictHistory(context: OnlineExecutionContext | null, ref?: JobRef, missing?: string, statusOnly = false) {
+    const id = key(context), active = id === key(store.context), cached = contexts.get(id);
+    const restriction = { job: ref && jobReference(ref), ...(missing ? {missing} : {}) };
+    const affected = (job: JobRef) => !missing || job.jobId === missing;
+    // Only the active status updater replaces the matching full job immediately.
+    const remove = (job: OnlineJob) => affected(job) && !(statusOnly && (active && job.jobId === ref?.jobId || !isFullOnlineJob(job)));
+    const selected = active ? store.resultSelection : null;
+    if (active) {
+      restrictVisibleHistory(restriction, statusOnly);
+      store.jobs = store.jobs.filter(job => !remove(job));
+    } else if (cached && (!missing || !cached.pendingRestriction || cached.pendingRestriction.missing)) {
+      // Notify report views when this context returns, without invalidating the open project's reads.
+      cached.pendingRestriction = restriction;
+    }
+    if (cached) cached.payloadBytes = undefined;
+    const history = active ? store.submissions : histories.get(id) ?? [];
+    const receipts = new Set([...history, ...(cached?.uncertain.values() ?? [])]);
+    if (cached?.displaced) receipts.add(cached.displaced);
+    for (const receipt of receipts) {
+      if (receipt.target.kind === "suite" && (!missing || receipt.runId === missing)) {
+        if (receipt.location.kind === "local") {
+          restrictedRuns.add(receipt);
+          receipt.result = undefined;
+          receipt.localReport = undefined;
+          if (selected?.kind === "local" && selected.runId === receipt.runId) {
+            store.localResult = null;
+            store.report = null;
+          }
+        } else if (receipt.pending) restrictedRuns.add(receipt);
+      }
+      const identity = receipt.agentRef ?? receipt.job;
+      if (identity && affected(identity)) receipt.agentDebugLink = undefined;
+      if (receipt.job && remove(receipt.job)) receipt.job = undefined;
+      if (receipt.fleetJobs?.some(remove)) receipt.fleetJobs = undefined;
     }
   }
   function updateJob(job: OnlineJob, replaceList = true) {
-    if (!isFullOnlineJob(job)) store.historyRestriction = { job: jobReference(job) };
+    if (!isFullOnlineJob(job)) restrictHistory(store.context,job,undefined,true);
     if (store.context) observeJob(store.context, job);
     const index = store.jobs.findIndex(row => row.jobId === job.jobId);
     if (replaceList && index >= 0) store.jobs = store.jobs.map((existing, i) => i === index ? job : existing);
@@ -1124,7 +1452,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   }
   function retain(context: OnlineExecutionContext): CachedContext {
     const id = key(context); let entry = contexts.get(id);
-    if (!entry) { entry = { context: plain(context), lastUsed: now(), debugKeys: new Set(), pending: new Set(), uncertain: new Map(), jobs: new Map(), jobCursor: 0 }; contexts.set(id, entry); }
+    if (!entry) { entry = { context: plain(context), visit: generation, lastUsed: now(), debugKeys: new Set(), pending: new Set(), uncertain: new Map(), jobs: new Map(), jobCursor: 0 }; contexts.set(id, entry); }
     return entry;
   }
   function observeJob(context: OnlineExecutionContext, job: OnlineJob) {
@@ -1139,7 +1467,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       || !!saves && [...saves.values()].some(record => record.feedback.status === "saving" || record.feedback.status === "unknown");
   }
   function payloadBytes(id: string, entry: CachedContext) {
-    return entry.payloadBytes ??= new TextEncoder().encode(JSON.stringify({ selection: selections.get(id), runs: histories.get(id),
+    return entry.payloadBytes ??= new TextEncoder().encode(JSON.stringify({ selection: selections.get(id), runs: histories.get(id), displaced: entry.displaced,
       project: projectViews.get(id), saves: [...(assetSaves.get(id)?.values() ?? [])],
       debugSessions: [...entry.debugKeys].map(debugKey => debugSessions.get(debugKey)) })).byteLength;
   }
@@ -1168,9 +1496,20 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.resultSelection = run.location.kind === 'local' ? { kind: 'local', runId: run.runId, ...(run.environmentId ? { environmentId: run.environmentId } : {}) } : run.job ? { kind: 'agent', job: run.job } : { kind: 'agent', runId: run.runId };
   }
   function acceptStop(run: RunRecord, value: unknown) {
+    if (run.target.kind === "stress") {
+      const local = OnlineLocalResultSchema.safeParse(value);
+      if (local.success && local.data.runId === run.runId && local.data.output.kind === "stress"
+        && local.data.output.result.verdict.status === "aborted") {
+        run.result = local.data;
+        run.localReport = undefined;
+        run.error = "";
+        return true;
+      }
+    }
     const parsed = OnlineReportSchema.safeParse(value);
     if (!parsed.success || parsed.data.executionId !== run.runId || parsed.data.verdict !== "cancelled") return false;
-    run.localReport = parsed.data;
+    // The cancel acknowledgement can arrive later than the report with the actual exchange.
+    if (!run.localReport?.output || parsed.data.output) run.localReport = parsed.data;
     run.error = "";
     return true;
   }
@@ -1205,6 +1544,21 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     }], () => store.invalidateStressConfirmation(), { flush: "sync" });
   watch(() => store.environmentId, () => {
     if (stressConfirmation.value?.inherited) store.invalidateStressConfirmation();
+  }, { flush: "sync" });
+  function restoredStressRuns(jobs: OnlineJob[]) {
+    const context = store.context;
+    if (!context || !store.visible || store.projectAccessLost || !jobs.length) return [];
+    const links = readStressLinks(storage, context);
+    if (!links.length) return [];
+    const project = savedProject();
+    return project ? recoverStressLinks(links, context, jobs, project.id, project.stressPlans ?? []) : [];
+  }
+  watch([() => store.jobs, () => store.saved, () => store.visible, () => store.projectAccessLost], () => {
+    const restored = restoredStressRuns(store.jobs);
+    if (!restored.length && !store.submissions.some(item => item.restoredStress)) return;
+    const live = store.submissions.filter(item => !item.restoredStress);
+    const existing = new Set(live.map(item => item.runId));
+    store.submissions = [...live, ...restored.filter(item => !existing.has(item.runId))];
   }, { flush: "sync" });
   return store;
 }

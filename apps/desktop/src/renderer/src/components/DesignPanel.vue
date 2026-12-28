@@ -135,20 +135,19 @@ async function onSave() {
   try {
     // Reconcile the design draft with the current editor generation before it can write documentation.
     props.design.load();
-    const pending = impacts.value?.beforeSave();
-    const ids = pending ? await pending : [];
-    if (!ids || props.readOnly) return;
+    if (invalidControlDrafts.value) throw new Error("design-invalid-json");
     const identity = props.design.sessionIdentity;
-    if (ids.length) await props.design.save(ids);
-    else await props.design.save();
-    // Applying selected boundary replacements can change the committed content.
-    if (identity === props.design.sessionIdentity && !props.editor.dirty && !props.design.dirty) {
-      savedVersion.value = props.design.committedContentVersion;
-    }
+    // The saved version includes the reviewed replacements made at the write boundary.
+    if (await impacts.value?.beforeSave(saveDesign) && identity === props.design.sessionIdentity
+      && !props.editor.dirty && !props.design.dirty) savedVersion.value = props.design.committedContentVersion;
   } catch (e) {
     savedVersion.value = null;
     props.reportError?.(e);
   }
+}
+
+function saveDesign(ids: string[]) {
+  return ids.length ? props.design.save(ids) : props.design.save();
 }
 
 function setView(view: "contract" | "document") {
@@ -196,11 +195,7 @@ async function exportDocument(saveFirst: boolean,draft=false) {
     if (saveFirst) {
       if (invalidControlDrafts.value) throw new Error(t("design.exportInvalidDraft"));
       props.design.load();
-      const pending = impacts.value?.beforeSave();
-      const ids = pending ? await pending : [];
-      if (!ids || props.readOnly || !exportOpen.value) return;
-      if (ids.length) await props.design.save(ids);
-      else await props.design.save();
+      if (!exportOpen.value || !await impacts.value?.beforeSave(saveDesign)) return;
       session = props.editor.sessions[props.editor.activeKey ?? ""];
       if (!session || exportSessionIdentity(session) !== exportIdentity) throw new Error(t("design.exportContextChanged"));
     }
@@ -232,8 +227,9 @@ function exportSessionIdentity(session: NonNullable<ReturnType<typeof useEditorS
 
 <template>
   <section class="design-panel" data-testid="design-panel">
-    <ContractImpactReview ref="impacts" :session="editor.sessions[editor.activeKey ?? '']" :context="editor.activeKey ?? ''"
-      :models="assets?.models" :components="assets?.components" :disabled="readOnly || invalidControlDrafts" />
+    <ContractImpactReview ref="impacts" :session="() => editor.sessions[editor.activeKey ?? '']"
+      :context="() => [editor.activeKey, design.content, design.activeControlDrafts, exportOpen]"
+      :models="assets?.models" :components="assets?.components" :disabled="() => !!readOnly || invalidControlDrafts" />
     <EmptyState v-if="!editor.api" :text="t('design.empty')" />
     <template v-else>
       <header class="toolbar">

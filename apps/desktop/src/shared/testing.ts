@@ -27,9 +27,15 @@ export const EvidenceIdentitySchema = z.object({ projectId: z.string(), definiti
   invocationId: z.string().optional(), parentInvocationId: z.string().optional(), nodeVisitId: z.string().optional(), attempt: z.number().int().min(1).max(5).optional(),
   invocationPath: z.array(z.object({ workflowId: z.string(), nodeId: z.string().optional(), branchId: z.string().optional(), iteration: z.number().int().nonnegative().optional(), handler: z.enum(["onError", "finally"]).optional() }).strict()).optional(),
   suiteRunId: z.string().optional(), entryId: z.string().optional(), suiteRow: z.number().int().nonnegative().optional(), rowIndex: z.number().int().nonnegative().optional(), nodeId: z.string().optional(), workflowId: z.string().optional(), environmentId: z.string().optional(), dataDigest: z.string().optional(), datasetId: z.string().uuid().optional() }).strict();
-export const EvidenceInvocationSchema = z.object({ context: TestingContextSchema, identity: EvidenceIdentitySchema, invocationId: z.string().uuid() }).strict();
+export const EvidenceInvocationSchema = z.object({ context: TestingContextSchema, identity: EvidenceIdentitySchema, invocationId: z.string().uuid(), expectedPreviewDigest:z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 export type EvidenceInvocation = Omit<z.infer<typeof EvidenceInvocationSchema>, "identity"> & { identity: import("@apicc/core").EvidenceIdentity };
-export interface EvidenceTarget { available: boolean; changed: boolean; definitionRevision: string; reason?: string }
+export interface EvidenceTarget {
+  available: boolean; rowUnavailable?: boolean; changed: boolean; definitionRevision: string; reason?: string;
+  previewDigest?:string; dataChanged?:boolean;
+  workflowIds?: readonly string[];
+  caseTargets?: ReadonlyArray<NonNullable<EvidenceInvocation["identity"]["locator"]>>;
+}
+export type EvidenceDraftGuard = (input: EvidenceInvocation, target: EvidenceTarget) => void;
 export const DatasetExchangeInputSchema = z.object({ context: TestingContextSchema, format: z.enum(["csv", "json"]), content: z.string().max(10 * 1024 * 1024) }).strict();
 export const DatasetExportInputSchema = z.object({ context: TestingContextSchema, locator: DatasetLocatorSchema, format: z.enum(["csv", "json"]) }).strict();
 export interface TestingEnvironment { id: string; name: string; chain?: readonly string[] | null }
@@ -48,6 +54,8 @@ export function caseRoute(request: ContractCollection["apis"][number]["contract"
 export interface TestingCaseVariant { scope: string; name: string; method?: string; path?: string; dataRows?: number | "file"; datasetId?:string; tags?:string[]; http?: boolean }
 export interface TestingAssets {
   context: TestingContext;
+  /** Local evidence uses the saved project definition, not the workspace write revision. */
+  definitionRevision?: string;
   readOnly: boolean;
   datasets: DatasetAsset[];
   suites: SuiteAsset[];
@@ -103,7 +111,7 @@ export interface AssertionOperatorDTO { op: string; descriptor?: AssertOperatorD
 export interface SuiteOutput { archiveFile?: string; invocationId: string; context: TestingContext; result: RunResult }
 export interface TestingApi {
   inspectEvidence(input: EvidenceInvocation): Promise<EvidenceTarget>;
-  rerunEvidence(input: EvidenceInvocation): Promise<RunResult>;
+  rerunEvidence(input: EvidenceInvocation): Promise<RunResult & { archiveFile?: string }>;
   cancelEvidence(input: EvidenceInvocation): Promise<boolean>;
   listTestingAssets(input: z.infer<typeof TestingReadInputSchema>): Promise<TestingAssets>;
   assertionOperators(): Promise<AssertionOperatorDTO[]>;

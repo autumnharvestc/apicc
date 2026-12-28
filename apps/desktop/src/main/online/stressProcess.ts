@@ -18,6 +18,9 @@ export interface DesktopStressConfiguration {
   pluginSnapshot?: PluginRuntimeSnapshotV1;
 }
 export type DesktopBrokerRequest = { kind: 'broker'; runId: string; id: number; identity: { runId: string; workerId: string }; operation: 'spawn' | 'send' | 'close' | 'wait'; value?: unknown };
+export class UserStressStop extends Error {
+  constructor() { super("local-run-cancelled"); }
+}
 const childEntry = () => fileURLToPath(new URL(import.meta.url.endsWith('.ts') ? '../../../dist-electron/main/online/stressChild.js' : './stressChild.js', import.meta.url));
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 
@@ -76,7 +79,12 @@ export async function runDesktopStress(configuration: DesktopStressConfiguration
     }
   });
   const onClose = coordinator.onClose(() => { ready.reject(new Error('local-stress-process-exited')); result.reject(new Error('local-stress-process-exited')); });
-  const cancel = () => { stopping = true; void Promise.resolve(coordinator.send({ kind: 'cancel', runId })).catch(() => {}); cancelTimer ??= setTimeout(() => { result.reject(new Error('local-run-cancelled')); }, configuration.cancelGraceMs); };
+  const cancel = () => {
+    stopping = true;
+    void Promise.resolve(coordinator.send({ kind:'cancel', runId,
+      ...(signal.reason instanceof UserStressStop ? {userStop:true} : {}) })).catch(() => {});
+    cancelTimer ??= setTimeout(() => { result.reject(new Error('local-run-cancelled')); }, configuration.cancelGraceMs);
+  };
   signal.addEventListener('abort', cancel, { once: true });
   try {
     await ready.promise; signal.throwIfAborted();

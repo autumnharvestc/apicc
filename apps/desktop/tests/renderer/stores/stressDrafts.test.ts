@@ -13,8 +13,33 @@ it("keeps independent edited drafts for two plans with the same target", async (
   const s = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
   await s.openWorkbench(f.projectLocator, target); await s.openPlan("A"); s.planName = "A edited"; s.plan!.load = { kind: "constant-vus", vus: 9 };
   await s.openPlan("B"); s.planName = "B edited";
+  const remove = vi.spyOn(f.api, "stressPlansRemove");
+  expect(s.blockedSavedPlan("A")).toBe(true);
+  await expect(s.removePlan("A", saved("A"))).rejects.toThrow("stress-plan-conflict");
+  expect(remove).not.toHaveBeenCalled();
   await s.openPlan("A"); expect(s.planName).toBe("A edited"); expect(s.plan!.load).toMatchObject({ vus: 9 });
   await s.openPlan("B"); expect(s.planName).toBe("B edited");
+});
+
+it.each(["follow", "fixed"])("RA-19 initializes the case shortcut once, then keeps its %s environment when revisited", async mode => {
+  const f = await contractAssetFixture();
+  const first = crypto.randomUUID(), second = crypto.randomUUID(), fixed = crypto.randomUUID();
+  let environment = first;
+  const store = createStressStore({ api:f.api, getContext:()=>({root:f.root, locator:null,projectLocator:f.projectLocator}),projectEnvironment:()=>environment });
+  const testCase = { kind:"case" as const, collectionId:crypto.randomUUID(), apiId:crypto.randomUUID(), caseId:crypto.randomUUID() };
+  await store.openWorkbench(f.projectLocator, testCase, environment);
+  expect(store.plan?.environmentId).toBe(first);
+  if (mode === "fixed") store.plan!.environmentId = fixed;
+  else delete store.plan!.environmentId;
+  store.planName = "My draft";
+  await store.openWorkbench(f.projectLocator, target);
+  environment = second;
+  await store.openWorkbench(f.projectLocator, testCase, environment);
+  expect(store.planName).toBe("My draft");
+  expect(store.plan?.environmentId).toBe(mode === "fixed" ? fixed : undefined);
+  expect(store.capturePlan(false).environmentId).toBe(mode === "fixed" ? fixed : second);
+  expect(store.capturePlan(true).environmentId).toBe(mode === "fixed" ? fixed : second);
+  expect(store.plan?.environmentId).toBe(mode === "fixed" ? fixed : undefined);
 });
 
 it("keeps root and group identity in parked drafts and restores after clear", async () => {
