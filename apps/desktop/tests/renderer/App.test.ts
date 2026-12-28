@@ -3807,32 +3807,53 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     const wrapper=await mountApp(document.body);
     const start=vi.spyOn(failingApi,"debugStart");
     const create=vi.spyOn(failingApi,"apiCreateFromRequestDraft");
-    let saved: Awaited<ReturnType<ApiccApi["apiCreateFromRequestDraft"]>> | undefined;
     try {
       await openLocalDir(wrapper);
       await clickApiAndWait(wrapper);
       const original=wrapper.getComponent(RequestEditor).props("editor").locator!;
+      const originalTabId = wrapper.getComponent(RequestEditor).props("requestTab")!.tabId;
       const source=(await failingApi.apiGet(original)).api;
       await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
       await expectBody("directory-copy").trigger("click");
       await vi.waitFor(()=>expect(wrapper.find('[data-testid="save-free-btn"]').exists()).toBe(true));
       await submitNewApiDraft(wrapper,"Delete clean tab");
       await vi.waitFor(()=>expect(create).toHaveBeenCalledTimes(1));
-      saved=await create.mock.results[0]!.value;
+      const saved=await create.mock.results[0]!.value;
+      const target = { kind: "api" as const, locator: saved.locator };
+      const key = localTreeNodeKey({ source: "local", ...target });
+      const contains = (node: LocalTreeNodeDTO): boolean =>
+        node.key === key || !!node.children?.some(contains);
+      onTestFinished(async () => {
+        // Preserve any primary test failure and never delete an already-removed copy.
+        if (contains(await failingApi.treeGet())) {
+          await failingApi.nodeDelete(target);
+          expect(contains(await failingApi.treeGet())).toBe(false);
+        }
+      });
       const copyRow=()=>wrapper.findAll('[data-testid="tree-api-row"]').find(row=>row.text().includes("Delete clean tab"));
       await vi.waitFor(()=>expect(copyRow()).toBeDefined());
       expect(wrapper.get('[data-testid="request-tabs"]').text()).toContain("Delete clean tab");
       await copyRow()!.get('[data-testid="tree-more"]').trigger("click");
       await expectBody("node-delete").trigger("click");await flushPromises();
-      await expectBody("dialog-confirm").trigger("click");await flushPromises();
-      await vi.waitFor(()=>expect(copyRow()).toBeUndefined());
-      saved=undefined;
+      const action = vi.spyOn(wrapper.getComponent(SideTree).props("tree"), "deleteNode");
+      try {
+        await expectBody("dialog-confirm").trigger("click");
+        // Closing the dialog only starts the action. Await both the write and
+        // the real disk reconciliation before checking the tree or cleaning up.
+        await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
+        expect(await action.mock.results[0]!.value).toBe(true);
+        expect(action).toHaveBeenCalledTimes(1);
+        expect(action.mock.calls[0]![0]).toEqual(target);
+      } finally { action.mockRestore(); }
+      await flushPromises();
+      expect(copyRow()).toBeUndefined();
+      expect(contains(await failingApi.treeGet())).toBe(false);
       await vi.waitFor(()=>expect(wrapper.get('[data-testid="request-tabs"]').text()).not.toContain("Delete clean tab"));
+      expect(wrapper.get(`[data-testid="request-tab-${originalTabId}"]`).text()).toContain(source.contract.metadata.name);
       expect((await failingApi.apiGet(original)).api).toEqual(source);
       expect(start).not.toHaveBeenCalled();
     } finally {
       start.mockRestore();create.mockRestore();wrapper.unmount();
-      if (saved) await failingApi.nodeDelete({kind:"api",locator:saved.locator});
     }
   });
 

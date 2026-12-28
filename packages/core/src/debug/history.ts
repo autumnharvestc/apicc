@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } 
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import {
+  DEBUG_HISTORY_RECORD_BYTES as MAX_RECORD_BYTES,
   DebugCaseIdentitySchema,
   DebugHistoryDiagnosticSchema,
   DebugHistoryListFilterSchema,
@@ -25,7 +26,6 @@ import {
   type DebugResult,
 } from "./model.js";
 
-const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 const MAX_SUMMARY_BYTES = 64 * 1024;
 const MAX_HISTORY_RECORDS = 10_000;
 const HASH_DIRECTORY_PATTERN = /^[a-f0-9]{64}$/;

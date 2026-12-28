@@ -252,7 +252,11 @@ it("reuploads identical dual-worker stress report bytes after a lost archive ACK
     await vi.waitFor(() => expect(uploads).toHaveLength(2), { timeout: 30000 });
     const targetRequestsBeforeRecovery = requests.filter(path => path === "/stress-recovery").length;
     expect(targetRequestsBeforeRecovery).toBe(4); expect(Buffer.compare(Buffer.from(uploads[0]!), Buffer.from(uploads[1]!))).toBe(0); expect(hashes[1]).toBe(hashes[0]);
-    expect(JSON.parse(Buffer.from(uploads[0]!).toString("utf8"))).toMatchObject({ verdict: "passed", output: { kind: "stress", result: { requests: { completed: 4 } } } });
+    const report = JSON.parse(Buffer.from(uploads[0]!).toString("utf8"));
+    const diagnostic = JSON.stringify({
+      reason: report.reasonCode, fact: report.executionFact, processes: report.processObservation, hasOutput: !!report.output,
+    });
+    expect(report, diagnostic).toMatchObject({ verdict: "passed", output: { kind: "stress", result: { requests: { completed: 4 } } } });
     controller.abort(); await running;
     const restored = harness([item], directory);
     try { restored.supervisor.receive(item.delivery); await restored.supervisor.flushMessages(new AbortController().signal); expect(restored.supervisor.processState()).toEqual({ sharedPid: undefined, dedicatedPids: [] }); }

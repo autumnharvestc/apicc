@@ -6,6 +6,7 @@
 import { computed } from "vue";
 import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { evidenceRowKey } from "../../../src/renderer/src/execution/evidenceRows.js";
+import { debugVerdict } from "../../../src/renderer/src/execution/debugVerdict.js";
 import { openSchema, applySchema } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
@@ -861,4 +862,175 @@ it("WQ-10 binds manual toolbar and menu choices to the data revision, including 
   expect(selector.element.disabled).toBe(true);
   expect(run.element.disabled).toBe(true);
   expect(externalRun).toHaveBeenCalledTimes(2);
+});
+
+describe("EX5-47 单接口断言结果", () => {
+  const preview = (text: string) => ({ text, truncated: false });
+  const evidence = (id: string, pass = true) => ({
+    id: preview(id), op: preview("eq"), selector: preview(id), code: preview(pass ? "OK" : "MISMATCH"),
+    message: preview(pass ? "" : "Unexpected item"), pass, ...(!pass && { actual: preview("beta"), expected: preview("alpha") }),
+  });
+  type Result = import("@apicc/core").DebugResult;
+  type Outcome = Result["outcomes"][number];
+  async function prepare(driver: "dataset" | "file" | "plain" = "dataset", duplicateIds = false) {
+    const dataset = { formatVersion: 1 as const, id: crypto.randomUUID(), name: "Orders", columns: ["item"], rows: [{ item: "alpha" }, { item: "beta" }] };
+    let version: string | undefined;
+    const { wrapper, editor, apiLocator, i18n } = await mountCasePanel({
+      workbench: true, datasets: [dataset], definitionRevision: "saved",
+      externalRun: async (_identity: unknown, current?: string) => { version = current; },
+    });
+    const item = editor.api!.cases[0]!;
+    if (driver === "plain") delete item.dataDriver;
+    else item.dataDriver = driver === "dataset" ? { kind: "dataset", datasetId: dataset.id } : { sourcePath: "orders.json", format: "json" };
+    item.assertions = [
+      { id: "status", op: "eq", target: "status", expected: "200" },
+      { id: "item", op: "eq", target: "bodyJson", path: "$.item", expected: "{{item}}" },
+    ];
+    if (duplicateIds) for (const assertion of item.assertions) assertion.id = "shared";
+    editor.sessions[editor.activeKey!]!.snapshot = JSON.stringify(editor.api);
+    await flushPromises();
+    const badges = () => wrapper.findAll(".assertion-row .result-badge").map(b => b.text());
+    expect(badges()).toEqual(["未运行", "未运行"]);
+    await wrapper.get('[data-testid="case-run-' + item.id + '"]').trigger("click");
+    await flushPromises();
+    expect(version).toBeTruthy();
+    const { collectionId, folderIds, apiId, projectId } = apiLocator;
+    const locator = { collectionId, folderIds, apiId, caseId: item.id, scope: item.scope };
+    const row = (index?: number, checks = [evidence("item"), evidence("status")]): Outcome => ({
+      apiId, caseId: item.id, apiName: "Orders", caseName: item.name, identityAvailable: true, row: index, durationMs: 5,
+      passed: checks.every(e => e.pass), assertions: checks.map(e => ({ pass: e.pass, message: e.message.text })),
+      evidence: { state: "collected", identity: { projectId, definitionRevision: "saved", locator, rowIndex: index },
+        truncated: false, scriptDiagnostics: "not-collected", assertions: checks },
+    });
+    const show = async (outcomes: Outcome[], rowIndex?: number, cancelled = false, adjust?: (result: Result) => void) => {
+      const time = "2026-12-29T00:00:00.000Z", total = driver !== "plain" && rowIndex === undefined ? 2 : 1;
+      const failed = outcomes.filter(x => !x.passed).length;
+      const result: Result = {
+        mode: "case", runId: "example-run", startedAt: time, finishedAt: time,
+        source: { sourceKind: "asset", locator: apiLocator, sourceApiRevision: "current" },
+        sourceProjectRevision: "saved", executionSnapshotRevision: "saved",
+        run: { collectionId, collectionName: "Orders", startedAt: time, finishedAt: time, total, passed: total - failed, failed },
+        replay: { mode: "case", sourceKind: "asset", case: { ...apiLocator, caseId: item.id, scope: item.scope },
+          rowIndex, parameters: {}, fields: [], available: true },
+        outcomes, exchanges: [], exchangeTotal: total, omittedExchangeCount: total, warnings: [], console: [],
+      };
+      adjust?.(result);
+      await wrapper.setProps({ externalCaseRun: { version, rowIndex, cancelled, pending: false, environmentName: null, result, error: null } });
+    };
+    return { wrapper, item, i18n, row, show, badges };
+  }
+
+  it("已执行但没有旧版逐项证据时，不将顺序或用例总结果当成断言结果", async () => {
+    const { show, badges, row, i18n } = await prepare();
+    await show([{ ...row(0), evidence: undefined }, { ...row(1), evidence: undefined }]);
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    i18n.global.locale.value = "en";
+    await flushPromises();
+    expect(badges()).toEqual(["Missing", "Missing"]);
+  });
+
+  it("无数据驱动的单次执行没有行号，不把数据行零当作普通结果", async () => {
+    const { show, badges, row } = await prepare("plain");
+    await show([row()]);
+    expect(badges()).toEqual(["通过", "通过"]);
+    await show([row(0)]);
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+  });
+
+  it("定义包含重名断言时，保留整体失败，不把一条失败分配给两条定义", async () => {
+    const { show, badges, row, wrapper } = await prepare("plain", true);
+    await show([row(undefined, [evidence("shared"), evidence("shared", false)])]);
+    expect(debugVerdict(wrapper.props("externalCaseRun")!.result!)).toBe("failed");
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    expect(wrapper.find(".assertion-diff").exists()).toBe(false);
+  });
+
+  it("旧记录缺字段或行身份冲突时保留缺证状态，只有正文截断不影响完整标识", async () => {
+    const { show, badges, row } = await prepare("file");
+    const first = row(0);
+    first.evidence!.truncated = true;
+    await show([first, row(1)]);
+    expect(badges()).toEqual(["通过", "通过"]);
+    const incomplete: ((result: Result) => void)[] = [
+      r => Reflect.deleteProperty(r, "run"),
+      r => Reflect.deleteProperty(r, "outcomes"),
+      r => Reflect.deleteProperty(r.source, "locator"),
+      r => Reflect.deleteProperty(r.outcomes[1]!.evidence!, "identity"),
+      r => { r.outcomes[1]!.evidence!.identity.definitionRevision = "other"; },
+      r => { r.outcomes[1]!.evidence!.identity.rowIndex = 0; },
+      r => { r.replay.identityAvailable = false; },
+      r => {
+        if (r.replay.mode === "case") delete r.replay.case;
+        delete r.outcomes[1]!.evidence!.identity.locator;
+      },
+      r => { r.outcomes[1]!.row = -1; },
+      r => { if (r.replay.mode === "case") r.replay.rowIndex = 1; },
+    ];
+    for (const adjust of incomplete) {
+      await show([row(0), row(1)], undefined, false, adjust);
+      expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    }
+    await show([0, 1].map(i => ({ ...row(i), skipped: true })));
+    expect(badges()).toEqual(["未运行", "未运行"]);
+  });
+
+  it("每个断言分别核对所有行，截断或省略的标识即使恰好同名也不能采信", async () => {
+    const { show, badges, row } = await prepare();
+    await show([row(0), row(1)]);
+    expect(badges()).toEqual(["通过", "通过"]);
+    const partial = row(1);
+    partial.evidence!.assertions!.shift();
+    await show([row(0), partial]);
+    expect(badges()).toEqual(["通过", "缺少证据"]);
+    for (const id of [{ text: "item", truncated: true }, { ...preview("item"), omitted: true }, preview("")]) {
+      const clipped = row(0, [evidence("status"), { ...evidence("item", false), id }]);
+      await show([clipped, row(1)]);
+      expect(badges()).toEqual(["通过", "缺少证据"]);
+    }
+  });
+
+  it("缺行、重复行或用例与接口身份不符不能拼成通过，指定单行只需该行", async () => {
+    const { show, badges, row } = await prepare();
+    await show([row(1)], 1);
+    expect(badges()).toEqual(["通过", "通过"]);
+    for (const replayRow of [undefined, 0]) {
+      await show([row(1)], 1, false, result => {
+        if (result.replay.mode === "case") result.replay.rowIndex = replayRow;
+      });
+      expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    }
+    await show([row(0)], 1);
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    await show([row(2)], 2);
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    await show([row(0)]);
+    expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    for (const second of [row(0), { ...row(1), caseId: "other" }, { ...row(1), apiId: "other" },
+      { ...row(1), caseId: undefined }, { ...row(1), apiId: undefined }]) {
+      await show([row(0), second]);
+      expect(badges()).toEqual(["缺少证据", "缺少证据"]);
+    }
+    const duplicate = row(0, [evidence("status"), evidence("item"), evidence("item")]);
+    await show([duplicate, row(1)]);
+    expect(badges()).toEqual(["通过", "缺少证据"]);
+  });
+
+  it.each([0, 1])("已知失败行 %i 优先于另一行缺证，取消与过期不沿用其详情", async (index) => {
+    const { wrapper, item, row, show, badges } = await prepare();
+    const rows = [row(0), row(1)];
+    rows[index] = row(index, [evidence("item", false), evidence("status")]);
+    rows[1 - index]!.evidence = undefined;
+    await show(rows);
+    expect(badges()).toEqual(["缺少证据", "失败"]);
+    expect(wrapper.get(".assertion-diff").text()).toContain("数据行 " + (index + 1));
+    expect(wrapper.get(".assertion-diff").text()).toContain("beta");
+    await show(rows, undefined, true);
+    expect(badges()).toEqual(["未运行", "未运行"]);
+    expect(wrapper.find(".assertion-diff").exists()).toBe(false);
+    await show(rows);
+    item.assertions[0]!.expected = "201";
+    await flushPromises();
+    expect(badges()).toEqual(["未运行", "未运行"]);
+    expect(wrapper.find(".assertion-diff").exists()).toBe(false);
+  });
 });

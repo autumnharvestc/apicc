@@ -296,6 +296,8 @@ export async function runDebugExecution(
     failFast: false,
   });
   const debugConsole = createExecutionConsole();
+  // A debug plan selects one effective case. Undefined is a non-driven row, distinct from row zero.
+  const passedAssertions = new Map<number | undefined, string[] | null>();
   const runOptions: RunnerOptions = {
     debugConsole,
     requireResolvedAddress: plan.invocation.mode !== "case",
@@ -307,6 +309,13 @@ export async function runDebugExecution(
     observeHttp: async (event, identity) => { collector.observe(event, observationIdentity(plan, identity)); await options.observeHttp?.(event, identity); },
     observeCaseExecution: async (execution, identity) => {
       evidence.observe(execution, identity);
+      const { outcome, assertionOutcomes } = execution;
+      if (plan.invocation.mode === "case" && outcome.apiId === plan.invocation.locator.apiId &&
+          outcome.caseId === plan.invocation.case.caseId && identity.scope === plan.invocation.case.scope) {
+        const trusted = !passedAssertions.has(outcome.row) && outcome.passed && !outcome.skipped &&
+          assertionOutcomes?.length && assertionOutcomes.every(a => a.pass);
+        passedAssertions.set(outcome.row, trusted ? assertionOutcomes.map(a => a.id) : null);
+      }
       await options.observeCaseExecution?.(execution, identity);
       // A legacy response still counts after the display cap, even when its combined
       // Cookie header cannot provide a complete marker set. Never export a partial set.
@@ -329,6 +338,7 @@ export async function runDebugExecution(
     plan,
     runId,
     run: evidence.projectRun(run),
+    passedAssertions,
     logs: debugConsole.snapshot(),
     collector,
     markers: collector.markers(),

@@ -84,7 +84,17 @@ process.on("message", async (message: { kind: string; generation: string; shared
     output = await executeInvocation({ ...message.dto, task }, permit, await readBuildIdentity(), controller.signal, task.debugSessionId ? remoteSession(task.executionId, task.scope) : undefined, () => send({ kind: "execution-started", executionId: message.executionId, scope: message.scope }), stress);
     if (Buffer.byteLength(JSON.stringify(output)) > message.dto.inputs.policy.reportBytes) { output = undefined; error = "Projected output exceeds fixed report budget"; reasonCode = "result-capacity-exceeded"; }
   } catch { error = "Execution preparation or invocation rejected"; }
-  finally { await Promise.all([...children].map(child => child.close())); calls.delete(message.executionId); for (const [id, request] of sessionRequests) if (request.executionId === message.executionId) { sessionRequests.delete(id); request.reject(new Error("Invocation session authorization ended")); } send({ kind: "done", executionId: message.executionId, scope: message.scope, output, error, reasonCode }); if (!shared) { clearInterval(heartbeat); process.disconnect?.(); } }
+  finally {
+    await Promise.all([...children].map(child => child.close()));
+    calls.delete(message.executionId);
+    for (const [id, request] of sessionRequests) if (request.executionId === message.executionId) {
+      sessionRequests.delete(id);
+      request.reject(new Error("Invocation session authorization ended"));
+    }
+    // Sending only queues the frame. Stay supervised until the parent has consumed
+    // this result and requests shutdown. A lost parent still triggers disconnect.
+    send({ kind: "done", executionId: message.executionId, scope: message.scope, output, error, reasonCode });
+  }
 });
 process.on("disconnect", () => {
   clearInterval(heartbeat); for (const call of calls.values()) call.controller.abort(new Error("Supervision connection lost"));

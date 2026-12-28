@@ -16,7 +16,7 @@ import { StressReportSchema, STRESS_FAILURE_KINDS } from "../stress/model.js";
 import { StressReportV2Schema, type StressReportV2 } from "../stress/reportV2.js";
 import { StressMetricBudgetsSchema, type StressMetricPlan } from "../stress/plan.js";
 
-export type EvidenceOutputBoundary = CredentialOutputSanitizer & { businessUnavailable?: boolean };
+export type EvidenceOutputBoundary = CredentialOutputSanitizer & { businessUnavailable?: boolean; redactIdentity?: (id: string) => string };
 /** Run-private marker messages share the existing report byte ceiling; never include their values in errors. */
 export const PRIVATE_EVIDENCE_BYTES = 16 * 1024 * 1024;
 export function privateEvidenceMarkers(input: unknown, maxBytes = PRIVATE_EVIDENCE_BYTES): string[] {
@@ -163,7 +163,11 @@ export function projectExecutionEvidence(input: ExecutionEvidenceInput, boundary
     ...(selector.path === undefined ? {} : { path: selectorText(selector.path) }), ...(selector.headerName === undefined ? {} : { headerName: selectorText(selector.headerName) }),
     ...(selector.cookieName === undefined ? {} : { cookieName: selectorText(selector.cookieName) }),
     ...(selector.namespaces === undefined ? {} : { namespaces: Object.fromEntries(Object.entries(selector.namespaces).map(([prefix, uri]) => [selectorText(prefix), selectorText(uri)])) }) }, budget.valueBytes, false);
-  result.assertions = summary ? undefined : raw.assertionOutcomes?.flatMap((assertion) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: preview(assertion.id, budget.valueBytes, false), op: preview(assertion.op, budget.valueBytes, false), selector: selectorPreview(assertion.selector), code: preview(assertion.code, budget.valueBytes, false), pass: assertion.pass,
+  // An ID is user-supplied. Decide on the complete string before clipping it,
+  // and never join a redaction marker to a real assertion with the same name.
+  const assertionId = (id: string) => local.redactText((outer.redactIdentity ?? outer.redactText)(id)) !== id
+    ? omitted() : preview(id, budget.valueBytes, false);
+  result.assertions = summary ? undefined : raw.assertionOutcomes?.flatMap((assertion) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: assertionId(assertion.id), op: preview(assertion.op, budget.valueBytes, false), selector: selectorPreview(assertion.selector), code: preview(assertion.code, budget.valueBytes, false), pass: assertion.pass,
     message: preview(assertion.message), ...(assertion.actual === undefined ? {} : { actual: preview(assertion.actual) }), ...(assertion.expected === undefined ? {} : { expected: preview(assertion.expected) }),
     ...(assertion.differencePath === undefined ? {} : { differencePath: preview(assertion.differencePath) }), ...(assertion.schemaPath === undefined ? {} : { schemaPath: preview(assertion.schemaPath) }) }]);
   result.extractions = raw.extractionOutcomes?.flatMap((extraction) => remaining <= 1024 || budget.remaining <= 1024 ? (result.truncated = true, []) : [{ id: preview(extraction.id, budget.valueBytes, false), name: preview(extraction.name), selector: selectorPreview(extraction.selector), status: extraction.status, code: preview(extraction.code, budget.valueBytes, false),
@@ -448,7 +452,7 @@ export function createExecutionEvidenceCollector(base: EvidenceIdentity, markers
     assertMarkersComplete(); const safe = createCredentialOutputSanitizer(expandMarkers([...sensitive]));
     // Unknown Cookie boundaries cannot yield a complete marker set. Preserve protocol/identity,
     // but explicitly omit business text rather than guessing or returning unsafe partial details.
-    return cookiesUnavailable ? { ...safe, businessUnavailable: true, redactText: (value: string) => value ? UNRELIABLE_COOKIE_TEXT : value } : safe;
+    return cookiesUnavailable ? { ...safe, businessUnavailable: true, redactIdentity: safe.redactText, redactText: (value: string) => value ? UNRELIABLE_COOKIE_TEXT : value } : safe;
   };
   const observe = (execution: CaseExecutionResult, context: Partial<EvidenceIdentity> & { isDataDriven?: boolean } = {}, omitBusiness = false): void => {
     if (unreliableResponseCookies(execution)) {

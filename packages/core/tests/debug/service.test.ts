@@ -47,6 +47,11 @@ beforeAll(async () => {
       ...(typeof request.headers["x-free-scope"] === "string" ? { freeScope: request.headers["x-free-scope"] } : {}),
       ...(typeof request.headers["x-module-operation"] === "string" ? { moduleOperation: request.headers["x-module-operation"] } : {}),
     });
+    if (path.startsWith("/case-evidence/")) {
+      const item = path.split("?")[0]!.split("/").at(-1);
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ item, other: "unselected-body" }));
+      return;
+    }
     if (path.startsWith("/redirect-console?")) {
       response.writeHead(302, { location: "/next-console", "set-cookie": "sid=prior-cookie-42" }).end();
       return;
@@ -434,6 +439,104 @@ describe("Core debug service", () => {
     expect(()=>prepareDebugExecution(snapshot,{...invocation,rowIndex:2})).toThrow();
     expect(hits).toHaveLength(1);
   });
+
+  it("retains identified assertions on successful saved-case rows through history without copying response bodies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apicc-case-evidence-"));
+    tempDirs.push(dir);
+    const project = createContractExecutionProject(baseUrl);
+    const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const file = join(dir, "rows.json");
+    const items = ["alpha", "beta", "private-marker"];
+    writeFileSync(file, JSON.stringify(items.map(item => ({ item }))));
+    asset.contract.request = requestAt("/case-evidence/{{item}}");
+    const caseId = "case-evidence";
+    const identity = { ...ids, caseId, scope: "base" as const };
+    asset.cases = [{
+      id: caseId, scope: "base", name: "saved", parameters: {},
+      dataDriver: { sourcePath: file, format: "json" }, preOperations: [], postOperations: [],
+      assertions: [
+        { id: "status", target: "status", op: "eq", match: "first", expected: "200" },
+        { id: "item", target: "bodyJson", path: "$.item", op: "eq", match: "first", expected: "{{item}}" },
+        { id: "private-marker", target: "bodyText", op: "exists", match: "first" },
+      ],
+    }];
+    const plan = prepareDebugExecution(createProjectSnapshot(project), { mode: "case", locator: ids, case: identity });
+    const preparedTestData = await prepareTestData(plan.snapshot, testDataSelectionsForRequests(plan.snapshot, plan.credentialSelections), { workspaceRoot: dir });
+    const run = { ...execution(project).run, snapshot: plan.snapshot, preparedTestData };
+    const options = { registry: createDefaultRegistry(), credentialMarkers: ["private-marker"] };
+    const start = hits.length;
+    const result = await runDebugExecution(plan, run, options);
+    expect(hits.slice(start).map(url => url.split("?")[0])).toEqual(items.map(item => "/case-evidence/" + item));
+    expect(result.run.passed).toBe(3);
+    const ownerKey = await createDebugHistoryOwnerKey(dir, { sourceKind: "asset", mode: "case", case: identity });
+    const record = await createDebugHistoryStore({ root: dir }).append(result, { ownerKey });
+    const saved = await createDebugHistoryStore({ root: dir }).getOwned(record!.historyId, ownerKey);
+    expect(saved.record?.result.outcomes).toEqual(result.outcomes);
+    for (const row of items.keys()) {
+      const outcome = result.outcomes[row]!;
+      expect(outcome).toMatchObject({ apiId: ids.apiId, caseId, row, passed: true });
+      expect(outcome.evidence?.assertions).toMatchObject([
+        { id: { text: "status" }, pass: true },
+        { id: { text: "item" }, pass: true },
+        { id: { text: "", omitted: true }, pass: true },
+      ]);
+      expect(outcome.evidence?.assertions?.every(a => !a.actual && !a.expected && a.message.omitted)).toBe(true);
+      expect(outcome.evidence?.request).toBeUndefined();
+      expect(outcome.evidence?.response).toBeUndefined();
+      expect(outcome.evidence?.extractions).toBeUndefined();
+      expect(JSON.stringify(outcome.evidence)).not.toMatch(/unselected-body|private-marker/);
+    }
+    const limited = await runDebugExecution(plan, run, { ...options, evidenceLimits: { valueBytes: 2 } });
+    expect(limited.run.passed).toBe(3);
+    expect(limited.outcomes[0]?.evidence?.assertions?.map(a => a.id)).toEqual(
+      Array(3).fill({ text: "", truncated: false, omitted: true }),
+    );
+    expect(limited.outcomes.every(row => row.evidence?.truncated)).toBe(true);
+    await expect(runDebugExecution(plan, run, { ...options, evidenceLimits: { caseBytes: 512 } }))
+      .rejects.toThrow(/identity framing exceeds capacity/);
+  });
+
+  it("protects the last failed assertion and reloadable history when successful rows exhaust attachment space", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "apicc-assertion-budget-"));
+    tempDirs.push(dir);
+    const project = createContractExecutionProject(baseUrl);
+    const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const file = join(dir, "data.json");
+    writeFileSync(file, JSON.stringify(Array.from({ length: 33 }, (_, i) => ({ item: i === 32 ? "other" : "alpha" }))));
+    asset.contract.request = requestAt("/case-evidence/{{item}}");
+    const tc = asset.cases[0]!;
+    tc.preOperations = []; tc.postOperations = [];
+    tc.dataDriver = { sourcePath: file, format: "json" };
+    tc.assertions = Array.from({ length: 128 }, (_, i) => ({
+      id: i === 0 ? JSON.stringify('masked-"key').slice(1, -1) : "status-" + i + "-" + "k".repeat(680),
+      target: "status" as const, op: "eq", match: "first" as const, expected: "200",
+    }));
+    tc.assertions.push({ id: "last", target: "bodyJson", path: "$.item", match: "first", op: "eq", expected: "alpha" });
+    const identity = { ...ids, caseId: tc.id, scope: tc.scope };
+    const plan = prepareDebugExecution(createProjectSnapshot(project), { mode: "case", locator: ids, case: identity });
+    const preparedTestData = await prepareTestData(plan.snapshot, testDataSelectionsForRequests(plan.snapshot, plan.credentialSelections), { workspaceRoot: dir });
+    const run = { ...execution(project).run, snapshot: plan.snapshot, preparedTestData };
+    const options = { registry: createDefaultRegistry(), credentialMarkers: ['masked-"key'] };
+    const result = await runDebugExecution(plan, run, options);
+    expect(result.run).toMatchObject({ total: 33, failed: 1, passed: 32 });
+    expect(result.exchanges).toHaveLength(33);
+    expect(result.outcomes[0]?.evidence?.assertions).toHaveLength(129);
+    expect(result.outcomes[0]?.evidence?.assertions?.[0]?.id).toMatchObject({ text: "", omitted: true });
+    expect(result.outcomes[31]?.evidence?.assertions).toBeUndefined();
+    const failure = result.outcomes.at(-1)!.evidence!;
+    expect(failure.assertions?.at(-1)).toMatchObject({
+      id: { text: "last" }, pass: false, actual: { text: "other" }, expected: { text: "alpha" },
+    });
+    expect(failure.assertions?.[0]?.id).toMatchObject({ text: "", omitted: true });
+    expect(JSON.stringify(result)).not.toContain("masked-");
+    const ownerKey = await createDebugHistoryOwnerKey(dir, { sourceKind: "asset", mode: "case", case: identity });
+    const store = createDebugHistoryStore({ root: dir });
+    const record = await store.append(result, { ownerKey });
+    const reloaded = (await store.getOwned(record!.historyId, ownerKey)).record!.result;
+    expect(reloaded.outcomes.at(-1)?.evidence).toEqual(failure);
+    expect(reloaded.exchanges).toHaveLength(33);
+    expect(reloaded.replay.available).toBe(true);
+  }, 15000);
 
   it("collects each data row from Runner identity and withholds binary bytes containing a known marker", async () => {
     hits = [];

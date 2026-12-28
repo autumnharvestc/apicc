@@ -3497,5 +3497,6 @@
     "search": "Search runs",
     "loading": "Loading run records…"
   },
-  "caseResults": {"failures":"Failed checks ({failed})","row":"Data row {row}","sample":"Execution {row}","missing":"No readable report","loading":"Loading report","incomplete":"Incomplete","skipped":"Skipped","aborted":"Aborted"}
+  "caseResults": {"failures":"Failed checks ({failed})","row":"Data row {row}","sample":"Execution {row}","missing":"No readable report","loading":"Loading report","incomplete":"Incomplete","skipped":"Skipped","aborted":"Aborted",
+    "missingAssertion": "Missing", "missingAssertionHint": "This run did not retain enough evidence to verify all results for this assertion."}
 }

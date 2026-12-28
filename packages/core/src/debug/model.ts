@@ -7,6 +7,7 @@ import type { ApiRequest } from "../contract/model.js";
 import type { RequestSettings, RequestSettingsOverride } from "../request/settings.js";
 import type { CaseFailureKind } from "../runner/caseExecutor.js";
 
+export const DEBUG_HISTORY_RECORD_BYTES = 4 * 1024 * 1024;
 const IdentityStringSchema = z.string().min(1);
 const HistoryUuidSchema = z.string().uuid();
 

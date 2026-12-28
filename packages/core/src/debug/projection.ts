@@ -1,6 +1,7 @@
 import { observeCredentialHeader, observeCredentialQuery } from "../credentials/headerMarkers.js";
 import { projectConsole } from "../report/console.js";
 import type { ConsoleRecord } from "../report/consoleModel.js";
+import { DEBUG_HISTORY_RECORD_BYTES } from "./model.js";
 import { Buffer } from "node:buffer";
 import { createCredentialOutputSanitizer } from "../credentials/output.js";
 import type { ExecutableRequest, ExecutionResponse, HttpCapturedFileMetadata, HttpHopObservation } from "../plugin/types.js";
@@ -418,6 +419,7 @@ export function createDebugExchangeCollector(markers: readonly string[], limits?
 }
 
 export function projectDebugResult(input: {
+  passedAssertions?: ReadonlyMap<number | undefined, readonly string[] | null>;
   logs?: ConsoleRecord;
   limits?: EvidenceLimits;
   plan: {
@@ -494,7 +496,45 @@ export function projectDebugResult(input: {
     ...(errorText === undefined ? {} : { error: errorText }),
     ...(errorName === undefined ? {} : { errorName }),
   };
-  return input.limits ? boundDebugResult(result, input.limits) : result;
+  const projected = input.limits ? boundDebugResult(result, input.limits) : result;
+  if (projectionReliable && input.passedAssertions) attachPassedAssertions(projected, input.passedAssertions, sanitizer, input.limits);
+  return projected;
+}
+
+// Match only observed declarative IDs. Never use script positions, the aggregate
+// verdict or the current editor definition to manufacture a successful assertion.
+function attachPassedAssertions(
+  result: DebugResult,
+  rows: ReadonlyMap<number | undefined, readonly string[] | null>,
+  sanitizer: ReturnType<typeof createCredentialOutputSanitizer>,
+  limits?: EvidenceLimits,
+): void {
+  if (!rows.size || result.mode !== "case" || !result.identityAvailable) return;
+  const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const maxValue = limits?.valueBytes ?? 4096;
+  const maxCase = limits?.caseBytes ?? 256 * 1024;
+  // Spend only the space left after *all* existing projections. Keep room for the
+  // v2 history envelope including both UUIDs, so a new attachment cannot evict
+  // a failure, exchange, log or replay template, or make an existing record unsavable.
+  let free = Math.min(limits?.reportBytes ?? Infinity, DEBUG_HISTORY_RECORD_BYTES - 1024) - bytes(result);
+  for (const row of result.outcomes) {
+    if (free <= 0) break;
+    const proof = row.evidence;
+    const ids = rows.get(row.row);
+    if (!ids?.length || !row.passed || row.skipped || !row.identityAvailable || !proof || proof.state !== "not-collected") continue;
+    const unavailable = { text: "", truncated: false, omitted: true };
+    const assertions = ids.map(id => ({
+      id: Buffer.byteLength(id) <= maxValue && sanitizer.redactText(id) === id
+        ? { text: id, truncated: false } : unavailable,
+      pass: true, op: unavailable, selector: unavailable, message: unavailable, code: unavailable,
+    }));
+    const next = { ...proof, state: "collected" as const, bodyUnavailable: true, assertions,
+      truncated: proof.truncated || assertions.some(a => a.id === unavailable) };
+    const cost = bytes(next) - bytes(proof);
+    if (cost > free || bytes(row) + cost > maxCase) continue;
+    row.evidence = next;
+    free -= cost;
+  }
 }
 
 /** Configured preview limits also cover the debugger's display/replay aliases. */
@@ -1079,7 +1119,8 @@ function expandMarkerValues(values: readonly string[]): string[] {
   const expanded = new Set<string>();
   for (const marker of values) {
     expanded.add(marker);
-    expanded.add(encodeURIComponent(marker));
+    expanded.add(JSON.stringify(marker).slice(1, -1));
+    try { expanded.add(encodeURIComponent(marker)); } catch { /* keep original even with unpaired surrogates */ }
     expanded.add(Buffer.from(marker, "utf8").toString("base64"));
   }
   return [...expanded].filter(Boolean);

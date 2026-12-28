@@ -32,6 +32,7 @@ import ExtractionEditor from "./ExtractionEditor.vue";
 import ActionMenu from "./ActionMenu.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
+import type { ApiLocator } from "../../../shared/locations.js";
 import type { AiStore } from '../stores/ai.js';
 import { LocalWorkspaceError, type LocalWorkspaceFailure } from "../../../shared/workspace-refresh.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
@@ -201,19 +202,54 @@ const saveState = computed(() => {
   }
   return { tone: "warn", text: t("testing.unsaved") };
 });
-// 断言执行结果（只读展示数据）：取自当前用例最近一次运行采集到的证据。
+// A missing run is distinct from an executed case with incomplete per-assertion evidence.
 const assertionResults = computed(() => {
+  const record = selectedRun.value, result = record?.result, current = selected.value, api = props.editor.locator;
+  if (!current || !api || !record || !result || previous.value || record.pending || record.cancelled || result.failureKind === "aborted") return;
+  const outcomes = result.outcomes ?? [], samples = result.run?.total ?? 0;
+  if (outcomes.some(outcome => outcome.failureKind === "aborted")
+    || outcomes.length === result.run?.total && outcomes.every(outcome => outcome.skipped)) return;
   const rows: { code?: string; row?: number; sample: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string }[] = [];
-  const record=selectedRun.value;
-  if (previous.value || record?.cancelled || record?.result?.failureKind==="aborted" || record?.result?.outcomes?.some(x=>x.failureKind==="aborted")) return rows;
-  for (const [index, outcome] of (selectedRun.value?.result?.outcomes ?? []).entries()) {
-    if (outcome.caseId && outcome.caseId !== selected.value?.id) continue;
-    if (outcome.apiId && props.editor.locator?.apiId && outcome.apiId !== props.editor.locator.apiId) continue;
-    for (const item of outcome.evidence?.assertions ?? []) {
-      rows.push({ code: item.code?.text, row: outcome.row, sample: index + 1, id: item.id.text, pass: item.pass, message: item.message.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
+  const summary = { rows, samples };
+  const samePath = (target: { collectionId: string; apiId: string; folderIds: readonly string[] }) =>
+    !!target && target.collectionId === api.collectionId && target.apiId === api.apiId
+    && Array.isArray(target.folderIds) && target.folderIds.length === api.folderIds.length
+    && target.folderIds.every((folder, index) => folder === api.folderIds[index]);
+  const sameApi = (target: ApiLocator) => samePath(target) && target.workspaceId === api.workspaceId
+    && target.groupId === api.groupId && target.projectId === api.projectId;
+  const source = result.source, replay = result.replay;
+  if (result.mode !== "case" || result.identityAvailable === false || source?.sourceKind !== "asset" || !sameApi(source.locator)
+    || result.run?.collectionId !== undefined && result.run.collectionId !== api.collectionId
+    || replay?.mode !== "case" || replay.identityAvailable === false
+    || replay.case && (!sameApi(replay.case) || replay.case.caseId !== current.id || replay.case.scope !== current.scope)
+    || replay.rowIndex !== record.rowIndex) return summary;
+
+  const driver = current.dataDriver, selectedRow = record.rowIndex;
+  const datasetSize = driver && "kind" in driver ? props.datasets?.find(d => d.id === driver.datasetId)?.rows.length : undefined;
+  const expected = selectedRow !== undefined || !driver ? 1 : datasetSize ?? samples;
+  const rowLimit = datasetSize ?? (selectedRow === undefined ? result.run?.total : undefined);
+  const completeRange = !record.uncertain && samples === expected && outcomes.length === samples;
+  for (const [index, outcome] of outcomes.entries()) {
+    const { evidence, row } = outcome;
+    if (outcome.skipped || outcome.identityAvailable === false || outcome.caseId !== current.id || outcome.apiId !== api.apiId
+      || evidence?.state !== "collected") continue;
+    if (selectedRow !== undefined && (row !== selectedRow || !driver || !("kind" in driver))) continue;
+    if (driver ? row === undefined || !Number.isSafeInteger(row) || row < 0 || rowLimit !== undefined && row >= rowLimit : row !== undefined) continue;
+    const identity = evidence.identity, locator = identity?.locator;
+    // Online manifest hashes are not Core definition revisions. Compare the two Core snapshots.
+    if (!identity || !result.sourceProjectRevision || identity.projectId !== api.projectId || identity.definitionRevision !== result.sourceProjectRevision
+      || !locator && !replay.case
+      || identity.rowIndex !== undefined && identity.rowIndex !== row
+      || locator && (!samePath(locator) || locator.caseId !== current.id || locator.scope !== current.scope)) continue;
+    for (const item of evidence.assertions ?? []) {
+      // A shortened ID may be the exact name of a different assertion. A clipped body alone is harmless.
+      if (!item.id?.text || item.id.truncated !== false || item.id.omitted || typeof item.pass !== "boolean") continue;
+      if (item.pass && !completeRange) continue;
+      rows.push({ code: item.code?.text, row, sample: index + 1, id: item.id.text, pass: item.pass,
+        message: item.message?.text, actual: item.actual?.text, expected: item.expected?.text, differencePath: item.differencePath?.text });
     }
   }
-  return rows;
+  return summary;
 });
 
 function identityOf(testCase: TestCase): CaseIdentity {
@@ -902,7 +938,7 @@ function removeOp(kind: "pre" | "post", index: number) {
         </div>
         <p v-if="observedBasis" class="group-note">{{ t('ai.selectedObservationRow', { index: observedBasis.caseIndex + 1 }) }}</p>
         <div class="group-body">
-        <AssertionEditor :key="`${contextKey}:${selected.id}:${selected.scope}:assertions`" :json-owner="jsonOwner" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
+        <AssertionEditor :key="`${contextKey}:${selected.id}:${selected.scope}:assertions`" :json-owner="jsonOwner" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults?.rows" :result-count="assertionResults?.samples" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
         </div>
         </section>
         <details :open="!workbench || invalidJson" class="case-card group-card extraction-card">

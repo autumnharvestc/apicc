@@ -12,7 +12,7 @@ import { useCaseJsonDrafts, type CaseJsonOwner } from "../stores/caseJsonDrafts.
 
 type AssertionResult = { code?: string; row?: number; sample?: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
 
-const props = defineProps<{ assertions: Assertion[]; jsonOwner?: CaseJsonOwner; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
+const props = defineProps<{ assertions: Assertion[]; jsonOwner?: CaseJsonOwner; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; resultCount?: number; canAdd?: boolean }>();
 const emit = defineEmits<{ (e: "validity", message: string): void; (e: "add"): void }>();
 const { t, te, locale } = useI18n();
 const errors = reactive<Record<string, string>>({});
@@ -21,17 +21,31 @@ const operators = computed(() => props.operators ?? Object.entries(builtinAssert
 const targets = ["status", "responseTime", "header", "bodyText", "bodyJson", "bodyXml", "cookie"];
 const descriptor = (row: Assertion) => operators.value.find((item) => item.op === row.op)?.descriptor;
 const known = (row: Assertion) => operators.value.some((item) => item.op === row.op);
+const duplicateIds = computed(() => {
+  const seen = new Set<string>(), duplicates = new Set<string>();
+  for (const { id } of props.assertions) {
+    if (seen.has(id)) duplicates.add(id);
+    seen.add(id);
+  }
+  return duplicates;
+});
 const resultMap = computed(() => {
   const map = new Map<string, AssertionResult[]>();
   for (const item of props.results ?? []) {
+    if (duplicateIds.value.has(item.id)) continue;
     const group = map.get(item.id) ?? [];
     group.push(item);
     map.set(item.id, group);
   }
-  return new Map(Array.from(map, ([id, rows]) => {
+  const verified = new Map<string, { pass: boolean; failures: AssertionResult[]; total: number }>();
+  for (const [id, rows] of map) {
     const failures = rows.filter(item => !item.pass);
-    return [id, { pass: failures.length === 0, failures, total: rows.length }];
-  }));
+    // A failure is conclusive even if other rows are missing. A pass needs one result per distinct row.
+    if (!failures.length && props.resultCount !== undefined
+      && (rows.length !== props.resultCount || new Set(rows.map(item => item.row)).size !== props.resultCount)) continue;
+    verified.set(id, { pass: failures.length === 0, failures, total: rows.length });
+  }
+  return verified;
 });
 const resultOf = (row: Assertion) => resultMap.value.get(row.id);
 const canAdd = computed(() => props.canAdd !== false);
@@ -101,7 +115,7 @@ function remove(index: number) {
       <span class="cell-result">{{ t('run.result') }}</span>
       <span class="cell-actions"></span>
     </div>
-    <div v-for="(row, index) in assertions" :key="row.id" class="assertion-row">
+    <div v-for="(row, index) in assertions" :key="duplicateIds.has(row.id) ? index : row.id" class="assertion-row">
       <label class="cell-op">
         <span class="field-label">{{ t('case.op') }}</span>
         <a-select :value="row.op" :disabled="readOnly" :options="[...operators, ...(!known(row) ? [{ op: row.op }] : [])].map(item => ({ label: operatorLabel(item.op), value: item.op }))" data-testid="assert-op" @update:value="value => set(row, 'op', value)" />
@@ -116,6 +130,7 @@ function remove(index: number) {
       </label>
       <div class="cell-result">
         <span v-if="resultOf(row)" class="result-badge" :class="resultOf(row)!.pass ? 'is-pass' : 'is-fail'">{{ resultOf(row)!.failures.length && resultOf(row)!.failures.every(f => inconclusive(f.code)) ? (locale === "zh-CN" ? "无法判断" : "Inconclusive") : t(resultOf(row)!.pass ? 'response.passed' : 'response.failed') }}</span>
+        <span v-else-if="resultCount !== undefined" class="result-badge is-missing" :title="t('caseResults.missingAssertionHint')">{{ t('caseResults.missingAssertion') }}</span>
         <span v-else class="result-badge is-idle">{{ workbench ? t("testingUi.notRun") : "—" }}</span>
       </div>
       <div class="cell-actions">
@@ -187,6 +202,7 @@ label :deep(.ant-select) { width: 100%; }
 .result-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-full); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .result-badge.is-pass { color: var(--pass); background: var(--pass-weak); }
 .result-badge.is-fail { color: var(--fail); background: var(--fail-weak); }
+.result-badge.is-missing { color: var(--text-secondary); background: var(--subtle); padding-inline: 5px; }
 .result-badge.is-idle { color: var(--text-subtle); background: var(--subtle); }
 .assertion-diff { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 8px 16px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--fail-weak); }
 .diff-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

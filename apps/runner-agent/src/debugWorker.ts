@@ -80,7 +80,19 @@ export class TaskWorker {
       else if (raw.kind === "done" && raw.executionId) {
         const call = this.pending.get(raw.executionId);
         if (!call || !equal(raw.scope, call.dto.task.scope)) return;
-        void (async () => { for (const fork of call.forks.values()) await fork.close(); call.forks.clear(); if (this.pending.get(raw.executionId!) !== call) return; this.pending.delete(raw.executionId!); call.disposeAbort(); call.resolve({ output: raw.output, error: raw.error, ...(raw.reasonCode === "result-capacity-exceeded" ? { reasonCode: raw.reasonCode } : {}), pid: this.child.pid! }); if (!this.pending.size) for (const waiter of this.idleWaiters.splice(0)) waiter(); })();
+        void (async () => {
+          for (const fork of call.forks.values()) await fork.close();
+          call.forks.clear();
+          if (this.pending.get(raw.executionId!) !== call) return;
+          this.pending.delete(raw.executionId!);
+          call.disposeAbort();
+          // The existing generation-bound shutdown acknowledges the sole dedicated
+          // invocation. The supervisor still waits for verified exit of the entire tree.
+          if (!this.shared) void this.retire();
+          call.resolve({ output: raw.output, error: raw.error,
+            ...(raw.reasonCode === "result-capacity-exceeded" ? { reasonCode: raw.reasonCode } : {}), pid: this.child.pid! });
+          if (!this.pending.size) for (const waiter of this.idleWaiters.splice(0)) waiter();
+        })();
       }
     });
     // From fork onward all cleanup/exit observers exist before a fallible durable write.
@@ -135,7 +147,7 @@ export class TaskWorker {
   async run(dto: InvocationDTO, permit: StartPermit, session?: HttpSession, signal?: AbortSignal, started?: () => void, progress?: (value: StressProgress) => void): Promise<WorkerResult> {
     await this.ready;
     signal?.throwIfAborted();
-    if (this.stopping || this.pending.has(dto.task.executionId)) throw new Error("Worker is retiring or execution is duplicate");
+    if (this.stopping || (!this.shared && this.pending.size > 0) || this.pending.has(dto.task.executionId)) throw new Error("Worker is retiring or execution is duplicate");
     if (this.shared && (dto.task.target.kind !== "debug" || dto.task.executionProfile !== "no-script")) throw new Error("Shared worker accepts only no-script debug");
     // No await between the final abort check, pending registration, listener and invoke.
     // Later aborts are ordered after invoke on this same IPC channel, for this call only.
