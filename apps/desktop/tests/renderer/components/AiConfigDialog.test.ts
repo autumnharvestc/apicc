@@ -176,10 +176,15 @@ describe("AiConfigDialog safe settings contract (migrated existing coverage)", (
     expect(ai.testResult).toBe("failure");
     expect(expectBody("ai-save-error").text()).toContain("服务端返回错误");
     expect(bodyHas("ai-test-ok")).toBe(false);
+    api.aiConnectionTest = async () => { throw new Error("ai-probe-invalid"); };
+    await expectBody("model-probe").trigger("click"); await flushPromises();
+    expect(expectBody("ai-save-error").text()).toContain("未通过结构校验");
+    expect(bodyHas("ai-test-ok")).toBe(false);
     api.aiConnectionTest = probe;
     await expectBody("model-probe").trigger("click"); await flushPromises();
     expect(ai.testResult).toBe("success");
     expect(expectBody("ai-test-ok").text()).toContain("连接成功");
+    expect(expectBody("ai-test-ok").text()).toContain("仅验证");
     expect(bodyHas("ai-save-error")).toBe(false);
   });
 

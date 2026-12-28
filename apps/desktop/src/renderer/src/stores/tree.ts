@@ -84,15 +84,18 @@ export function useTreeStore(api: ApiccApi, workspace: ReturnType<typeof useWork
         await workspace.refresh();
       },
 
-      async deleteNode(node: NodeLocator, confirm: ConfirmFn): Promise<boolean> {
+      async deleteNode(node: NodeLocator, confirm: ConfirmFn, reconcile?:()=>Promise<void>): Promise<boolean> {
         this.assertWritable();
         if (!(await confirm(`delete:${nodeId(node)}`))) return false;
+        const root=workspace.root;
         await api.nodeDelete(node);
+        if(workspace.root!==root)return true;
         if (this.selected && node.kind !== "model" && node.kind !== "component" && node.kind !== "environment") {
           const deletedKey = localTreeNodeKey({ source: "local", kind: node.kind, locator: node.locator } as LocalTreeIdentity);
           if (this.selected.key === deletedKey) this.selected = null;
         }
-        await workspace.refresh();
+        if(reconcile)await reconcile();
+        else await workspace.refresh();
         return true;
       },
 

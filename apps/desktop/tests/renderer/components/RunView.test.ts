@@ -67,6 +67,34 @@ async function mountRunView(props: Record<string, unknown> = {}) {
 }
 
 describe("RunView", () => {
+  it("RA-13 fences unparsed input for the exact case and its module and consumes an explicit saved run once",async()=>{
+    const {wrapper,api,workspace,project}=await mountRunView();
+    const editor=wrapper.props("editor"),cases=wrapper.props("cases");
+    const row=(await api.listTestingAssets({root:workspace.root,project:project.locator})).cases[0]!;
+    await editor.load(row.locator);
+    const key=editor.activeKey!;
+    const context=JSON.stringify([key,editor.sessions[key]!.generation]);
+    const unit=JSON.stringify([context,row.caseId,row.scopes[0]]);
+    cases.overrideDrafts.set(unit,{text:"{",error:"invalid"});
+    const start=vi.spyOn(api,"debugStart");
+    const kind=wrapper.get('[data-testid="launch-kind"]');
+    await kind.setValue("case");await flushPromises();
+    await wrapper.get('[data-testid="launch-target"]').setValue(true);await flushPromises();
+    const button=wrapper.get('[data-testid="run-btn"]');
+    expect(button.attributes("disabled")).toBeDefined();
+    await button.trigger("click");await flushPromises();
+    expect(start).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="launch-saved-only"]').setValue(true);
+    await button.trigger("click");await flushPromises();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(cases.overrideDrafts.get(unit)?.text).toBe("{");
+    expect(button.attributes("disabled")).toBeDefined();
+    await kind.setValue("module");await flushPromises();
+    await wrapper.get('[data-testid="launch-target"]').setValue(true);await flushPromises();
+    expect(wrapper.get('[data-testid="run-btn"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.get<HTMLInputElement>('[data-testid="launch-saved-only"]').element.checked).toBe(false);
+    wrapper.unmount();
+  });
   it('T9 offers the selected current report as a digest descriptor without putting its raw result in the event', async () => {
     const { wrapper, run, collectionNode } = await mountRunView(); run.setTarget(wrapper.props("workspace").root, collectionNode.locator); run.result = runReport(); await flushPromises(); expect(wrapper.text()).toContain('2');
     const digest = holdRealReportDigest();

@@ -57,3 +57,7 @@
 交付时逐一核对[原 260 项](../cases.md)、综合处置、复核差异及上述发版风险。各阶段回填原编号和对应模式，保留修前证据。仅当修复后的同一候选满足[发版决定的必要记录](../retest.md)，并具备独审、增量、实机、独立 CI 与相应交付验证证据，才作放行判断。本次仅冻结范围，未更改产品、版本或发布状态。
 
 本次复验清单摘要为 `f3a57cdf45867ee32a38e18581688ee3b2fbfaf6ff6ce5f4d73117d391abffd9`。例行校验用 `node scripts/check-requirements.mjs docs/archives/releases/0.1.1-alpha/freeze`。关闭核对加 `--close`。校验路径和编号完整性后仍需独立核对实测内容。
+
+## 冻结后反例
+
+[实施中追加的复核项](../implementation/additional/requirements.md)与[对应证据](../implementation/additional/evidence.md)保留实机与独审发现的关联问题，原清单、原范围摘要和发版要求继续有效。

@@ -1,4 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { createHash } from "node:crypto";
+import { ContractWorkspaceSchema, encodeContractProjectFiles } from "@apicc/core";
+import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { onlineRevision } from '../../../src/main/online/revisions.js';
 import type { OnlineSession } from '../../../src/main/online/session.js';
 import { RevisionInputSchema } from '../../../src/shared/revisions.js';
@@ -14,6 +17,33 @@ function service(data: unknown) {
   const session = { captureExecution: () => ({ serverId:context.serverId, token: () => 'synthetic', assertCurrent }), controlFetch } as unknown as OnlineSession;
   return { session, assertCurrent, controlFetch };
 }
+it("RA-05 reads historical provenance only after checking the current workspace, group, project and contract", async () => {
+  const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+  const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({
+    path, content, version: "1", hash: createHash("sha256").update(content).digest("hex"), size: Buffer.byteLength(content),
+  }));
+  const current = { ...snapshot.assets, contractProjectId: project.id, files };
+  const old = { ...current, groupId: "19", version: "1" };
+  const read = RevisionInputSchema.parse({ operation: "read", scope: { kind: "online", context }, version: "1" });
+  const f = service(current);
+  f.controlFetch.mockResolvedValueOnce(Response.json(old));
+  await expect(onlineRevision(f.session, read)).resolves.toMatchObject({ sourceGroupId: "19", project: { id: project.id } });
+  expect(f.controlFetch).toHaveBeenNthCalledWith(1, expect.stringContaining("/revisions/1?expectedGroupId=22"), expect.anything());
+  expect(f.controlFetch).toHaveBeenNthCalledWith(2, expect.stringContaining("/projects/33/assets"), expect.anything());
+  for (const mismatch of [{ workspaceId:"77" }, { projectId:"56" }, { groupId:"19" }, { contractProjectId:crypto.randomUUID() }]) {
+    const stale = service({ ...current, ...mismatch });
+    stale.controlFetch.mockResolvedValueOnce(Response.json(old));
+    await expect(onlineRevision(stale.session, read)).rejects.toThrow();
+  }
+  for (const mismatch of [{ workspaceId:"77" }, { projectId:"56" }, { version:"2" }, { contractProjectId:crypto.randomUUID() }]) {
+    f.controlFetch.mockResolvedValueOnce(Response.json({ ...old, ...mismatch }));
+    await expect(onlineRevision(f.session, read)).rejects.toThrow();
+  }
+  const restore = RevisionInputSchema.parse({ operation:"restore",scope:{kind:"online",context},version:"1",expectedVersion:"4" });
+  const moved = service({ ...current, groupId: "45" });
+  await expect(onlineRevision(moved.session, restore)).rejects.toThrow("online-project-scope-mismatch");
+  expect(moved.controlFetch).toHaveBeenCalledTimes(1);
+});
 it('V02-3 resolves only the exact retained execution snapshot and returns no project contents', async () => {
   const f = service(snapshot);
   expect(await onlineRevision(f.session,input())).toEqual({ version:'4' });

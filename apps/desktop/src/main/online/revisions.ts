@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ExecutionSnapshotSchema, ProjectAssetsSchema } from "@apicc/execution/contract";
 import { RevisionEntrySchema, type RevisionInput, type RevisionResult } from "../../shared/revisions.js";
 import { createExecutionRequest } from "./client.js";
-import { readOnlineProject, onlineProjectDelta } from "./projectAssets.js";
+import { assertAssetsScope, readOnlineProject, onlineProjectDelta } from "./projectAssets.js";
 import type { OnlineSession } from "./session.js";
 
 export async function onlineRevision(session:OnlineSession,input:RevisionInput):Promise<RevisionResult> {
@@ -22,29 +22,41 @@ export async function onlineRevision(session:OnlineSession,input:RevisionInput):
     return {version:assets.version};
   }
   const path=base+"/revisions";
-  if(input.operation==="list") return {entries:await request("GET",path,undefined,z.array(RevisionEntrySchema))};
+  const expectedGroupId=context.scope.groupId;
+  const groupQuery="?expectedGroupId="+encodeURIComponent(expectedGroupId);
+  if(input.operation==="list") return {entries:await request("GET",path+groupQuery,undefined,z.array(RevisionEntrySchema))};
   const target=path+"/"+input.version;
   if(input.operation==="pin" || input.operation==="unpin") {
     await request("POST",target+(input.operation==="pin"?"/checkpoint":"/unpin"),
-      {name:input.name,...(input.operation==="pin"?{note:input.note}:{})},z.undefined());
+      {name:input.name,expectedGroupId,...(input.operation==="pin"?{note:input.note}:{})},z.undefined());
     return {};
   }
   if(input.operation==="read"){
-    const snapshot=await request("GET",target,undefined,ProjectAssetsSchema);
-    const view=await readOnlineProject(snapshot,context);
+    const snapshot=await request("GET",target+groupQuery,undefined,ProjectAssetsSchema);
+    if(snapshot.groupId!==expectedGroupId) {
+      const current=await request("GET",base+"/assets",undefined,ProjectAssetsSchema);
+      assertAssetsScope(current,context);
+      if(current.format!=="contract-files-v1" || current.contractProjectId!==snapshot.contractProjectId)
+        throw Error("revision-unavailable");
+    }
+    // Only revision reads may use the recorded group. Workspace, stable project
+    // identity and the decoded contract are still checked by readOnlineProject.
+    const view=await readOnlineProject(snapshot,{...context,scope:{...context.scope,groupId:snapshot.groupId}});
     binding.assertCurrent();
     if(!view.project || snapshot.version!==input.version) throw Error("revision-unavailable");
-    return {project:view.project};
+    return {project:view.project,sourceGroupId:snapshot.groupId};
   }
   const {expectedVersion,draft}=input;
   const current=await request("GET",base+"/assets",undefined,ProjectAssetsSchema);
   const before=await readOnlineProject(current,context);
   if(!before.project || current.version!==expectedVersion || (draft && draft.id!==before.project.id)) throw Error("version_conflict");
-  const stored=await request("POST",target+"/restore",{expectedVersion,
+  const stored=await request("POST",target+"/restore",{expectedVersion,expectedGroupId,
     ...(draft?{draft:onlineProjectDelta(draft,current)}:{})},ProjectAssetsSchema);
   binding.invalidateTree();
   const view=await readOnlineProject(stored,context);
   binding.assertCurrent();
-  if(!view.project) throw Error("revision-unavailable");
-  return {project:view.project,version:stored.version};
+  if(!view.project || view.project.id!==before.project.id || stored.version===expectedVersion) throw Error("revision-unavailable");
+  // Bind the editor to this write receipt. A later fetch can already contain
+  // someone else's work, which still requires an explicit update preview.
+  return {project:view.project,version:stored.version,restoredView:view};
 }

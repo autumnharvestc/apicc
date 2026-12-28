@@ -1,5 +1,6 @@
 import { duplicateAsset,detachedCopy } from "../../../shared/directoryChange.js";
 import { addressError } from "../lib/requestAddress.js";
+import { assetBodyRevision, hasAlternateBody, carryRequestBodyDrafts } from "../lib/requestBody.js";
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef } from "vue";
 import type { ApiRequest, ContractProject, ResponseBinding } from "@apicc/core";
 import { isDefaultCollectionId } from "@apicc/core/schema";
@@ -7,13 +8,19 @@ import { z } from "zod";
 import { OnlineDirectoryNodeTargetSchema, OnlineDirectoryWriteSchema, OnlineExecutionContextSchema } from "../../../shared/online/execution.js";
 import type { OnlineDirectoryChange, OnlineDirectoryTarget, OnlineDirectoryWrite, OnlineExecutionContext } from "../../../shared/online/execution.js";
 import type { OnlineTreeNodeDTO } from "../../../shared/tree-dto.js";
-import type { createOnlineStore } from "./online.js";
+import type { createOnlineStore, OnlineEditorBuffer } from "./online.js";
 import { isOnlineDirectoryBlank, onlineContainerTarget } from "../onlineDirectory.js";
-import { hasInactiveProtocolEdits, invalidApiControlDrafts, type ProtocolDraftOwner } from "./assetDrafts.js";
+import { hasInactiveProtocolEdits, inactiveBodyRevision, invalidApiControlDrafts, type ProtocolDraftOwner } from "./assetDrafts.js";
+
+function deleteRevision(buffer: OnlineEditorBuffer) {
+  return JSON.stringify([buffer.api, buffer.controlDrafts, buffer.inactiveProtocols, buffer.debugParameters,
+    buffer.debugSettings, buffer.api && assetBodyRevision(buffer.api), inactiveBodyRevision(buffer)]);
+}
 
 type Draft = ProtocolDraftOwner & {
   copy?: import("@apicc/core").ApiAsset;
   copySourceId?:string;
+  copyFromDraft?:boolean;
   includeCopiedCases?:boolean;
   parameters?: Record<string,string>; settings?: import("@apicc/core").RequestSettingsOverride;
   id: string; name: string; request: ApiRequest; responses: ResponseBinding[]; expectedVersion: string; expectedContractProjectId: string | null;
@@ -33,7 +40,8 @@ function createDraft(fields: Omit<Draft, "dirty">): Draft {
     get dirty() {
       return this.busy || !!this.pending || Object.keys(this.parameters ?? {}).length > 0 || Object.keys(this.settings ?? {}).length > 0
         || !!this.name.trim() || this.responses.length > 0 || Object.keys(this.controlDrafts ?? {}).length > 0
-        || JSON.stringify(this.target) !== initialTarget || JSON.stringify(this.request) !== blankRequest || hasInactiveProtocolEdits(this);
+        || JSON.stringify(this.target) !== initialTarget || JSON.stringify(this.request) !== blankRequest
+        || hasAlternateBody(this.request) || hasInactiveProtocolEdits(this);
     } };
   return reactive(value as object) as Draft;
 }
@@ -58,6 +66,8 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
   const draftVisibility = reactive(new Set<string>());
   const pendingStructure = shallowReactive(new Map<string, OnlineDirectoryWrite>());
   const writingStructure = shallowReactive(new Map<string, symbol>());
+  // A verification receipt must carry the original consent, even after returning to this project.
+  const deleteReviews = new WeakMap<OnlineDirectoryWrite, ReturnType<typeof captureDeletion>>();
   const trees = reactive(rememberedTrees(storage));
   const savedPaths = new Map<string, string>();
   const draftsForScope = computed(() => [...(drafts.get(key.value)?.values() ?? [])]);
@@ -101,6 +111,12 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
   const dialog = shallowRef<{ key: string; action: "collection" | "folder" | "rename" | "delete"; node: OnlineTreeNodeDTO; version: string; contractProjectId: string | null }>();
   const error = ref("");
   const references = ref<Array<{ kind: "workflow" | "suite" | "stress-plan"; id: string; name: string }>>([]);
+  let referenceTurn = 0;
+  function dismissReferences() {
+    referenceTurn++;
+    references.value = [];
+    if (error.value === "referenced") error.value = "";
+  }
   let navigation = 0;
   watch(key, () => {
     navigation += 1;
@@ -122,11 +138,11 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     return matches.length > 1 ? null : { kind: "project-default", expectedCollectionId: matches[0]?.id ?? null };
   }
 
-  function start(action: string, node: OnlineTreeNodeDTO, copy?:import("@apicc/core").ApiAsset,copySourceId?:string,includeCopiedCases=false) {
+  function start(action: string, node: OnlineTreeNodeDTO, copy?:import("@apicc/core").ApiAsset,copySourceId?:string,includeCopiedCases=false,copyFromDraft=false) {
     const view = online.execution.view;
     if (!writable.value || !context.value || !view || !key.value) return;
     if (pendingStructure.has(key.value) || writingStructure.has(key.value)) { error.value = "unknown"; return; }
-    references.value = [];
+    dismissReferences();
     if (action === "collection" || action === "folder" || action === "rename" || action === "delete") {
       if (action === "folder" && !onlineContainerTarget(node, context.value.scope.projectId)) return;
       if ((action === "rename" || action === "delete") && !nodeTarget(node, context.value.scope.projectId)) return;
@@ -137,7 +153,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     const fallback = defaultTarget(online.execution.confirmedProject());
     const target = node.kind === "project" || (node.kind === "collection" && node.isDefault && fallback)
       ? fallback : onlineContainerTarget(node, context.value.scope.projectId);
-    const initial = createDraft({ copy,copySourceId,includeCopiedCases,id: copy?.contract.id??crypto.randomUUID(), name: copy?.contract.metadata.name??"", request: copy?.contract.request??emptyRequest(), responses: copy?.contract.responses??[], target,
+    const initial = createDraft({ copy,copySourceId,includeCopiedCases,copyFromDraft,id: copy?.contract.id??crypto.randomUUID(), name: copy?.contract.metadata.name??"", request: copy?.contract.request??emptyRequest(), responses: copy?.contract.responses??[], target,
       expectedVersion: view.assets.version, expectedContractProjectId: view.assets.contractProjectId,
       initialProjectId: crypto.randomUUID(), caseId: copy?.cases[0]?.id??crypto.randomUUID(), defaultNonce: crypto.randomUUID(),
       pending: null, busy: false, error: "", needsTarget: !target, controlDrafts: {}, protocolBaseline: blankRequest });
@@ -171,6 +187,13 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     const input = OnlineDirectoryWriteSchema.safeParse(makeInput(change, entered.version, entered.contractProjectId, crypto.randomUUID()));
     if (!input.success) { error.value = "invalid"; return; }
     dialog.value = undefined;
+    if (change.kind === "delete-node") {
+      if (view.assets.version !== entered.version || view.assets.contractProjectId !== entered.contractProjectId) {
+        error.value = "version-conflict";
+        return;
+      }
+      deleteReviews.set(input.data, captureDeletion(input.data));
+    }
     await submitStructure(input.data);
   }
 
@@ -178,6 +201,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     const owner = scopeKey(input.context);
     if (key.value !== owner || writingStructure.has(owner) || !writable.value) return;
     const turn = navigation;
+    const referenceOwner = referenceTurn;
     const attempt = Symbol();
     writingStructure.set(owner, attempt);
     error.value = "";
@@ -198,10 +222,12 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
       }
       if (result.status === "saved") {
         online.refreshAppliedProjectTree();
+        if (input.change.kind === "delete-node" && reply.refreshed && online.editorPath && !online.editorRemoved) return;
         showSaved(owner, fullPath(input.context, result.path), reply.refreshed);
       } else if (result.status === "unknown" || result.status === "version-conflict") {
         error.value = result.status === "unknown" && result.view ? "no-save-observed" : result.status;
       } else {
+        if (result.status === "referenced" && referenceOwner !== referenceTurn) return;
         error.value = result.status;
         references.value = result.status === "referenced" ? result.references : [];
       }
@@ -263,14 +289,15 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
       const result = reply.result;
       if (result.status === "saved") {
         const foreground = activeDraftIds.get(owner) === current.id && draftVisibility.has(owner);
-        const preserveHidden = (turn !== navigation || !reply.current) && (hasInactiveProtocolEdits(current)
+        const preserveHidden = (turn !== navigation || !reply.current) && (hasAlternateBody(current.request) || hasInactiveProtocolEdits(current)
           || Object.keys(current.controlDrafts ?? {}).length > 0 || Object.keys(current.parameters ?? {}).length > 0
           || Object.keys(current.settings ?? {}).length > 0);
         if (preserveHidden) {
           // The saved buffer belongs to another project. Keep local-only state
           // in the original tab group without reusing the confirmed write IDs.
           const template=current.copy?duplicateAsset(current.copy,true):undefined;
-          const copy = createDraft({ ...plain(current), copy:template, id: template?.contract.id??crypto.randomUUID(), caseId: template?.cases[0]?.id??crypto.randomUUID(),
+          const copy = createDraft({ ...plain(current), request:current.request, inactiveProtocols:current.inactiveProtocols,
+            copy:template, id: template?.contract.id??crypto.randomUUID(), caseId: template?.cases[0]?.id??crypto.randomUUID(),
             initialProjectId: crypto.randomUUID(), defaultNonce: crypto.randomUUID(), pending: null, busy: false,
             expectedVersion: result.view.assets.version, expectedContractProjectId: result.view.assets.contractProjectId,
             target: null, needsTarget: true, error: "saved-copy" });
@@ -288,6 +315,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
         online.openCreatedDirectoryApi(input.context, result.path);
         const created = session?.buffers[fullPath(input.context, result.path)];
         if (created?.api?.contract.id === current.id) {
+          if (hasAlternateBody(current.request)) carryRequestBodyDrafts(current.request, created.api.contract.request);
           created.debugDraftId = current.id;
           created.debugSettings = current.settings;
           created.debugParameters = current.parameters;
@@ -342,9 +370,9 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     for (const key of savedPaths.keys()) if (tabScopeMatches(key, target)) savedPaths.delete(key);
   }
   return { key, draft, draftsForScope, activateDraft, closeDraft, showingDraft, showDraft, hideDraft, tree, writable, dialog, error, references, dirty, structurePending, structureReadyToRetry, tabHasDraft, discardTab,
-    tabHasUnresolvedWrite, updateTree, start, confirmName, reconcileStructure, refreshSaved, save };
+    tabHasUnresolvedWrite, updateTree, start, confirmName, reconcileStructure, refreshSaved, save, dismissReferences };
 
-  function forgetDeletedBuffers(input: OnlineDirectoryWrite) {
+  function captureDeletion(input: OnlineDirectoryWrite) {
     if (input.change.kind !== "delete-node") return;
     const session = online.sessions[input.context.scope.workspaceId];
     if (!session || session.ownerId && session.ownerId !== input.context.ownerId
@@ -353,7 +381,24 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     const relative = `collections/${target.collectionId}` + (target.kind === "collection" ? "" : target.folderIds.map(id => `/folders/${id}`).join(""))
       + (target.kind === "api" ? `/apis/${target.apiId}` : "");
     const prefix = `${input.context.scope.projectId}/${relative}/`;
-    for (const path of Object.keys(session.buffers)) if (path.startsWith(prefix)) {
+    const slots = new Map<string, { buffer: OnlineEditorBuffer; revision: string }>();
+    for (const [path, buffer] of Object.entries(session.buffers)) {
+      if (path.startsWith(prefix)) slots.set(path, { buffer, revision: deleteRevision(buffer) });
+    }
+    return { prefix, slots, owner: session.buffers };
+  }
+
+  function forgetDeletedBuffers(input: OnlineDirectoryWrite) {
+    const review = deleteReviews.get(input), session = online.sessions[input.context.scope.workspaceId];
+    if (!review || !session || review.owner !== session.buffers || session.ownerId && session.ownerId !== input.context.ownerId
+      || session.baseUrl && `${session.baseUrl.replace(/\/$/, "")}/api/v1` !== input.context.serverId) return;
+    for (const [path, buffer] of Object.entries(session.buffers)) {
+      if (!path.startsWith(review.prefix)) continue;
+      const previous = review.slots.get(path);
+      if (buffer.api && (previous?.buffer !== buffer || previous.revision !== deleteRevision(buffer))) {
+        buffer.removed = true;
+        continue;
+      }
       delete session.buffers[path];
       if (session.activeEditorPath === path) session.activeEditorPath = null;
     }

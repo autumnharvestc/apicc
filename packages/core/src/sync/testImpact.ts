@@ -1,11 +1,12 @@
 import type { ApiAsset, ApiTestCase, HttpRequest, JsonValue, SchemaNode } from "../contract/model.js";
 import type { ContractProject } from "../contract/workspace.js";
-import { validateSchemaValue } from "../assert/schemaValue.js";
+import { stableJson, validateSchemaValue } from "../assert/schemaValue.js";
 import { jsonPathMatchesSchemaField, normalizeSavedAssertionPath } from "../assert/selection.js";
 import { constraintKeys } from "../contract/schemaNode.js";
 import { isCredentialFieldName } from "../import/schemaMapping.js";
-import { contractChildPath, hasUnsafeNumber, numericBounds, parameterDefinition, parameterGroups, requestInputKey } from "../testing/contractPlan.js";
-import { hash } from "./files.js";
+import { contractChildPath, hasUnsafeNumber, numericBounds, parameterDefinition, parameterGroups, planContractTests, requestInputKey } from "../testing/contractPlan.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import type { SyncTestImpact } from "./types.js";
 
 type Location = { group: typeof parameterGroups[number]; id: string } | { group: "body"; path: (string | null)[] };
@@ -16,9 +17,11 @@ type Field = {
   location?: Location;
   response?: { status: string; media: string };
 };
-type Review = { impacts: SyncTestImpact[]; additions: Map<string, { owner: ApiAsset; test: ApiTestCase }> };
+type Resources = Pick<ContractProject, "models" | "components">;
+type Review = { impacts: SyncTestImpact[]; additions: Map<string, { owner: ApiAsset; test: ApiTestCase; replace?: boolean }> };
+const hash = (input: unknown) => bytesToHex(sha256(new TextEncoder().encode(stableJson(input))));
 
-function fields(asset: ApiAsset, project: ContractProject) {
+function fields(asset: ApiAsset, project: Resources) {
   const out = new Map<string, Field>();
   const visit = (schema: SchemaNode, path: string, required: boolean, location?: Location,
       response?: Field["response"], trail = new Set<string>(), depth = 0) => {
@@ -117,7 +120,7 @@ function bindingInput(request: HttpRequest, field: Field, replacement?: number):
   return binding.value;
 }
 
-function classify(field: Field | undefined, input: JsonValue | undefined, project: ContractProject): string {
+function classify(field: Field | undefined, input: JsonValue | undefined, project: Resources): string {
   if (!field) return "removed";
   if (input === undefined) return field.rules.required ? "missing" : "optional";
   if (typeof input === "string" && input.includes("{{")) return "review";
@@ -152,7 +155,7 @@ function usesAssertion(test: ApiTestCase, field: Field) {
 
 // The public candidate carries only bounded descriptions and a digest. Case bodies
 // stay inside the fixed plan and are rebuilt after the user resolves each change.
-export function reviewContractTests(local: ContractProject, applied: ContractProject,
+export function reviewContractTests(local: Resources, applied: Resources,
     before: ApiAsset[], after: ApiAsset[]): Review {
   const impacts: SyncTestImpact[] = [];
   let retained = 0;
@@ -162,17 +165,28 @@ export function reviewContractTests(local: ContractProject, applied: ContractPro
     const owner = after.find(a => a.contract.id === api.contract.id);
     const old = fields(api, local);
     const next = owner ? fields(owner, applied) : new Map<string,Field>();
+    let generatedRows: Set<string> | undefined;
+    function matchesGenerated(test: ApiTestCase, field: Field, rule: string, request: HttpRequest) {
+      if (test.scope !== "base" || !test.requestOverride || test.tags?.length !== 2 || test.tags[0] !== "OpenAPI" ||
+        test.tags[1] !== rule || test.extractors?.length || test.preOperations.length || test.postOperations.length) return false;
+      if (!generatedRows) {
+        const rows = planContractTests({ ...api, cases: [] }, local).rows;
+        generatedRows = new Set(rows.map(row => hash([row.field, row.rule, requestInputKey(row.request)])));
+      }
+      return generatedRows.has(hash([field.path, rule, requestInputKey(request)]));
+    }
     const seen = new Set(api.cases.flatMap(c => {
       const request = c.requestOverride ?? api.contract.request;
       return request.protocol === "http" ? [requestInputKey(request)] : [];
     }));
+    const ordered = [...api.cases].sort((left, right) => Number(right.tags?.[0] === "OpenAPI") - Number(left.tags?.[0] === "OpenAPI"));
     for (const key of new Set([...old.keys(),...next.keys()])) {
       const a = old.get(key), b = next.get(key);
       const template = b ?? a!;
       const changed = [...new Set([...Object.keys(a?.rules ?? {}),...Object.keys(b?.rules ?? {})])]
         .filter(k => JSON.stringify(a?.rules[k]) !== JSON.stringify(b?.rules[k]));
       if (!changed.length) continue;
-      for (const test of api.cases) {
+      for (const test of ordered) {
         const request = test.requestOverride ?? api.contract.request;
         if (request.protocol !== "http" || template.response && !usesAssertion(test, template)) continue;
         for (const [field, input] of concreteFields(template, request)) {
@@ -188,28 +202,97 @@ export function reviewContractTests(local: ContractProject, applied: ContractPro
               : field.path.replace(/\[\d+\]/g, "").split(".").some(isCredentialFieldName)) || b.schema.kind !== "scalar" || typeof input !== "number"
             || test.dataDriver || Object.keys(test.parameters).length || request.path !== owner.contract.request.path
             || owner.contract.request.protocol !== "http" || request.method !== owner.contract.request.method) continue;
-          const { minimum,maximum,step } = numericBounds(b.schema);
-          const suggestion = current === "above" || current === "upper" ?
-            maximum === undefined ? undefined : maximum + (current === "above" ? step : 0) :
-            minimum === undefined ? undefined : minimum - (current === "below" ? step : 0);
-          if (suggestion === undefined || hasUnsafeNumber(input) || hasUnsafeNumber(suggestion) || classify(b,suggestion,applied) !== current) continue;
-          const candidate = structuredClone(request);
-          if (bindingInput(candidate, field, suggestion) === undefined) continue;
-          const identity = requestInputKey(candidate);
-          if (seen.has(identity)) continue;
-          // A single large array can produce many fully independent request copies.
-          retained += JSON.stringify(candidate).length;
-          if (retained > 8 * 1024 * 1024) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
-          seen.add(identity);
-          const changeId = hash(["test-suggestion", api.contract.id, key, test.id, b.rules, identity]);
-          const id = [changeId.slice(0,8), changeId.slice(8,12), "4" + changeId.slice(13,16), "8" + changeId.slice(17,20), changeId.slice(20,32)].join("-");
-          impact.suggestion = suggestion;
-          impact.changeId = changeId;
-          additions.set(changeId, { owner, test: { id, scope: "base", name: field.path + " · " + suggestion,
-            requestOverride: candidate, parameters: {}, tags: ["OpenAPI", "sync"], preOperations: [], postOperations: [], assertions: [], extractors: [] } });
+          const high = current === "above" || current === "upper";
+          const oldBounds = numericBounds(a.schema), bounds = numericBounds(b.schema);
+          const previous = high ? oldBounds.maximum : oldBounds.minimum;
+          const limit = high ? bounds.maximum : bounds.minimum;
+          if (previous === undefined || limit === undefined || hasUnsafeNumber(input) || hasUnsafeNumber(limit)) continue;
+          const adjacent = limit + (high ? bounds.step : -bounds.step);
+          if (hasUnsafeNumber(adjacent)) continue;
+          impact.boundary = { previous, limit, adjacent };
+          const rule = (role: string) => role === "upper" ? "maximum" : role === "lower" ? "minimum" : role;
+          const replace = matchesGenerated(test, field, rule(current), request);
+          // Keep manual tests intact and preserve the existing append-only sync action.
+          // For a verified generated case, both choices refer to the same physical test.
+          const choices = replace ? [limit, adjacent] : [current === "above" || current === "below" ? adjacent : limit];
+          for (const suggestion of choices) {
+            const role = suggestion === limit ? (high ? "upper" : "lower") : (high ? "above" : "below");
+            if (classify(b, suggestion, applied) !== role) continue;
+            const candidate = structuredClone(request);
+            if (bindingInput(candidate, field, suggestion) === undefined) continue;
+            const identity = requestInputKey(candidate);
+            if (seen.has(identity)) continue;
+            retained += JSON.stringify(candidate).length;
+            if (retained > 8 * 1024 * 1024) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
+            seen.add(identity);
+            const changeId = hash([replace ? "test-replacement" : "test-suggestion", api.contract.id, key, test.id, b.rules, identity]);
+            if (impact.changeId) {
+              if (impacts.length >= 4096) throw Error("SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED");
+              impacts.push({ ...impact, changeId, suggestion });
+            } else {
+              impact.suggestion = suggestion;
+              impact.changeId = changeId;
+              if (replace) impact.replace = true;
+            }
+            if (replace) {
+              // A generated override carries its own schema snapshot. Keep it aligned
+              // only when the user has not given the case a different schema.
+              const previous = api.contract.request, updated = owner.contract.request;
+              if (previous.protocol === "http" && field.location?.group === "body"
+                && candidate.body.kind === "json" && previous.body.kind === "json" && updated.body.kind === "json"
+                && updated.body.schema && stableJson(candidate.body.schema) === stableJson(previous.body.schema)) {
+                candidate.body.schema = structuredClone(updated.body.schema);
+              } else if (field.location && field.location.group !== "body") {
+                const { group, id } = field.location;
+                const binding = candidate[group].find(item => item.id === id);
+                const old = previous[group].find(item => item.id === id);
+                const next = updated[group].find(item => item.id === id);
+                if (binding?.kind === "inline" && old?.kind === "inline" && next?.kind === "inline"
+                  && stableJson(binding.schema) === stableJson(old.schema)) binding.schema = structuredClone(next.schema);
+              }
+              additions.set(changeId, { owner, replace: true, test: { ...test, requestOverride: candidate, tags: ["OpenAPI", rule(role)] } });
+            } else {
+              const id = [changeId.slice(0,8), changeId.slice(8,12), "4" + changeId.slice(13,16), "8" + changeId.slice(17,20), changeId.slice(20,32)].join("-");
+              additions.set(changeId, { owner, test: { id, scope: "base", name: field.path + " · " + suggestion,
+                requestOverride: candidate, parameters: {}, tags: ["OpenAPI", "sync"], preOperations: [], postOperations: [], assertions: [], extractors: [] } });
+            }
+          }
         }
       }
     }
   }
   return { impacts, additions };
+}
+
+export function applyTestChoices(review: Review, ids: readonly string[], updatesOnly = false) {
+  const selected = new Set<string>();
+  const changes = ids.map(id => {
+    const change = review.additions.get(id);
+    if (!change || updatesOnly && !change.replace) throw Error("SYNC_CANDIDATE_MISMATCH");
+    const { owner, test, replace } = change;
+    const target = JSON.stringify([owner.contract.id, test.id, test.scope]);
+    const index = owner.cases.findIndex(item => item.id === test.id && item.scope === test.scope);
+    if (selected.has(target) || (replace ? index < 0 : owner.cases.some(item => item.id === test.id))) throw Error("SYNC_CANDIDATE_MISMATCH");
+    selected.add(target);
+    return { owner, test, index };
+  });
+  for (const { owner, test, index } of changes) {
+    if (index < 0) owner.cases.push(test);
+    else owner.cases[index] = test;
+  }
+}
+
+export function reviewEditedContract(before: ApiAsset, edited: ApiAsset, resources: Resources): SyncTestImpact[] {
+  if (!before.cases.length || before.contract.id !== edited.contract.id ||
+    stableJson(before.contract.request) === stableJson(edited.contract.request)) return [];
+  return reviewContractTests(resources, resources, [before], [edited]).impacts.filter(row => row.boundary);
+}
+
+/** Rebuild from the unchanged saved cases. Never accept a replacement payload from the UI. */
+export function applyEditedContractChoices(before: ApiAsset, edited: ApiAsset, resources: Resources, ids: readonly string[]) {
+  if (before.contract.id !== edited.contract.id || !ids.length || ids.length > 128 ||
+      stableJson(before.cases) !== stableJson(edited.cases)) throw Error("SYNC_CANDIDATE_MISMATCH");
+  const next = structuredClone(edited);
+  applyTestChoices(reviewContractTests(resources, resources, [before], [next]), ids, true);
+  return next;
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { hasAlternateBody, bodyKinds, editBodyKind, changePartKind } from "../lib/requestBody.js";
+import { hasAlternateBody, bodyKinds, editBodyKind, changePartKind, selectGraphqlOperation } from "../lib/requestBody.js";
+import TextBodyFeedback from "./TextBodyFeedback.vue";
 import { computed, inject, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ApiRequest, ParameterBinding } from "@apicc/core";
@@ -10,7 +11,7 @@ import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.
 import { authSelection } from "../stores/containerSettings.js";
 import { sameDiskValue } from "../stores/diskDrafts.js";
 const filePicker = inject(bodyFilePickerKey, undefined);
-const props=defineProps<{request:ApiRequest;original?:ApiRequest;online?:boolean;disabled:boolean}>();
+const props=defineProps<{request:ApiRequest;original?:ApiRequest;online?:boolean;disabled:boolean;bindings?: readonly {field:string;column:string}[]}>();
 const {t,locale}=useI18n();
 const fields={path:"pathParams", query:"query",header:"headers",cookie:"cookies"} as const;
 type Location=keyof typeof fields;
@@ -25,12 +26,32 @@ function changed(name:typeof tabs[number]){
   const k=key(name);
   return !sameDiskValue(Reflect.get(props.request,k),props.original && Reflect.get(props.original,k));
 }
+function bindingFor(part: Location | "form", name: string) {
+  const field = (part === "header" ? "headers" : part) + "." + name;
+  return props.bindings?.find(binding => part === "header"
+    ? binding.field.toLowerCase() === field.toLowerCase() : binding.field === field);
+}
+function matchesBinding(part: Location | "form", name: string, value?: string) {
+  const binding = bindingFor(part, name);
+  return !!binding && /^\{\{\s*([\w.$-]+)\s*\}\}$/.exec(value ?? "")?.[1] === binding.column;
+}
+function lockedParameter(row: ParameterBinding) {
+  return row.kind === "inline" && !!location.value && matchesBinding(location.value, row.name, row.value);
+}
+const boundBody = computed(() => props.bindings?.some(b => /^(json|form)\./.test(b.field)));
+function validateBatch(batch: ParameterBatch) {
+  const part = location.value;
+  if (!part) return "";
+  const lost = batch.removed.some(lockedParameter) || batch.rows.some(row =>
+    bindingFor(part, row.name) && !matchesBinding(part, row.name, row.value));
+  return lost ? t("testing.invalidBinding") : "";
+}
 function add() {
   const row:ParameterBinding={kind:"inline",id:crypto.randomUUID(),name:"",value:"",description:"",schema:{kind:"scalar",type:"string"},enabled:true,required:false};
   if (!props.disabled) list.value.push(row);
 }
 function apply(batch:ParameterBatch) {
-  if (props.disabled || !location.value || list.value!==batch.source) return;
+  if (props.disabled || !location.value || list.value!==batch.source || validateBatch(batch)) return;
   props.request[fields[location.value]]=applyParameterBatch(batch,(item,v)=>{item.value=v});
 }
 const auth=computed(()=>props.request.auth);
@@ -84,15 +105,15 @@ function toggleFile(i:number){
     <fieldset class="case-fields" :disabled="disabled">
     <template v-if="location">
       <div v-for="(p,index) in list" :key="p.id" class="row">
-        <input type="checkbox" :checked="p.enabled??true" @change="p.enabled=($event.target as HTMLInputElement).checked" :aria-label="t('quality.enabled')" />
-        <input v-if="p.kind==='inline'" v-model="p.name" :placeholder="t('requestWorkbench.field')" :aria-label="t('requestWorkbench.field')"/>
+        <input type="checkbox" :disabled="lockedParameter(p)" :checked="p.enabled??true" @change="p.enabled=($event.target as HTMLInputElement).checked" :aria-label="t('quality.enabled')" />
+        <input v-if="p.kind==='inline'" v-model="p.name" :disabled="lockedParameter(p)" :placeholder="t('requestWorkbench.field')" :aria-label="t('requestWorkbench.field')"/>
         <span v-else>{{t('quality.referenced')}}</span>
-        <input v-model="p.value" :placeholder="t('requestWorkbench.value')" :aria-label="t('requestWorkbench.value')" />
-        <button type="button" :aria-label="t('tree.delete')" @click="list.splice(index,1)">×</button>
+        <input v-model="p.value" :disabled="lockedParameter(p)" :data-testid="lockedParameter(p) ? 'bound-parameter-value' : undefined" :placeholder="t('requestWorkbench.value')" :aria-label="t('requestWorkbench.value')" />
+        <button type="button" :aria-label="t('tree.delete')" :disabled="lockedParameter(p)" @click="list.splice(index,1)">×</button>
       </div>
       <div class="row">
         <button type="button" @click="add">＋ {{t("quality.add")}}</button>
-        <ParameterBatchEditor :location="location" :bindings="list" :disabled="disabled" @apply="apply" />
+        <ParameterBatchEditor :validate="validateBatch" :location="location" :bindings="list" :disabled="disabled" @apply="apply" />
       </div>
     </template>
     <div v-else-if="tab==='auth'" class="row">
@@ -107,18 +128,22 @@ function toggleFile(i:number){
       <input v-if="secret" v-model="secret.policy" :aria-label="t('design.secretPolicy')" :title="t('design.secretPolicy')"/>
     </div>
     <template v-else-if="body">
-      <select data-testid="case-body-kind" :value="body.kind" :aria-label="t('quality.req.body')" @change="setBody(($event.target as HTMLSelectElement).value)">
+      <select data-testid="case-body-kind" :disabled="boundBody" :value="body.kind" :aria-label="t('quality.req.body')" @change="setBody(($event.target as HTMLSelectElement).value)">
         <option v-for="b in bodyKinds" :value="b" :key="b">{{t('contract.body.'+b)}}</option>
       </select>
-      <textarea v-if="'content' in body" v-model="body.content" :aria-label="t('quality.req.body')" rows="5" />
+      <template v-if="'content' in body">
+        <textarea v-model="body.content" :aria-label="t('quality.req.body')" rows="5" />
+        <TextBodyFeedback v-if="body.kind==='text' && body.schema" :schema="body.schema" :value="body.content"/>
+      </template>
       <template v-else-if="body.kind==='graphql'">
         <label>{{t('design.graphqlQuery')}}<textarea v-model="body.query" rows="5" placeholder="GraphQL" data-testid="case-graphql-query"/></label>
-        <label>{{t('design.graphqlOperationName')}}<input v-model="body.operationName" data-testid="case-graphql-operation"></label>
+        <label>{{t('design.graphqlOperationName')}}<input :value="body.operationName" @input="!disabled && selectGraphqlOperation(body, ($event.target as HTMLInputElement).value)" data-testid="case-graphql-operation"></label>
         <label>{{t('design.graphqlVariables')}}<textarea v-model="body.variables" rows="3" placeholder="variables (JSON)"/></label>
       </template>
       <BodyFileField v-else-if="body.kind==='binary'" case-override :target="body" :api="filePicker" :online="online" :read-only="disabled" />
       <template v-else-if="body.kind==='urlencoded'||body.kind==='multipart'">
-        <div v-for="(item,i) in parts" :key="item.id" class="row">
+        <fieldset v-for="(item,i) in parts" :key="item.id" class="row bound-form-field"
+          :disabled="'value' in item && matchesBinding('form', item.name, item.value)">
           <input type="checkbox" v-model="item.enabled" :aria-label="t('quality.enabled')" />
           <input v-model="item.name" data-testid="case-field-name" :placeholder="t('requestWorkbench.field')" :aria-label="t('requestWorkbench.field')" />
           <select v-if="'kind' in item" data-testid="case-part-kind" :value="item.kind" :aria-label="t('testingUi.kind')" @change="toggleFile(i)">
@@ -127,7 +152,7 @@ function toggleFile(i:number){
           <BodyFileField v-if="'file' in item" case-override :target="item" :api="filePicker" :online="online" :read-only="disabled" :index="i" />
           <input v-else v-model="item.value" data-testid="case-field-value" :placeholder="t('requestWorkbench.value')" :aria-label="t('requestWorkbench.value')" />
           <button type="button" :aria-label="t('tree.delete')" @click="parts.splice(i,1)">×</button>
-        </div>
+        </fieldset>
         <button type="button" data-testid="case-add-field" @click="addField">＋ {{t("quality.add")}}</button>
       </template>
     </template>
@@ -140,6 +165,7 @@ function toggleFile(i:number){
   </div>
 </template>
 <style scoped>
+.bound-form-field{margin:0;padding:0;border:0;min-width:0}
 .case-fields{margin:0;border:0;padding:0;min-width:0;display:grid;gap:8px}
 .address,.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .case-fields>label{display:grid;gap:4px}

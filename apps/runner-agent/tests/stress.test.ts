@@ -48,7 +48,7 @@ it('final I2 records partial actual startup rather than the fixed three-process 
 }, workerTestTimeout);
 it('final I2 retains the real simultaneous-live high water mark after all children exit and the ledger reopens',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'apicc-final-process-')),item=await stressFixture(origin,983,2),h=stressHarness([item],{},directory);
-  try{await h.supervisor.ready;h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),workerWait);const rows=h.supervisor['ledger'].intents[0]!.processes!;expect(rows).toHaveLength(3);expect(rows.every(row=>row.exited&&!alive(row.pid))).toBe(true);await h.supervisor.close();
+  try{await h.supervisor.ready;h.supervisor.receive(item.delivery);await vi.waitFor(()=>expect(h.completed).toHaveLength(1),workerWait);const rows=h.supervisor['ledger'].intents[0]!.processes!;expect(rows).toHaveLength(3);await checkProcessExits(rows);await h.supervisor.close();
     const reopened=new ExecutionLedger(directory,'https://control.test/api/v1','7',item.config);try{expect((JSON.parse(reopened.reports[0]!.text) as Record<string,unknown>).processObservation).toEqual({completeness:'complete',started:3,exited:3,peak:3});}finally{reopened.close();}
   }finally{await h.supervisor.close();rmSync(directory,{recursive:true,force:true});}
 }, workerTestTimeout);
@@ -79,7 +79,7 @@ it.each([1, 2])("final I2 publishes actual process observations after %i workers
     const records = h.supervisor["ledger"].intents[0]!.processes!;
     const count = workers === 1 ? 1 : 3;
     expect(records).toHaveLength(count);
-    expect(records.every(record => record.exited && !alive(record.pid))).toBe(true);
+    await checkProcessExits(records);
     const report = JSON.parse(h.supervisor.pendingReports()[0]!.text) as Record<string, unknown>;
     expect.soft(report.processObservation).toEqual({ completeness: "complete", started: count, exited: count, peak: count });
     const completed = h.messages.find(message => message.kind === "completed") as unknown as Record<string, unknown>;
@@ -165,6 +165,38 @@ it.each([{ pid: 124 }, { birth: "replacement" }, { executable: "different-node" 
   const held = { pid: 123, parentPid: 12, birth: "original", executable: "controlled-node", commandLine: "fixed-worker" };
   expect(sameProcessIdentity(held, { ...held, ...changed })).toBe(false);
 });
+type ProcessRecord = { pid: number; exited: boolean; birth?: string };
+type InspectBirth = (pid: number) => Promise<{ pid: number; birth: string } | undefined>;
+async function observeExit(row: ProcessRecord, inspect: InspectBirth = readProcessIdentity) {
+  // A live PID alone cannot identify the process that held a permit. Only a
+  // strictly newer generation proves reuse. Do not retry or wait out a leak.
+  const occupied = alive(row.pid);
+  const valid = (value?: string): value is string => !!value && /^[1-9]\d*$/.test(value);
+  const current = occupied && valid(row.birth) ? await inspect(row.pid) : undefined;
+  const reused = current?.pid === row.pid && valid(current.birth) && valid(row.birth) && BigInt(current.birth) > BigInt(row.birth);
+  const stillAlive = occupied && !reused;
+  return { ...row, currentBirth: current?.birth, stillAlive, released: row.exited && !stillAlive };
+}
+
+async function checkProcessExits(rows: readonly ProcessRecord[]) {
+  const observed = await Promise.all(rows.map(row => observeExit(row)));
+  expect(observed.filter(row => !row.released)).toEqual([]);
+  return observed;
+}
+
+it("requires both a recorded exit and OS evidence for the original worker generation", async () => {
+  const owner = { pid: process.pid, birth: "123456789123456780", exited: true };
+  const replacement = async (pid: number) => ({ pid, birth: "123456789123456781" });
+  expect((await observeExit(owner, replacement)).released).toBe(true);
+  expect((await observeExit({ ...owner, exited: false }, replacement)).released).toBe(false);
+  expect((await observeExit({ ...owner, birth: undefined }, replacement)).released).toBe(false);
+  expect((await observeExit(owner, async () => owner)).released).toBe(false);
+  expect((await observeExit(owner, async () => ({ ...owner, birth: "1" }))).released).toBe(false);
+  expect((await observeExit(owner, async () => ({ ...owner, pid: owner.pid + 1, birth: "123456789123456782" }))).released).toBe(false);
+  expect((await observeExit(owner, async () => undefined)).released).toBe(false);
+  await expect(observeExit(owner, async () => { throw new Error("unobserved"); })).rejects.toThrow("unobserved");
+});
+
 it("does not mistake reparenting for a replacement OS process", () => {
   const held = { pid: 123, parentPid: 12, birth: "original", executable: "controlled-node", commandLine: "fixed-worker" };
   expect(sameProcessIdentity(held, { ...held, parentPid: 99 })).toBe(true);
@@ -195,7 +227,7 @@ it("runs four bounded iterations in two actual stress workers through the strict
     expect(h.completed[0]!.output).toMatchObject({ kind: "stress", result: { iterations: { completed: 4 }, requests: { started: 4, completed: 4 }, verdict: { passed: true } } });
     expect(requests.slice(before)).toHaveLength(4);
     const rows = h.supervisor["ledger"].intents[0]!.processes!;
-    expect(rows).toHaveLength(3); expect(rows.every(row => row.exited && !alive(row.pid))).toBe(true);
+    expect(rows).toHaveLength(3); await checkProcessExits(rows);
   } finally { await h.supervisor.close(); }
 }, workerTestTimeout);
 
@@ -269,18 +301,20 @@ it.each(["cancel", "worker-exit", "coordinator-exit"] as const)("confirms every 
     if (mode === "cancel") h.supervisor.command({ kind: "cancel", messageId: "cancel-tree", jobId: item.delivery.task.jobId, executionId: item.delivery.task.executionId, reason: "Controlled cancellation" });
     else process.kill(mode === "coordinator-exit" ? coordinator : workers[0]!, "SIGKILL");
     await vi.waitFor(() => expect(h.completed).toHaveLength(2), workerWait);
-    const rows = (h.supervisor["ledger"].intents[0] as unknown as { processes?: Array<{ pid: number; exited: boolean }> }).processes ?? [];
-    const exitRecords = rows.map(row => ({ ...row, stillAlive: alive(row.pid) }));
+    const rows = structuredClone(h.supervisor["ledger"].intents[0]!.processes ?? []);
+    const stopped = requests.length, availableSlots = h.supervisor.capacity().availableSlots;
     const reservedStressProcesses = [...h.supervisor["slots"]["held"].values()].reduce((sum, entry) => sum + (entry.stress?.processes ?? 0), 0);
-    console.log("stress-tree-exit-evidence", JSON.stringify({ mode, pids, exitRecords, reservedStressProcesses, targetRequests: requests.length - before }));
+    const exitRecords = await Promise.all(rows.map(row => observeExit(row)));
+    console.log("stress-tree-exit-evidence", JSON.stringify({ mode, pids, exitRecords, reservedStressProcesses, availableSlots, targetRequests: stopped - before }));
     expect.soft(h.messages.find(message => message.kind === "completed" && message.executionId === item.delivery.task.executionId)).toMatchObject({ evidenceComplete: false });
     expect(exitRecords).toHaveLength(3);
     expect(exitRecords.every(record => record.exited && !record.stillAlive)).toBe(true);
     expect(reservedStressProcesses).toBe(0);
-    expect(pids.some(alive)).toBe(false);
+    expect(exitRecords.map(row => row.pid).sort()).toEqual([...pids].sort());
     expect(h.completed.find(row => row.executionId === item.delivery.task.executionId)!.verdict).not.toBe("passed");
-    expect(h.supervisor.capacity().availableSlots).toBe(2);
-    const stopped = requests.length; await new Promise(resolve => setTimeout(resolve, 150)); expect(requests.length).toBe(stopped);
+    expect(availableSlots).toBe(2);
+    await new Promise(resolve => setTimeout(resolve, 150)); expect(requests.length).toBe(stopped);
+    await checkProcessExits(rows);
   } finally { for (const response of gates) response.end("ok"); gates.clear(); await h.supervisor.close(); }
 }, workerTestTimeout);
 

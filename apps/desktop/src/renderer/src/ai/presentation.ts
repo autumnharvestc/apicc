@@ -31,7 +31,9 @@ export function aiTime(value: string | number, t: Translate): string {
 export interface AiSourceSection { label: string; rows: AiFactRow[] }
 export function aiSourceSections(source: AiSourceSummary, t: Translate): AiSourceSection[] {
   const row = (key: string, value: unknown): AiFactRow => ({ label: t(`ai.${key}`), value: value === null || value === undefined ? t('ai.notCollected') : String(value) });
-  const sections: AiSourceSection[] = [{ label: t('ai.selectedSource'), rows: [row('sourceType', t(source.kind === 'online' ? 'ai.onlineSource' : 'ai.localSource')), row('project', source.projectId), row('revision', source.definitionRevision), row('editRevision', source.editRevision), row('draftState', t(source.unsaved ? 'ai.unsavedDraft' : 'ai.savedSource')),
+  const sections: AiSourceSection[] = [{ label: t('ai.selectedSource'), rows: [row('sourceType', t(source.kind === 'online' ? 'ai.onlineSource' : 'ai.localSource')), row('project', source.projectId), row('revision', source.definitionRevision), row('editRevision', source.editRevision),
+    ...(source.editor ? [row('selectedSource', t(source.editor === 'case' ? 'ai.caseEditor' : 'ai.currentEditor'))] : []),
+    row('draftState', t(source.unsaved ? 'ai.unsavedDraft' : 'ai.savedSource')),
     ...(source.projectVersion === undefined ? [] : [row('projectVersion', source.projectVersion)])] }];
   if (source.target) sections[0]!.rows.push(...Object.entries(source.target).map(([key, value]) => row(`sourceFields.${key}`, Array.isArray(value) ? value.join(' / ') : value)));
   if (source.observation) sections.push({ label: t('ai.observationSource'), rows: [row('reportId', source.observation.reportId), row('sourceFields.caseIndex', source.observation.caseIndex), row('revision', source.observation.definitionRevision)] });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { computed } from "vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createAssetSessions, projectAssetLinks, selectAssetLink, projectAssetPlace } from "../../../src/renderer/src/stores/projectAssetSessions.js";
@@ -39,12 +39,26 @@ it("routes each unsaved link to its own draft across remounts and rejects stale 
   expect(restored.get('[data-testid="asset-tab-models"]').attributes("aria-selected")).toBe("true");
   expect((restored.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("订单模型");
   await restored.get('[data-testid="asset-model-discard"]').trigger("click");
+  const body = new DOMWrapper(document.body);
+  expect(body.get('[role="dialog"]').text()).toContain("放弃新建模型");
+  expect(body.get('[role="dialog"]').text()).toContain("订单模型");
+  await body.get('[data-testid="dialog-cancel"]').trigger("click");
+  expect(links.value).toHaveLength(2);
+  await restored.get('[data-testid="asset-model-discard"]').trigger("click");
+  await restored.get('[data-testid="asset-model-name"]').setValue("修改后的模型");
+  expect(body.find('[data-testid="dialog-confirm"]').exists()).toBe(false);
+  await restored.get('[data-testid="asset-model-discard"]').trigger("click");
+  await body.get('[data-testid="dialog-confirm"]').trigger("click");
   expect(selectAssetLink(drafts, model!.place.id)).toBe(false);
   expect(selectAssetLink(drafts, example!.place.id)).toBe(true);
   await flushPromises();
   expect(restored.get('[data-testid="asset-tab-components"]').attributes("aria-selected")).toBe("true");
   expect((restored.get('[data-testid="component-example-value"]').element as HTMLTextAreaElement).value).toBe("{");
   expect(restored.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeDefined();
+  await restored.get('[data-testid="asset-component-discard"]').trigger("click");
+  expect(body.get('[role="dialog"]').text()).toContain("放弃新建组件");
+  await body.get('[data-testid="dialog-cancel"]').trigger("click");
+  expect((restored.get('[data-testid="component-example-value"]').element as HTMLTextAreaElement).value).toBe("{");
   restored.unmount(); sessions.evict("A");
   expect(sessions.hasDrafts("A")).toBe(false);
   expect(selectAssetLink(sessions.forKey("A"), example!.place.id)).toBe(false);

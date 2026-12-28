@@ -26,6 +26,7 @@ export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch 
     workflowReport: "",
     reportJump: false,
     environmentPane: "",
+    environmentHeader: null as { index: number; key: string } | null,
     environmentTitle: "",
     testReveal: 0,
     testSearch: "",

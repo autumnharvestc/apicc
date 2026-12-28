@@ -12,6 +12,7 @@ import OnlineApiEditor from "../../../src/renderer/src/components/OnlineApiEdito
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
+import { requestRevision } from "../../../src/renderer/src/lib/requestBody.js";
 
 const PATH = `${ONLINE_SEED_PROJECT_ID}/collections/示例集合/apis/示例接口/api.yaml`;
 function asset(): ApiAsset {
@@ -59,6 +60,136 @@ async function fixture() {
 }
 
 describe("在线接口真实契约编辑", () => {
+  it("XR-09 删除后只读查看其他 GraphQL 操作变量，离开原账户时不再显示", async () => {
+    const f = await fixture();
+    await f.tab("body");
+    await f.choose("body-kind", "graphql");
+    const operation = () => f.wrapper.get('[data-testid="body-graphql-operation"]');
+    const variables = () => f.wrapper.get<HTMLTextAreaElement>('[data-testid="body-variables"]');
+    await f.wrapper.get('[data-testid="body-query"]').setValue("query Search { search } query Detail { detail }");
+    await operation().setValue("Search");
+    await variables().setValue('{"term":"current"}');
+    await operation().setValue("Detail");
+    await variables().setValue('{"id":');
+    await operation().setValue("Search");
+    const request = f.online.editorApi!.contract.request;
+    const before = JSON.stringify(request), revision = requestRevision(request);
+    const buffer = f.online.sessions[f.online.activeWorkspaceId!]!.buffers[PATH]!;
+    buffer.removed = true;
+    await flushPromises();
+    expect(variables().element.value).toBe('{"term":"current"}');
+    const retained = () => f.wrapper.get('[data-testid="retained-graphql-variables"]');
+    expect(retained().text()).toContain("Detail");
+    const field = retained().get<HTMLTextAreaElement>("textarea").element;
+    expect(field).toMatchObject({ value: '{"id":', readOnly: true, disabled: false });
+    field.select();
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe('{"id":');
+    expect(f.wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
+    const owner = f.online.user!;
+    f.online.user = { ...owner, id: "other" };
+    await flushPromises();
+    expect(f.wrapper.find('[data-testid="retained-graphql-variables"]').exists()).toBe(false);
+    f.online.user = null;
+    await flushPromises();
+    expect(f.wrapper.find('[data-testid="retained-graphql-variables"]').exists()).toBe(false);
+    f.online.user = owner;
+    await flushPromises();
+    await f.tab("body");
+    expect(retained().get<HTMLTextAreaElement>("textarea").element.value).toBe('{"id":');
+    expect(JSON.stringify(request)).toBe(before);
+    expect(requestRevision(request)).toBe(revision);
+    buffer.removed = false;
+    await flushPromises();
+    await operation().setValue("Detail");
+    expect(variables().element.value).toBe('{"id":');
+  });
+
+  it("XR-09 删除后查看隐藏的 multipart 文本和文件不切换实际分段", async () => {
+    const f = await fixture();
+    f.i18n.global.locale.value = "en";
+    await f.tab("body");
+    await f.choose("body-kind", "multipart");
+    const panel = () => f.wrapper.get('[role="tabpanel"].ant-tabs-tabpane-active');
+    await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    await panel().get('[data-testid="kv-key"]').setValue("document");
+    await f.choose("body-field-kind-0", "file");
+    await f.wrapper.get('[data-testid="body-file-path-0"]').setValue("upload/report.txt");
+    await f.wrapper.get('[data-testid="body-filename-0"]').setValue("remote.txt");
+    await f.choose("body-field-kind-0", "text");
+    await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    await panel().findAll('[data-testid="kv-key"]')[1]!.setValue("caption");
+    await f.choose("body-field-kind-1", "file");
+    await f.choose("body-field-kind-1", "text");
+    await panel().findAll('[data-testid="kv-value"]')[1]!.setValue("hidden caption");
+    await f.choose("body-field-kind-1", "file");
+    await f.choose("body-kind", "none");
+    const request = f.online.editorApi!.contract.request;
+    const before = JSON.stringify(request), revision = requestRevision(request);
+    f.online.sessions[f.online.activeWorkspaceId!]!.buffers[PATH]!.removed = true;
+    await flushPromises();
+    await f.choose("body-kind", "multipart");
+    const retained = panel().get('[data-testid="retained-multipart-parts"]');
+    expect(retained.text()).toContain("document");
+    expect(retained.text()).toContain("caption");
+    expect(retained.get('[data-testid="body-file-path-0"]').element).toMatchObject({ value: "upload/report.txt", readOnly: true, disabled: false });
+    expect(retained.get('[data-testid="body-filename-0"]').element).toMatchObject({ value: "remote.txt", readOnly: true });
+    expect(retained.get("textarea").element).toMatchObject({ value: "hidden caption", readOnly: true, disabled: false });
+    expect(panel().get('[data-testid="body-field-kind-0"]').element).toMatchObject({ value: "text", disabled: true });
+    expect(panel().get('[data-testid="body-field-kind-1"]').element).toMatchObject({ value: "file", disabled: true });
+    expect(f.wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
+    expect(JSON.stringify(request)).toBe(before);
+    expect(requestRevision(request)).toBe(revision);
+  });
+
+  it("XR-09 reviews only retained body kinds without changing a deleted request or its hidden edits", async () => {
+    const f = await fixture();
+    f.i18n.global.locale.value = "en";
+    await f.tab("body");
+    const request = f.online.editorApi!.contract.request;
+    const buffer = f.online.sessions[f.online.activeWorkspaceId!]!.buffers[PATH]!;
+    await f.choose("body-kind", "xml");
+    await f.choose("body-kind", "urlencoded");
+    await f.wrapper.get('[data-testid="add-form-row"]').trigger("click");
+    const value = () => f.wrapper.get<HTMLInputElement>('[role="tabpanel"].ant-tabs-tabpane-active [data-testid="kv-value"]');
+    await value().setValue("project value");
+    await f.choose("body-kind", "binary");
+    await f.wrapper.get('[data-testid="body-binary-path"]').setValue("folder/example.txt");
+    await f.choose("body-kind", "text");
+    await f.wrapper.get('[data-testid="body-content"]').setValue("kept as text");
+    await f.choose("body-kind", "json");
+    await f.wrapper.get('[data-testid="body-content"]').setValue('{"unfinished":');
+    await f.choose("body-kind", "none");
+    const stored = JSON.stringify(buffer), revision = requestRevision(request);
+    buffer.removed = true;
+    await flushPromises();
+    expect(f.wrapper.get('[data-testid="online-removed-draft"]').text()).toContain("cannot send or save");
+    expect(f.wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
+    expect(f.wrapper.find('[data-testid="body-kind"] input[value="xml"]').exists()).toBe(false);
+    await f.choose("body-kind", "urlencoded");
+    expect(value().element).toMatchObject({ value: "project value", readOnly: true, disabled: false });
+    expect(f.wrapper.get('[data-testid="add-form-row"]').attributes("disabled")).toBeDefined();
+    await f.choose("body-kind", "binary");
+    expect(f.wrapper.get('[data-testid="body-binary-path"]').element).toMatchObject({ value: "folder/example.txt", readOnly: true, disabled: false });
+    const content = () => f.wrapper.get<HTMLTextAreaElement>('[data-testid="body-content"]').element;
+    await f.choose("body-kind", "text");
+    expect(content().value).toBe("kept as text");
+    expect(content().readOnly).toBe(true);
+    await f.choose("body-kind", "json");
+    expect(content().value).toBe('{"unfinished":');
+    expect(content().readOnly).toBe(true);
+    expect(request).toMatchObject({ body: { kind: "none" } });
+    expect(f.online.editorDirty).toBe(true);
+    expect(requestRevision(request)).toBe(revision);
+    expect(JSON.stringify({ ...buffer, removed: undefined })).toBe(stored);
+    buffer.removed = false;
+    await flushPromises();
+    expect(f.wrapper.find('[data-testid="body-content"]').exists()).toBe(false);
+    await f.choose("body-kind", "text");
+    expect(content().value).toBe("kept as text");
+    await f.choose("body-kind", "json");
+    expect(content().value).toBe('{"unfinished":');
+  });
+
   it("在线保存提示在再次修改请求时立即清除", async () => {
     const f = await fixture();
     await f.tab("body");

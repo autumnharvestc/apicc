@@ -67,12 +67,39 @@ function requestTabsFor(ws: Awaited<ReturnType<typeof useWorkspaceStore>>, proje
     isDirty: () => false,
     isRunning: () => false,
     confirmClose: async () => true,
-    cancelRun: async () => undefined,
+    cancelRun: async () => true,
     evict: () => undefined,
   });
 }
 
 describe("debug store", () => {
+  it.each([false,true])("D-09 shows the final result or error when closing loses the cancellation race, error=%s", async failed => {
+    const {api,editor,ws,project,apiNode}=await seeded();
+    let settle!:()=>void,reply!:(cancelled:boolean)=>void;
+    const tabs=createRequestTabsStore({
+      getContext:()=>({root:ws.root,project:project.locator}), isDirty:()=>false, isRunning:()=>true,
+      confirmClose:async()=>true, cancelRun:()=>new Promise<boolean>(resolve=>{reply=resolve;}),evict:vi.fn()
+    });
+    const debug=useDebugStore(api,editor,()=>({root:ws.root,readOnly:false}),tabs);
+    const id=tabs.open({kind:"asset",locator:apiNode.locator}),tab=tabs.tabs[id]!;
+    let input!:DebugInvocation;
+    const start=vi.spyOn(api,"debugStart").mockImplementation(async invocation=>{input=invocation;return {runId:"current"}});
+    vi.spyOn(api,"debugWait").mockImplementation(async()=>new Promise<DebugResult>((resolve,reject)=>{
+      settle=()=>failed?reject(Error("transport failed")):resolve(fakeDebugResult(input,"current"));
+    }));
+    const sending=debug.sendRequestTab(tab,editor);
+    await vi.waitFor(()=>expect(settle).toBeDefined());
+    const closing=tabs.close(id);
+    await vi.waitFor(()=>expect(reply).toBeDefined());
+    settle();await sending;
+    await debug.sendRequestTab(tab,editor);
+    expect(start).toHaveBeenCalledTimes(1);
+    reply(false);expect(await closing).toBe(false);
+    expect(tabs.tabs[id]).toBe(tab);
+    expect(debug.requestTabs[id]?.sending).toBe(false);
+    if(failed)expect(debug.requestTabs[id]?.error).toBe("transport failed");
+    else expect(debug.requestTabs[id]?.result?.runId).toBe("current");
+  });
   it("relocates a converted tab without losing private inputs or rewriting the last execution", async () => {
     const { api, editor, ws, project, apiNode } = await seeded();
     const tabs = requestTabsFor(ws, project.locator);
@@ -254,7 +281,7 @@ describe("debug store", () => {
       isDirty: () => false,
       isRunning: () => false,
       confirmClose: async () => true,
-      cancelRun: async () => undefined,
+      cancelRun: async () => true,
       evict: () => undefined,
     });
     const debug = useDebugStore(api, editor, () => ({ root: ws.root, readOnly: ws.readOnly }), requestTabs);

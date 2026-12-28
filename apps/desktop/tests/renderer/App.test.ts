@@ -35,6 +35,7 @@ import RequestEditor from "../../src/renderer/src/components/RequestEditor.vue";
 import EffectiveSettings from "../../src/renderer/src/components/EffectiveSettings.vue";
 import OAuthManager from "../../src/renderer/src/components/OAuthManager.vue";
 import SideTree from "../../src/renderer/src/components/SideTree.vue";
+import { directoryEntries } from "../../src/renderer/src/directoryTools.js";
 import ImportWizard from "../../src/renderer/src/components/ImportWizard.vue";
 import MockPanel from "../../src/renderer/src/components/MockPanel.vue";
 import StressPanel from "../../src/renderer/src/components/StressPanel.vue";
@@ -44,11 +45,16 @@ import AiSuggestionsDrawer from '../../src/renderer/src/components/AiSuggestions
 import { createAiBusinessFixture } from './fixtures/aiBusiness.js';
 import OnlineLoginDialog from '../../src/renderer/src/components/OnlineLoginDialog.vue';
 import OnlineProjectAssets from '../../src/renderer/src/components/online/OnlineProjectAssets.vue';
+import ProjectRevisions from '../../src/renderer/src/components/ProjectRevisions.vue';
 import CollaborationPanel from '../../src/renderer/src/components/online/CollaborationPanel.vue';
 import { port as collaborationPort } from './components/collaboration-fixtures.js';
 import { useDebugHistoryStore } from '../../src/renderer/src/stores/debugHistory.js';
 import { useDebugStore } from '../../src/renderer/src/stores/debug.js';
 import { useEditorStore } from '../../src/renderer/src/stores/editor.js';
+import { caseUnit } from '../../src/renderer/src/stores/editorDiskRefresh.js';
+import { useCaseJsonDrafts } from '../../src/renderer/src/stores/caseJsonDrafts.js';
+import { editBodyKind, hasAlternateBody } from '../../src/renderer/src/lib/requestBody.js';
+import { switchProtocolDraft } from '../../src/renderer/src/stores/assetDrafts.js';
 import { debugHistory as collaborationDebugFixture, runReport as collaborationRunFixture } from '../../../../packages/core/tests/collaboration/fixtures.js';
 import { workspaceFixture } from '../../../../packages/core/tests/helpers/contractFixtures.js';
 import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema, StressPlanSchema } from '@apicc/core/schema';
@@ -164,7 +170,7 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
 }
 
 /** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
-async function mountOnlineRequestApp(withStress = false, parameterId?: string) {
+async function mountOnlineRequestApp(withStress = false, parameterId?: string, destinationId?: string, caseFolder?: string) {
   const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
   const originals = new Map(names.map(name => [name, failingApi[name]]));
   const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
@@ -179,6 +185,14 @@ async function mountOnlineRequestApp(withStress = false, parameterId?: string) {
   second.contract.id = '00000000-0000-4000-8000-000000000030';
   second.contract.metadata.name = 'Second request';
   collection.apis = [first, second]; collection.folders = [];
+  if (caseFolder) {
+    first.cases.push({id:"linked", name:"Slow linked case", scope:"base", parameters:{}, assertions:[],
+      preOperations:[], postOperations:[], extractors:[], tags:[]});
+    collection.apis = [second];
+    collection.folders = [{id:caseFolder, name:"Case folder", apis:[first], folders:[], preOperations:[], postOperations:[]}];
+  }
+  if (destinationId) project.collections.push({ id: destinationId, name: "Destination", variables: {},
+    folders: [], apis: [], preOperations: [], postOperations: [] });
   project.models = []; project.components = []; project.workflows = [];
   if (parameterId) project.components.push({
     formatVersion:1, id:parameterId, kind:"parameter", name:"Imported tag", description:"",
@@ -219,8 +233,17 @@ async function mountOnlineRequestApp(withStress = false, parameterId?: string) {
     await online.login('alice', 'password8'); await online.refreshWorkspaces(); await online.openWorkspace(online.workspaces[0]!);
     const tabs = wrapper.findComponent(ProjectTabs).props('tabs');
     await tabs.openProjectTab({ kind: 'online', workspaceId: scope.workspaceId, name: view.name }, projects[0]!);
-    const path = (id: string) => `${scope.projectId}/collections/${collection.id}/apis/${id}/api.yaml`;
+    const path = (id: string) => `${scope.projectId}/collections/${collection.id}${caseFolder && id === first.contract.id ? "/folders/" + caseFolder : ""}/apis/${id}/api.yaml`;
     await vi.waitFor(() => expect(wrapper.find('[data-testid="online-api-editor"]').exists()).toBe(true));
+    if (caseFolder) {
+      const selector = '[data-testid="tree-container-row"] .row-title[title="Case folder"]';
+      await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+      const toggle = wrapper.findAll('[data-testid="tree-container-row"]').find(row => row.find(selector).exists())!
+        .get('[data-testid="tree-group-toggle"]');
+      if (toggle.attributes("aria-expanded") === "false") await toggle.trigger("click");
+      await wrapper.get('[data-testid="tree-api"][title="First request"]').trigger("click");
+      await vi.waitFor(() => expect(online.editorPath).toBe(path(first.contract.id)));
+    }
     await vi.waitFor(() => expect(wrapper.findAll('[data-testid="tree-api"]')).toHaveLength(2));
     return { wrapper, online, tabs, firstPath: path(first.contract.id), secondPath: path(second.contract.id), dispose: () => { wrapper.unmount(); restore(); } };
   } catch (error) { wrapper.unmount(); restore(); throw error; }
@@ -625,6 +648,66 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
+  it.each(["mock", "network"] as const)("RA-04 / U-11 retains a %s draft through close cancellation and releases it on confirmed project close", async kind => {
+    const registration = vi.spyOn(failingApi, "onDirtyCheck");
+    const wrapper = await mountApp(document.body);
+    const check = registration.mock.calls.at(-1)![0];
+    registration.mockRestore();
+    await openLocalDir(wrapper);
+    const tabs = wrapper.getComponent(ProjectTabs).props("tabs") as ReturnType<typeof createTabsStore>;
+    const tab = tabs.activeTab!;
+    if (!("projectLocator" in tab)) throw new Error("Expected local project");
+    const write = vi.spyOn(failingApi, kind === "mock" ? "mockConfigSave" : "networkProfilesSave");
+    const field = kind === "mock" ? "mock-rule-delay" : "network-profile-name";
+    const input = kind === "mock" ? "4321" : "QA-ExitNet";
+    const open = async (restoring = false) => {
+      if (kind === "mock") {
+        await openProjectTool(wrapper, "project-mock-entry");
+        await vi.waitFor(() => {
+          expect((expectBody("mock-add-rule").element as HTMLButtonElement).disabled).toBe(restoring);
+          if (restoring) expect(expectBody(field).element).toHaveProperty("value", input);
+        });
+      } else {
+        await wrapper.get('[data-testid="settings-toggle"]').trigger("click");
+        await expectBody("settings-network").trigger("click"); await flushPromises();
+        await vi.waitFor(() => expect(expectBody("network-discard").attributes("disabled")).toBeUndefined());
+      }
+    };
+    const close = async () => {
+      const button = document.querySelector(kind === "mock" ? ".local-project-tool .ant-modal-close" : ".ant-drawer-close");
+      if (!button) throw new Error("Missing close control");
+      await new DOMWrapper(button).trigger("click"); await flushPromises();
+    };
+    try {
+      await open();
+      if (kind === "mock") await expectBody("mock-add-rule").trigger("click");
+      await expectBody(field).setValue(input);
+      await close();
+      expect(tabs.projectHasDrafts(tab.tabId)).toBe(true);
+      expect(check()).toBe(true);
+      expect(wrapper.get('[data-testid="nav-dirty"]').text()).toContain("1");
+      await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+      expect(expectBody("close-review").text()).toContain(kind === "mock" ? "Mock" : "网络");
+      await expectBody("dialog-cancel").trigger("click");
+      tabs.activateHome(); await flushPromises();
+      expect(check()).toBe(true);
+      await tabs.activateTab(tab.tabId); await flushPromises();
+      await open(true);
+      expect(expectBody(field).element).toHaveProperty("value", input);
+      await close();
+      await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+      await expectBody("dialog-confirm").trigger("click");
+      await vi.waitFor(() => expect(tabs.tabs.some(item => item.tabId === tab.tabId)).toBe(false));
+      await tabs.openProjectTab(tab.workspaceRef, { locator: tab.projectLocator, name: tab.projectName });
+      await flushPromises();
+      await open();
+      if (kind === "mock") expect(bodyFind("mock-rule-delay")).toBeNull();
+      else expect(expectBody(field).element).toHaveProperty("value", "");
+      expect(write).not.toHaveBeenCalled();
+      expect(tabs.projectHasDrafts(tabs.activeTabId!)).toBe(false);
+    } finally { write.mockRestore(); }
+  });
+
   it("R7 后续 Mock 从项目工具关闭停止读取，切项目无串读，回到同项目保留草稿和运行", async () => {
     const wrapper = await mountApp(document.body);
     await openLocalDir(wrapper);
@@ -846,6 +929,36 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
+  it("底栏环境和发送环境一致时结果有效，只切换环境就标旧，切回恢复且不重发", async () => {
+    const project = projectByLabel(await failingApi.treeGet(), "示例项目");
+    const a = await failingApi.envCreate({ locator: project.locator, name: "结果环境 A" });
+    const b = await failingApi.envCreate({ locator: project.locator, name: "结果环境 B" });
+    const start = vi.spyOn(failingApi, "debugStart");
+    try {
+      const wrapper = await mountApp();
+      await openLocalDir(wrapper); await clickApiAndWait(wrapper);
+      const request = wrapper.getComponent(RequestEditor);
+      const state = request.props("debug").requestTabState(request.props("requestTab")!);
+      const select = async (id: string) => {
+        await wrapper.get('[data-testid="project-environment"]').trigger("click");
+        await expectBody(`project-env-option-${id}`).trigger("click"); await flushPromises();
+      };
+      await select(a.id);
+      await wrapper.get('[data-testid="request-send-slot"]').trigger("click");
+      await vi.waitFor(() => expect(state.result).toBeTruthy());
+      expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ environmentId: a.id }));
+      expect(wrapper.find('[data-testid="response-stale"]').exists()).toBe(false);
+      await select(b.id);
+      expect(wrapper.get('[data-testid="response-stale"]').text()).toContain("上次结果");
+      await select(a.id);
+      expect(wrapper.find('[data-testid="response-stale"]').exists()).toBe(false);
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      start.mockRestore();
+      for (const env of [a,b]) await failingApi.nodeDelete({ kind: "environment", locator: { ...project.locator, environmentId: env.id } });
+    }
+  });
+
   it("项目底栏切环境不更改草稿，旧请求签可取消或明确按原环境发送", async () => {
     const project = projectByLabel(await failingApi.treeGet(), "示例项目");
     const previous = await failingApi.envCreate({ locator: project.locator, name: "预发" });
@@ -1054,6 +1167,48 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.find('[data-testid="collaboration-target-picker"]').exists()).toBe(true); expect(calls).toEqual([]); expect(wrapper.get('[data-testid="run-btn"]').attributes('disabled')).toBeUndefined();
     } finally { try { await digest?.settle(); await flushPromises(); } finally { digest?.restore(); wrapper.unmount(); failingApi.onlineCollaboration = original; } }
   });
+  it("撤销读取权限时移除缓存修订，迟到的恢复回执不能替代重新授权读取", async () => {
+    const { wrapper, online, dispose } = await mountOnlineRequestApp();
+    const original = failingApi.projectRevision;
+    const read = failingApi.onlineExecution;
+    try {
+      const store = online.execution;
+      const view = store.view!;
+      const snapshots: string[] = [];
+      failingApi.projectRevision = async input => {
+        if (input.operation === "list") return { entries: ["2","1"].map(version => ({
+          version, source: "edit", manifestHash: version.repeat(64), retentionDays: 30, createdAt: "2026-12-01T00:00:00Z"
+        })) };
+        if (input.operation !== "read") throw new Error("unexpected write");
+        snapshots.push(input.version);
+        return { project: view.project! };
+      };
+      window.dispatchEvent(new CustomEvent("apicc:revision"));
+      await vi.waitFor(() => expect(snapshots).toEqual(["2","1"]));
+      const modal = wrapper.getComponent(ProjectRevisions);
+      const apply = modal.props("applyReceipt")!;
+      const scope = modal.props("scope");
+      const context = store.context!;
+      const restoredView = { ...view, assets: { ...view.assets, version: "3" } };
+      failingApi.onlineExecution = async input => {
+        if (input.operation === "assets") throw new Error("online-project-access-lost");
+        return read(input);
+      };
+      expect(await store.checkForUpdates()).toBe(false);
+      await flushPromises();
+      expect(wrapper.findComponent(ProjectRevisions).exists()).toBe(false);
+      await expect(apply(scope, { restoredView, version: "3" })).rejects.toThrow("revision-refresh");
+      expect(store.acceptDirectoryView(context, restoredView)).toBe(false);
+      expect(store.projectAccessLost).toBe(true);
+      expect(store.project).toBeNull();
+      failingApi.onlineExecution = read;
+      expect(await store.checkForUpdates()).toBe(true);
+      expect(store.view?.assets.version).toBe("1");
+      expect(store.projectAccessLost).toBe(false);
+      expect(wrapper.findComponent(ProjectRevisions).exists()).toBe(false);
+    } finally { failingApi.projectRevision = original; dispose(); }
+  });
+
   it.each(["page", "home", "workspace"] as const)("撤销整项目的读取权限后可返回当前工作区的项目列表 · %s", async (entry) => {
     const asset = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const scope = { workspaceId: "11", groupId: "22", projectId: "33" };
@@ -1615,6 +1770,38 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(tabs.tabs).toHaveLength(0));
       expect(wrapper.find('[data-testid="online-draft"]').exists()).toBe(false);
     } finally { finish(); fixture.dispose(); }
+  });
+
+  it("RA-23 lists and reopens each saved API buffer and new request independently after project close cancellation", async () => {
+    const registration = vi.spyOn(failingApi, "onDirtyCheck");
+    const fixture = await mountOnlineRequestApp();
+    const check = registration.mock.calls.at(-1)![0];
+    registration.mockRestore();
+    const { wrapper, online, secondPath, firstPath } = fixture;
+    const name = () => wrapper.get('[data-testid="online-editor-name"]');
+    const path = () => wrapper.get('[data-testid="online-editor-url"]');
+    try {
+      await name().setValue("Changed one"); await path().setValue("/mine-one");
+      await wrapper.findAll('[data-testid="tree-api"]').find(row => row.attributes("data-node-id") === secondPath)!.trigger("click");
+      await vi.waitFor(() => expect(online.editorPath).toBe(secondPath));
+      await name().setValue("Changed two"); await path().setValue("/mine-two");
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-new').trigger("click");
+      await name().setValue("New request"); await path().setValue("/new");
+      expect(check()).toBe(true);
+      expect(wrapper.get('[data-testid="nav-dirty"]').text()).toContain("3");
+      for (const [title, value, saved] of [["Changed one", "/mine-one", firstPath], ["Changed two", "/mine-two", secondPath], ["New request", "/new", ""]]) {
+        await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+        const review = expectBody("close-review");
+        for (const label of ["Changed one", "Changed two", "New request"]) expect(review.text()).toContain(label);
+        await expectBody("dialog-cancel").trigger("click");
+        await wrapper.get('[data-testid="nav-dirty"]').trigger("click");
+        await vi.waitFor(() => expect(expectBody("nav-drafts").findAll(".draft-row")).toHaveLength(3));
+        await expectBody("nav-drafts").findAll("button.name").find(row => row.text().includes(title))!.trigger("click");
+        await vi.waitFor(() => expect(name().element).toHaveProperty("value", title));
+        expect(path().element).toHaveProperty("value", value);
+        if (saved) expect(online.editorPath).toBe(saved);
+      }
+    } finally { fixture.dispose(); }
   });
 
   it('online request activation protects edited drafts on form cancel, tab close and keyboard close', async () => {
@@ -2240,6 +2427,40 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { wrapper.unmount(); await restore(); }
   });
 
+  it.each([false, true])("locates the last case-insensitive header row even when disabled=%s", async disabled => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const restore = await restoreSettingsAfterTest(wrapper);
+    try {
+      await clickApiAndWait(wrapper);
+      await wrapper.get('[data-testid="tree-container-row"]').get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("container-manage").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="container-panel"]').exists()).toBe(true));
+      await wrapper.get('[data-container-section="parameters"]').trigger("click");
+      for (const [key,value] of [["x-fixture","older"],["X-Fixture","first"],["X-Fixture","second"]] as const) {
+        await wrapper.get('[data-testid="container-headers-add"]').trigger("click");
+        await wrapper.findAll('[data-testid="container-headers-key"]').at(-1)!.setValue(key);
+        await wrapper.findAll('[data-testid="container-headers-value"]').at(-1)!.setValue(value);
+      }
+      const keys = () => wrapper.findAll('[data-testid="container-headers-key"]');
+      if (disabled) {
+        const select = keys().at(-1)!.element.parentElement!.querySelector("select")!;
+        select.value = "disable";
+        select.dispatchEvent(new Event("change", { bubbles:true }));
+        await flushPromises();
+      }
+      await saveContainerSettings(wrapper);
+      await wrapper.get('[data-testid="container-close"]').trigger("click");
+      await wrapper.get('[data-testid="tab-effective"]').trigger("click");
+      const row = () => wrapper.findAll('[data-testid="effective-row"]').find(entry => entry.text().includes("X-Fixture"))!;
+      await vi.waitFor(() => expect(row()?.text()).toContain(disabled ? "已禁用" : "second"));
+      expect(row().text()).toContain("最后一行");
+      await row().get('[data-testid="effective-source"]').trigger("click");
+      await vi.waitFor(() => expect(document.activeElement).toBe(keys().at(-1)?.element));
+      expect((wrapper.findAll('[data-testid="container-headers-value"]').at(-1)!.element as HTMLInputElement).value).toBe("second");
+    } finally { wrapper.unmount(); await restore(); }
+  });
+
   it("settings preview follows the source and comes back to the same request draft", async () => {
     const wrapper = await mountApp(document.body);
     await openLocalDir(wrapper);
@@ -2657,6 +2878,222 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally { dispose(); }
   });
 
+  it("RC2-09 protects the running linked case and its folder while leaving an unrelated online request movable", async () => {
+    const target = crypto.randomUUID(), folder = crypto.randomUUID();
+    const { wrapper, online, firstPath, secondPath, dispose } = await mountOnlineRequestApp(false, undefined, target, folder);
+    const original = failingApi.onlineExecution;
+    const synchronization = vi.spyOn(failingApi, "synchronization").mockResolvedValue([]);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const runs: unknown[] = [], writes: unknown[] = [];
+    failingApi.onlineExecution = async input => {
+      if (input.operation === "run") {
+        runs.push(input.target);
+        await waiting;
+        throw Error("online-project-unavailable");
+      }
+      if (input.operation === "saveProject") writes.push(input);
+      return original(input);
+    };
+    try {
+      await wrapper.get('[data-testid="online-debug-more"]').trigger("click");
+      await expectBody("linked-cases-open").trigger("click");
+      await vi.waitFor(() => expect(expectBody("linked-case-run").attributes("disabled")).toBeUndefined());
+      await expectBody("linked-case-run").trigger("click");
+      await vi.waitFor(() => expect(runs).toHaveLength(1));
+      const module = firstPath.split("/")[2]!, id = firstPath.split("/").at(-2)!;
+      expect(runs[0]).toMatchObject({kind:"debug", invocation:{mode:"case", case:{caseId:"linked", apiId:id, folderIds:[folder]}}});
+      const tools = wrapper.getComponent(SideTree).props("tools")!;
+      expect(tools.moveBlockers?.("api", [secondPath.split("/").at(-2)!])).toEqual([]);
+      await expect(tools.apply({kind:"move", type:"api", ids:[id], parent:module+"/"+folder, target}, tools.revision))
+        .rejects.toThrow("directory-draft");
+      await expect(tools.apply({kind:"move", type:"folder", ids:[folder], parent:module, target}, tools.revision))
+        .rejects.toThrow("directory-draft");
+      await wrapper.findAll('[data-testid="tree-container-row"]').find(row => row.text().includes("Case folder"))!
+        .get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-move").trigger("click");
+      chooseAppSelect(wrapper, "directory-destination", target);
+      await vi.waitFor(() => expect(expectBody("directory-move-drafts").text()).toContain("First request"));
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      release();
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      expect(bodyFind("directory-move-drafts")).toBeNull();
+      expect(synchronization).not.toHaveBeenCalled();
+      expect(writes).toHaveLength(0);
+      expect(online.editorPath).toBe(firstPath);
+    } finally { release(); synchronization.mockRestore(); dispose(); }
+  });
+
+  it("RC2-09 shows only the affected online request, rechecks after sources and preserves edits through a move", async () => {
+    const destination = crypto.randomUUID();
+    const { wrapper, online, firstPath, secondPath, dispose } = await mountOnlineRequestApp(false, undefined, destination);
+    const synchronization = failingApi.synchronization;
+    const original = failingApi.onlineExecution;
+    const buffers = online.sessions["11"]!.buffers;
+    const first = buffers[firstPath]!;
+    const movedPath = firstPath.replace(firstPath.split("/")[2]!, destination);
+    let finishRead!: () => void, finishWrite!: () => void;
+    const reading = new Promise<void>(resolve => { finishRead = resolve; });
+    const writing = new Promise<void>(resolve => { finishWrite = resolve; });
+    const check = vi.fn(async () => { await reading; return []; });
+    failingApi.synchronization = check;
+    let writes = 0;
+    failingApi.onlineExecution = async input => {
+      if (input.operation !== "saveProject") return original(input);
+      writes++;
+      const project = ContractProjectSchema.parse(input.project);
+      const files = [...encodeContractProjectFiles(project).files].map(([path, content]) =>
+        ({ path, content, version: "2", hash: "a".repeat(64), size: Buffer.byteLength(content) }));
+      await writing;
+      return { project, problems: [], assets: { ...online.execution.view!.assets, version: "2", files } };
+    };
+    try {
+      await online.selectNode("api", secondPath);
+      const second = buffers[secondPath]!;
+      const request = second.api!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP fixture expected");
+      request.body = { kind: "binary", file: { path: "unsaved.bin" }, contentType: "application/octet-stream" };
+      const keep = JSON.stringify(second);
+      await online.selectNode("api", firstPath);
+      first.controlDrafts = { "request.http.body.schema.examples": { value: "[", error: "Invalid JSON" } };
+      const open = async () => {
+        await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+        await expectBody("directory-move").trigger("click");
+        await vi.waitFor(() => expect(bodyFind("directory-impact")).not.toBeNull());
+        chooseAppSelect(wrapper, "directory-destination", destination);
+        await flushPromises();
+      };
+      await open();
+      expect(expectBody("directory-move-drafts").text()).toContain("First request");
+      expect(expectBody("directory-move-drafts").text()).not.toContain("Second request");
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      expect(check).not.toHaveBeenCalled();
+      first.controlDrafts = {};
+      await flushPromises();
+      expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined();
+      await expectBody("directory-close").trigger("click");
+      expect(writes).toBe(0);
+      await open();
+      await expectBody("directory-submit").trigger("click");
+      await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+      first.api!.documentation = "Edited while checking sources";
+      finishRead();
+      await vi.waitFor(() => expect(expectBody("directory-move-drafts").text()).toContain("First request"));
+      expect(writes).toBe(0);
+      first.api!.documentation = JSON.parse(first.snapshot).documentation;
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      await expectBody("directory-submit").trigger("click");
+      await vi.waitFor(() => expect(writes).toBe(1));
+      first.api!.documentation = "Typed during the move";
+      finishWrite();
+      await vi.waitFor(() => expect(online.editorPath).toBe(movedPath));
+      expect(buffers[firstPath]).toBeUndefined();
+      expect(buffers[movedPath]).toBe(first);
+      expect(first.api!.documentation).toBe("Typed during the move");
+      expect(JSON.stringify(second)).toBe(keep);
+      expect(buffers[secondPath]).toBe(second);
+      expect(JSON.stringify(online.execution.confirmedProject())).not.toContain("unsaved.bin");
+      expect(online.execution.confirmedProject()!.collections[1]!.apis[0]).toEqual(JSON.parse(first.snapshot));
+      expect(writes).toBe(1);
+    } finally { finishRead(); finishWrite(); failingApi.synchronization = synchronization; dispose(); }
+  });
+
+  it.each(["path", "hidden JSON"])("XR-09 keeps input entered after online delete confirmation visible but disables the removed target (%s)", async input => {
+    const { wrapper, online, firstPath, dispose } = await mountOnlineRequestApp();
+    const original = failingApi.onlineExecution;
+    const first = online.sessions["11"]!.buffers[firstPath]!;
+    let finish!: () => void, deletes = 0;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const unexpected: string[] = [];
+    failingApi.onlineExecution = async input => {
+      if (input.operation !== "directoryWrite" || input.change.kind !== "delete-node") {
+        if (["saveAssetEdit", "run", "saveProject", "directoryWrite"].includes(input.operation)) unexpected.push(input.operation);
+        return original(input);
+      }
+      deletes++;
+      const project = ContractProjectSchema.parse(online.execution.confirmedProject());
+      const collection = project.collections[0]!;
+      collection.apis = collection.apis.filter(item => item.contract.id !== first.api!.contract.id);
+      const files = [...encodeContractProjectFiles(project).files].map(([path, content]) =>
+        ({ path, content, version: "2", hash: "a".repeat(64), size: Buffer.byteLength(content) }));
+      await gate;
+      return { status:"saved", recovered:false, path:"collections/" + collection.id,
+        view:{ project, problems:[], assets:{ ...online.execution.view!.assets, version:"2", files } } };
+    };
+    try {
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("node-delete").trigger("click");
+      await expectBody("dialog-confirm").trigger("click");
+      await vi.waitFor(() => expect(deletes).toBe(1));
+      const json = '{"keep":"entered after confirmation"}';
+      const kind = (value: string) => wrapper.get<HTMLInputElement>(`[data-testid="body-kind"] input[value="${value}"]`);
+      if (input === "path") await wrapper.get('[data-testid="online-editor-url"]').setValue("/entered-after-confirmation");
+      else {
+        await wrapper.get('[data-testid="online-tab-body"]').trigger("click");
+        await flushPromises();
+        await kind("json").setValue(true);
+        await wrapper.get('[data-testid="body-content"]').setValue(json);
+        await kind("none").setValue(true);
+        expect(first.api!.contract.request).toMatchObject({ body: { kind: "none" } });
+      }
+      finish();
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="online-removed-draft"]').text()).toContain("已删除"));
+      if (input === "path") expect(wrapper.get('[data-testid="online-editor-url"]').element).toHaveProperty("value", "/entered-after-confirmation");
+      else {
+        await wrapper.get('[data-testid="online-tab-body"]').trigger("click");
+        expect(kind("json").element.disabled).toBe(false);
+        await kind("json").setValue(true);
+        const content = wrapper.get<HTMLTextAreaElement>('[data-testid="body-content"]').element;
+        expect(content.readOnly).toBe(true);
+        expect(content.disabled).toBe(false);
+        content.focus();
+        content.select();
+        expect(content.value.slice(content.selectionStart, content.selectionEnd)).toBe(json);
+        expect(first.api!.contract.request).toMatchObject({ body: { kind: "none" } });
+        expect(online.editorDirty).toBe(true);
+      }
+      expect(wrapper.get('[data-testid="online-api-editor"]').text()).not.toContain(firstPath);
+      expect(wrapper.find('.node.selected [data-testid="tree-api"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="online-debug-run"]').attributes("disabled")).toBeDefined();
+      await wrapper.get('[data-testid="online-debug-run"]').trigger("click");
+      await online.saveApi();
+      expect(unexpected).toEqual([]);
+      expect(online.sessions["11"]!.buffers[firstPath]).toBe(first);
+      expect(online.execution.confirmedProject()!.collections[0]!.apis.map((row: {contract: {metadata: {name: string}}}) => row.contract.metadata.name)).toEqual(["Second request"]);
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-close').trigger("click");
+      await expectBody("dialog-cancel").trigger("click");
+      if (input === "path") expect(first.api!.contract.request.path).toBe("/entered-after-confirmation");
+      else {
+        await kind("none").setValue(true);
+        await kind("json").setValue(true);
+        expect(wrapper.get<HTMLTextAreaElement>('[data-testid="body-content"]').element.value).toBe(json);
+      }
+      await wrapper.get('[data-testid="online-request-tabs"] .request-tab-close').trigger("click");
+      await expectBody("dialog-confirm").trigger("click");
+      await vi.waitFor(() => expect(online.sessions["11"]!.buffers[firstPath]).toBeUndefined());
+      expect(deletes).toBe(1);
+      expect(unexpected).toEqual([]);
+    } finally { finish(); dispose(); }
+  });
+
+  it("rejects an unadvanced online move receipt without retargeting the request tab", async () => {
+    const target = crypto.randomUUID();
+    const { wrapper, online, firstPath, dispose } = await mountOnlineRequestApp(false, undefined, target);
+    const synchronization = failingApi.synchronization;
+    try {
+      failingApi.synchronization = async () => [];
+      const original = failingApi.onlineExecution;
+      failingApi.onlineExecution = async input => input.operation === "saveProject"
+        ? JSON.parse(JSON.stringify(online.execution.view)) : original(input);
+      const tools = wrapper.getComponent(SideTree).props("tools")!;
+      await expect(tools.apply({ kind: "move", type: "api", parent: firstPath.split("/")[2]!, target,
+        ids: [online.editorApi!.contract.id] }, tools.revision)).rejects.toThrow("version_conflict");
+      expect(online.editorPath).toBe(firstPath);
+      expect(online.execution.confirmedProject()!.collections[1]!.apis).toHaveLength(0);
+    } finally { failingApi.synchronization = synchronization; dispose(); }
+  });
+
   it("blocks online moves while a container draft is open, before checking remote sources", async () => {
     const { wrapper, dispose } = await mountOnlineRequestApp();
     const synchronization = failingApi.synchronization;
@@ -2693,6 +3130,237 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.get('[data-testid="container-error"]').text()).toContain("应用更新");
       expect(wrapper.get('[data-testid="container-error"]').text()).not.toContain("从磁盘刷新");
       expect((wrapper.get('[data-testid="container-description"]').element as HTMLTextAreaElement).value).toBe("旧收据不可清空草稿");
+    } finally { dispose(); }
+  });
+
+  it("RC2-10 offers a document-only draft, keeps the saved source separate and copies pending documentation with query edits", async () => {
+    const wrapper = await mountApp(document.body);
+    let created: Extract<Awaited<ReturnType<typeof realNodeCreate>>, { kind:"project" }> | undefined;
+    try {
+      await openLocalDir(wrapper);
+      const group = (await failingApi.treeGet()).children?.find(item => item.kind === "group");
+      if (group?.kind !== "group") throw Error("Group expected");
+      const destination = await realNodeCreate({kind:"project", parent:group.locator, name:"Documentation transfer"});
+      if (destination.kind !== "project") throw Error("Project expected");
+      created = destination;
+      const target = await realNodeCreate({kind:"collection", parent:destination.locator, name:"Destination"});
+      if (target.kind !== "collection") throw Error("Module expected");
+      const tree = wrapper.getComponent(SideTree), workspace = tree.props("workspace") as ReturnType<typeof useWorkspaceStore>;
+      await workspace.refresh();
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.getComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;
+      const session = editor.sessions[editor.activeKey!]!;
+      const locator = JSON.parse(JSON.stringify(session.locator));
+      const original = await failingApi.apiGet(locator);
+      const text = "Unsaved documentation for directory copy";
+      await subRadio(wrapper, "design").setValue(true); await flushPromises();
+      await wrapper.get('[data-testid="design-document-tab"]').trigger("click");
+      await wrapper.get('[data-testid="design-content"]').setValue(text);
+      expect(session.api.documentation).toBe(original.api.documentation);
+      const tools = tree.props("tools")!;
+      const source = directoryEntries(workspace.findProject(locator), tools.id).find(row => row.id === locator.apiId)!;
+      expect(tools.draft(source.node)?.documentation).toBe(text);
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(expectBody("directory-copy-source").text()).toContain("当前草稿"));
+      chooseAppSelect(wrapper, "directory-copy-source", "saved");
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      await expectBody("directory-submit").trigger("click");
+      const copy = () => editor.freeSessions[editor.activeFreeId!]?.copy;
+      await vi.waitFor(() => expect(copy()?.documentation).toBe(original.api.documentation));
+      expect(editor.freeSessions[editor.activeFreeId!]!.copyFromDraft).toBe(false);
+      const row = {id:crypto.randomUUID(), kind:"inline" as const, name:"mark", value:"draft", description:"",
+        schema:{kind:"scalar" as const, type:"string" as const}, required:false, enabled:true};
+      session.api.contract.request.query.push(row);
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      await expectBody("directory-submit").trigger("click");
+      await vi.waitFor(() => expect(copy()?.documentation).toBe(text));
+      expect(copy()?.contract.request.query.at(-1)).toMatchObject({name:"mark", value:"draft"});
+      expect(editor.freeSessions[editor.activeFreeId!]!.copyFromDraft).toBe(true);
+      const foreign = tools.projects!.find((item: {label:string}) => item.label.includes("Documentation transfer"))!;
+      const change = {kind:"copy" as const, type:"api" as const, ids:[source.id], parent:source.parent,
+        target:target.locator.collectionId, name:"Transferred", includeCases:false};
+      await expect(tools.apply({...change, draft:session.api}, tools.revision, foreign.id)).rejects.toThrow("directory-target-changed");
+      await tools.apply({...change, draft:tools.draft(source.node)!}, tools.revision, foreign.id);
+      const result = await failingApi.directoryInspect({ root:workspace.root, locator:destination.locator });
+      const copied = result.project.collections.find(module => module.id === target.locator.collectionId)!.apis;
+      expect(copied).toHaveLength(1);
+      expect(copied[0]!.documentation).toBe(text);
+      expect(copied[0]!.contract.request.query.at(-1)).toMatchObject({name:"mark", value:"draft"});
+      expect(session.api.documentation).toBe(original.api.documentation);
+      expect(await failingApi.apiGet(locator)).toEqual(original);
+    } finally {
+      wrapper.unmount();
+      if (created) await failingApi.nodeDelete({kind:"project", locator:created.locator});
+    }
+  });
+
+  it("RC2-10 blocks the local directory draft for invalid design JSON even without a model change, and accepts an explicit saved copy", async () => {
+    const wrapper = await mountApp(document.body);
+    const write = vi.spyOn(failingApi, "directoryApply");
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.getComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;
+      const session = editor.sessions[editor.activeKey!]!;
+      const before = await failingApi.apiGet(JSON.parse(JSON.stringify(session.locator)));
+      const request = session.api.contract.request;
+      if (request.protocol !== "http") throw Error("Expected HTTP");
+      request.body = { kind: "json", content: "{}", schema: { kind: "scalar", type: "string" } };
+      session.snapshot = JSON.stringify(session.api);
+      await subRadio(wrapper, "design").setValue(true); await flushPromises();
+      await wrapper.get('[data-testid="design-contract-tab"]').trigger("click");
+      await openSchema(wrapper);
+      await wrapper.get('[data-testid="schema-examples"]').setValue('["unfinished');
+      expect(editor.dirty).toBe(false);
+      const tree = wrapper.getComponent(SideTree);
+      const tools = tree.props("tools")!;
+      const root = tree.props("workspace").findProject(session.locator)!;
+      const source = directoryEntries(root, tools.id).find(row => row.id === session.locator.apiId)!;
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(expectBody("directory-copy-invalid").text()).toContain("已保存版本"));
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      await expect(tools.seed(source, "Bad copy", session.api, false, source.parent)).rejects.toThrow("directory-incomplete");
+      await expect(tools.apply({ kind:"copy", type:"api", parent:source.parent, target:source.parent,
+        ids:[source.id], includeCases:true, draft:session.api }, tools.revision)).rejects.toThrow("directory-incomplete");
+      expect(write).not.toHaveBeenCalled();
+      expect(editor.activeFreeId).toBeFalsy();
+      chooseAppSelect(wrapper, "directory-copy-source", "saved");
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      await expectBody("directory-submit").trigger("click");
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="copy-scope"]').text()).toContain("已保存版本的副本"));
+      const copied = editor.freeSessions[editor.activeFreeId!]!.request;
+      if (copied.protocol !== "http" || before.api.contract.request.protocol !== "http") throw Error("Expected HTTP");
+      expect(copied.body).toEqual(before.api.contract.request.body);
+      expect(await failingApi.apiGet(JSON.parse(JSON.stringify(session.locator)))).toEqual(before);
+    } finally { write.mockRestore(); wrapper.unmount(); }
+  });
+
+  it("RC2-10 blocks a local cross-project draft until the invalid case extraction is fixed", async () => {
+    const wrapper = await mountApp(document.body);
+    const write = vi.spyOn(failingApi, "directoryApply");
+    let created: Extract<Awaited<ReturnType<typeof realNodeCreate>>, { kind:"project" }> | undefined;
+    try {
+      await openLocalDir(wrapper);
+      const group = (await failingApi.treeGet()).children?.find(item => item.kind === "group");
+      if (group?.kind !== "group") throw Error("Group expected");
+      const project = await realNodeCreate({ kind:"project", parent:group.locator, name:"Copy destination" });
+      if (project.kind !== "project") throw Error("Project expected");
+      created = project;
+      const tree = wrapper.getComponent(SideTree);
+      const workspace = tree.props("workspace");
+      await workspace.refresh();
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.getComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;
+      const session = editor.sessions[editor.activeKey!]!;
+      session.api.cases[0]!.extractors = [{ id:crypto.randomUUID(), name:"result", method:"value",
+        selector:{ target:"status" }, defaultValue:7 }];
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="extraction-default"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="extraction-default"]').setValue("[1,");
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="editor-path"]').exists()).toBe(true));
+      const tools = tree.props("tools")!;
+      const source = directoryEntries(workspace.findProject(session.locator), tools.id).find(row => row.id === session.locator.apiId)!;
+      const target = tools.projects!.find((row: {label: string}) => row.label.includes("Copy destination"))!;
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy-to").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("directory-copy-invalid")).not.toBeNull());
+      chooseAppSelect(wrapper, "directory-copy-project", target.id);
+      await flushPromises();
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      await expect(tools.apply({kind:"copy", type:"api", parent:source.parent, ids:[source.id], target:source.parent,
+        draft:session.api, includeCases:true}, tools.revision, target.id)).rejects.toThrow("directory-incomplete");
+      expect(write).not.toHaveBeenCalled();
+      await expectBody("directory-close").trigger("click");
+      await wrapper.get('[data-testid="rail-test"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="extraction-default"]').element).toHaveProperty("value", "[1,"));
+      await wrapper.get('[data-testid="extraction-default"]').setValue("false");
+      expect(tools.draft(source.node)?.cases[0]?.extractors?.[0]?.defaultValue).toBe(false);
+    } finally {
+      write.mockRestore(); wrapper.unmount();
+      if (created) await failingApi.nodeDelete({ kind:"project", locator:created.locator });
+    }
+  });
+
+  it("RC2-10 rechecks online draft controls after the source read and still permits an explicit saved copy", async () => {
+    const { wrapper, online, firstPath, dispose } = await mountOnlineRequestApp();
+    const original = failingApi.onlineExecution;
+    const buffer = online.sessions["11"]!.buffers[firstPath]!;
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    try {
+      online.sessions["11"]!.projects.push({ id:"34", groupId:"22", name:"Other", myRole:"EDITOR" });
+      buffer.api!.contract.request.path = "/unsaved";
+      await flushPromises();
+      const tree = wrapper.getComponent(SideTree), tools = tree.props("tools")!;
+      const source = directoryEntries(tree.props("onlineProject"), tools.id).find(row => row.node.id === firstPath)!;
+      const draft = tools.draft(source.node)!;
+      const destination = ContractProjectSchema.parse({ id:crypto.randomUUID(), name:"Other", globals:{},
+        collections:[{id:crypto.randomUUID(), name:"Destination"}] });
+      const target = destination.collections[0]!.id;
+      let reads = 0, writes = 0;
+      failingApi.onlineExecution = async input => {
+        if (input.operation === "saveProject") { writes++; throw Error("Unexpected write"); }
+        if (input.operation === "assets") { reads++; await gate; }
+        return original(input);
+      };
+      const pending = tools.apply({kind:"copy", type:"api", parent:source.parent, ids:[source.id], target, draft,
+        includeCases:true}, tools.revision, "34", {project:destination, revision:"1"});
+      await vi.waitFor(() => expect(reads).toBe(1));
+      buffer.controlDrafts = { "request.http.body.schema.examples": { value:'["unfinished', error:"Invalid JSON" } };
+      resume();
+      await expect(pending).rejects.toThrow("directory-incomplete");
+      expect(writes).toBe(0);
+      await expect(tools.seed(source, "Bad copy", draft, false, source.parent)).rejects.toThrow("directory-incomplete");
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(() => expect(bodyFind("directory-copy-invalid")).not.toBeNull());
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      chooseAppSelect(wrapper, "directory-copy-source", "saved");
+      await vi.waitFor(() => expect(expectBody("directory-submit").attributes("disabled")).toBeUndefined());
+      await expectBody("directory-submit").trigger("click");
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="copy-scope"]').text()).toContain("已保存版本的副本"));
+      expect(wrapper.getComponent(OnlineProjectAssets).props("requestDraft")?.request.path).toBe("/first");
+      expect(buffer.api!.contract.request.path).toBe("/unsaved");
+      expect(buffer.controlDrafts["request.http.body.schema.examples"]?.value).toBe('["unfinished');
+      expect(writes).toBe(0);
+      const savedCopies: string[] = [];
+      failingApi.onlineExecution = async input => {
+        if (input.operation !== "saveProject") return original(input);
+        expect(input.context.scope.projectId).toBe("34");
+        const project = ContractProjectSchema.parse(input.project);
+        savedCopies.push(project.collections[0]!.apis[0]!.contract.request.path);
+        return { project, problems:[], assets:{ ...input.context.scope, format:"contract-files-v1",
+          contractProjectId:project.id, version:"2", manifestHash:"b".repeat(64), files:[] } };
+      };
+      await tools.apply({ kind:"copy", type:"api", parent:source.parent, ids:[source.id], target,
+        includeCases:false }, tools.revision, "34", {project:destination, revision:"1"});
+      expect(savedCopies).toEqual(["/first"]);
+    } finally { resume(); dispose(); }
+  });
+
+  it("RC2-10 guards the online Test editor's invalid JSON independently of the API request buffer", async () => {
+    const { wrapper, firstPath, dispose } = await mountOnlineRequestApp();
+    try {
+      const tree = wrapper.getComponent(SideTree), tools = tree.props("tools")!;
+      const source = directoryEntries(tree.props("onlineProject"), tools.id).find(row => row.node.id === firstPath)!;
+      const adapter = wrapper.getComponent(OnlineProjectAssets).props("adapter");
+      await adapter.editor.load(adapter.apiEntries().find((entry: {locator: {apiId: string}}) => entry.locator.apiId === source.id)!.locator);
+      const item = adapter.cases.addCase({ name:"New case", scope:"base" });
+      const session = adapter.editor.sessions[adapter.editor.activeKey!]!;
+      const draft = tools.draft(source.node)!;
+      expect(draft.cases[0]?.id).toBe(item.id);
+      const { caseUnit } = await import("../../src/renderer/src/stores/editorDiskRefresh.js");
+      session.caseJsonDrafts = new Map([[caseUnit({ caseId:item.id, scope:item.scope }), new Map([["options", "{"]])]]);
+      await expect(tools.seed(source, "Invalid", draft, true, source.parent)).rejects.toThrow("directory-incomplete");
+      expect(wrapper.find('[data-testid="copy-scope"]').exists()).toBe(false);
+      session.caseJsonDrafts.clear();
+      await tools.seed(source, "Valid", draft, true, source.parent);
+      await vi.waitFor(() => expect(wrapper.getComponent(OnlineProjectAssets).props("requestDraft")?.copy?.cases[0]?.name).toBe("New case"));
     } finally { dispose(); }
   });
 
@@ -2764,6 +3432,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
       await expectBody("directory-copy").trigger("click");
       await vi.waitFor(() => expect(wrapper.find('[data-testid="save-free-btn"]').exists()).toBe(true));
+      expect(wrapper.get('[data-testid="copy-scope"]').text()).toContain("已保存版本的副本");
+      expect(wrapper.get('[data-testid="copy-scope"]').text()).toContain("保存前不继承模块和文件夹设置");
       create.mockRejectedValueOnce(new Error("Error invoking remote method 'api:create-from-request-draft': Error: directory-name-conflict"));
       await submitNewApiDraft(wrapper, "Duplicate");
       await vi.waitFor(() => expect(expectBody("free-save-error").text()).toContain("目标已有同名接口"));
@@ -2816,6 +3486,73 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
+  it("XR-09 closes the deleted API's tab, retaining the original and never dispatching a request", async () => {
+    const wrapper=await mountApp(document.body);
+    const start=vi.spyOn(failingApi,"debugStart");
+    const create=vi.spyOn(failingApi,"apiCreateFromRequestDraft");
+    let saved: Awaited<ReturnType<ApiccApi["apiCreateFromRequestDraft"]>> | undefined;
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const original=wrapper.getComponent(RequestEditor).props("editor").locator!;
+      const source=(await failingApi.apiGet(original)).api;
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-copy").trigger("click");
+      await vi.waitFor(()=>expect(wrapper.find('[data-testid="save-free-btn"]').exists()).toBe(true));
+      await submitNewApiDraft(wrapper,"Delete clean tab");
+      await vi.waitFor(()=>expect(create).toHaveBeenCalledTimes(1));
+      saved=await create.mock.results[0]!.value;
+      const copyRow=()=>wrapper.findAll('[data-testid="tree-api-row"]').find(row=>row.text().includes("Delete clean tab"));
+      await vi.waitFor(()=>expect(copyRow()).toBeDefined());
+      expect(wrapper.get('[data-testid="request-tabs"]').text()).toContain("Delete clean tab");
+      await copyRow()!.get('[data-testid="tree-more"]').trigger("click");
+      await expectBody("node-delete").trigger("click");await flushPromises();
+      await expectBody("dialog-confirm").trigger("click");await flushPromises();
+      await vi.waitFor(()=>expect(copyRow()).toBeUndefined());
+      saved=undefined;
+      await vi.waitFor(()=>expect(wrapper.get('[data-testid="request-tabs"]').text()).not.toContain("Delete clean tab"));
+      expect((await failingApi.apiGet(original)).api).toEqual(source);
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      start.mockRestore();create.mockRestore();wrapper.unmount();
+      if (saved) await failingApi.nodeDelete({kind:"api",locator:saved.locator});
+    }
+  });
+
+  it("XR-06 detects affected unsaved interfaces before moving, and XR-13 keeps the dialog while selecting a destination",async()=>{
+    const wrapper=await mountApp(document.body);
+    const write=vi.spyOn(failingApi,"directoryApply");
+    try {
+      await openLocalDir(wrapper); await clickApiAndWait(wrapper);
+      const editor=wrapper.getComponent(RequestEditor).props("editor");
+      editor.api!.contract.metadata.description="Keep me";
+      await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+      await expectBody("directory-move").trigger("click");
+      await vi.waitFor(()=>expect(bodyFind("directory-destination")).not.toBeNull());
+      expect(expectBody("directory-move-drafts").text()).toContain(editor.api!.contract.metadata.name);
+      expect(expectBody("directory-submit").attributes("disabled")).toBeDefined();
+      const select=wrapper.findAllComponents({name:"ASelect"}).find(s=>s.attributes("data-testid")==="directory-destination")!;
+      const dialog=wrapper.findAllComponents({name:"AModal"}).find(s=>s.props("open")&&s.findComponent(select.vm.$options).exists())!;
+      select.vm.$emit("dropdownVisibleChange",true);
+      await flushPromises();expect(dialog.props("keyboard")).toBe(false);
+      select.vm.$emit("dropdownVisibleChange",false);
+      await flushPromises();expect(dialog.props("keyboard")).toBe(true);
+      const input=expectBody("directory-destination").get("input");
+      await input.trigger("mousedown",{button:0});
+      await input.setValue("no results XR13");
+      await vi.waitFor(()=>expect(input.attributes("aria-expanded")).toBe("true"));
+      const escape=()=>input.element.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true}));
+      await escape();await flushPromises();
+      expect(input.attributes("aria-expanded")).toBe("false");
+      expect(dialog.props("open")).toBe(true);
+      expect(bodyFind("directory-destination")).not.toBeNull();
+      await escape();await flushPromises();
+      await vi.waitFor(()=>expect(bodyFind("directory-destination")).toBeNull());
+      expect(editor.api!.contract.metadata.description).toBe("Keep me");
+      expect(write).not.toHaveBeenCalled();
+    } finally {write.mockRestore();wrapper.unmount();}
+  });
+
   it("directory operations preserve source and cancel a copy without writing", async () => {
     const wrapper=await mountApp(document.body);
     try {
@@ -2855,6 +3592,36 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(workspace.revision).not.toEqual(initial);
       expect(workspace.revision).toEqual(workspace.tree?.revision);
     } finally { wrapper.unmount(); }
+  });
+
+  it("refreshes directory revisions after saving project variables without approving an older dialog", async () => {
+    const wrapper = await mountApp(document.body);
+    await openLocalDir(wrapper);
+    const tree = () => wrapper.getComponent(SideTree);
+    const locator = tree().props("activeProjectLocator")!;
+    const before = await failingApi.globalsGet(locator);
+    const previous = tree().props("tools")!.revision;
+    try {
+      await wrapper.get('[data-testid="rail-envs"]').trigger("click");
+      await vi.waitFor(() => expect(wrapper.findComponent(EnvPanel).exists()).toBe(true));
+      const envs = wrapper.getComponent(EnvPanel).props("envs");
+      await envs.saveGlobals(locator, { ...before, variables: { ...before.variables, mappedOrigin: "https://demo.invalid", item: "alpha" } });
+      await wrapper.get('[data-testid="rail-api"]').trigger("click");
+      await flushPromises();
+      const bridge = tree().props("tools")!;
+      const fresh = await bridge.inspect();
+      expect(bridge.revision).not.toBe(previous);
+      expect(bridge.revision).toBe(fresh.revision);
+      expect(fresh.project.variables.item).toBe("alpha");
+      const module = fresh.project.collections[0]!;
+      await expect(bridge.apply({ kind: "order", parent: fresh.project.id, type: "collection", ids: [module.id], before: null }, previous))
+        .rejects.toThrow("directory-target-changed");
+      expect((await bridge.inspect()).revision).toBe(fresh.revision);
+    } finally {
+      await failingApi.globalsSave(locator, before);
+      expect(await failingApi.globalsGet(locator)).toEqual(before);
+      wrapper.unmount();
+    }
   });
 
   it("目录空项目首存默认模块，取消无写入，改名后复用同一模块", async () => {
@@ -3160,7 +3927,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
 
       await wrapper.get(`[data-testid="request-tab-close-${currentTab.tabId}"]`).trigger("click");
       await flushPromises();
-      expect(document.body.textContent ?? "").toContain("此请求页签");
+      expect(document.body.textContent ?? "").toContain("关闭 1 个请求页签");
+      expect(expectBody("request-close-items").text()).toContain("未保存");
       expect(document.body.textContent ?? "").not.toContain("此项目有未保存");
       await expectBody("dialog-cancel").trigger("click");
       await flushPromises();
@@ -3625,6 +4393,198 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     expect(tabs.activeId).toBe(tabId);
     expect(editor.sessions[editor.activeKey!]!.api).toBe(session.api);
     expect((wrapper.get('[data-testid="schema-default"]').element as HTMLTextAreaElement).value).toBe("invalid-only-raw-draft");
+  });
+
+  it.each(["project", "workspace", "mock"])("D-09 关闭期间新开并编辑自由请求，保留所属项目和新输入 (%s)", async mode => {
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    const projects = wrapper.getComponent(ProjectTabs).props("tabs");
+    const requests = wrapper.getComponent(RequestTabs).props("tabs");
+    const { editor, debug, requestTab } = wrapper.getComponent(RequestEditor).props();
+    const owner = projects.activeTab!, original = requestTab!;
+    const state = debug.requestTabState(original);
+    state.sending = true;
+    state.activeRunId = "slow-close";
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const cancel = vi.spyOn(failingApi, "debugCancel").mockImplementation(async () => {
+      if (mode !== "mock") await gate;
+      return { status: "cancelled" as const };
+    });
+    const stopMock = vi.spyOn(failingApi, "mockProjectClose").mockImplementation(async () => {
+      if (mode === "mock") await gate;
+    });
+    try {
+      const workspaceClose = mode === "workspace" ? projects.closeWorkspaceTabs(owner.workspaceRef) : undefined;
+      if (!workspaceClose) {
+        await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+        await flushPromises();
+        await expectBody("dialog-confirm").trigger("click");
+      }
+      await vi.waitFor(() => expect(mode === "mock" ? stopMock : cancel).toHaveBeenCalledTimes(1));
+      await wrapper.get('[data-testid="request-tab-new-free"]').trigger("click");
+      await vi.waitFor(() => expect(editor.activeFreeSession).not.toBeNull());
+      const late = editor.activeFreeSession!;
+      await wrapper.get('[data-testid="editor-full-url"]').setValue("https://example.test/late-draft");
+      release();
+      if (workspaceClose) expect(await workspaceClose).toBe(false);
+      await vi.waitFor(() => expect(wrapper.get('[data-testid="app-error"]').text()).toContain("已保留项目和草稿"));
+      expect(projects.activeTab).toBe(owner);
+      expect(projects.projectHasDrafts(owner.tabId)).toBe(true);
+      expect(requests.activeId).toBe(late.tabId);
+      expect(editor.freeSessions[late.tabId]).toBe(late);
+      expect(late.request.path).toBe("/late-draft");
+      expect((wrapper.get('[data-testid="editor-full-url"]').element as HTMLInputElement).value).toBe("https://example.test/late-draft");
+      if (mode !== "mock") {
+        expect(requests.tabs[original.tabId]).toBe(original);
+        expect(stopMock).not.toHaveBeenCalled();
+      }
+      state.sending = false;
+      state.activeRunId = state.cancelRunId = null;
+      await wrapper.get('[data-testid="tab-close-0"]').trigger("click");
+      await flushPromises();
+      await expectBody("dialog-confirm").trigger("click");
+      await vi.waitFor(() => expect(projects.tabs).toHaveLength(0));
+      expect(requests.order).toEqual([]);
+      expect(editor.freeSessions[late.tabId]).toBeUndefined();
+    } finally {
+      release();
+      cancel.mockRestore();
+      stopMock.mockRestore();
+    }
+  });
+
+  it("D-09 关签等待取消回执期间改动另一处输入，旧确认不能丢掉新草稿", async () => {
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    const request = wrapper.getComponent(RequestEditor);
+    const { editor, debug, cases, requestTab } = request.props();
+    const design = request.props("designControls") as ReturnType<typeof import("../../src/renderer/src/stores/design.js").useDesignStore>;
+    const tabs = wrapper.getComponent(RequestTabs).props("tabs");
+    if (!requestTab || !cases || !editor.activeKey) throw new Error("Expected an open API request");
+    const key = editor.activeKey, session = editor.sessions[key]!;
+    await vi.waitFor(() => expect(design.activeKey).toBe(key));
+    const designOwner = design.sessionIdentity!;
+    const state = debug.requestTabState(requestTab);
+    state.parameters = { existing: "already dirty" };
+    const item = session.api.cases[0]!;
+    const unit = caseUnit({ caseId: item.id, scope: item.scope });
+    const override = JSON.stringify([JSON.stringify([key, session.generation]), item.id, item.scope]);
+    const invalid = useCaseJsonDrafts(() => ({ session, unit }), "assertion");
+    invalid.set("row", "options", "{first");
+    cases.overrideDrafts.set(override, { text: "{old", error: "invalid" });
+    const current = session.api.contract.request;
+    if (current.protocol !== "http") throw new Error("Expected an HTTP request");
+    current.body = { kind: "none" };
+    item.requestOverride = { ...current, body: { kind: "none" } };
+    function editHiddenBody(target: typeof current) {
+      if (target.protocol !== "http") throw new Error("Expected an HTTP request");
+      const text = editBodyKind(target.body, "text");
+      if (text.kind !== "text") throw new Error("Expected text body");
+      text.content = "new hidden input";
+      target.body = editBodyKind(text, "none");
+    }
+    const changes: Record<string, () => void> = {
+      "case-json": () => invalid.set("row", "options", "{second"),
+      "case-override": () => cases.overrideDrafts.get(override)!.text = "{new",
+      "design-control": () => design.setControlDraft("contract.request.query", "invalid", "invalid"),
+      document: () => design.setContent("New documentation"),
+      environment: () => state.selectedEnvironmentId = "changed-environment",
+      history: () => state.parentHistoryId = "new-parent",
+      body: () => editHiddenBody(current),
+      "case-body": () => editHiddenBody(item.requestOverride!),
+    };
+    const cancel = vi.spyOn(failingApi, "debugCancel");
+    try {
+      for (const [runId, change] of Object.entries(changes)) {
+        state.sending = true;
+        state.activeRunId = runId;
+        let complete!: (result: Awaited<ReturnType<typeof failingApi.debugCancel>>) => void;
+        cancel.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+        const pending = tabs.close(requestTab.tabId);
+        await flushPromises();
+        expect(expectBody("request-close-items").text()).toContain("未保存");
+        await expectBody("dialog-confirm").trigger("click");
+        await flushPromises();
+        expect(cancel).toHaveBeenLastCalledWith({ runId });
+        change();
+        complete({ status: "cancelled" });
+        expect(await pending, runId).toBe(false);
+        expect(tabs.activeTab, runId).toBe(requestTab);
+        expect(editor.sessions[key], runId).toBe(session);
+        expect(debug.requestTabs[requestTab.tabId], runId).toBe(state);
+        expect(wrapper.get('[data-testid="app-error"]').text()).toContain("请重新核对");
+        state.sending = false;
+        state.activeRunId = state.cancelRunId = null;
+      }
+      expect(invalid.get("row", "options")).toBe("{second");
+      expect(cases.overrideDrafts.get(override)?.text).toBe("{new");
+      expect(design.activeControlDrafts["contract.request.query"]?.value).toBe("invalid");
+      expect(design.content).toBe("New documentation");
+      expect(state).toMatchObject({ selectedEnvironmentId: "changed-environment", parentHistoryId: "new-parent" });
+      expect(hasAlternateBody(current)).toBe(true);
+      expect(hasAlternateBody(item.requestOverride)).toBe(true);
+      const retried = tabs.close(requestTab.tabId);
+      await flushPromises();
+      const other = JSON.stringify([JSON.stringify(["other-api", session.generation]), item.id, item.scope]);
+      cases.overrideDrafts.set(other, { text: "{other", error: "invalid" });
+      await expectBody("dialog-confirm").trigger("click");
+      expect(await retried).toBe(true);
+      expect(editor.sessions[key]).toBeUndefined();
+      expect(debug.requestTabs[requestTab.tabId]).toBeUndefined();
+      expect(design.controlDrafts[designOwner]).toBeUndefined();
+      expect(design.drafts[key]).toBeUndefined();
+      expect(design.content).toBe("");
+      expect(invalid.get("row", "options")).toBeUndefined();
+      expect(cases.overrideDrafts.has(override)).toBe(false);
+      expect(cases.overrideDrafts.get(other)?.text).toBe("{other");
+      cases.overrideDrafts.delete(other);
+    } finally { cancel.mockRestore(); }
+  });
+
+  it("D-09 自由请求确认期间更改暂存协议的隐藏正文，保留输入且不被其他签的草稿阻塞", async () => {
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    const asset = wrapper.getComponent(RequestEditor).props("requestTab")!;
+    await wrapper.get('[data-testid="request-tab-new-free"]').trigger("click");
+    await flushPromises();
+    const { editor, debug, requestTab } = wrapper.getComponent(RequestEditor).props();
+    const tabs = wrapper.getComponent(RequestTabs).props("tabs");
+    const free = editor.activeFreeSession!;
+    const state = debug.requestTabState(requestTab!);
+    state.parameters = { before: "unsaved" };
+    await wrapper.get(`[data-testid="request-tab-${asset.tabId}"]`).trigger("click");
+    await vi.waitFor(() => expect(editor.activeKey).not.toBeNull());
+    expect(tabs.activeId).toBe(asset.tabId);
+    const design = wrapper.getComponent(RequestEditor).props("designControls")!;
+    if (free.request.protocol !== "http") throw new Error("Expected an HTTP request");
+    const http = free.request;
+    const { method: _method, body: _body, ...common } = http;
+    const socket = { ...common, protocol: "websocket" as const };
+    free.request = switchProtocolDraft(free.protocolDrafts, http, http, socket);
+    const close = tabs.close(free.tabId);
+    await flushPromises();
+    const current = switchProtocolDraft(free.protocolDrafts, free.request, http, http);
+    if (current.protocol !== "http") throw new Error("Expected the HTTP draft");
+    const kind = current.body.kind;
+    const text = editBodyKind(current.body, "text");
+    if (text.kind !== "text") throw new Error("Expected text body");
+    text.content = "changed between confirmations";
+    current.body = editBodyKind(text, kind);
+    free.request = switchProtocolDraft(free.protocolDrafts, current, http, socket);
+    await expectBody("dialog-confirm").trigger("click");
+    expect(await close).toBe(false);
+    expect(editor.freeSessions[free.tabId]).toBe(free);
+    const retry = tabs.close(free.tabId);
+    await flushPromises();
+    design.setControlDraft("title", "another API", null);
+    await expectBody("dialog-confirm").trigger("click");
+    expect(await retry).toBe(true);
+    expect(editor.freeSessions[free.tabId]).toBeUndefined();
+    expect(design.activeControlDrafts.title?.value).toBe("another API");
   });
 
   it("R7 后续 还原缺省参数后可直接关闭请求和项目签，其他改动仍需确认", async () => {

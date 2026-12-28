@@ -15,7 +15,7 @@ import BodyFileField from "./BodyFileField.vue";
 
 type Row=MultipartEntry | Extract<FormBody,{kind:"urlencoded"}>["fields"][number];
 type Struct=Extract<SchemaNode,{kind:"object"}>;
-const props=defineProps<{body:FormBody;viewModel?:(id:string, trigger:HTMLElement)=>void;readOnly:boolean;models:ModelAsset[];scope:string;online?:boolean;design?:boolean;
+const props=defineProps<{body:FormBody;viewModel?:(id:string, trigger:HTMLElement)=>void;readOnly:boolean;copyable?:boolean;models:ModelAsset[];scope:string;online?:boolean;design?:boolean;
   api?:Pick<ApiccApi,"debugPickFile">;drafts?:Record<string,{value:string;error:string}>;contextKey?:string}>();
 const emit=defineEmits<{
   "update:controlDraft":[path:string,value:string,error:string|null];
@@ -243,16 +243,16 @@ function test(key:string,index:number){
       @clear:control-drafts="emit('clear:control-drafts',$event)"
       @move:control-drafts="(a,b)=>emit('move:control-drafts',a,b)">
       <template #enabled><input type="checkbox" :aria-label="t('design.enabled')" v-model="row.enabled" :data-testid="test('enabled',i)" :disabled="readOnly"></template>
-      <template #name><input :value="row.name" :data-testid="test('name',i)" :aria-label="t('design.parameter.name')" :disabled="treeLocked" @change="rename(row,$event)"></template>
+      <template #name><input :value="row.name" :data-testid="test('name',i)" :aria-label="t('design.parameter.name')" :readonly="copyable" :disabled="treeLocked && !copyable" @change="rename(row,$event)"></template>
       <template v-if="'kind' in row" #type>
         <select :value="row.kind" :disabled="treeLocked" :data-testid="test('kind',i)" :aria-label="t('editor.bodyKind')" @change="setKind(row,$event)">
           <option value="text">{{zh?'文本':'Text'}}</option><option value="file">{{zh?'文件':'File'}}</option>
         </select>
       </template>
       <template #value>
-        <input v-if="'value' in row" v-model="row.value" :data-testid="test('value',i)" :aria-label="t('design.parameter.value')" :disabled="readOnly">
+        <input v-if="'value' in row" v-model="row.value" :data-testid="test('value',i)" :aria-label="t('design.parameter.value')" :readonly="copyable" :disabled="readOnly && !copyable">
         <div v-else class="file-part">
-          <BodyFileField :target="row" :index="i" :design="design" :api="api" :read-only="readOnly" :context-key="contextKey" :online="online" />
+          <BodyFileField :target="row" :index="i" :design="design" :api="api" :read-only="readOnly" :context-key="contextKey" :online="online" :copyable="copyable" />
           <details><summary>{{zh?'文件约束':'File rules'}}{{row.upload?' ✓':''}}</summary>
             <UploadRules :target="row" :entries="body.kind==='multipart'?body.entries:undefined" :read-only="treeLocked" :models="models"
               :drafts="drafts" :draft-scope="scopeOf(row)" @update:control-draft="(p,v,e)=>emit('update:controlDraft',p,v,e)"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ApiTestCaseSchema } from "../../src/contract/model.js";
+import { planContractTests, adoptContractRows } from "../../src/testing/contractPlan.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import { buildSyncCandidate } from "../../src/sync/compare.js";
 import { resolveSyncCandidate } from "../../src/sync/resolve.js";
@@ -60,6 +61,33 @@ describe("complete fixed candidate decisions", () => {
     expect(kept.collections[0].apis[0].contract.request).toEqual(request);
     await expect(resolveAll(input, "take-source")).rejects.toThrow("SYNC_FORM_DEFINITION_MISMATCH");
   });
+  it("offers 50 and 51 from one generated 100 and changes only the chosen saved input during sync", async () => {
+    const f = await threeWayFixture();
+    for (const project of [f.baseProject, f.localProject, f.remoteProject]) {
+      const request = project.collections[0]!.apis[0]!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP required");
+      request.method = "POST";
+      request.body = { kind: "json", content: '{"quantity":4}', schema: { kind: "object", additionalProperties: true, required: ["quantity"], properties: {
+        quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: project === f.remoteProject ? 50 : 100 },
+      } } };
+    }
+    const api = f.localProject.collections[0]!.apis[0]!;
+    const row = planContractTests(api, f.localProject).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+    api.cases = [...adoptContractRows([row], () => randomUUID()), ApiTestCaseSchema.parse({ id: randomUUID(), name: "handwritten",
+      assertions: [{ id: "keep", target: "status", op: "eq", expected: "201" }] })];
+    const input = f.planInput(), candidate = await buildSyncCandidate(input);
+    const choices = candidate.testImpacts!.filter(item => item.replace);
+    expect(choices.map(row => row.suggestion)).toEqual([50, 51]);
+    const decisions = decide(candidate, "take-source");
+    decisions.entries.push({ changeId: choices[0]!.changeId!, decision: "take-source" });
+    const saved = (await applyResolved(input, await resolveSyncCandidate({ candidate, decisions, planInput: input }))).collections[0]!.apis[0]!.cases;
+    expect(saved).toHaveLength(2);
+    expect(saved[0]).toMatchObject({ id: api.cases[0]!.id, requestOverride: { body: { content: '{"quantity":50}' } } });
+    expect(saved[1]).toEqual(api.cases[1]);
+    decisions.entries.push({ changeId: choices[1]!.changeId!, decision: "take-source" });
+    await expect(resolveSyncCandidate({ candidate, decisions, planInput: input })).rejects.toThrow("SYNC_CANDIDATE_MISMATCH");
+  });
+
   it("previews changed quantity boundaries and only appends 51 on explicit selection", async () => {
     const f = await threeWayFixture();
     for (const project of [f.baseProject, f.localProject, f.remoteProject]) {

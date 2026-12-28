@@ -35,14 +35,21 @@ async function history(ctx:OperationContext){
   const request=cap.kind==="online"?cap.projectRequest?.(projectId,signal):undefined;
   if(!local&&!request)throw Error("version-unavailable");
   const api="workspaces/"+workspaceId+"/projects/"+projectId+"/revisions";
+  const groupQuery="?expectedGroupId="+encodeURIComponent(groupId);
+  const origins=new Map<string,string>();
+  const origin=(version:string)=>origins.has(version)?{sourceGroupId:origins.get(version),currentGroupId:groupId}:{};
   const read=async (v:string)=>{
     signal.throwIfAborted();
     if(local)return local.read(v);
-    const stored=await request!("GET",api+"/"+v,undefined,ProjectAssetsSchema);
-    if(stored.version!==v||stored.contractProjectId!==current.id||stored.groupId!==groupId||
+    const stored=await request!("GET",api+"/"+v+groupQuery,undefined,ProjectAssetsSchema);
+    // A revision keeps its source group. Require the current authenticated
+    // binding, project identity and decoded contract before exposing it.
+    if(project.binding.kind!=="online" || project.binding.groupId!==groupId ||
+      stored.version!==v||stored.contractProjectId!==current.id||
       stored.projectId!==projectId||stored.workspaceId!==workspaceId||stored.format!=="contract-files-v1")throw Error("version-scope");
     const view=await decodeContractProjectFiles(new Map(stored.files.map(f=>[f.path,f.content])));
     if(!view.project||view.project.id!==current.id||view.readOnly||view.problems.length)throw Error("version-unavailable");
+    origins.set(v,stored.groupId);
     return view.project;
   };
   const objectRef=(key:string)=>"object:"+hash([projectRef,current.id,key]);
@@ -101,7 +108,7 @@ async function history(ctx:OperationContext){
       const delta=AssetDeltaSchema.parse({...projectChangeDelta(current,draft),expectedVersion,expectedGroupId:groupId,
         format:"contract-files-v1",contractProjectId:current.id});
       signal.throwIfAborted();ctx.onDispatch?.();
-      const saved=await request!("POST",api+"/"+ref+"/restore",{expectedVersion,...(args.objectRef&&{draft:delta})},ProjectAssetsSchema);
+      const saved=await request!("POST",api+"/"+ref+"/restore",{expectedVersion,expectedGroupId:groupId,...(args.objectRef&&{draft:delta})},ProjectAssetsSchema);
       if(saved.projectId!==projectId||saved.groupId!==groupId||saved.workspaceId!==workspaceId||saved.contractProjectId!==current.id||
         saved.version===expectedVersion)throw Error("version-scope");
     }
@@ -109,12 +116,12 @@ async function history(ctx:OperationContext){
     return {projectRef,version:ref,revision:latest.revision,
       status:latest.snapshot.definitionRevision===after?"applied":"unknown",scope:args.objectRef?"object":"project"};
   }
-  return {projectRef,read,preview,changes,restore,current,objectRef,
-    list:()=>local?local.list():request!("GET",api,undefined,z.array(entry)),
+  return {projectRef,read,preview,changes,restore,current,objectRef,origin,
+    list:()=>local?local.list():request!("GET",api+groupQuery,undefined,z.array(entry)),
     async pin(v:string,name:string,note?:string){
       signal.throwIfAborted();ctx.onDispatch?.();
       if(local)return note===undefined?local.unpin(v,name):local.pin(v,name,note);
-      return request!("POST",api+"/"+v+(note===undefined?"/unpin":"/checkpoint"),{name,note},z.undefined());
+      return request!("POST",api+"/"+v+(note===undefined?"/unpin":"/checkpoint"),{name,note,expectedGroupId:groupId},z.undefined());
     }};
 }
 
@@ -150,12 +157,13 @@ export const versionOperations:Operation[]=[
   {name:"revisions-diff",access:"read",description:"对比两个历史版本或历史与当前项目，列出语义变化、风险和使用位置。",input:z.object({version,toVersion:version.optional()}),
     async execute(ctx,args){
       const h=await history(ctx);
-      return {projectRef:h.projectRef,revision:ctx.project.revision,items:h.changes(await h.read(args.version),args.toVersion?await h.read(args.toVersion):h.current)};
+      const items=h.changes(await h.read(args.version),args.toVersion?await h.read(args.toVersion):h.current);
+      return {projectRef:h.projectRef,revision:ctx.project.revision,items,...h.origin(args.version)};
     }},
   {name:"revisions-preview",access:"read",description:"只预览恢复到历史版本的范围和影响。指定 objectRef 时保留其他对象。",input:selector,
     async execute(ctx,args){
       const h=await history(ctx);const {items,approval}=await h.preview(args);
-      return {projectRef:h.projectRef,items,approval,confirmation:approval.confirmation};
+      return {projectRef:h.projectRef,items,approval,confirmation:approval.confirmation,...h.origin(args.version)};
     }},
   {name:"revisions-restore",access:"write",description:"仅在原基线仍有效时应用经过核对的恢复，创建新修订。",input:approval,
     async execute(ctx,args){return (await history(ctx)).restore(args);}},

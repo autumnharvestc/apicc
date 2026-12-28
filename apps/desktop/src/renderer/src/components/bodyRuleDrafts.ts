@@ -5,6 +5,7 @@ import type { ModelAsset } from "@apicc/core/schema";
 import { within, type Drafts } from "./schemaTree.js";
 
 export const bodyFilePickerKey: InjectionKey<Pick<ApiccApi, "debugPickFile">> = Symbol("request-file-picker");
+export const boundFileSizeKey: InjectionKey<(path: string) => number | undefined> = Symbol("bound-file-size");
 export type RuleControls = { viewModel?: (id:string, trigger:HTMLElement)=>void; readOnly?: boolean; models?: ModelAsset[]; draftScope?: string; drafts?: Drafts };
 export type RuleEvents = {
   "update:controlDraft": [path: string, value: string, error: string | null];

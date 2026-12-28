@@ -14,7 +14,7 @@ import type { ApiAsset, ContractCollection, ContractFolder, JsonValue } from "@a
 import type { ApiLocator } from "../../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
-import { apiSessionKey } from "../../stores/localIdentity.js";
+import { hasCaseDraft } from "../../execution/savedCaseGuard.js";
 import { onlineExecutionLocationIssue } from "../../onlineExecutionLocation.js";
 import { onlineSessionErrorKey } from "../../i18n/index.js";
 import { launchError, useLaunchMessages } from "../../execution/launchMessages.js";
@@ -97,12 +97,18 @@ const suitePreview = computed(() => {
     return { count: resolved.entries.length, drivers:drivers.length, planned:resolved.scale.needsFile ? undefined : resolved.scale.plannedExecutions, error: "" };
   } catch (error) { return { count: null, error: String(error).includes("suite-execution-limit") ? t("quality.suiteLimit") : String(error).includes("suite-data-unavailable") ? t("quality.emptySource") : launchError(error, label) }; }
 });
+const savedOnly = ref(false);
+const caseDraft = computed(() => {
+  const row=testCase.value, adapter=props.adapter;
+  return !!row && hasCaseDraft(adapter.editor, adapter.cases,adapter.editorRoot(),row.locator,row);
+});
+watch([caseDraft,scopeKey,kind,selected,()=>props.execution.view?.assets.version,
+  ()=>props.execution.hasProjectUpdates,()=>props.execution.environmentId,
+  ()=>JSON.stringify(props.execution.location)],()=>{savedOnly.value=false;},{flush:"sync"});
 const saveRequired = computed(() => {
   const { adapter, execution } = props;
   if (testCase.value) {
-    const key = apiSessionKey(adapter.editorRoot(), testCase.value.locator);
-    const session = adapter.editor.sessions[key];
-    return !!session && JSON.stringify(session.api) !== session.snapshot;
+    return caseDraft.value && !savedOnly.value;
   }
   if (suite.value && adapter.testing.otherDrafts?.().some(row=>row.kind==="suite" && row.asset.id===suite.value?.id)) return true;
   if (workflow.value && execution.context && adapter.workflowDesign.shelved?.(adapter.editorRoot(),adapter.locator()).some(row=>row.locator.workflowId===workflow.value?.id)) return true;
@@ -179,6 +185,7 @@ async function start() {
     let pending: Promise<void>;
     if (testCase.value) {
       const { locator, testCase: chosen } = testCase.value;
+      savedOnly.value = false;
       pending = runOnlineCase(e, locator, { caseId: chosen.id, scope: chosen.scope });
     } else if (suite.value) pending = runOnlineSuite(e, suite.value, allowDraft.value);
     else if (workflow.value) pending = runOnlineWorkflow(e, workflow.value, inputs.value);
@@ -222,6 +229,10 @@ async function cancel() {
   </div>
   <RunLaunchForm ref="form" :choice="testCase" v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="blocked"
     :notice="notice" :busy="!!launched && (busy || execution.running)" :disabled="busy || execution.running || !!reason || !!workflow && !validInputs" @launch="start">
+    <label v-if="caseDraft && execution.view" class="launch-check">
+      <input type="checkbox" v-model="savedOnly" :disabled="busy || execution.running || execution.hasProjectUpdates" data-testid="launch-saved-only" />
+      {{ t('runImprovements.useSavedVersion', { revision:execution.view.assets.version }) }}
+    </label>
     <dl class="launch-facts">
       <template v-if="testCase"><dt>{{ label("api") }}</dt><dd>{{ testCase.asset.contract.metadata.name }}</dd><dt>{{ t("run.case") }}</dt><dd>{{ testCase.testCase.name }}</dd>
         <template v-if="testCase.dataRows"><dt>{{ label("data") }}</dt><dd>{{ testCase.dataRows === "file" ? label('dataDriven') : t("runImprovements.rows",{n:testCase.dataRows}) }}</dd></template>

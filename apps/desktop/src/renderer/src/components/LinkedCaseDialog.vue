@@ -12,8 +12,10 @@ const props = defineProps<{
   current?: ApiRequest;
   source?: ApiRequest;
   dirty: boolean;
+  replacingInputs?: string;
   restored?: unknown;
   blocked: string;
+  loadIssue?: string;
   readOnly: boolean;
   busy: boolean;
   environmentName?: string;
@@ -30,6 +32,7 @@ const { t: text } = useI18n({ useScope: "local", messages: {
     load: "载入请求", replace: "覆盖并载入", keep: "保留当前请求",
     scope: "仅载入请求模板，不载入用例参数、操作或断言。载入后不会自动保存或发送。",
     dirty: "当前请求有未保存的修改，载入将覆盖这些修改。",
+    inputs: "当前请求的控件原文和其他正文、协议草稿也会被清除。",
     restore: "载入将清除从调试历史恢复的参数和字段状态。",
     temporary: "载入将清除当前页签的临时参数。",
     readOnly: "当前工作区只读，无法载入请求。",
@@ -41,6 +44,7 @@ const { t: text } = useI18n({ useScope: "local", messages: {
     load: "Load request", replace: "Replace and load", keep: "Keep current request",
     scope: "Only the request template will load. Case parameters, operations and assertions stay with the case. Nothing will be saved or sent.",
     dirty: "Loading will overwrite unsaved changes to the current request.",
+    inputs: "This also clears raw field edits and alternate body and protocol drafts for this request.",
     restore: "Loading will clear parameters and field states restored from debug history.",
     temporary: "Loading will clear temporary parameters in this tab.",
     readOnly: "This workspace is read-only. Loading is unavailable.",
@@ -77,11 +81,11 @@ const differences = computed(() => {
     .map(([, label]) => label === "prefix" || label === "appendQuery" ? text(label) : t(label)))];
 });
 
-const canLoad = computed(() => !props.blocked && !props.busy && !props.readOnly && differences.value.length > 0);
+const canLoad = computed(() => !props.blocked && !props.loadIssue && !props.busy && !props.readOnly && (differences.value.length > 0 || !!props.replacingInputs));
 const confirming = ref(false);
 const keepButton = ref<{ focus(): void }>();
 const loadButton = ref<{ focus(): void }>();
-watch(() => [props.current, props.selected, props.source, props.restored, canLoad.value, props.revision, props.generation],
+watch(() => [props.current, props.selected, props.source, props.restored, props.replacingInputs, canLoad.value, props.revision, props.generation],
   () => { confirming.value = false; }, { deep: true, flush: "sync" });
 function confirmLoad(value: boolean) {
   confirming.value = value && canLoad.value;
@@ -99,6 +103,7 @@ function load() {
         :value="valueOf(selected)" show-search option-filter-prop="label" @update:value="value => select(value as string)" />
       <p v-if="blocked" role="status" class="notice" data-testid="linked-case-blocked">{{ blocked }}</p>
       <section v-else-if="selected && current && source" data-testid="linked-case-preview">
+        <p v-if="loadIssue" class="notice" role="status" data-testid="linked-case-load-blocked">{{ loadIssue }}</p>
         <div class="facts">
           <span>{{ selected.requestOverride ? t("debugLoop.requestOverride") : t("debugLoop.inheritRequest") }}</span>
           <span>{{ t("testWorkbench.assertionCount", { count: selected.assertions.length }) }}</span>
@@ -111,6 +116,7 @@ function load() {
         </dl>
         <div v-if="confirming" class="notice" role="alert" data-testid="linked-case-warning">
           <p v-if="dirty">{{ text("dirty") }}</p>
+          <p v-if="replacingInputs">{{ text("inputs") }}</p>
           <p v-if="restored">{{ text(runIssue === undefined ? "temporary" : "restore") }}</p>
           <p>{{ text("scope") }}</p>
         </div>

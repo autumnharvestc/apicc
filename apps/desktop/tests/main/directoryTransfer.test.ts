@@ -29,6 +29,90 @@ function setup() {
 }
 
 describe("cross-project dependency checks", () => {
+  it.each(["default", "override"] as const)("requires a mapped input for a %s request even with a same-named response extractor", kind => {
+    const { request, testCase, to, command, preview, submit } = setup();
+    const active = kind === "default" ? request : (testCase.requestOverride = structuredClone(request));
+    active.query = [{ kind: "inline", required: false, id: uuid(878), description: "", schema: { kind: "scalar", type: "string" },
+      name: "probe", value: "{{marker}}", enabled: true }];
+    testCase.extractors = [{ id: "marker", name: "marker", method: "value", selector: { target: "bodyJson", path: "$.marker" } }];
+    testCase.assertions = [{ id: "check", op: "eq", target: "bodyJson", path: "$.marker", expected: "{{marker}}" }];
+    to.variables = {};
+    expect(preview().blocked).toEqual(["variable · marker"]);
+    expect(() => submit()).toThrow("directory-dependency");
+    to.variables = { marker: "unselected", mappedMarker: "chosen" };
+    expect(preview().choices?.[0]?.source).toBe("marker");
+    expect(() => submit()).toThrow("directory-dependency");
+    command.mappings = [{ kind: "variable", source: "marker", target: "mappedMarker" }];
+    const { copy } = submit();
+    expect((copy.cases[0]!.requestOverride ?? copy.contract.request).query[0]!.value).toBe("{{mappedMarker}}");
+    expect(copy.cases[0]!.extractors?.[0]?.name).toBe("marker");
+    expect(copy.cases[0]!.assertions[0]?.expected).toBe("{{marker}}");
+    expect(active.query[0]!.value).toBe("{{marker}}");
+    expect(preview(false).blocked).toEqual(kind === "default" ? ["variable · marker"] : []);
+  });
+
+  it("separates case-only request inputs from standalone defaults and protects post-extraction assertions", () => {
+    const { request, testCase, to, preview, command, submit } = setup();
+    request.path = "/{{owner}}";
+    testCase.requestOverride = structuredClone(request);
+    testCase.parameters = { owner: "case-only" };
+    testCase.extractors = [{ id: "latest", name: "published", method: "value", selector: { target: "bodyJson", path: "$.id" } }];
+    testCase.assertions = [{ id: "check", op: "eq", target: "bodyText", expected: "{{expected}}" }];
+    to.variables = { published: "shadowed" };
+    expect(preview().choices?.find(choice => choice.source === "expected")?.options).toEqual([]);
+    to.variables = { input: "default", published: "shadowed", check: "expected" };
+    expect(preview().blocked).toEqual(["variable · owner", "variable · expected"]);
+    expect(preview().choices?.map(row => [row.source, row.options.map(option => option.value)])).toEqual([
+      ["owner", ["input", "published", "check"]],
+      ["expected", ["input", "check"]],
+    ]);
+    command.mappings = [{ kind: "variable", source: "owner", target: "input" }, { kind: "variable", source: "expected", target: "published" }];
+    expect(() => submit()).toThrow("directory-dependency");
+    command.mappings[1]!.target = "check";
+    const { copy } = submit();
+    expect(copy.contract.request.path).toBe("/{{input}}");
+    expect(copy.cases[0]!.requestOverride?.path).toBe("/{{owner}}");
+    expect(copy.cases[0]!.assertions[0]!.expected).toBe("{{check}}");
+  });
+
+  it("intersects extraction conflicts across assertions without restricting request-only mappings", () => {
+    const { api, request, testCase, to, preview, submit, command } = setup();
+    request.path = "/{{owner}}/{{expected}}";
+    to.variables = { published: "a", second: "b", check: "c" };
+    testCase.assertions = [{ id: "check", op: "eq", target: "bodyText", expected: "{{expected}}" }];
+    const extractor = (name: string) => ({ id: name, name, method: "value" as const, selector: { target: "bodyJson" as const, path: "$.id" } });
+    testCase.extractors = [extractor("published")];
+    api.cases.push({ ...structuredClone(testCase), id: "other", extractors: [extractor("second")] });
+    api.cases.push({ ...structuredClone(testCase), id: "last", extractors: [] });
+    expect(preview().choices?.map(row => [row.source, row.options.map(option => option.value)])).toEqual([
+      ["owner", ["published", "second", "check"]], ["expected", ["check"]],
+    ]);
+    expect(preview(false).choices?.find(row => row.source === "expected")?.options.map(item => item.value))
+      .toEqual(["published", "second", "check"]);
+    command.mappings = [{ kind: "variable", source: "owner", target: "published" },
+      { kind: "variable", source: "expected", target: "second" }];
+    expect(() => submit()).toThrow("directory-dependency");
+    command.mappings[1]!.target = "check";
+    const { copy } = submit();
+    expect(copy.contract.request.path).toBe("/{{published}}/{{check}}");
+    expect(copy.cases.map(row => row.assertions[0]?.expected)).toEqual(["{{check}}", "{{check}}", "{{check}}"]);
+  });
+
+  it("blocks an incomplete two-variable mapping and only writes the explicitly mapped target", () => {
+    const { request, to, command, preview, submit } = setup();
+    request.baseUrl = "{{fixtureOrigin}}";
+    request.path = "/echo/{{item}}";
+    to.variables = { mappedOrigin: "https://fixture.invalid" };
+    const before = structuredClone(to);
+    expect(preview().choices?.map(row => row.source)).toEqual(["fixtureOrigin", "item"]);
+    command.mappings = [{ kind: "variable", source: "fixtureOrigin", target: "mappedOrigin" }];
+    expect(() => submit()).toThrow("directory-dependency");
+    expect(to).toEqual(before);
+    to.variables.item = "alpha";
+    command.mappings.push({ kind: "variable", source: "item", target: "item" });
+    expect(submit().copy.contract.request).toMatchObject({ baseUrl: "{{mappedOrigin}}", path: "/echo/{{item}}" });
+    expect(request.baseUrl).toBe("{{fixtureOrigin}}");
+  });
   it("only maps selected project keys and case scopes, preserving escapes and isolating values", () => {
     const { from, to, request, testCase, preview, submit, command } = setup();
     to.variables = { region: "hidden-example", area: "also-hidden" };
@@ -76,6 +160,7 @@ describe("cross-project dependency checks", () => {
     testCase.parameters = { tenant: "per-case" };
     to.variables = { area: "not-the-runtime-value" };
     expect(preview().blocked).toEqual([]);
+    expect(preview().caseInputs).toEqual(["tenant"]);
     expect(submit().copy.contract.request).toMatchObject({ path: request.path, baseUrl: "{{baseUrl}}" });
     command.mappings = [{ kind: "variable", source: "tenant", target: "area" }];
     expect(() => submit()).toThrow("directory-dependency");

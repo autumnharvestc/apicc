@@ -189,6 +189,9 @@ describe("current project testing center", () => {
     expect(store.dataset!.rows).toEqual(JSON.parse(source));
     expect(panel.get('input[aria-label="Row 2 · toString"]').element).toHaveProperty('value','');
     expect(panel.get('input[aria-label="Row 2 · constructor"]').element).toHaveProperty('value','');
+    await store.save(); await store.refresh();
+    expect(await store.exportDataset("csv")).toBe('"toString","constructor"\r\n"0","false"\r\n"",""');
+    expect(JSON.parse((await store.exportDataset("json"))!)).toEqual(JSON.parse(source));
   });
   it("retains invalid cells and two unsaved resources across navigation without writing", async () => {
     const { api, root, projectLocator } = await testingCenter();
@@ -250,6 +253,39 @@ describe("current project testing center", () => {
     await panel.get('[data-testid="dataset-import-apply"]').trigger('click');
     expect(store.dataset!.rows).toEqual(source);
   });
+  it("U-09 discloses the import limit before replacing or appending and validates rows past the preview", async () => {
+    const { store, mountDataset, i18n } = await testingCenter();
+    await store.newDataset("original");
+    store.dataset!.columns = ["value"]; store.dataset!.rows = [{value: -1}];
+    i18n.global.locale.value = "zh-CN";
+    const panel = mountDataset();
+    const load = async (rows: unknown[]) => {
+      await panel.get('[data-testid="dataset-import-content"]').setValue(JSON.stringify(rows));
+      await panel.get('[data-testid="dataset-import-preview"]').trigger("click");
+      await flushPromises();
+    };
+    const rows = Array.from({length:100}, (_, value) => ({value}));
+    await load(rows);
+    expect(panel.find('[data-testid="dataset-import-limit"]').exists()).toBe(false);
+    await load([...rows, {value:100}]);
+    expect(panel.get('[data-testid="dataset-import-limit"]').text()).toContain("仅预览前 100 行");
+    expect(panel.get('[data-testid="dataset-import-limit"]').text()).toContain("替换");
+    expect(panel.get('[data-testid="dataset-import-table"]').findAll("tbody tr")).toHaveLength(100);
+    await panel.get('[data-testid="dataset-import-cancel"]').trigger("click");
+    expect(store.dataset!.rows).toEqual([{value:-1}]);
+    await load([...rows, null]);
+    expect(panel.get(".exchange [role=alert]").text()).toContain("101");
+    expect(panel.find('[data-testid="dataset-import-apply"]').exists()).toBe(false);
+    await load([...rows, {value:100}]);
+    await panel.get('[data-testid="dataset-import-mode"]').setValue("append");
+    expect(panel.get('[data-testid="dataset-import-limit"]').text()).toContain("追加全部 101 行");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(panel.get('[data-testid="dataset-import-limit"]').text()).toContain("append all 101 rows");
+    await panel.get('[data-testid="dataset-import-apply"]').trigger("click");
+    expect(store.dataset!.rows).toHaveLength(102);
+    expect(store.dataset!.rows.at(-1)).toEqual({value:100});
+  });
+
   it("P3c names page and row controls and deletes only the chosen second-page row", async () => {
     const { store, mountDataset, i18n } = await testingCenter(); i18n.global.locale.value = 'en';
     await store.newDataset('pages'); store.dataset!.columns = ['value']; store.dataset!.rows = Array.from({length: 101}, (_, value) => ({value}));
@@ -325,6 +361,36 @@ describe("current project testing center", () => {
     expect(sent).toEqual(["/beta", "/alpha"]);
     expect((await api.apiGet(apiLocator)).api).toEqual(definition);
     expect(await api.runsList()).toMatchObject([{ file: store.result!.archiveFile, kind: "suite", total: 2 }]);
+  });
+
+  it.each([false, true])("U-06 cancels and reopens the preview with unchanged saved selection and no run (online=%s)", async online => {
+    const { store, api, i18n } = await testingCenter();
+    await store.newSuite("Preview");
+    store.suite!.selection = {kind: "query"};
+    await store.save(); await store.previewSuite();
+    const plan = store.preview!.plan;
+    store.invalidatePreview();
+    const submit = vi.spyOn(api, "runSuite"), externalRun = vi.fn(async () => {});
+    i18n.global.locale.value = "zh-CN";
+    const panel = mount(SuitePanel, {
+      props: {testing: store, ...(online ? { externalRun, externalPreview: () => plan } : {})},
+      global: {plugins: [i18n]},
+    });
+    const selector = online ? '[data-testid="suite-online-preview"]' : '[data-testid="suite-preview-result"]';
+    const before = JSON.stringify(store.suite);
+    await panel.get('[data-testid="suite-preview"]').trigger("click"); await flushPromises();
+    expect(panel.find(selector).exists()).toBe(true);
+    const close = panel.get('[data-testid="suite-preview-cancel"]');
+    expect(close.text()).toBe("取消预览");
+    await close.trigger("click");
+    expect(panel.find(selector).exists()).toBe(false);
+    expect(JSON.stringify(store.suite)).toBe(before);
+    expect(store.dirty).toBe(false);
+    await panel.get('[data-testid="suite-preview"]').trigger("click"); await flushPromises();
+    expect(panel.find(selector).exists()).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+    expect(externalRun).not.toHaveBeenCalled();
+    expect(await api.runsList()).toHaveLength(0);
   });
 
   it("P3c presents suite preview facts and moves named entries without translating business names", async () => {
@@ -668,6 +734,7 @@ describe("current project testing center", () => {
     const fresh = createMemoryApi({ root }); await fresh.wsOpen(root);
     const reopened = await fresh.listTestingAssets({ root, project: projectLocator });
     expect(reopened.datasets[0]!.rows[0]).toEqual({ value: 0, optional: null });
+    expect(reopened.datasets[0]!.rows[100]).toEqual({value:100, optional:false});
     expect(await api.exportDataset({ context: reopened.context, locator: { ...projectLocator, datasetId: reopened.datasets[0]!.id }, format: "json" })).toContain('"optional": null');
   });
   it("keeps dirty confirmation and readonly protection, rejects late imports after project selection changes", async () => {

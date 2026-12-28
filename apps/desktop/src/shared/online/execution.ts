@@ -73,18 +73,19 @@ export const OnlineMaterialsMetadataSchema = z.object({
 }).strict();
 export const OnlineDatasetContentSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.record(z.string(), JsonValueSchema)) }).strict();
 export const OnlinePublishResultSchema = z.object({ scope: ServerProjectScopeSchema, view: OnlineProjectViewSchema }).strict();
+const RemovalReferencesSchema = z.array(z.object({ kind: z.enum(["workflow", "suite", "stress-plan"]), id: z.string(), name: z.string() }).strict());
 export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, path: z.string(), recovered: z.boolean() }).strict(),
   z.object({ status: z.enum(["version-conflict", "target-missing", "ambiguous-default", "legacy-layout", "unknown", "identity-conflict", "name-conflict"]),
     view: OnlineProjectViewSchema.optional() }).strict(),
   z.object({ status: z.literal("referenced"), view: OnlineProjectViewSchema,
-    references: z.array(z.object({ kind: z.enum(["workflow", "suite", "stress-plan"]), id: z.string(), name: z.string() }).strict()) }).strict(),
+    references: RemovalReferencesSchema }).strict(),
 ]);
 export type OnlineDirectoryResult = z.infer<typeof OnlineDirectoryResultSchema>;
 export const OnlineAssetSaveRejectionSchema = z.enum(["session-expired", "authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent"]);
 export const OnlineAssetEditResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, disposition: z.enum(["written", "converged", "recovered"]) }).strict(),
-  z.object({ status: z.literal("conflict"), conflict: ProjectSaveConflictSchema, view: OnlineProjectViewSchema }).strict(),
+  z.object({ status: z.literal("conflict"), conflict: ProjectSaveConflictSchema, view: OnlineProjectViewSchema, references: RemovalReferencesSchema.optional() }).strict(),
   z.object({ status: z.enum(["busy", "read-only"]), view: OnlineProjectViewSchema.optional() }).strict(),
   z.object({ status: z.literal("unknown"), view: OnlineProjectViewSchema.optional(), reason: OnlineAssetSaveRejectionSchema.optional() }).strict(),
   z.object({ status: z.literal("rejected"), reason: OnlineAssetSaveRejectionSchema }).strict(),

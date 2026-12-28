@@ -5,6 +5,7 @@ import { graphqlOperationKey, inferGraphqlVariables, type RequestBody, type Sche
 import { useRuleDrafts, type RuleControls, type RuleEvents } from "./bodyRuleDrafts.js";
 import BodyRulesPreview from "./BodyRulesPreview.vue";
 import SchemaEditor from "./SchemaEditor.vue";
+import { selectGraphqlOperation } from "../lib/requestBody.js";
 
 const props = defineProps<RuleControls & { body: RequestBody }>();
 const emit = defineEmits<RuleEvents>();
@@ -33,8 +34,7 @@ const inactive = computed(() => {
 });
 function resume(name: string) {
   if (props.readOnly || !body.value || !inactive.value.some(item => item.operationName === name && item.available)) return;
-  if (name) body.value.operationName = name;
-  else delete body.value.operationName;
+  selectGraphqlOperation(body.value, name);
 }
 const schema = computed(() => {
   const schemas = body.value?.variableSchemas, name = operation.value;

@@ -22,7 +22,7 @@ type RequestTabsFactory = (deps: {
   isRunning: (tabId: string) => boolean;
   confirmClose: (tabId: string, state: { dirty: boolean; running: boolean }) => Promise<boolean>;
   confirmCloseMany?: (tabs: unknown[], state: { dirty: boolean; running: boolean }) => Promise<boolean>;
-  cancelRun: (tabId: string) => Promise<void>;
+  cancelRun: (tabId: string) => Promise<boolean>;
   evict: (tabId: string) => void;
 }) => {
   tabs: Record<string, { tabId: string; root: string; generation: number; project: ProjectLocator; source: unknown }>;
@@ -71,7 +71,7 @@ describe("request tab registry", () => {
       isDirty: () => false,
       isRunning: () => false,
       confirmClose: vi.fn(async () => true),
-      cancelRun: vi.fn(async () => undefined),
+      cancelRun: vi.fn(async () => true),
       evict: vi.fn(),
     });
 
@@ -90,7 +90,7 @@ describe("request tab registry", () => {
       isDirty: () => false,
       isRunning: () => false,
       confirmClose: vi.fn(async () => true),
-      cancelRun: vi.fn(async () => undefined),
+      cancelRun: vi.fn(async () => true),
       evict: vi.fn(),
     });
     const a = tabs.open({ kind: "asset", locator: API_A });
@@ -111,7 +111,7 @@ describe("request tab registry", () => {
       isDirty: () => false,
       isRunning: () => false,
       confirmClose: vi.fn(async () => true),
-      cancelRun: vi.fn(async () => undefined),
+      cancelRun: vi.fn(async () => true),
       evict: vi.fn(),
     });
     const first = tabs.open({ kind: "free", project: PROJECT, draftId: "free-1" });
@@ -138,7 +138,7 @@ describe("request tab registry", () => {
 
   it("asks once for a dirty in-flight tab and leaves it untouched when refused", async () => {
     const confirmClose = vi.fn(async () => false);
-    const cancelRun = vi.fn(async () => undefined);
+    const cancelRun = vi.fn(async () => true);
     const evict = vi.fn();
     const tabs = factory()({
       getContext: () => ({ root: "C:/workspace", project: PROJECT }),
@@ -167,7 +167,7 @@ describe("request tab registry", () => {
       isDirty: () => true,
       isRunning: () => true,
       confirmClose: vi.fn(async (id) => { events.push(`confirm:${id}`); return true; }),
-      cancelRun: vi.fn(async (id) => { events.push(`cancel:${id}`); }),
+      cancelRun: vi.fn(async (id) => { events.push(`cancel:${id}`); return true; }),
       evict: (id) => { events.push(`evict:${id}`); },
     });
     const id = tabs.open({ kind: "asset", locator: API_A });
@@ -184,7 +184,7 @@ describe("request tab registry", () => {
     const dirty = new Set<string>();
     const confirmClose = vi.fn(async () => true);
     const confirmCloseMany = vi.fn(async (_tabs: unknown[], _state: { dirty: boolean; running: boolean }) => true);
-    const cancelRun = vi.fn(async (id: string) => { running.delete(id); });
+    const cancelRun = vi.fn(async (id: string) => { running.delete(id); return true; });
     const evict = vi.fn();
     const tabs = factory()({
       getContext: () => ({ root: "C:/workspace", project: PROJECT }),
@@ -210,9 +210,53 @@ describe("request tab registry", () => {
     expect(tabs.order).toEqual([]);
   });
 
+  it.each(["denied","rejected","changed","replaced"])("D-09 keeps both tabs when close is %s", async why => {
+    let draft = "first", runId = "one";
+    const evict=vi.fn(), closeBlocked=vi.fn();
+    const cancelRun = vi.fn(async () => {
+      if (why === "rejected") throw new Error("not accepted");
+      if (why === "changed") draft = "second";
+      return why !== "denied";
+    });
+    const tabs=createRequestTabsStore({
+      getContext:()=>({root:"root",project:PROJECT}), isDirty:()=>true, isRunning:()=>true,
+      draftStamp:()=>draft,runningId:()=>runId,
+      confirmClose:async()=>{ if (why==="replaced") runId="two"; return true; },
+      cancelRun,evict,closeBlocked,
+    });
+    const first=tabs.open({kind:"asset",locator:API_A});
+    const second=tabs.open({kind:"free",project:PROJECT,draftId:"two"});
+    expect(await tabs.closeProject("root",PROJECT)).toBe(false);
+    expect(tabs.order).toEqual([first,second]);
+    expect(evict).not.toHaveBeenCalled();
+    expect(cancelRun).toHaveBeenCalledTimes(why==="replaced"?0:1);
+    expect(closeBlocked).toHaveBeenCalledOnce();
+  });
+
+  it.each(["same", "different root", "different group"])("D-09 only newly opened requests in the closing project invalidate confirmation (%s)", async owner => {
+    let context = { root: "root", project: PROJECT };
+    const evict = vi.fn(), cancelRun = vi.fn(async () => true);
+    let newId = "";
+    const tabs = createRequestTabsStore({
+      getContext: () => context, isDirty: () => true, isRunning: () => true, cancelRun, evict,
+      confirmClose: async () => {
+        if (owner === "different root") context.root = "other-root";
+        if (owner === "different group") context.project = { ...PROJECT, groupId: "other-group" };
+        newId = tabs.open({ kind: "free", project: context.project, draftId: "late" });
+        return true;
+      },
+    });
+    const first = tabs.open({ kind: "asset", locator: API_A });
+    expect(await tabs.closeProject("root", PROJECT)).toBe(owner !== "same");
+    expect(tabs.order).toEqual(owner === "same" ? [first, newId] : [newId]);
+    expect(evict).toHaveBeenCalledTimes(owner === "same" ? 0 : 1);
+    expect(cancelRun).toHaveBeenCalledTimes(owner === "same" ? 0 : 1);
+    expect(tabs.activeId).toBe(newId);
+  });
+
   it("leaves every project request tab untouched when aggregate close is refused", async () => {
     const confirmCloseMany = vi.fn(async (_tabs: unknown[], _state: { dirty: boolean; running: boolean }) => false);
-    const cancelRun = vi.fn(async () => undefined);
+    const cancelRun = vi.fn(async () => true);
     const evict = vi.fn();
     const tabs = factory()({
       getContext: () => ({ root: "C:/workspace", project: PROJECT }),

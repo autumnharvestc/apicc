@@ -327,6 +327,10 @@ describe("共享资产可读编辑", () => {
     const draft = f.drafts.components.get(`parameter:${parameter.id}`)!;
     expect(JSON.parse(draft.baseline).name).toBe("已提交名称"); expect(draft.value!.name).toBe("提交后继续编辑"); expect(hasProjectAssetDrafts(f.drafts)).toBe(true);
     await f.wrapper.get('[data-testid="asset-component-use-saved"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-cancel"]').trigger("click");
+    expect((f.wrapper.get('[data-testid="asset-component-definition"]').element as HTMLTextAreaElement).value).toBe('{"pending edit');
+    await f.wrapper.get('[data-testid="asset-component-use-saved"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
     expect((f.wrapper.get('[data-testid="asset-component-name"]').element as HTMLInputElement).value).toBe("已提交名称"); expect(hasProjectAssetDrafts(f.drafts)).toBe(false);
   });
 

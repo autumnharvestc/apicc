@@ -169,7 +169,7 @@ function restorePlan(id:string) {
   return true;
 }
 const stressDraft = computed(() => dirtyStressPlanId.value ? {
-  id:dirtyStressPlanId.value, name:name.value, saving:saving.value, conflict:conflict.value, error:error.value,
+  id:dirtyStressPlanId.value, name:name.value, plan:plan.value, saving:saving.value, conflict:conflict.value, error:error.value,
 } : null);
 defineExpose({ stressDraft, restorePlan, confirmLeave, cancelPlan, reveal, dirtyStressPlanId, saving, displayedError: error });
 const agent = computed(() => props.execution.location.kind === 'agent' ? props.execution.agents?.agents.find(row => props.execution.location.kind === 'agent' && row.id === props.execution.location.agentId) : undefined);

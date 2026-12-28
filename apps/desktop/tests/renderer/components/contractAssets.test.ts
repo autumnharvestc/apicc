@@ -984,7 +984,9 @@ describe("Contract asset editor", () => {
     expect(wrapper.get('[data-testid="asset-model-save"]').attributes("disabled")).toBeDefined();
     expect(wrapper.get('[data-testid="asset-component-save"]').attributes("disabled")).toBeDefined();
     await wrapper.get('[data-testid="asset-model-use-saved"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
     await wrapper.get('[data-testid="asset-component-use-saved"]').trigger("click");
+    await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
     expect((wrapper.get('[data-testid="asset-model-name"]').element as HTMLInputElement).value).toBe("external model");
     expect((wrapper.get('[data-testid="asset-component-definition"]').element as HTMLTextAreaElement).value).toContain("external component");
   });

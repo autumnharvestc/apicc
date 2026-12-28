@@ -117,7 +117,12 @@ function selectObservation(index:number) {
   });
 }
 const kind = (row: Item) => row.kind === "case" ? t("runImprovements.single") : t(row.kind === "collection" ? "run.kindCollection" : row.kind === "stress" ? "run.kindStress" : "onlineExecution.states." + row.kind);
-const title = (row: Item) => row.kind === "case" ? [row.task.apiName,row.task.caseName].filter(Boolean).join(" / ") || kind(row) : row.kind === "stress" ? row.planName || row.targetLabel || kind(row) : row.collectionName;
+function title(row: Item) {
+  if (row.kind !== "case") return row.kind === "stress" ? row.planName || row.targetLabel || kind(row) : row.collectionName;
+  const name = [row.task.apiName, row.task.caseName].filter(Boolean).join(" / ") || kind(row);
+  const scope = row.task.rowIndex === undefined ? t("quality.allCaseRows") : t("quality.oneRow", { n: row.task.rowIndex + 1 });
+  return [name, scope].join(" · ");
+}
 function caseVerdict(row:RunResult["cases"][number]) {
   return row.skipped ? "skipped" : row.passed ? "passed" : runReport.value?.moduleStopped && row.failureKind === "aborted" ? "aborted" : "failed";
 }

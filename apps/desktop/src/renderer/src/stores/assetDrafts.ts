@@ -1,4 +1,4 @@
-import { hasAssetBodyEdits, hasHiddenBodyEdits } from "../lib/requestBody.js";
+import { bodyRevision, hasAssetBodyEdits, hasHiddenBodyEdits } from "../lib/requestBody.js";
 import { reactive, shallowReactive, toRaw } from "vue";
 import type { ApiRequest, ComponentAsset, ModelAsset } from "@apicc/core";
 
@@ -30,6 +30,12 @@ export function switchProtocolDraft(owner: ProtocolDraftOwner, current: ApiReque
   return next;
 }
 
+export function inactiveBodyRevision(owner: ProtocolDraftOwner) {
+  const http = owner.inactiveProtocols?.http;
+  const body = http && protocolBodies.get(toRaw(http));
+  return body ? bodyRevision(body) : 0;
+}
+
 export function hasInactiveProtocolEdits(owner: ProtocolDraftOwner) {
   return Object.values(owner.inactiveProtocols ?? {}).some(draft => {
     if(draft.request !== draft.baseline)return true;
@@ -38,8 +44,8 @@ export function hasInactiveProtocolEdits(owner: ProtocolDraftOwner) {
   });
 }
 
-export function hasOnlineEditorDrafts(owner: AssetControlDraftOwner & ProtocolDraftOwner & { api: unknown; snapshot: string }) {
-  return (owner.api !== null && JSON.stringify(owner.api) !== owner.snapshot) || hasAssetControlDrafts(owner) || hasInactiveProtocolEdits(owner)
+export function hasOnlineEditorDrafts(owner: AssetControlDraftOwner & ProtocolDraftOwner & { api: unknown; snapshot: string; removed?: boolean }) {
+  return !!owner.removed || (owner.api !== null && JSON.stringify(owner.api) !== owner.snapshot) || hasAssetControlDrafts(owner) || hasInactiveProtocolEdits(owner)
     || hasAssetBodyEdits(owner.api as import("@apicc/core").ApiAsset | null);
 }
 export interface ProjectAssetDrafts {

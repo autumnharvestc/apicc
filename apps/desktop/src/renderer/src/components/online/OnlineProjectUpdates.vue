@@ -65,7 +65,7 @@ const feedbackTone = computed<"pass" | "fail" | "warn" | "info">(() => {
   if (key === "rejected") return "fail";
   if (feedback.value?.retryKind) return "warn";
   if (["saved", "written", "converged", "recovered"].includes(key)) return "pass";
-  if (key === "conflict" || key === "unknown") return "warn";
+  if (key === "conflict" || key === "unknown" || key === "superseded") return "warn";
   return "info";
 });
 watch(() => props.subject, () => {
@@ -108,7 +108,13 @@ const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "remov
       <component :is="feedbackIcon" class="update-icon" aria-hidden="true" />
       <span class="update-text">
         <span class="update-title">{{ t(`onlineProjectUpdate.save.${feedback.disposition ?? feedback.status}`, { name: feedback.target }) }}</span>
-        <span v-if="conflict" class="update-detail">{{ t(`onlineProjectUpdate.conflict.${conflict.reason}`, { field: conflictField }) }}</span>
+        <span v-if="feedback.references?.length" class="update-detail">
+          {{ t("onlineDirectory.errors.referenced") }}
+          <span v-for="reference in feedback.references" :key="reference.kind+reference.id" class="update-detail">
+            {{ t("onlineDirectory.referenceKinds." + reference.kind) }} · {{ reference.name }}
+          </span>
+        </span>
+        <span v-else-if="conflict" class="update-detail">{{ t(`onlineProjectUpdate.conflict.${conflict.reason}`, { field: conflictField }) }}</span>
         <span v-else-if="feedback.reason" class="update-detail">{{ t(`onlineProjectUpdate.rejected.${feedback.reason}`) }}</span>
         <span v-if="feedback.retryKind" class="update-detail">{{ t(`onlineProjectUpdate.retry.${feedback.retryKind}`) }}</span>
       </span>

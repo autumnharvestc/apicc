@@ -44,7 +44,25 @@ function jsonField(value: unknown, schema: DeepReadonly<SchemaNode> | undefined,
 /** Check the actual override. A matching dataset alone does not establish that the
  * selected field still consumes it. Never repair a stale target during execution. */
 export function hasBoundTargets(snapshot: ProjectSnapshot, testCase: DeepReadonly<TestCase>, bindings: readonly ColumnBinding[]): boolean {
-  const request = testCase.requestOverride;
+  return validTargets(testCase.requestOverride, bindings, id => snapshot.context.getComponent(id));
+}
+
+/** Editors need the same template checks before saving. The host also resolves
+ * component references so a renamed header cannot shadow a bound parameter. */
+export function hasValidCaseBindings(
+  testCase: Pick<DeepReadonly<TestCase>, "requestOverride" | "dataDriver">,
+  components?: ProjectSnapshot["project"]["components"],
+): boolean {
+  const driver = testCase.dataDriver;
+  if (!driver || !("kind" in driver) || !driver.bindings?.length) return true;
+  return validTargets(testCase.requestOverride, driver.bindings, id => components?.find(item => item.id === id));
+}
+
+function validTargets(
+  request: DeepReadonly<TestCase>["requestOverride"],
+  bindings: readonly ColumnBinding[],
+  getComponent: ProjectSnapshot["context"]["getComponent"],
+): boolean {
   if (request?.protocol !== "http") return false;
   const { body } = request;
   const seen = new Set<string>();
@@ -83,7 +101,7 @@ export function hasBoundTargets(snapshot: ProjectSnapshot, testCase: DeepReadonl
     // can suppress the selected header. Count those shadows as ambiguous too.
     const found = rows.filter(row => {
       if (part === "query" && row.enabled === false) return false;
-      const component = row.kind === "componentRef" ? snapshot.context.getComponent(row.componentId) : undefined;
+      const component = row.kind === "componentRef" ? getComponent(row.componentId) : undefined;
       const name = row.kind === "inline" ? row.name : component?.kind === "parameter" ? component.definition.name : undefined;
       return part === "headers" ? name?.toLowerCase() === key.toLowerCase() : name === key;
     });

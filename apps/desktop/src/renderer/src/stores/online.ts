@@ -5,7 +5,7 @@ import { watch } from 'vue';
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 // core 主入口含 native 索引面（better-sqlite3）——渲染层沙箱求值即崩（白屏，2026-09-06 用户报告）。
 // 纯 schema 一律走 ./schema 子路径（依赖闭包仅 zod）。
-import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema } from "@apicc/core/schema";
+import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema, applyEditedContractChoices } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import type { ApiAsset, ComponentAsset, ContractProject, ModelAsset } from "@apicc/core";
@@ -74,6 +74,8 @@ export interface OnlineEditorBuffer extends ProtocolDraftOwner {
   debugParameters?: Record<string,string>;
   debugSettings?: import("@apicc/core").RequestSettingsOverride;
   debugDraftId?: string;
+  /** Edits made after deleting this path was confirmed. Retain for review, never reuse as an active API. */
+  removed?: boolean;
   path: string | null;
   kind: "api" | "file" | null;
   api: ApiAsset | null;
@@ -324,6 +326,9 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       editorLoading(state): boolean {
         return activeBufferOf(state)?.loading ?? false;
       },
+      editorRemoved(state): boolean {
+        return !!activeBufferOf(state)?.removed;
+      },
 
       /**
        * 在线编辑缓冲 dirty（快照比对，先例同本地 editor store）——按活跃会话活跃槽判定。
@@ -346,7 +351,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           const session = activeSessionOf(state);
           if (!session || !path) return false;
           const buffer = session.buffers[path];
-          if (buffer?.kind === "api" && (buffer.loading || buffer.problems.length > 0)) return false;
+          if (buffer?.kind === "api" && (buffer.removed || buffer.loading || buffer.problems.length > 0)) return false;
           if (path === "apicc.workspace.yaml") {
             return session.workspace.myRole === "ADMIN" || session.workspace.myRole === "OWNER";
           }
@@ -376,10 +381,13 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const files = execution.directoryFiles.map(file => ({ ...file, path: `${row.id}/${file.path}`, version: Number(file.version) }));
         return onlineProjectTree(onlineTreeToDto({ workspaceId: context.scope.workspaceId, rootVersion: 0, projects: [row], files }), row.id);
       },
-      directoryCopyDraft(path: string): ApiAsset | undefined {
+      directoryCopyDraft(path: string): ApiAsset | null | undefined {
         const context = execution.context, buffer = activeSessionOf(this)?.buffers[path];
         if (!context || !path.startsWith(`${context.scope.projectId}/`) || !this.canWriteDirectory(context)
-          || !buffer?.api || !buffer.snapshot || JSON.stringify(buffer.api) === buffer.snapshot) return;
+          || !buffer?.api || !buffer.snapshot) return;
+        // An invalid control can be the only edit. Do not auto-duplicate the last valid model.
+        if (buffer.removed || invalidApiControlDrafts(buffer, buffer.api.contract.request.protocol)) return null;
+        if (JSON.stringify(buffer.api) === buffer.snapshot) return;
         const project = execution.confirmedProject(), captured = formalBaselines.get(buffer);
         if (!project || !captured || captured.project.id !== project.id || !sameProjectSaveValue(captured.context, context)) return;
         const source = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
@@ -394,7 +402,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (!session || !context || !project || !view || !this.executionContext(context.scope.projectId)) return;
         const prefix = `${context.scope.projectId}/`;
         for (const [path, buffer] of Object.entries(session.buffers)) {
-          if (!path.startsWith(prefix) || buffer.loading) continue;
+          if (!path.startsWith(prefix) || buffer.loading || buffer.removed) continue;
           const relative = path.slice(prefix.length), file = view.assets.files.find(row => row.path === relative);
           const destination = locateOnlineApi(project, relative);
           const dirty = buffer.kind === "api" && hasOnlineEditorDrafts(buffer);
@@ -423,7 +431,10 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
               }
             }
           }
-          if (dirty) continue;
+          if (dirty) {
+            if (!destination) buffer.removed = true;
+            continue;
+          }
           if (!file || buffer.kind === "api" && !destination) {
             delete session.buffers[path];
             if (session.activeEditorPath === path) session.activeEditorPath = null;
@@ -896,7 +907,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const session = activeSessionOf(this);
         if (!session) return;
         const existing = session.buffers[id];
-        if (existing && (existing.loading || (existing.path !== null && !opts?.force))) {
+        if (existing && (existing.removed || existing.loading || (existing.path !== null && !opts?.force))) {
           session.activeEditorPath = id; // 已驻留：仅切指针
           return;
         }
@@ -1016,7 +1027,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
        * 成功 → 版本前移 + 快照复位；409 → conflict 入 store（冲突对话框由组合根渲染）。
        * 写活跃会话的活跃路径槽（计划 C 任务 4）。
        */
-      async saveApi(): Promise<void> {
+      async saveApi(boundaryUpdates?: string[]): Promise<void> {
         const wsId = this.activeWorkspaceId;
         const session = activeSessionOf(this);
         const buffer = session && session.activeEditorPath !== null ? session.buffers[session.activeEditorPath] : undefined;
@@ -1053,7 +1064,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             const destination = locateOnlineApi(project, path.slice(context.scope.projectId.length + 1));
             if (!destination || destination.asset.contract.id !== parsed.data.contract.id) throw new Error("online-project-unavailable");
             const baseline = JSON.parse(buffer.snapshot) as ApiAsset;
-            await execution.saveAssetEdit({ kind: "api", target: destination.target, baseline, submitted: parsed.data },
+            await execution.saveAssetEdit({ kind: "api", target: destination.target, baseline, submitted: parsed.data,
+              ...(boundaryUpdates?.length ? { boundaryUpdates: [...boundaryUpdates] } : {}) },
               project, JSON.stringify(["api", destination.target]), baseline.contract.metadata.name, receipt => {
                 if (session.buffers[path] !== buffer || this.user?.id !== context.ownerId || session.baseUrl && this.activeBaseUrl !== session.baseUrl) return;
                 const actual=receipt.project&&locateOnlineApi(receipt.project,path.slice(context.scope.projectId.length+1))?.asset;
@@ -1085,7 +1097,9 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
               }, buffer);
             return;
           }
-          const content = stringifyYaml(JSON.parse(JSON.stringify(parsed.data)) as Record<string, unknown>);
+          const reviewed = boundaryUpdates?.length ? applyEditedContractChoices(JSON.parse(buffer.snapshot), parsed.data,
+            { models: [], components: [] }, boundaryUpdates) : parsed.data;
+          const content = stringifyYaml(JSON.parse(JSON.stringify(reviewed)) as Record<string, unknown>);
           const outcome = await api.onlineFilePut({
             workspaceId: wsId,
             path,
@@ -1096,7 +1110,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           if (outcome.outcome === "pushed") {
             delete buffer.conflict;
             buffer.version = outcome.result.version;
-            accept(parsed.data);
+            accept(reviewed);
           } else {
             buffer.conflict = outcome.conflict;
             delete buffer.conflictReloadFailed;

@@ -7,9 +7,46 @@ import BodyFileField from "../../../src/renderer/src/components/BodyFileField.vu
 import CaseRequestFields from "../../../src/renderer/src/components/CaseRequestFields.vue";
 import type { RequestBody } from "@apicc/core/schema";
 import type { DebugFileReference } from "../../../src/shared/types.js";
-import { bodyFilePickerKey } from "../../../src/renderer/src/components/bodyRuleDrafts.js";
+import { bodyFilePickerKey, boundFileSizeKey } from "../../../src/renderer/src/components/bodyRuleDrafts.js";
 const picker=vi.fn<()=>Promise<DebugFileReference|null>>();
+it("reports binary bounds for known bytes, typed paths and MIME type without changing their values",async()=>{
+  const target=reactive({kind:"binary" as const,file:{path:""},contentType:"application/octet-stream",
+    upload:{minBytes:2,maxBytes:5,extensions:[".bin"],mediaTypes:["application/octet-stream"]}});
+  const debugPickFile=vi.fn<()=>Promise<DebugFileReference|null>>();
+  const { i18n }=createI18nInstance();i18n.global.locale.value="zh-CN";
+  const view=mount(BodyFileField,{props:{target,api:{debugPickFile},readOnly:false},global:{plugins:[i18n]}});
+  const warning=()=>view.get('[data-testid="file-constraints"]').text();
+  for(const [size,problem] of [[0,"小于"],[1,"小于"],[6,"大于"],[5,""]] as const){
+    debugPickFile.mockResolvedValueOnce({path:"fixtures/demo.bin",name:"demo.bin",size});
+    await view.get('[data-testid="body-binary-pick"]').trigger("click");await flushPromises();
+    if(problem)expect(warning()).toContain(problem);else expect(warning()).not.toMatch(/大于|小于/);
+    expect(target.file).toEqual({path:"fixtures/demo.bin"});
+  }
+  await view.get('[data-testid="body-binary-path"]').setValue("fixtures/wrong.txt");
+  await view.get('[data-testid="body-binary-content-type"]').setValue("text/plain");
+  expect(warning()).toContain("扩展名不符");
+  expect(warning()).toContain("媒体类型不符");
+  expect(warning()).toContain("大小待");
+  expect(warning()).toContain(".bin");
+  expect(warning()).toContain("application/octet-stream");
+  expect(target.file.path).toBe("fixtures/wrong.txt");
+  expect(target.contentType).toBe("text/plain");
+  i18n.global.locale.value="en";await flushPromises();
+  expect(warning()).toContain("Extension mismatch");
+});
 enableAutoUnmount(afterEach);
+it("uses the online binding for exact paths only and distinguishes missing metadata from zero bytes",async()=>{
+  const target=reactive({kind:"binary" as const,file:{path:"demo.bin"},upload:{minBytes:2,maxBytes:5}});
+  const { i18n }=createI18nInstance();i18n.global.locale.value="zh-CN";
+  const view=mount(BodyFileField,{props:{target,online:true,readOnly:false},global:{
+    plugins:[i18n],provide:{[boundFileSizeKey as symbol]:(path:string)=>path==="demo.bin"?0:undefined},
+  }});
+  expect(view.text()).toContain("0 B");
+  expect(view.text()).toContain("小于");
+  await view.get('[data-testid="body-binary-path"]').setValue("other.bin");
+  expect(view.text()).not.toContain("0 B");
+  expect(view.text()).toContain("大小待");
+});
 const field=()=>reactive({kind:"file" as const, file:{path:""},filename:"custom.txt",contentType:"text/plain"});
 function setup(){
   const debugPickFile=vi.fn<()=>Promise<DebugFileReference|null>>();

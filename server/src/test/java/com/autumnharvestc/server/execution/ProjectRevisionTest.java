@@ -8,6 +8,31 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class ProjectRevisionTest extends JobsFixture {
+    @Test void aMovedProjectRetainsHistoryButNotConfirmationsFromItsPreviousGroup() throws Exception {
+        var f=fixture();
+        String bearer="Bearer "+f.token(), path=f.url()+"/revisions/1";
+        member(f,put(f.url()+"/assets"),Map.of("expectedVersion","1","format","contract-files-v1",
+            "contractProjectId",f.assets().path("contractProjectId").asText(),
+            "changes",List.of(Map.of("path","project.yaml","content","name: changed\n")),"deletes",List.of()))
+            .andExpect(status().isOk());
+        String group=body(member(f,post("/api/v1/workspaces/"+f.ws()+"/groups"),Map.of("name","history-"+f.project()))
+            .andExpect(status().isCreated())).get("id").asText();
+        member(f,post(f.url()+"/move"),Map.of("groupId",group)).andExpect(status().isNoContent());
+        mvc.perform(get(path).header("Authorization",bearer).param("expectedGroupId",f.group()))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("project_scope_conflict"));
+        mvc.perform(get(path).header("Authorization",bearer).param("expectedGroupId",group))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.groupId").value(f.group()));
+        member(f,post(path+"/checkpoint"),Map.of("name","old","expectedGroupId",f.group())).andExpect(status().isConflict());
+        member(f,post(path+"/restore"),Map.of("expectedVersion","2","expectedGroupId",f.group())).andExpect(status().isConflict());
+        member(f,post(path+"/restore"),Map.of("expectedVersion","2")).andExpect(status().isConflict());
+        member(f,post(path+"/checkpoint"),Map.of("name","moved","expectedGroupId",group)).andExpect(status().isNoContent());
+        member(f,post(path+"/unpin"),Map.of("name","moved","expectedGroupId",f.group())).andExpect(status().isConflict());
+        member(f,post(path+"/unpin"),Map.of("name","moved","expectedGroupId",group)).andExpect(status().isNoContent());
+        member(f,post(path+"/restore"),Map.of("expectedVersion","2","expectedGroupId",group))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.version").value("3")).andExpect(jsonPath("$.groupId").value(group));
+        mvc.perform(get(path).header("Authorization",bearer).param("expectedGroupId",group))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.groupId").value(f.group()));
+    }
     @Test void checkpointsAreImmutableAndRestoreCreatesANewVersionWithAnUndoPoint() throws Exception {
         var f=fixture();
         String url=f.url()+"/revisions";

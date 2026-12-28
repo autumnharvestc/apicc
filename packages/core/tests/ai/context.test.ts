@@ -200,6 +200,50 @@ describe("AI contract safety projection", () => {
   it.each([0, -1, 1.5, NaN])("rejects_invalid_context_budget: %s", maxContextBytes => {
     expect(() => prepareAiContext({ ...contractInput(), maxContextBytes })).toThrow(/context-budget-invalid/);
   });
+  it.each(["local", "online"] as const)("labels identical, edited, restored and reused editor data against the %s snapshot", kind => {
+    const input = contractInput();
+    if (kind === "online") input.source = {
+      ...input.source, kind, serverIdentity: "srv", memberIdentity: "member", workspaceId: "w",
+      groupId: "g", serverProjectId: "p", projectVersion: "v1",
+    };
+    const saved = input.snapshot.project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const contract = ApiContractSchema.parse(saved.contract);
+    input.source.editRevision = 4;
+    input.currentDraft = { locator: input.target, contract, documentation: saved.documentation, editRevision: 4 };
+    const original = prepareAiContext(input);
+    expect(original.source).toMatchObject({ editor: "api", unsaved: false });
+    contract.metadata.name = "history-reuse";
+    expect(inspectAiContextChoices(input).source.unsaved).toBe(true);
+    expect(prepareAiContext(input).resource?.api).toBe("history-reuse");
+    contract.metadata.name = saved.contract.metadata.name;
+    expect(prepareAiContext(input).source.unsaved).toBe(false);
+    input.currentDraft.documentation = "updated documentation";
+    expect(prepareAiContext(input).source.unsaved).toBe(true);
+  });
+  it("compares a field suggestion only to the matching saved case override, including scope", () => {
+    const input = contractInput();
+    const project = createContractExecutionProject("https://api.example.com");
+    const api = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+    const request = structuredClone(api.contract.request);
+    if (request.protocol !== "http") throw new Error("requires-http");
+    request.path = "/case-only";
+    api.cases[0]!.requestOverride = request;
+    input.snapshot = createProjectSnapshot(project);
+    input.context = input.snapshot.context;
+    input.source.definitionRevision = input.snapshot.definitionRevision;
+    const contract = ApiContractSchema.parse({ ...api.contract, request });
+    const requestCase = { caseId: ids.case, scope: "base", override: true };
+    input.currentDraft = { locator: input.target, contract, requestCase, editRevision: 0 };
+    expect(prepareAiContext(input).source).toMatchObject({ editor: "case", unsaved: false });
+    requestCase.scope = "other";
+    expect(prepareAiContext(input).source.unsaved).toBe(true);
+    requestCase.scope = "base";
+    requestCase.override = false;
+    contract.request = structuredClone(api.contract.request);
+    expect(prepareAiContext(input).source.unsaved).toBe(true);
+    delete input.currentDraft.requestCase;
+    expect(prepareAiContext(input).source.unsaved).toBe(false);
+  });
   it("uses_valid_current_contract_draft_only_and_marks_edit_revision_unsaved", () => {
     const input = contractInput(); input.source.editRevision = 2;
     const contract = ApiContractSchema.parse(structuredClone(input.snapshot.project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract));

@@ -1,15 +1,17 @@
 <script lang="ts">
 import { shallowReactive } from "vue";
 import type { ApiccApi, DebugFileReference } from "../../../shared/types.js";
+import type { UploadConstraints } from "@apicc/core/schema";
 // A picked file is local UI information. The path alone cannot establish the
 // size of the file currently available on an executor.
 const picks = shallowReactive(new WeakMap<object, DebugFileReference>());
 </script>
 <script setup lang="ts">
-import { computed, ref, toRaw, onBeforeUnmount, watch } from "vue";
+import { computed, inject, ref, toRaw, onBeforeUnmount, watch } from "vue";
+import { boundFileSizeKey } from "./bodyRuleDrafts.js";
 import { useI18n } from "vue-i18n";
-type FileTarget={kind:"binary"|"file"; file:{path:string;sampleBytes?:number}; filename?:string; contentType?:string};
-const props=defineProps<{target:FileTarget;api?:Pick<ApiccApi,"debugPickFile">;readOnly:boolean;index?:number;design?:boolean;contextKey?:string;online?:boolean;caseOverride?:boolean}>();
+type FileTarget={kind:"binary"|"file"; file:{path:string;sampleBytes?:number}; filename?:string; contentType?:string; upload?:UploadConstraints};
+const props=defineProps<{target:FileTarget;api?:Pick<ApiccApi,"debugPickFile">;readOnly:boolean;copyable?:boolean;index?:number;design?:boolean;contextKey?:string;online?:boolean;caseOverride?:boolean}>();
 const {t,locale}=useI18n();
 const zh=computed(()=>locale.value==="zh-CN");
 const info=computed(()=>{
@@ -17,6 +19,34 @@ const info=computed(()=>{
   return pick?.path===props.target.file.path ? pick : undefined;
 });
 const name=computed(()=>info.value?.name || props.target.file.path.split(/[\\/]/).at(-1));
+const boundFileSize=inject(boundFileSizeKey,undefined);
+const knownSize=computed(()=>props.target.file.sampleBytes??(props.online?boundFileSize?.(props.target.file.path):info.value?.size));
+const feedback=computed(()=>{
+  const {upload,filename,contentType}=props.target;
+  if(!upload)return;
+  const {minBytes:min,maxBytes:max,extensions,mediaTypes}=upload;
+  const rules:string[]=[], warnings:string[]=[];
+  const size=knownSize.value;
+  if(min!==undefined||max!==undefined){
+    rules.push((min!==undefined&&max!==undefined?`${min}–${max}`:min!==undefined?`≥ ${min}`:`≤ ${max}`)+" B");
+    if(size===undefined)warnings.push(zh.value?"大小待执行端核对":"Size unknown until execution");
+    else if(min!==undefined&&size<min)warnings.push(zh.value?"小于最小大小":"Below minimum size");
+    else if(max!==undefined&&size>max)warnings.push(zh.value?"大于最大大小":"Above maximum size");
+  }
+  if(extensions?.length){
+    rules.push(extensions.join(", "));
+    const actual=filename||name.value;
+    if(!actual||actual.includes("{{"))warnings.push(zh.value?"扩展名待核对":"Extension unknown");
+    else if(!extensions.some(ext=>actual.toLowerCase().endsWith(ext.toLowerCase())))warnings.push(zh.value?"扩展名不符":"Extension mismatch");
+  }
+  if(mediaTypes?.length){
+    rules.push(mediaTypes.join(", "));
+    const actual=contentType?.split(";")[0]?.trim().toLowerCase();
+    if(!actual||actual.includes("{{"))warnings.push(zh.value?"媒体类型待核对":"Media type unknown");
+    else if(!mediaTypes.some(type=>type.toLowerCase()===actual))warnings.push(zh.value?"媒体类型不符":"Media type mismatch");
+  }
+  return rules.length?{rules,warnings}:undefined;
+});
 const pathLabel=computed(()=>t(props.online?"quality.boundFile":props.caseOverride?"quality.caseMaterial":"design.filePath"));
 const absolute=computed(()=>props.online && /^(?:[A-Za-z]:|[\\/])/.test(props.target.file.path));
 const test=(key:string)=>props.caseOverride ? "case-file-"+key : props.index===undefined ? "body-binary-"+key :
@@ -52,23 +82,28 @@ async function choose(){
   <div class="body-file">
     <div class="line">
       <span class="file" :title="target.file.path">{{ target.file.sampleBytes!==undefined ? (zh?'受控样例':'Controlled sample') : name || t('debugLoop.noFileSelected') }}</span>
-      <span v-if="target.file.sampleBytes!==undefined" class="size">{{target.file.sampleBytes}} B</span>
-      <span v-else-if="info" class="size">{{ info.size.toLocaleString(locale) }} B</span>
+      <span v-if="knownSize!==undefined" class="size">{{ knownSize.toLocaleString(locale) }} B</span>
       <button type="button" v-if="api" :data-testid="test('pick')" :disabled="readOnly || busy" @click="choose">{{ name || target.file.sampleBytes!==undefined ? (zh?'更换':'Replace') : t('debugLoop.chooseFile') }}</button>
       <button type="button" v-if="target.file.path || target.file.sampleBytes!==undefined" :data-testid="test('clear')" :disabled="readOnly" @click="replace('')">{{zh?'移除':'Remove'}}</button>
+    </div>
+    <div v-if="feedback" class="constraints" role="status" data-testid="file-constraints">
+      <span>{{ zh ? "文件约束" : "File rules" }} · {{ feedback.rules.join(' · ') }}</span>
+      <span v-if="feedback.warnings.length">{{ feedback.warnings.join(' · ') }}</span>
     </div>
     <span v-if="absolute" role="alert">{{zh?'在线执行无法使用本机绝对路径。请在项目材料中绑定文件，填入项目相对路径。':'Online runs cannot use absolute local paths. Bind the file in Project materials and enter its project-relative path.'}}</span>
     <details :open="caseOverride || index===undefined || !api">
       <summary>{{zh?'文件与媒体类型':'File and media type'}}</summary>
-      <label>{{pathLabel}}<input :data-testid="test('path')" :disabled="readOnly" :value="target.file.path" @input="replace(($event.target as HTMLInputElement).value)"></label>
-      <label v-if="target.kind==='file'">{{t('debugLoop.filename')}}<input v-model="target.filename" :placeholder="t('debugLoop.filename')" :disabled="readOnly" :data-testid="test('filename')"></label>
-      <label>{{t('design.contentType')}}<input v-model="target.contentType" :disabled="readOnly" :data-testid="test('content-type')"></label>
+      <label>{{pathLabel}}<input :data-testid="test('path')" :readonly="copyable" :disabled="readOnly && !copyable" :value="target.file.path" @input="replace(($event.target as HTMLInputElement).value)"></label>
+      <label v-if="target.kind==='file'">{{t('debugLoop.filename')}}<input v-model="target.filename" :placeholder="t('debugLoop.filename')" :readonly="copyable" :disabled="readOnly && !copyable" :data-testid="test('filename')"></label>
+      <label>{{t('design.contentType')}}<input v-model="target.contentType" :readonly="copyable" :disabled="readOnly && !copyable" :data-testid="test('content-type')"></label>
     </details>
     <span v-if="error" role="alert">{{ error }}</span>
   </div>
 </template>
 <style scoped>
 .body-file{display:grid;gap:4px;min-width:0;max-width:660px}
+.constraints{display:grid;gap:3px;color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
+.constraints span + span{color:var(--warn)}
 .line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .file{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 summary,.size{color:var(--text-muted);font-size:12px}

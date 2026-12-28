@@ -171,6 +171,16 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
         return !!draft && draft.content !== draft.snapshot;
       },
 
+      sessionDraftInputs(key: string) {
+        const session = editor.sessions[key];
+        if (!session) return;
+        const draft = this.drafts[key];
+        return {
+          document: draft?.editorGeneration === session.generation ? draft : undefined,
+          controls: this.controlDrafts[sessionIdentity(session)],
+        };
+      },
+
       reconcileDiskDrafts(root: string): void {
         for (const [key, draft] of Object.entries(this.drafts)) {
           const session = editor.sessions[key];
@@ -187,9 +197,12 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
 
       abandonDiskDraft(key: string): void {
         const session = editor.sessions[key];
-        if (!session) return;
+        if (session) this.discardSessionDrafts(key, session);
+      },
+
+      discardSessionDrafts(key: string, session: NonNullable<Editor["sessions"][string]>): void {
         this.evictControlDrafts(session);
-        delete this.drafts[key];
+        if (this.drafts[key]?.editorGeneration === session.generation) delete this.drafts[key];
         if (this.activeKey === key) this.load();
       },
 
@@ -251,7 +264,7 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
         }
       },
 
-      async save(): Promise<void> {
+      async save(boundaryUpdates?: string[]): Promise<void> {
         const key = this.activeKey;
         const locator = editor.locator;
         const session = key ? editor.sessions[key] : undefined;
@@ -269,7 +282,8 @@ export function useDesignStore(api: ApiccApi, editor: Editor) {
         const activeAsset = editor.api;
         if (!activeAsset) return;
         activeAsset.documentation = submittedContent;
-        await editor.save();
+        if (boundaryUpdates?.length) await editor.save(boundaryUpdates);
+        else await editor.save();
         const originalDraft = this.drafts[key];
         if (editor.sessions[key]?.generation === editorGeneration && editor.sessions[key]?.diskEpoch === diskEpoch) {
           if (originalDraft?.generation === generation && originalDraft.editorGeneration === editorGeneration) {

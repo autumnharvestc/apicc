@@ -9,6 +9,7 @@ import { labelOnlineProjectTree } from "../../../src/renderer/src/onlineDirector
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import { useOnlineDirectory } from "../../../src/renderer/src/stores/onlineDirectory.js";
+import { editBodyKind } from "../../../src/renderer/src/lib/requestBody.js";
 import { ContractProjectSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineExecutionContext, OnlineProjectView } from "../../../src/shared/online/execution.js";
@@ -69,6 +70,27 @@ describe("online project directory", () => {
     } finally { online.execution.setVisible(false); }
   });
 
+  it("keeps a new online request dirty while a hidden body contains edits and clears it only after undo", () => {
+    const { online, createDirectory } = setup();
+    const directory = createDirectory();
+    try {
+      directory.start("api", root);
+      const request = directory.draft.value!.request;
+      if (request.protocol !== "http") throw Error("HTTP expected");
+      request.body = editBodyKind(request.body, "json");
+      if (request.body.kind !== "json") throw Error("JSON expected");
+      request.body.content = '{"unsaved":true}';
+      request.body = editBodyKind(request.body, "none");
+      expect(directory.dirty.value).toBe(true);
+      expect(directory.tabHasDraft({ baseUrl: url, ownerId: "7", workspaceId: "11", projectId: "33" })).toBe(true);
+      request.body = editBodyKind(request.body, "json");
+      expect(request.body).toMatchObject({ content: '{"unsaved":true}' });
+      if (request.body.kind !== "json") throw Error("JSON expected");
+      request.body.content = "";
+      request.body = editBodyKind(request.body, "none");
+      expect(directory.dirty.value).toBe(false);
+    } finally { online.execution.setVisible(false); }
+  });
   it("distinguishes a blank draft from a changed save destination and protects pending writes by project", async () => {
     const { online, createDirectory } = setup();
     const directory = createDirectory();
@@ -299,6 +321,91 @@ describe("online project directory", () => {
       online.execution.project!.name = "Same-version local edit";
       expect(online.execution.acceptDirectoryView(context, accepted)).toBe(true);
       expect(online.execution.project?.name).toBe("Same-version local edit");
+    } finally { online.execution.setVisible(false); }
+  });
+
+  it("scopes refusal references to the confirmed directory action, including late replies after leaving", async () => {
+    const { online, createDirectory, selected } = setup();
+    const directory = createDirectory(), collectionId = crypto.randomUUID();
+    const project = ContractProjectSchema.parse({ id: crypto.randomUUID(), name: "Project", globals: {}, collections: [{ id: collectionId, name: "模块" }] });
+    const loaded: OnlineProjectView = { ...blank, project, assets: { ...blank.assets, format: "contract-files-v1", contractProjectId: project.id, version: "1" } };
+    online.execution.acceptDirectoryView(context, loaded);
+    const module: OnlineTreeNodeDTO = { source: "online", kind: "collection", id: `33/collections/${collectionId}`, key: "module", label: "模块" };
+    const references = [{ kind: "workflow" as const, id: crypto.randomUUID(), name: "Flow" },
+      { kind: "stress-plan" as const, id: crypto.randomUUID(), name: "Load" }];
+    const write = vi.spyOn(online, "writeDirectory").mockResolvedValue({ result: { status: "referenced", view: loaded, references }, current: true, refreshed: false });
+    try {
+      directory.start("api", root);
+      const draft = directory.draft.value!;
+      draft.name = "keep unsaved";
+      directory.start("delete", module);
+      await directory.confirmName(null);
+      expect(directory.error.value).toBe("referenced");
+      expect(directory.references.value).toEqual(references);
+      directory.dismissReferences();
+      expect(directory.error.value).toBe("");
+      expect(directory.references.value).toEqual([]);
+      directory.start("delete", module);
+      const pending = directory.confirmName(null);
+      directory.dismissReferences();
+      await pending;
+      expect(directory.references.value).toEqual([]);
+      expect(directory.error.value).toBe("");
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(directory.draft.value).toBe(draft);
+      expect(draft.name).toBe("keep unsaved");
+      expect(selected).not.toHaveBeenCalled();
+    } finally { online.execution.setVisible(false); }
+  });
+
+  it("XR-09 uses the original delete confirmation for recovered receipts and protects hidden input and replacement tabs", async () => {
+    const { online, createDirectory } = setup();
+    const directory = createDirectory();
+    const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
+    const collection = project.collections[0]!;
+    const api = collection.apis[0]!;
+    api.contract.request = { protocol:"http", method:"GET", path:"/", baseUrl:"", query:[], headers:[],
+      pathParams:[], cookies:[], auth:{kind:"none"}, body:{kind:"none"} };
+    const loaded: OnlineProjectView = { ...blank, project, assets: { ...blank.assets, format:"contract-files-v1", contractProjectId:project.id, version:"1" } };
+    online.execution.acceptDirectoryView(context, loaded);
+    const module: OnlineTreeNodeDTO = { source:"online", kind:"collection", id:`33/collections/${collection.id}`, key:"module", label:"Module" };
+    const session = online.sessions["11"]!;
+    const open = (path: string) => {
+      session.buffers[path] = { kind:"api", path, api:structuredClone(api), snapshot:JSON.stringify(api), raw:"", problems:[], version:1, loading:false };
+      return session.buffers[path]!;
+    };
+    const first = open(module.id + "/apis/" + api.contract.id + "/api.yaml");
+    const replaced = open(module.id + "/apis/replaced/api.yaml");
+    const unchanged = open(module.id + "/folders/nested/apis/unchanged/api.yaml");
+    const unrelated = open("34/collections/" + collection.id + "/apis/other/api.yaml");
+    session.activeEditorPath = first.path;
+    const gone = { ...loaded, project:{ ...project, collections:[] }, assets:{ ...loaded.assets, version:"2" } };
+    const write = vi.spyOn(online, "writeDirectory").mockResolvedValueOnce({ result:{status:"unknown"}, current:true, refreshed:false })
+      .mockResolvedValueOnce({result:{status:"saved", recovered:true, path:"", view:gone}, current:false, refreshed:true});
+    try {
+      directory.start("delete", module);
+      await directory.confirmName(null);
+      expect(directory.structurePending.value).toBe(true);
+      const request = first.api!.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP fixture required");
+      request.body = editBodyKind(request.body, "json");
+      if (request.body.kind !== "json") throw Error("JSON fixture required");
+      request.body.content = '{"later":true}';
+      request.body = editBodyKind(request.body, "none");
+      expect(JSON.stringify(first.api)).toBe(first.snapshot);
+      const next = open(replaced.path!);
+      next.controlDrafts = { "responses.example": { value:"[", error:"Invalid JSON" } };
+      await directory.reconcileStructure();
+      expect(write.mock.calls[1]?.[0]).toMatchObject({ verifyOnly:true });
+      expect(directory.structurePending.value).toBe(false);
+      expect(online.editorRemoved).toBe(true);
+      expect(online.canEdit(first.path)).toBe(false);
+      expect(editBodyKind(request.body, "json")).toMatchObject({ content:'{"later":true}' });
+      expect(session.buffers[replaced.path!]).toBe(next);
+      expect(next.removed).toBe(true);
+      expect(session.buffers[unchanged.path!]).toBeUndefined();
+      expect(session.buffers[unrelated.path!]).toBe(unrelated);
+      expect(unrelated.removed).toBeUndefined();
     } finally { online.execution.setVisible(false); }
   });
 

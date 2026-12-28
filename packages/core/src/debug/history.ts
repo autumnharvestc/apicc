@@ -196,8 +196,8 @@ export function createDebugHistoryStore(options: DebugHistoryStoreOptions) {
   async function listTasks(key: string) {
     const projectKey = parseOwnerKey(key);
     const {summaries} = await scan();
-    return summaries.filter(row => row.taskProject === projectKey).map(({historyId,runId,createdAt,apiName,caseName,result}) =>
-      ({historyId, runId, createdAt, apiName, caseName, result}));
+    return summaries.filter(row => row.taskProject === projectKey).map(({historyId,runId,createdAt,apiName,caseName,result,rowIndex}) =>
+      ({historyId, runId, createdAt, apiName, caseName, result, ...(rowIndex === undefined ? {} : {rowIndex})}));
   }
   async function scan(ownerKey?:string) {
     const root = await canonicalRoot(false);

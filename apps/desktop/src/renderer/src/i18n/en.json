@@ -187,6 +187,7 @@
     "suiteLimit": "Cannot bound the execution count or more than 50,000 executions",
     "executions": "{n} planned",
     "fileRows": "Row count depends on the file at the execution location",
+    "allCaseRows": "All rows",
     "oneRow": "Row {n} only",
     "allRows": "All {n} rows",
     "range": "Run scope",
@@ -353,6 +354,7 @@
     "fileUnavailable": "Cannot read the request file. Check the path and access permissions."
   },
   "runImprovements": {
+    "useSavedVersion": "Use saved version {revision} once and keep my draft",
     "search": "Search modules, APIs, paths or cases",
     "reveal": "Show selection",
     "hidden": "Selected target is hidden",
@@ -820,6 +822,14 @@
     }
   },
   "testing": {
+    "invalidField": "Invalid JSON or unexpected structure. Correct this field or discard the invalid text.",
+    "resetField": "Discard invalid text",
+    "boundInput": "Bound fields use dataset values. Remove the binding before setting a fixed value.",
+    "invalidBinding": "The request no longer matches its dataset bindings. Restore the bound fields or remove the bindings first.",
+    "staleCase": "The API or case changed. Resolve your drafts and reopen the API.",
+    "cancelPreview": "Cancel preview",
+    "importAppendLimit": "Showing only the first {limit} rows. Apply to append all {count} rows.",
+    "importReplaceLimit": "Showing only the first {limit} rows. Apply to replace the table with all {count} rows.",
     "exportSaved": "Export uses the saved version",
     "previewTitle": "Scope and size",
     "caseData": "Case data", "externalFile": "Legacy local file reference", "externalFileHint": "External JSON cells must remain strings. Relative paths resolve from the workspace root. Legacy empty files execute once without data.",
@@ -961,6 +971,7 @@
       "saved": "Saved {name}.",
       "written": "Saved {name}.",
       "converged": "The server already contains the changes to {name}.",
+      "superseded": "A previous save of {name} was acknowledged. Review the latest version and your draft.",
       "recovered": "Verified that the server saved the changes to {name}.",
       "conflict": "{name} has a conflict. Your draft is retained.",
       "busy": "A save for {name} is still in progress.",
@@ -1067,10 +1078,18 @@
   "requestTabs": {
     "title": "Requests",
     "freeName": "Free request",
+    "draftCopy": "Draft copy",
+    "savedCopy": "Saved version copy",
+    "independent": "No module or folder inheritance until saved",
     "freeShort": "Free",
     "assetShort": "API",
     "newFree": "New HTTP request",
-    "closeConfirm": "Unsaved changes or running requests in this request tab will be discarded. Close this tab?"
+    "closeCount": "Close request tabs ({count})?",
+    "stopOnClose": "Running, closing will cancel this request",
+    "stopAndClose": "Stop and close",
+    "cancelDeclined": "Cancellation of “{name}” was not confirmed. Check the open tab and try again.",
+    "closeChanged": "The contents or execution of “{name}” changed. Review it before closing.",
+    "keepProject": "“{name}” still has requests to review. The project and drafts stay open."
   },
   "debugLoop": {
     "freeSaveCollapseModule": "Hide module form",
@@ -1873,6 +1892,8 @@
     },
     "headerValue": "Header value",
     "errorCodes": {
+      "response-invalid": "The service returned an empty or invalid response. Check the model and protocol.",
+      "ai-probe-invalid": "The service responded, but the model failed the structured response check. Verify the model and output format.",
       "credential-attached": "Remove the device credential first.",
       "connection-in-use": "Migrate or remove linked models first.",
       "credential-cleanup-failed": "Credential detached. Encrypted device data could not be cleared. Revoke the key at the provider and reload settings.",
@@ -2065,7 +2086,7 @@
     "saved": "Configuration saved",
     "test": "Test Connection",
     "testing": "Testing…",
-    "testOk": "Connection successful",
+    "testOk": "Connection successful. This check covers connectivity and a simple structured response only. Task quality remains untested.",
     "testFail": "Connection failed",
     "baseUrlRequired": "Enter the base URL",
     "modelRequired": "Enter the model",
@@ -2157,6 +2178,8 @@
     "editRevision": "Draft edit generation",
     "draftState": "Draft state",
     "unsavedDraft": "Unsaved draft",
+    "currentEditor": "Current editor",
+    "caseEditor": "Current case override",
     "savedSource": "Saved source",
     "projectVersion": "Project version",
     "observationSource": "Observation report source",
@@ -2719,7 +2742,8 @@
       "saved-copy": "The original API was saved. This copy retains other protocol drafts or debug settings. Choose a destination to save it separately.",
       "referenced": "This item is still in use. Resolve these references first."
     },
-    "deleteImpact": "Deletion cannot be undone. Contained request tabs and their unsaved edits will also be closed.",
+    "deleteImpact": "Deletion cannot be undone. This closes the affected request tabs and discards edits present when you confirm.",
+    "removedDraft": "This API was deleted. Your unsaved input is available here for review. You cannot send or save it. Copy what you need before closing this tab.",
     "referenceKinds": {
       "workflow": "Workflow",
       "suite": "Test suite",

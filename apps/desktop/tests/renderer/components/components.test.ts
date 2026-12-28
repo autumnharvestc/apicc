@@ -24,6 +24,7 @@ import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import { useTreeStore } from "../../../src/renderer/src/stores/tree.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
+import { useDesignStore } from "../../../src/renderer/src/stores/design.js";
 import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
 import { useWorkflowDesignStore } from "../../../src/renderer/src/stores/workflowDesign.js";
@@ -1372,6 +1373,61 @@ describe("RequestEditor", () => {
     await flushPromises();
     return { ...context, trace, testCase, apiNode };
   }
+
+  it("载入用例前可保留未解析的原文，确认仅清除当前请求控件并保留响应草稿", async () => {
+    const { wrapper, editor, api, trace } = await linkedCaseFixture();
+    const controls = useDesignStore(api, editor);
+    await wrapper.setProps({ designControls: controls } as never);
+    const path = "contract.request.body.schema.example";
+    controls.setControlDraft(path, "[", "invalid");
+    controls.setControlDraft("contract.responses.0.example", "{", "invalid");
+    await flushPromises();
+    await expectBody("linked-case-load").trigger("click");
+    expect(expectBody("linked-case-warning").text()).toContain("控件原文");
+    await expectBody("linked-case-cancel").trigger("click");
+    expect(controls.activeControlDrafts[path]?.value).toBe("[");
+    await expectBody("linked-case-load").trigger("click");
+    controls.setControlDraft(path, "[1,", "invalid");
+    await flushPromises();
+    expect(bodyHas("linked-case-confirm")).toBe(false);
+    await expectBody("linked-case-load").trigger("click");
+    await expectBody("linked-case-confirm").trigger("click");
+    expect(controls.activeControlDrafts).toEqual({ "contract.responses.0.example": { value: "{", error: "invalid" } });
+    expect(editor.api!.contract.request.path).toBe("/case-only");
+    expect(trace.invocations).toHaveLength(0);
+  });
+
+  it("自由请求保留结构原文并阻止无效输入另存，修正后恢复入口", async () => {
+    const saveFreeRequest = vi.fn();
+    const { workspace, editor, wrapper } = await mountWith(RequestEditor, { saveFreeRequest });
+    const { project } = seededProjectAndApi(workspace);
+    const tab = { root: workspace.root!, tabId: "raw-free", generation: 1, project: project.locator,
+      source: { kind: "free" as const, project: project.locator, draftId: randomUUID() } };
+    await editor.loadFreeRequestTab(tab);
+    await wrapper.setProps({ requestTab: tab, projectLocator: project.locator, projectNode: project } as never);
+    await wrapper.get('[data-testid="editor-full-url"]').setValue("https://example.test/valid");
+    await wrapper.get('[data-testid="tab-body"]').trigger("click");
+    chooseBodyKind(wrapper, "json");
+    await flushPromises();
+    await wrapper.get('[data-testid="body-structure"]').trigger("click");
+    await wrapper.get('[data-testid="schema-add"]').trigger("click");
+    const example = wrapper.get<HTMLInputElement>('[data-testid="schema-example"]');
+    await example.setValue('{"first":true}');
+    await example.setValue("[");
+    expect(example.element.value).toBe("[");
+    expect(editor.activeFreeSession?.controlDrafts).toEqual(expect.objectContaining({
+      "contract.request.body.schema.example": expect.objectContaining({ value: "[" }),
+    }));
+    const save = wrapper.get('[data-testid="save-free-btn"]');
+    expect(save.attributes("disabled")).toBeDefined();
+    await save.trigger("click");
+    expect(bodyHas("free-save-submit")).toBe(false);
+    expect(saveFreeRequest).not.toHaveBeenCalled();
+    await example.setValue('{"second":true}');
+    await flushPromises();
+    expect(editor.activeFreeSession!.request).toMatchObject({body:{schema:{examples:[{second:true}]}}});
+    expect(save.attributes("disabled")).toBeUndefined();
+  });
 
   it("关联用例载入前展示差异，取消和旧确认保留草稿，确认后仅替换请求副本", async () => {
     const { wrapper, editor, debug, trace, api, apiNode } = await linkedCaseFixture();

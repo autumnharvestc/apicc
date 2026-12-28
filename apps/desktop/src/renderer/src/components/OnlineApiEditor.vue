@@ -5,6 +5,7 @@ import { addressError, protocolBaseUrl, splitPath } from "../lib/requestAddress.
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import { inject } from "vue";
 import CopyTargetImpact from "./CopyTargetImpact.vue";
+import ContractImpactReview from "./ContractImpactReview.vue";
 import EffectiveSettings from "./EffectiveSettings.vue";
 import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
@@ -40,7 +41,7 @@ const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
   api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected"|"protocolMarket">>;
   titlePath?: string;
-  draft?: ProtocolDraftOwner & { copy?:import("@apicc/core").ApiAsset;copySourceId?:string;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
+  draft?: ProtocolDraftOwner & { copy?:import("@apicc/core").ApiAsset;copySourceId?:string;copyFromDraft?:boolean;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
   draftWritable?: boolean;
   targets?: Array<{ target: OnlineDirectoryTarget; label: string }>;
 }>();
@@ -77,6 +78,14 @@ const buffer = computed(() => {
 });
 const request = computed<ApiRequest | null>(() => props.draft?.request ?? api.value?.contract.request ?? null);
 const controlOwner = computed(() => props.draft ?? buffer.value);
+const removed = computed(() => !props.draft && !!props.online.editorRemoved);
+const removedUnavailable = computed(() => {
+  if (!removed.value) return false;
+  const online = props.online;
+  const owner = online.activeWorkspaceId ? online.sessions[online.activeWorkspaceId] : undefined;
+  return !online.loggedIn || online.sessionLocked || !online.user || !owner || owner.ownerId !== online.user.id
+    || owner.baseUrl !== online.activeBaseUrl || online.execution.projectAccessLost;
+});
 const controlDrafts = computed(() => controlOwner.value?.controlDrafts ?? {});
 const invalidControlDrafts = computed(() => !!controlOwner.value && !!request.value && invalidApiControlDrafts(controlOwner.value, request.value.protocol));
 const writable = computed(() => props.draft ? !!props.draftWritable && !props.draft.busy && !props.draft.pending : props.online.canEdit(props.online.editorPath));
@@ -191,6 +200,7 @@ watch([contextKey, () => props.draft, () => props.online.editorDirty, () => !!ad
   clearTimeout(savedTimer);
 });
 
+const impacts = ref<InstanceType<typeof ContractImpactReview>>();
 async function onSave() {
   if (!writable.value || invalidControlDrafts.value || addressError(request.value)) return;
   if (props.draft) { emit("save-draft"); return; }
@@ -198,7 +208,11 @@ async function onSave() {
   const address = () => [online.activeBaseUrl, online.user?.id, online.activeWorkspaceId, online.editorPath].join("\u0000");
   const captured = address();
   const formal = online.execution?.view?.assets.format === "contract-files-v1";
-  await online.saveApi();
+  const pending = impacts.value?.beforeSave();
+  const ids = pending ? await pending : [];
+  if (!ids || !writable.value || invalidControlDrafts.value || captured !== address()) return;
+  if (ids.length) await online.saveApi(ids);
+  else await online.saveApi();
   if (!formal && captured === address() && online.conflict === null && online.error === null && online.editorDirty === false) {
     savedTip.value = true;
     clearTimeout(savedTimer);
@@ -291,13 +305,15 @@ function switchProtocol(protocol: string) {
 
 <template>
   <!-- 空态：未选中任何文件 → 引导文案（含调试/运行边界说明） -->
-  <div v-if="!draft && (!online.editorPath || online.editorKind === 'file')" class="guide-wrap">
+  <div v-if="!draft && (!online.editorPath || online.editorKind === 'file' || removedUnavailable)" class="guide-wrap">
     <EmptyState :text="t('online.editorEmpty')" />
     <p class="guide" data-testid="online-guide">{{ t("online.pullGuide") }}</p>
   </div>
 
   <!-- api.yaml：坏数据 → problems + 原文；好数据 → 表单（只读态禁用） -->
   <section v-else class="editor" data-testid="online-api-editor">
+    <ContractImpactReview v-if="!draft" ref="impacts" :session="buffer" :models="assets.models" :components="assets.components"
+      :context="contextKey" :disabled="!writable || invalidControlDrafts" />
     <template v-if="!draft && online.editorProblems.length">
       <a-alert type="error" show-icon :message="t('online.problemsTitle')" data-testid="online-problems">
         <template #description>
@@ -311,7 +327,11 @@ function switchProtocol(protocol: string) {
 
     <template v-else-if="(draft || api) && request">
       <header class="request-heading">
-        <div class="path-line" :title="displayPath ?? undefined" :data-testid="draft ? undefined : 'online-editor-path'">
+        <p v-if="removed" role="alert" class="contract-invalid" data-testid="online-removed-draft">
+          {{ t("onlineDirectory.removedDraft") }}
+        </p>
+        <div v-else-if="draft?.copy" class="path-line" data-testid="copy-scope">{{t(draft.copyFromDraft?"requestTabs.draftCopy":"requestTabs.savedCopy")}} · {{t("requestTabs.independent")}}</div>
+        <div v-else class="path-line" :title="displayPath ?? undefined" :data-testid="draft ? undefined : 'online-editor-path'">
           <FolderOutlined aria-hidden="true" /><span class="mono">{{ displayPath }}</span>
         </div>
         <div class="name-row">
@@ -327,7 +347,7 @@ function switchProtocol(protocol: string) {
             data-testid="online-editor-name"
             :aria-label="t('debugLoop.freeSaveName')"
             :placeholder="t('debugLoop.freeSaveName')"
-            :disabled="!writable"
+            :readonly="removed" :disabled="!writable && !removed"
           />
           <span v-if="!draft && online.editorDirty" class="dirty" :title="t('wf.unsaved')">●</span>
           <a-tag v-if="draft ? !draftWritable : !writable" data-testid="online-readonly-badge">{{ t("online.readonlyBadge") }}</a-tag>
@@ -347,7 +367,7 @@ function switchProtocol(protocol: string) {
             data-testid="online-editor-base-url"
             :aria-label="t('online.baseUrl')"
             :placeholder="t('online.baseUrl')"
-            :disabled="!writable"
+            :readonly="removed" :disabled="!writable && !removed"
           />
           <a-input
             v-model:value="requestPath" @blur="writable && splitPath(request)"
@@ -355,7 +375,7 @@ function switchProtocol(protocol: string) {
             data-testid="online-editor-url"
             :aria-label="t('online.path')"
             :placeholder="t('online.path')"
-            :disabled="!writable"
+            :readonly="removed" :disabled="!writable && !removed"
           />
         </div>
         <div class="request-actions">
@@ -427,7 +447,7 @@ function switchProtocol(protocol: string) {
           <template #tab><span data-testid="online-tab-body">{{ t(request.protocol === 'websocket' ? 'protocol.message' : request.protocol === 'soap' ? 'protocol.envelope' : 'editor.body') }}</span></template>
           <div class="panel">
             <template v-if="request.protocol === 'http'">
-              <HttpBodyEditor online :view-model="viewModel" :request="request" :models="assets.models" :read-only="!writable" :context-key="contextKey" :api="props.api"
+              <HttpBodyEditor online :view-model="viewModel" :request="request" :models="assets.models" :read-only="!writable" :review-drafts="removed" :context-key="contextKey" :api="props.api"
                 draft-scope="request.http.body" :drafts="controlDrafts" @update:control-draft="updateControlDraft"
                 @clear:control-drafts="clearControlDrafts" @move:control-drafts="moveControlDrafts"/>
             </template>

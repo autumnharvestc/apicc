@@ -11,6 +11,7 @@ import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onl
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import DatasetPanel from "../../../src/renderer/src/components/DatasetPanel.vue";
 import SuitePanel from "../../../src/renderer/src/components/SuitePanel.vue";
+import CasePanel from "../../../src/renderer/src/components/CasePanel.vue";
 
 enableAutoUnmount(afterEach);
 const dispose: (() => void)[] = [];
@@ -212,6 +213,26 @@ describe.each(["dataset", "suite"] as const)("online %s draft", kind => {
     await expect(testing.save()).rejects.toThrow();
     expect(writes).toEqual([]);
   });
+});
+
+it("U-07 keeps online case JSON errors across remounts without submitting an older value", async () => {
+  const { adapter, i18n, writes } = await fixture("dataset");
+  const { editor, cases } = adapter;
+  await editor.load(adapter.apiEntries().find(entry => entry.asset.cases.length)!.locator);
+  const item = editor.api!.cases[0]!;
+  cases.select(item.id, item.scope);
+  item.assertions = [{ id: "check", target: "status", op: "eq", expected: "200" }];
+  const open = () => mount(CasePanel, { props: { editor, cases, workbench:true }, global: { plugins:[i18n] } });
+  const first = open();
+  await first.get('[data-testid="assert-options"]').setValue("{");
+  first.unmount();
+  const second = open();
+  expect(second.get('[data-testid="assert-options"]').element).toHaveProperty("value", "{");
+  expect(second.get('[data-testid="case-save"]').attributes("disabled")).toBeDefined();
+  await expect(cases.save()).rejects.toThrow("invalid-case-input");
+  expect(writes).toEqual([]);
+  await second.get('[data-testid="assert-reset-options"]').trigger("click");
+  expect(second.get('[data-testid="case-save"]').attributes("disabled")).toBeUndefined();
 });
 
 it("explicitly chooses one table and preserves independent metadata", async () => {

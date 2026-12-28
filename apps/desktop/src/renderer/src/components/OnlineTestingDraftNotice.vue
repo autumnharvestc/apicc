@@ -94,6 +94,7 @@ function discard(name: string, key?: string) {
     </div>
   </div>
 </template>
+<style scoped src="../styles/online-controls.css"></style>
 <style scoped>
 .notice { min-width: 0; padding: 10px 12px; overflow-wrap: anywhere; border: 1px solid var(--warn-border); background: var(--warn-weak); border-radius: var(--radius-md); }
 .differences { max-height: 34vh; overflow: auto; margin-block: 8px; }
@@ -103,6 +104,10 @@ fieldset { min-width: 0; margin: 0; padding: 4px 0; border: 0; }
 legend { font-weight: 600; }
 label { display: flex; gap: 6px; align-items: baseline; }
 label span { white-space: pre-wrap; min-width: 0; }
-.actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-button { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.notice button { min-width: 0; max-width: 100%; min-height: 28px; height: auto; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
+.notice button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.notice button[data-testid="testing-recover"]:not(:disabled) { color: var(--accent); border-color: var(--accent-border); }
+.notice button[data-testid^="testing-discard"] { margin-inline-start: 4px; background: transparent; border-color: transparent; }
+.notice button[data-testid^="testing-discard"]:hover:not(:disabled) { color: var(--fail); border-color: var(--fail-border); background: var(--fail-weak); }
 </style>

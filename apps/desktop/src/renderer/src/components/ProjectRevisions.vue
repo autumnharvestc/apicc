@@ -16,8 +16,9 @@ const props=defineProps<{
   initial:{library?:true;version?:string;digest?:string;sourceRef?:string;apiIds?:string[];key?:string;hash?:string};
   writable:boolean;
   dirty:boolean;
+  applyReceipt?:(scope:RevisionInput["scope"],result:import("../../../shared/revisions.js").RevisionResult)=>Promise<void>;
 }>();
-const emit=defineEmits<{close:[];restored:[];sync:[id:string]}>();
+const emit=defineEmits<{close:[];denied:[];restored:[];sync:[id:string]}>();
 const {locale}=useI18n();
 const label=(zh:string,en:string)=>locale.value.startsWith("zh")?zh:en;
 const typeName=(name:string)=>({
@@ -40,6 +41,8 @@ const fieldLabel=(path:string)=>path.split(".").map(key=>locale.value.startsWith
 const entries=shallowRef<RevisionEntry[]>([]);
 const selected=ref(""),baseline=ref(""),query=ref(""),source=ref(""),actor=ref(""),since=ref(""),until=ref("");
 const objects=shallowRef(new Map<string,ReturnType<typeof revisionItems>>());
+const indexed=ref(false);
+const pendingNames=computed(()=>!!query.value.trim()&&!indexed.value);
 const current=shallowRef<ContractProject>(),before=shallowRef<ContractProject>(),after=shallowRef<ContractProject>();
 const atCapacity=ref(false);
 const busy=ref(false),issue=ref(""),feedback=ref(""),truncated=ref(false);
@@ -67,10 +70,12 @@ if(library && scope.kind==="local")scope.library=true;
 const dates=(s:string)=>new Date(s).toLocaleString(locale.value,{dateStyle:"short",timeStyle:"short"});
 const actorName=(row:RevisionEntry)=>row.actor==="本机"?label("本机","This device"):row.actor||label("未知","Unknown");
 const cache=new Map<string,ContractProject>();
+const sourceGroups=ref(new Map<string,string>());
 let closed=false;
 onBeforeUnmount(()=>{closed=true;cache.clear()});
 function message(error:unknown){
   const text=String(error);
+  if(/project_scope_conflict|online-project-scope-mismatch/.test(text))return label("项目分组已变化。请重新进入项目并核对版本。","Project group changed. Reopen the project and review revisions again.");
   if(/version_conflict|revision-conflict|checkpoint.conflict/.test(text))return label("项目已变化，请刷新后重新比较。","Project changed. Refresh and compare again.");
   if(/revision-parent|identity-conflict/.test(text))return label("目标位置或依赖已不存在，请先恢复其上级或选择整个项目。","Restore the missing parent first, or choose the full project.");
   if(/revision-dependency:/.test(text))return label("缺少依赖，请先恢复对应资产","Restore the missing dependency first")+" · "+typeName(text.split(":").at(-1)??"");
@@ -80,11 +85,27 @@ function message(error:unknown){
   if(/unavailable|404|410/.test(text))return label("修订未留存或已清理。","Revision unavailable or removed.");
   return label("未能核对版本或依赖。请先刷新，核对结果后再操作。","Could not verify changes. Refresh and check the result before retrying.");
 }
+async function request(input:RevisionInput){
+  if (closed) throw Error("revision-unavailable");
+  try {
+    return await props.api.projectRevision(input);
+  } catch(error) {
+    if(!closed && scope.kind==="online" && /forbidden|403|online-project-(?:access-lost|gone)|online-session-changed|unauthorized|401/i.test(String(error))){
+      closed=true;
+      cache.clear();sourceGroups.value.clear();objects.value=new Map();entries.value=[];
+      before.value=after.value=current.value=undefined;
+      cancel();
+      emit("denied");
+    }
+    throw error;
+  }
+}
 async function snapshot(version:string){
   const cached=cache.get(version);
   if(cached)return cached;
-  const {project}=await props.api.projectRevision({scope,operation:"read",version});
+  const {project,sourceGroupId}=await request({scope,operation:"read",version});
   if(!project || closed)throw Error("revision-unavailable");
+  if(sourceGroupId)sourceGroups.value.set(version,sourceGroupId);
   cache.set(version,project);
   if(cache.size>6)cache.delete(cache.keys().next().value!);
   return project;
@@ -109,8 +130,8 @@ async function compare(version:string,other?:string){
   if(baseline.value)before.value=await snapshot(baseline.value);
 }
 async function load(focus?:string){
-  cancel();cache.clear();objects.value=new Map();before.value=after.value=current.value=undefined;
-  const result=await props.api.projectRevision({scope,operation:"list"});
+  cancel();cache.clear();sourceGroups.value.clear();objects.value=new Map();indexed.value=false;truncated.value=false;before.value=after.value=current.value=undefined;
+  const result=await request({scope,operation:"list"});
   atCapacity.value=!!result.capacity;
   entries.value=result.entries??[];
   if(!head.value)return;
@@ -151,7 +172,9 @@ async function searchObjects(){
       newer=older;
     }catch{truncated.value=true;newer=undefined}
   }
+  if(closed)return;
   objects.value=map;
+  indexed.value=true;
   if(!visible.value.some(x=>x.version===selected.value)&&visible.value[0])await compare(visible.value[0].version);
 }
 const candidate=computed<{project?:ContractProject;error?:string}>(()=>{
@@ -186,16 +209,24 @@ async function confirm(){
   const version=entry.version;
   if(mode.value==="pin"||mode.value==="unpin"){
     const pin=mode.value==="pin";
-    await props.api.projectRevision(pin?{scope,operation:"pin",name:name.value,note:note.value,version}:{scope,operation:"unpin",name:name.value,version});
+    await request(pin?{scope,operation:"pin",name:name.value,note:note.value,version}:{scope,operation:"unpin",name:name.value,version});
     await load(version);
     feedback.value=pin?label("已创建检查点","Checkpoint created"):label("已解除保护","Checkpoint released");
     return;
   }
   if(!restoring.value||!preview.value||props.dirty||!changes.value.length)return;
-  const saved=await props.api.projectRevision({scope,operation:"restore",version,expectedVersion:head.value.version,
+  const saved=await request({scope,operation:"restore",version,expectedVersion:head.value.version,
     ...(library&&mode.value==="copy"?{planCopySource:JSON.parse(target.value)[1]}:{}),
     ...(mode.value==="restore"?{}:{draft:structuredClone(toRaw(preview.value))})});
   if(!saved.project)throw Error("revision-unavailable");
+  if(closed)return;
+  try {
+    await props.applyReceipt?.(scope,saved);
+  } catch {
+    cancel();
+    issue.value=label("修订已写入，未能刷新编辑区。请重开项目核对后再操作。","Revision saved. Reopen the project to refresh the editor before continuing.");
+    return;
+  }
   emit("restored");
   await load(saved.version??"");
   feedback.value=label("已写入新修订，恢复前的版本已保护","New revision created. Previous revision protected.");
@@ -243,7 +274,10 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
             <small>{{dates(entry.createdAt)}}</small>
             <b v-if="entry.checkpoint">◆ {{entry.checkpoint}}</b>
           </button>
-          <p v-if="!visible.length&&!busy">{{label("没有匹配的修订","No matching revisions")}}</p>
+          <p v-if="pendingNames" role="status" data-testid="revision-search-pending">{{busy
+            ?label("正在查找对象…","Searching objects…")
+            :label("按回车或点击查找，搜索历史对象名称","Press Enter or Search to include object names")}}</p>
+          <p v-else-if="!visible.length&&!busy&&!truncated&&!issue">{{label("没有匹配的修订","No matching revisions")}}</p>
         </div>
         <small v-if="head">{{label("保留上限","Limits")}} · {{head.retentionDays}} {{label("天","days")}} / 100 {{label("条","revisions")}} / 256 MiB</small>
       </aside>
@@ -262,6 +296,9 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
         <div v-if="feedback||busy" role="status">{{busy?label("正在核对…","Checking…"):feedback}}</div>
         <p v-if="!busy&&!active&&visible.length&&!issue">{{label("请从左侧选择修订","Select a revision")}}</p>
         <template v-if="active">
+          <p v-if="scope.kind==='online' && sourceGroups.has(active.version) && sourceGroups.get(active.version)!==scope.context.scope.groupId" data-testid="revision-source-group">
+            {{label("修订来源分组","Revision group")}} #{{sourceGroups.get(active.version)}} · {{label("当前项目分组","Current project group")}} #{{scope.context.scope.groupId}}
+          </p>
           <p v-if="active.checkpoint"><b>◆ {{active.checkpoint}}</b> {{active.note}}</p>
           <button v-if="active.sourceRef&&['sync','rollback'].includes(active.source)" class="link" @click="emit('sync',active.sourceRef)">{{label("同步记录","Sync record")}} ↗</button>
           <div v-if="mode==='compare'&&after" class="toolbar">

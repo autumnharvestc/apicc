@@ -109,7 +109,8 @@ export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySele
   choicesId: z.string().uuid().optional(),
   excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
   evidenceSelection: z.array(identifier).max(200).optional(), modelProfileId: identifier.optional(),
-  currentDraft: z.object({ sourceApiRevision: identifier, contract: ApiContractSchema, documentation: z.string().max(4 * 1024 * 1024).optional() }).strict().optional(),
+  currentDraft: z.object({ sourceApiRevision: identifier, contract: ApiContractSchema, documentation: z.string().max(4 * 1024 * 1024).optional(),
+    requestCase: z.object({ caseId: z.string(), scope: z.string(), override: z.boolean() }).strict().optional() }).strict().optional(),
 }).strict();
 export type AiPrepareInput = z.infer<typeof AiPrepareSchema>;
 // B interface/load calibration only: declarations do not implement inspection.

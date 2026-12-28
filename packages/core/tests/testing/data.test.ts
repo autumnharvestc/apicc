@@ -2,6 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { applyProjectSave, projectSaveDependencies } from "../../src/collaboration/projectSave.js";
+import { hasValidCaseBindings } from "../../src/testing/boundRequest.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import { prepareTestData, bindPreparedTestData, readPreparedCaseData, preparedCaseKey, testDataSelectionsForRequests } from "../../src/testing/data.js";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../helpers/contractExecutionFixtures.js";
@@ -69,6 +71,26 @@ function mappedRequest() {
   f.testCase.requestOverride=req;
   return {...f,req,bindings};
 }
+
+it("U-04 refuses a conflicting request after a collaborative case merge, including a confirmed edit", () => {
+  const { project, testCase, locator, asset } = mappedRequest();
+  const { collectionId, folderIds, apiId } = locator;
+  const submitted = structuredClone(testCase);
+  submitted.requestOverride!.query[0]!.value = "4";
+  const intent = { kind: "case" as const, target:{collectionId,folderIds,apiId}, baseline:testCase,
+    baselineRequest:asset.contract.request, submitted, deletes:[] };
+  const operation = { ...intent, dependencies: projectSaveDependencies(project, intent) };
+  for (const projection of [false, true]) {
+    expect(applyProjectSave(project, operation, {projection})).toMatchObject({
+      status:"conflict", conflict:{area:"case",field:"requestOverride"},
+    });
+  }
+  expect(testCase.requestOverride!.query[0]!.value).toBe("{{order}}");
+  submitted.requestOverride!.query[0]!.value = "{{order}}";
+  submitted.name = "independent edit";
+  expect(hasValidCaseBindings(submitted, project.components)).toBe(true);
+  expect(applyProjectSave(project, {...operation, dependencies:projectSaveDependencies(project, intent)})).toMatchObject({status:"ready", changed:true});
+});
 
 it("executes each mapped value through its selected path, query, header and typed nested JSON field",async()=>{
   const {project,locator}=mappedRequest();
@@ -147,6 +169,7 @@ it("rejects stale and ambiguous bindings before any repeat dispatch, even when t
     const f=mappedRequest();
     f.asset.cases.push({...structuredClone(f.testCase),id:"first"});
     change(f);
+    expect(hasValidCaseBindings(f.testCase, f.project.components), name).toBe(false);
     const snapshot=createProjectSnapshot(f.project);
     await expect(prepareTestData(snapshot,[{locator:{...f.locator,caseId:"first"}},{locator:f.locator}],{workspaceRoot:tmpdir()}),name)
       .rejects.toMatchObject({diagnostics:[{code:"DATASET_BINDING"}]});

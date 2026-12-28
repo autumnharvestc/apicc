@@ -161,13 +161,13 @@ export interface TabsStoreDeps {
    */
   workflowDesign?: Pick<ReturnType<typeof useWorkflowDesignStore>, "dirty" | "locator"> & { root?: string | null };
   /** Request workbench tabs contribute dirty/running state and are evicted with their project. */
-  requestTabs?: Pick<RequestTabsStore, "hasProjectDrafts" | "closeProject">;
+  requestTabs?: Pick<RequestTabsStore, "hasProjectDrafts" | "closeProject" | "projectTabIds">;
   /**
    * 关签驱逐钩子（不变量 3：关签=项目关闭）：驱逐该项目的编辑器会话（本地 editor 会话）
    * 与在线编辑缓冲。计划 C 任务 4 落地：用 createEvictProjectSessions 装配真实实现
    * （App 组合根任务 5 接 ProjectTabs 时传入）。
    */
-  evictProjectSessions?: (tab: ProjectTab) => Promise<void> | void;
+  evictProjectSessions?: (tab: ProjectTab) => Promise<void | false> | void | false;
   /**
    * 激活尾部钩子（编排第③步）：editor 上下文由活跃项目驱动。
    * 计划 C 任务 4 接线；任务 3 缺省 no-op（留接口）。
@@ -552,10 +552,15 @@ export function createTabsStore(deps: TabsStoreDeps) {
       async closeWorkspaceTabs(ref: WorkspaceRef): Promise<void | false> {
         const affected = this.tabs.filter(t => sameWorkspaceRef(t.workspaceRef, ref));
         if (affected.some(tab => this.projectSaving(tab.tabId))) return false;
-        for (const tab of affected) {
+        const requests = (tab: ProjectTab) => hasProjectLocator(tab)
+          ? deps.requestTabs?.projectTabIds(tab.workspaceRef.dir, tab.projectLocator) ?? [] : [];
+        const approved = affected.map(tab => ({ tab, ids: new Set(requests(tab)) }));
+        for (const { tab, ids } of approved) {
+          if (requests(tab).some(id => !ids.has(id))) return false;
           await this.closeTab(tab.tabId);
           if (this.tabs.some(item => item.tabId === tab.tabId)) return false;
         }
+        if (this.tabs.some(tab => sameWorkspaceRef(tab.workspaceRef, ref))) return false;
       },
 
       projectSaving(tabId: string): boolean {
@@ -577,7 +582,8 @@ export function createTabsStore(deps: TabsStoreDeps) {
         try {
           this.activationEpoch += 1;
           const eviction = deps.evictProjectSessions?.(tab);
-          if (eviction && typeof (eviction as Promise<void>).then === "function") await eviction;
+          if (eviction === false || (eviction && await eviction === false)) return;
+          if (hasProjectLocator(tab) && deps.requestTabs?.projectTabIds(tab.workspaceRef.dir, tab.projectLocator).length) return;
           const currentIndex = this.tabs.findIndex((entry) => entry.tabId === tabId);
           if (currentIndex < 0) return;
           this.tabs.splice(currentIndex, 1);
@@ -725,6 +731,8 @@ export interface EvictProjectSessionsDeps {
   workflowDesign?: Pick<ReturnType<typeof useWorkflowDesignStore>, "root" | "locator" | "unload">;
   /** Request tab lifecycle is closed before the owning project sessions are evicted. */
   requestTabs?: Pick<RequestTabsStore, "closeProject">;
+  /** Recheck the project after asynchronous cleanup, before removing all its sessions. */
+  canEvictLocal?: (root: string, locator: ProjectLocator) => boolean;
   /** Main-process Mock instance owned by this exact physical root and full project locator. */
   mockProjectClose?: (root: string, locator: ProjectLocator) => Promise<void> | void;
 }
@@ -745,12 +753,11 @@ export function findProjectNode(root: LocalRootTreeNodeDTO | null, locator: Proj
  * 传入 createTabsStore）：
  * - 本地签：按完整 locator + 根驱逐 editor 会话，并仅卸载同 root/project 的工作流会话；
  * - 在线签：按 projectId 前缀（`<projectId>/`）驱逐该驻留工作区缓冲表槽（`online.evictProjectBuffers`）。
- * 防护口径（任务 3 钩子契约）：实现内部不抛——驱逐失败只 warn 不阻断关签（closeTab
- * 调用方不 try/catch）。
+ * 清理异常沿用警告。请求取消未确认或清理时出现新请求签时返回 false，保留项目。
  */
 export function createEvictProjectSessions(
   deps: EvictProjectSessionsDeps,
-): (tab: ProjectTab) => Promise<void> | void {
+): (tab: ProjectTab) => Promise<void | false> | void | false {
   return (tab) => {
     try {
       if (hasOnlineProjectId(tab)) {
@@ -762,6 +769,7 @@ export function createEvictProjectSessions(
       }
       if (!hasProjectLocator(tab)) return;
       const evictEditorSessions = () => {
+        if (deps.canEvictLocal?.(tab.workspaceRef.dir, tab.projectLocator) === false) return false as const;
         deps.editor.evictProject(tab.projectLocator, tab.workspaceRef.dir);
         const workflow = deps.workflowDesign;
         if (workflow?.root === tab.workspaceRef.dir && workflow.locator
@@ -769,8 +777,7 @@ export function createEvictProjectSessions(
       };
       const stopMock = deps.mockProjectClose?.(tab.workspaceRef.dir, tab.projectLocator);
       if (!deps.requestTabs && !stopMock) {
-        evictEditorSessions();
-        return;
+        return evictEditorSessions();
       }
       const closeProjectResources = async () => {
         if (stopMock && typeof (stopMock as Promise<void>).then === "function") {
@@ -779,8 +786,8 @@ export function createEvictProjectSessions(
             console.warn(`关闭项目 Mock 失败（project=${JSON.stringify(tab.projectLocator)}）: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
-        if (deps.requestTabs) await deps.requestTabs.closeProject(tab.workspaceRef.dir, tab.projectLocator, true);
-        evictEditorSessions();
+        if (deps.requestTabs && !await deps.requestTabs.closeProject(tab.workspaceRef.dir, tab.projectLocator, true)) return false as const;
+        return evictEditorSessions();
       };
       return closeProjectResources().catch((e: unknown) => {
         const identity = JSON.stringify(tab.projectLocator);

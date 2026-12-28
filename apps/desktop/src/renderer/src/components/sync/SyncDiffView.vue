@@ -92,16 +92,17 @@ const conflictLabel = (reason: string) => t('sync.' + ({ 'both-modified': 'bothM
     <p class="sync-note">{{ t('sync.fixedSummary') }}</p>
     <section v-if="view.candidate.testImpacts?.length" class="sync-test-impacts">
       <h4>{{ locale === "en" ? "Test impact if all source changes are applied" : "采用全部来源变更后的测试影响" }}</h4>
-      <p class="sync-note">{{ locale === "en" ? "Existing tests are retained. Selected boundary cases are added without scripts or assertions." : "保留原用例。勾选后将另建边界用例，不继承脚本与断言。" }}</p>
+      <p class="sync-note">{{ locale === "en" ? "Keep existing tests by default. Select one value per generated case to update it. New cases have no scripts or assertions." : "默认保留原用例。每个生成用例只能选择一个更新值。另建的边界用例不继承脚本与断言。" }}</p>
       <ul>
         <li v-for="(row,index) in view.candidate.testImpacts" :key="index">
           <strong>{{ row.apiName }} / {{ row.name }}</strong> ·
           <span :title="row.field + ' · ' + row.keys.join(', ')">{{ testFieldLabel(row.field, row.keys) }}</span>
           <span class="sync-pill">{{ testState(row.current) }} → {{ testState(row.next) }}</span>
+          <span v-if="row.boundary">{{ row.boundary.previous }} → {{ row.boundary.limit }} · {{ locale === "en" ? "Adjacent invalid value" : "相邻越界值" }} {{ row.boundary.adjacent }}</span>
           <label v-if="row.changeId">
             <input type="checkbox" data-testid="sync-suggest-case" :checked="selected(row.changeId) === 'take-source'"
               :disabled="readOnly || !view.applicable" @change="decide(row.changeId, ($event.target as HTMLInputElement).checked ? 'take-source' : 'keep-current')" />
-            {{ locale === "en" ? "Add a case with" : "新增用例，取值" }} {{ row.suggestion }}
+            {{ row.replace ? (locale === "en" ? "Update generated case to" : "更新生成用例，取值") : (locale === "en" ? "Add a case with" : "新增用例，取值") }} {{ row.suggestion }}
           </label>
         </li>
       </ul>

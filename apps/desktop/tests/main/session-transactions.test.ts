@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ContractProjectSchema, ContractWorkspaceSchema, WorkflowSchema, fileStorage, createProjectAssetContext, getSourceApiRevision, listContractWorkspaceDefinitionFiles, type ApiRequest, type ContractWorkspace } from "@apicc/core";
 import { createSession } from "../../src/main/session.js";
+import { StressPlanSchema } from "@apicc/core/schema";
+import { createStressPlanRepository } from "../../src/main/stressPlans.js";
 import {
   countingStorage,
   findApi,
@@ -526,6 +528,74 @@ describe("desktop session file transactions", () => {
     } finally {
       await temporary.dispose();
     }
+  });
+
+  it("checks the local plan library for primary and nested scenario targets before deleting definitions", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const initial = makeWorkspace();
+      projectOne(initial).workflows = [];
+      await persistWorkspace(temporary.path, initial);
+      const counted = countingStorage();
+      const session = createSession({ storage: counted.storage });
+      await session.open(temporary.path);
+      const library = createStressPlanRepository(temporary.path);
+      const target = { kind: "case", collectionId: IDS.collectionOne, apiId: IDS.sharedApi, caseId: IDS.sharedCase };
+      const nested = { ...target, apiId: IDS.deepApi };
+      const plan = StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 },
+        scenarios: [{ name: "first", weight: 50, target }, { name: "next", weight: 50, target: nested }] });
+      const saved = library.save(projectLocator, { name: "Plan one", plan });
+      const before = session.locateApi(apiLocator)!.api;
+      const version = session.revision;
+      const selected = { ...before.cases[0]!, id: uuid(9202), scope: "base" };
+      const removal = before.cases.map(item => ({ caseId: item.id, scope: item.scope }));
+      const folder = { ...projectLocator, collectionId: IDS.collectionOne, folderIds: [IDS.folderOne] };
+      await expect(session.saveDraftCase({ ...apiLocator, caseId: selected.id, scope: selected.scope }, selected,
+        getSourceApiRevision(before), removal)).rejects.toThrow("Plan one");
+      await expect(session.saveApi(apiLocator, { ...before, cases: [] })).rejects.toThrow("Plan one");
+      await expect(session.deleteNode({ kind: "api", locator: apiLocator })).rejects.toThrow("Plan one");
+      await expect(session.deleteNode({ kind: "folder", locator: folder })).rejects.toThrow("Plan one");
+      await expect(session.deleteNode({ kind: "collection", locator: { ...projectLocator, collectionId: IDS.collectionOne } })).rejects.toThrow("Plan one");
+      await expect(session.deleteCase({ ...folder, folderIds: [IDS.folderOne, IDS.folderTwo], apiId: IDS.deepApi,
+        caseId: IDS.sharedCase, scope: "base" })).rejects.toThrow("Plan one");
+      expect(counted.calls.filter(row => row.kind === "save")).toHaveLength(0);
+      expect(session.revision).toBe(version);
+      expect(session.workspace).toEqual(initial);
+      expect(library.list(projectLocator)).toEqual([saved]);
+      await session.deleteCase({ ...apiLocator, caseId: IDS.sharedCase, scope: "blue" });
+      await expect(session.deleteCase({ ...apiLocator, caseId: IDS.sharedCase, scope: "green" })).rejects.toThrow("Plan one");
+      await session.deleteNode({ kind: "api", locator: { ...apiLocator, collectionId: IDS.secondCollection, apiId: IDS.secondApi } });
+    } finally { await temporary.dispose(); }
+  });
+
+  it("rechecks the local library under the workspace lock before journal staging", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const initial = makeWorkspace();
+      projectOne(initial).workflows = [];
+      await persistWorkspace(temporary.path, initial);
+      const target = { kind: "case", collectionId: IDS.collectionOne, apiId: IDS.sharedApi, caseId: IDS.sharedCase };
+      const plan = StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });
+      const listLocalPlans = vi.fn().mockReturnValueOnce([]).mockReturnValue([{ id: uuid(9220), name: "Concurrent plan", plan }]);
+      const session = createSession({ listLocalPlans });
+      await session.open(temporary.path);
+      await expect(session.deleteNode({ kind: "api", locator: apiLocator })).rejects.toThrow("Concurrent plan");
+      expect(listLocalPlans).toHaveBeenCalledTimes(2);
+      expect((await fileStorage.load(temporary.path)).workspace).toEqual(initial);
+    } finally { await temporary.dispose(); }
+  });
+
+  it("keeps source files when a plan library lookup fails", async () => {
+    const temporary = await makeTempRoot();
+    try {
+      const initial = makeWorkspace();
+      projectOne(initial).workflows = [];
+      await persistWorkspace(temporary.path, initial);
+      const session = createSession({ listLocalPlans: () => { throw Error("unreadable library"); } });
+      await session.open(temporary.path);
+      await expect(session.deleteNode({ kind: "api", locator: apiLocator })).rejects.toThrow("unreadable library");
+      expect((await fileStorage.load(temporary.path)).workspace).toEqual(initial);
+    } finally { await temporary.dispose(); }
   });
 
   it("rejects an API with a surviving workflow caller and deletes only known API/folder files", async () => {

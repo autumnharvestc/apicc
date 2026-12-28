@@ -16,6 +16,7 @@ type MockDraft = { changed?:boolean; text: string; revision: string; port: numbe
 const props = withDefaults(defineProps<{
   api: ApiccApi; root?: string; locator: ProjectLocator; readOnly?: boolean;
   active?: boolean; draftMemory?: MockDraft | null; embedded?: boolean;
+  beginSave?: (key: string) => () => void;
 }>(), { active: true });
 const emit = defineEmits<{ "new-free-request": []; draft: [value: MockDraft | null, key: string] }>();
 const { t } = useI18n();
@@ -287,7 +288,7 @@ watch([draft, draftBaseRevision, port, state, ruleEditor], () => {
   emit("draft", !state.value || hasUnsavedDraft.value || port.value !== 0
     ? { text: draft.value, revision: draftBaseRevision.value, port: port.value, changed: !!ruleEditor.value || (state.value ? draft.value!==savedText(state.value.config) : !!props.draftMemory?.changed), ...(ruleEditor.value ? { ruleEditor: JSON.parse(JSON.stringify(ruleEditor.value)) } : {}) }
     : null, contextKey.value);
-}, { deep: true });
+}, { deep: true, flush: "sync" });
 
 async function runOperation(
   kind: string,
@@ -301,6 +302,7 @@ async function runOperation(
   refreshes.delete(context.generation);
   refreshing.value = false;
   busy.value = kind;
+  const finishSave = kind === "save" ? props.beginSave?.(context.key) : undefined;
   error.value = "";
   errorOrigin = null;
   feedback.value = "";
@@ -312,6 +314,7 @@ async function runOperation(
     if (isCurrent(context)) { error.value = cause instanceof Error ? cause.message : String(cause); errorOrigin = "action"; }
     return false;
   } finally {
+    finishSave?.();
     if (isCurrent(context) && busy.value === kind) {
       busy.value = null;
       if (refreshAfterOperation) {

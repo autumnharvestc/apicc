@@ -5,7 +5,7 @@ import { OnlineExecutionResultSchema } from "../shared/online/execution.js";
 import { CollaborationInputSchema, CollaborationResultSchema } from '../shared/online/collaboration.js';
 import { OnlineSchedulingInputSchema, parseOnlineSchedulingResult } from '../shared/online/scheduling.js';
 import { IpcChannel, IpcEvent } from "../shared/channels.js";
-import type { IpcChannelName } from "../shared/channels.js";
+import type { AppDirtyReply, IpcChannelName } from "../shared/channels.js";
 import type { ApiccBridge, IpcInputArgsMap, IpcTransportResultMap } from "../shared/ipc-contract.js";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../shared/credentials.js";
 import { createStressPreloadApi } from "./stressBridge.js";
@@ -18,6 +18,20 @@ function invoke<Channel extends IpcChannelName>(channel: Channel, ...args: IpcIn
 }
 
 const stressApi = createStressPreloadApi(ipcRenderer);
+
+// Install once, before the renderer registers its callbacks. A missing or failed
+// check must never grant permission to discard drafts.
+let readDirty: () => AppDirtyReply = () => "unknown";
+ipcRenderer.on(IpcEvent.AppDirtyCheck, (_event, requestId: unknown) => {
+  if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId < 1) return;
+  let response: AppDirtyReply;
+  try {
+    response = readDirty();
+  } catch {
+    response = "unknown";
+  }
+  ipcRenderer.send(IpcEvent.AppDirtyCheckReply, requestId, response);
+});
 
 const api: ApiccBridge = {
   windowsTitleBarOverlay: process.platform === "win32",
@@ -213,15 +227,17 @@ const api: ApiccBridge = {
   setWindowChromeTheme: (theme) => ipcRenderer.invoke(WindowChromeChannel.SetTheme, theme),
   showApplicationMenu: () => ipcRenderer.invoke(WindowChromeChannel.ShowApplicationMenu),
   onDirtyCheck: (handler, review) => {
-    ipcRenderer.on(IpcEvent.AppDirtyCheck, () => {
-      let response:boolean | "reviewing" | "still-reviewing" | "continue-review" | "resolved-review" = true;
-      try {
-        const dirty=handler(), action=review?.(dirty);
-        if (action==="continue-review") response=dirty?"continue-review":"resolved-review";
-        else if (dirty && action==="still-reviewing") response="still-reviewing";
-        else response=dirty && action ? "reviewing" : dirty;
-      } finally { ipcRenderer.send(IpcEvent.AppDirtyCheckReply, response); }
-    });
+    readDirty = () => {
+      const dirty = handler();
+      if (typeof dirty !== "boolean") return "unknown";
+      if (review === undefined) return dirty;
+      const action = review(dirty);
+      if (action === "continue-review") return dirty ? "continue-review" : "resolved-review";
+      if (action === false) return dirty;
+      if (dirty && action === "still-reviewing") return "still-reviewing";
+      if (dirty && action === true) return "reviewing";
+      return "unknown";
+    };
   },
 };
 

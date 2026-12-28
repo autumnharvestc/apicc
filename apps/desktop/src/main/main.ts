@@ -31,8 +31,8 @@ process.env.APP_ROOT = join(__dirname);
 let quitRequested = false;
 let hasActiveStress = () => false;
 let hasActiveModule = () => false;
-let stopDesktopMocks: (() => Promise<void>) | undefined;
-let mockShutdown: Promise<void> | undefined;
+let stopDesktopServices: (() => Promise<void>) | undefined;
+let serviceShutdown: Promise<void> | undefined;
 let bypassNextBeforeQuit = false;
 function beforeQuit(event: Electron.Event) {
   quitRequested = true;
@@ -40,15 +40,16 @@ function beforeQuit(event: Electron.Event) {
     bypassNextBeforeQuit = false;
     return;
   }
-  // Let the window guard keep the running module and its services intact.
-  if (!stopDesktopMocks || hasActiveModule()) return;
+  // Electron delivers close to a live window after before-quit. Its guard may
+  // cancel or defer quitting. Stop services only on the pass after destruction.
+  if (!stopDesktopServices || mainWindow && !mainWindow.isDestroyed()) return;
   event.preventDefault();
-  if (mockShutdown) return;
-  const shutdown = Promise.resolve().then(() => stopDesktopMocks!());
-  mockShutdown = shutdown;
+  if (serviceShutdown) return;
+  const shutdown = Promise.resolve().then(() => stopDesktopServices!());
+  serviceShutdown = shutdown;
   const continueQuit = () => {
-    if (mockShutdown !== shutdown) return;
-    mockShutdown = undefined;
+    if (serviceShutdown !== shutdown) return;
+    serviceShutdown = undefined;
     bypassNextBeforeQuit = true;
     void app.quit();
   };
@@ -165,16 +166,34 @@ function createWindow(): BrowserWindow {
     },
     hasActiveStress: () => hasActiveStress(),
     notifyActiveStress: async () => {
+      const zh = app.getLocale().startsWith("zh");
       await dialog.showMessageBox(win, {
-        type: "info", message: "本机压测正在运行", detail: "请先停止压测或等待运行完成，再退出应用。", buttons: ["返回"],
+        type: "info", message: zh ? "本机压测正在运行" : "A local stress test is running",
+        detail: zh ? "请先停止压测或等待运行完成，再退出应用。" : "Stop the stress test or wait for it to finish before quitting.",
+        buttons: [zh ? "返回" : "Back"],
       });
     },
-    confirmDiscard: async () => {
+    confirmDiscard: async (state) => {
+      const zh = app.getLocale().startsWith("zh");
+      if (state === "unknown") {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "warning",
+          message: zh ? "无法确认是否有未保存的修改" : "Could not check for unsaved changes",
+          detail: zh ? "现在退出可能会丢失未保存的修改。你可以取消退出，稍后重试。"
+            : "Unsaved changes may be lost if you quit now. You can cancel and try again later.",
+          buttons: zh ? ["取消", "仍然退出"] : ["Cancel", "Quit Anyway"],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        return response === 1;
+      }
       const { response } = await dialog.showMessageBox(win, {
         type: "warning",
-        message: "有未保存的修改",
-        detail: "当前工作区存在未保存的草稿，退出后将丢弃。确定退出吗？",
-        buttons: ["丢弃修改并退出", "取消"],
+        message: zh ? "有未保存的修改" : "You have unsaved changes",
+        detail: zh ? "当前工作区存在未保存的草稿，退出后将丢弃。确定退出吗？"
+          : "Quitting will discard unsaved drafts in this workspace. Do you want to quit?",
+        buttons: zh ? ["丢弃修改并退出", "取消"] : ["Discard Changes and Quit", "Cancel"],
         defaultId: 1,
         cancelId: 1,
       });
@@ -304,7 +323,7 @@ async function startDesktop() {
   });
   hasActiveStress = deps.hasActiveStress;
   hasActiveModule = deps.hasActiveModule;
-  stopDesktopMocks = async () => { await Promise.allSettled([deps.stopMocks(), deps.stopOnlineExecutions(), deps.stopSynchronization()]); };
+  stopDesktopServices = async () => { await Promise.allSettled([deps.stopMocks(), deps.stopOnlineExecutions(), deps.stopSynchronization()]); };
   for (const channel of Object.values(IpcChannel)) {
     // Preserve Electron's actual sender object through this boundary: the debugger binds
     // start/wait/cancel and renderer teardown to event.sender, never a renderer-supplied id.
@@ -326,7 +345,7 @@ async function startDesktop() {
   windowStartupComplete = true;
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!quitRequested && BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 }
 

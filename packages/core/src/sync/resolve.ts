@@ -1,4 +1,4 @@
-import { reviewContractTests } from "./testImpact.js";
+import { applyTestChoices, reviewContractTests } from "./testImpact.js";
 import { createProjectSnapshot } from "../assets/snapshot.js";
 import { formDefinitionIssues } from "../contract/formBody.js";
 import { ContractProjectSchema, type ContractProject } from "../contract/workspace.js";
@@ -78,12 +78,9 @@ export async function resolveSyncCandidate(value: SyncResolveInput): Promise<Syn
   applySyncCorrespondence(composed,comparison.local,transfers,childChoices);
   const selected = candidate.testImpacts?.filter(i => i.changeId && decisions.get(i.changeId)?.decision === "take-source") ?? [];
   if (selected.length) {
-    const { additions } = reviewContractTests(comparison.local, composed, projectApis(comparison.local), projectApis(composed));
-    for (const row of selected) {
-      const addition = additions.get(row.changeId!);
-      if (!addition || transfers.size || addition.owner.cases.some(c => c.id === addition.test.id)) throw Error("SYNC_CANDIDATE_MISMATCH");
-      addition.owner.cases.push(addition.test);
-    }
+    if (transfers.size) throw Error("SYNC_CANDIDATE_MISMATCH");
+    const review = reviewContractTests(comparison.local, composed, projectApis(comparison.local), projectApis(composed));
+    applyTestChoices(review, selected.map(item => item.changeId!));
   }
   const project = ContractProjectSchema.parse(composed);
   // Rows and their schema are separate sync choices. Never persist a partial rename or deletion.

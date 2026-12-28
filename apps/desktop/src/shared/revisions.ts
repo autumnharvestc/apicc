@@ -22,4 +22,4 @@ export const RevisionEntrySchema = z.object({
 }).strict();
 export type RevisionInput = z.infer<typeof RevisionInputSchema>;
 export type RevisionEntry = z.infer<typeof RevisionEntrySchema>;
-export type RevisionResult = {entries?:RevisionEntry[]; capacity?:boolean; project?:ContractProject; version?:string};
+export type RevisionResult = {entries?:RevisionEntry[]; capacity?:boolean; project?:ContractProject; version?:string; sourceGroupId?:string; restoredView?:import("./online/execution.js").OnlineProjectView};

@@ -1,3 +1,4 @@
+import { stableJson } from "../assert/schemaValue.js";
 import type { ProjectSnapshot } from "../assets/snapshot.js";
 import type { ProjectAssetContextReadView } from "../assets/context.js";
 import type { CaseExecutionLocator } from "../runner/caseExecutor.js";
@@ -34,7 +35,8 @@ interface AiContextBase {
   bodySelection: readonly string[];
   excludeFields?: readonly string[];
   maxContextBytes?: number;
-  currentDraft?: { locator: AiApiLocator; contract: ApiContract; documentation?: string; editRevision: number };
+  currentDraft?: { locator: AiApiLocator; contract: ApiContract; documentation?: string; editRevision: number;
+    requestCase?: { caseId: string; scope: string; override: boolean } };
 }
 
 export interface AiApiLocator {
@@ -99,6 +101,7 @@ export interface AiSourceSummary {
   definitionRevision: string;
   editRevision: number;
   unsaved: boolean;
+  editor?: "api" | "case";
   target?: AiApiLocator;
   projectVersion?: string;
   observation?: { reportId: string; caseIndex: number; definitionRevision: string | null };
@@ -197,7 +200,14 @@ function projectAiContext(input: AiContextInput) {
       if (!sameLocator(draft.locator, input.target) || draft.editRevision !== input.source.editRevision || !parsed.success || parsed.data.id !== selected.contract.id) throw new Error("draft-invalid");
       asset = { ...selected, contract: parsed.data, documentation: draft.documentation ?? selected.documentation };
       context = { ...context, getContract: id => id === selected.contract.id ? parsed.data : input.context.getContract(id) };
-      source = { ...source, unsaved: true };
+      // Presence of a version-checked editor copy says where the input came from.
+      // Compare its effective contents with the matching saved definition separately.
+      const identity = draft.requestCase;
+      const override = identity && selected.cases.find(item => item.id === identity.caseId && item.scope === identity.scope)?.requestOverride;
+      const saved = override ? { ...selected.contract, request: override } : selected.contract;
+      const unsaved = !!identity?.override !== !!override || asset.documentation !== selected.documentation
+        || stableJson(parsed.data) !== stableJson(ApiContractSchema.parse(saved));
+      source = { ...source, editor: identity?.override ? "case" : "api", unsaved };
     }
     source.target = structuredClone(input.target);
     resource.api = redactAiText(asset.contract.metadata.name);

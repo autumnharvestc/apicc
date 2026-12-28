@@ -4,7 +4,7 @@ import { workflowUsages } from "../../../shared/workflowUsages.js";
 import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
 import { testingWorkflows, testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
-import { guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
+import { hasValidCaseBindings, guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
 import { createProjectAssetContext } from "@apicc/core/assets/context";
 import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow, DatasetAsset, SuiteAsset } from "@apicc/core";
 import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
@@ -358,7 +358,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
       const submitted = clone(asset);
       const append = preview?.kind === "append-contract-cases";
       let dependencies = fixed.project;
-      if (preview) {
+      if (preview?.kind === "append-contract-cases") {
         assertContractPreview(preview, contractPreview(where.projectId, fixed.baseline, confirmed()));
         // A refreshed preview can be newer than an open draft. Rebase only its
         // referenced definitions for this append, leaving the draft baseline intact.
@@ -370,6 +370,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
           components: replace(fixed.project.components, preview.components) };
       }
       const saved = await execution.saveAssetEdit({ kind: "api", target: fixed.target, baseline: fixed.baseline, submitted,
+        ...(preview?.kind === "update-contract-boundaries" ? { boundaryUpdates: preview.ids } : {}),
         ...(append ? { appendContractCases: true as const } : {}) },
         dependencies, JSON.stringify(["api", fixed.target]), fixed.baseline.contract.metadata.name, receipt => {
           const actual=receipt.project&&findProjectSaveApi(receipt.project,fixed.target);
@@ -390,6 +391,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     },
     caseDraftSave: async (where, value, expected, deletes) => {
       const fixed = captureApi(where, value, expected);
+      if (!hasValidCaseBindings(value, fixed.project.components)) throw new Error("case-binding-invalid");
       const matches = (item: { id: string; scope: string }, target: { caseId: string; scope: string }) => item.id === target.caseId && item.scope === target.scope;
       const baseline = fixed.baseline.cases.find(item => matches(item, where)) ?? null;
       if (value.id !== where.caseId || value.scope !== where.scope) throw new Error("api-not-found");

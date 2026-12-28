@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "coreBuildIdentity": "ea62976aed70dde9ad6477a79ed44bd5bdb4aad156e544a422c3aeeaa290173e",
+  "coreBuildIdentity": "d9d1b8363e39a1ebd0048c9112774ceb2d952134297349a492f2f6a1a282b081",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "anyOf": [
@@ -11073,6 +11073,30 @@
                     "type": "string"
                   }
                 },
+                "boundary": {
+                  "type": "object",
+                  "properties": {
+                    "previous": {
+                      "type": "number"
+                    },
+                    "limit": {
+                      "type": "number"
+                    },
+                    "adjacent": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "previous",
+                    "limit",
+                    "adjacent"
+                  ],
+                  "additionalProperties": false
+                },
+                "replace": {
+                  "type": "boolean",
+                  "const": true
+                },
                 "suggestion": {
                   "type": "number"
                 },
@@ -13306,6 +13330,30 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "boundary": {
+                              "type": "object",
+                              "properties": {
+                                "previous": {
+                                  "type": "number"
+                                },
+                                "limit": {
+                                  "type": "number"
+                                },
+                                "adjacent": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "previous",
+                                "limit",
+                                "adjacent"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "replace": {
+                              "type": "boolean",
+                              "const": true
                             },
                             "suggestion": {
                               "type": "number"

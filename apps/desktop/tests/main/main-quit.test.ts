@@ -1,11 +1,10 @@
 // 退出程序 dirty 拦截（计划 C 任务 6，不变量 6）：
 // 1. attachQuitGuard 编排三态（窗口 close 事件以可控 stub 驱动）：无 dirty 直关 / 有 dirty
 //    取消不关 / 确认后关；close 先 preventDefault 扣住窗口（dirty 询问异步，无法同步放行）。
-// 2. askRendererDirty 问答语义：应答 true 才算脏；非布尔应答/超时/发送失败一律按不脏放行
-//    （渲染层崩溃时其未保存态已随之消亡，无数据可丢）。
+// 2. askRendererDirty 只接受本次询问的回执。超时、发送失败、坏值均无法确认草稿状态。
 //    应答接收面按真实 Electron 语义建模（2026-09-09 审查关键 1）：主进程经 per-WebContents
 //    的 webContents.ipc.on(通道, (event, ...args)) 接收渲染层 ipcRenderer.send——stub 的
-//    ipc.on 维护「通道 → 监听器」注册表，测试按真实事件形态派发应答（listener(event, dirty)）。
+//    ipc.on 维护「通道 → 监听器」注册表，按 listener(event, requestId, dirty) 派发应答。
 // 3. 退出标志收尾（审查次要 2）：before-quit 标志命中且窗口被销毁 → 补刀 quit（darwin
 //    Cmd+Q 的既有 quit 已被 preventDefault 中止、无窗不自动 quit）；无标志（darwin 红点
 //    关窗）destroy 不 quit；取消路径消费并复位标志，不劫持后续手动关窗。
@@ -52,9 +51,8 @@ function stubWindow() {
   return {
     win: raw as unknown as QuitGuardWindow,
     closeListeners,
-    /** 按真实事件形态派发渲染层应答（webContents.ipc 面：listener(event, dirty)）。 */
-    reply(dirty: unknown): void {
-      for (const listener of ipcListeners.get(IpcEvent.AppDirtyCheckReply) ?? []) listener({}, dirty);
+    reply(dirty: unknown, requestId: unknown = raw.webContents.send.mock.lastCall?.[1], ...extra: unknown[]): void {
+      for (const listener of ipcListeners.get(IpcEvent.AppDirtyCheckReply) ?? []) listener({}, requestId, dirty, ...extra);
     },
     replyListenerCount(): number {
       return (ipcListeners.get(IpcEvent.AppDirtyCheckReply) ?? []).length;
@@ -83,7 +81,7 @@ describe("attachQuitGuard 三态（不变量 6：确认才销毁）", () => {
     const event = fireClose(closeListeners);
     expect(event.preventDefault).toHaveBeenCalled(); // 询问期间扣住窗口
     await settle();
-    expect(win.webContents.send).toHaveBeenCalledWith(IpcEvent.AppDirtyCheck);
+    expect(win.webContents.send).toHaveBeenCalledWith(IpcEvent.AppDirtyCheck, expect.any(Number));
     reply(false);
     await settle();
     expect(win.destroy).toHaveBeenCalledTimes(1);
@@ -138,18 +136,22 @@ it("holds the window while the renderer reviews drafts, then rechecks on a new c
 });
 
 describe("askRendererDirty 问答语义", () => {
-  it("应答 true → true；非布尔应答（缺省/坏形状）→ false", async () => {
-    const first = stubWindow();
-    const p1 = askRendererDirty(first.win);
-    await settle();
-    first.reply(true);
-    await expect(p1).resolves.toBe(true);
-
-    const second = stubWindow();
-    const p2 = askRendererDirty(second.win);
-    await settle();
-    second.reply("yes");
-    await expect(p2).resolves.toBe(false);
+  it("仅接受指定的退出状态，坏值与多余参数不能放行", async () => {
+    const { win, reply, replyListenerCount } = stubWindow();
+    for (const value of [true, false, "reviewing", "still-reviewing", "continue-review", "resolved-review", "unknown"]) {
+      const pending = askRendererDirty(win);
+      reply(value);
+      await expect(pending).resolves.toBe(value);
+    }
+    for (const value of [undefined, null, 0, "yes", "false", { dirty: false }]) {
+      const pending = askRendererDirty(win);
+      reply(value);
+      await expect(pending).resolves.toBe("unknown");
+    }
+    const pending = askRendererDirty(win);
+    reply(false, undefined, true);
+    await expect(pending).resolves.toBe("unknown");
+    expect(replyListenerCount()).toBe(0);
   });
 
   it("应答经 webContents.ipc 通道面注册；应答后移除一次性监听（不残留跨次应答器）", async () => {
@@ -164,26 +166,36 @@ describe("askRendererDirty 问答语义", () => {
     expect(replyListenerCount()).toBe(0);
   });
 
-  it("超时无应答 → false（放行：渲染层无响应时无数据可丢）", async () => {
+  it("超时后移除监听，旧的放行回执不能代替下一次应答", async () => {
     vi.useFakeTimers();
     try {
-      const { win } = stubWindow();
+      const { win, reply, replyListenerCount } = stubWindow();
       const p = askRendererDirty(win, 1_000);
+      const previous = vi.mocked(win.webContents.send).mock.lastCall?.[1];
       await vi.advanceTimersByTimeAsync(1_000);
-      await expect(p).resolves.toBe(false);
+      await expect(p).resolves.toBe("unknown");
+      expect(replyListenerCount()).toBe(0);
+      const next = askRendererDirty(win);
+      reply(false, previous);
+      reply("resolved-review", previous);
+      expect(replyListenerCount()).toBe(1);
+      reply(true);
+      await expect(next).resolves.toBe(true);
+      expect(replyListenerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("下行发送失败 → false（放行，不悬挂 close 流程）", async () => {
-    const { win } = stubWindow();
+  it("下行发送失败立即返回未知，并清理监听", async () => {
+    const { win, replyListenerCount } = stubWindow();
     (win.webContents.send as ReturnType<typeof vi.fn>).mockImplementation(() => {
       throw new Error("webContents 已销毁");
     });
     const p = askRendererDirty(win);
     await settle();
-    await expect(p).resolves.toBe(false);
+    await expect(p).resolves.toBe("unknown");
+    expect(replyListenerCount()).toBe(0);
   });
 });
 
@@ -202,6 +214,67 @@ describe("退出标志收尾（审查次要 2：darwin Cmd+Q 僵留）", () => {
       },
     };
   }
+
+  it("超时确认期间重复关闭不能抢占，取消后手动关闭不继承退出标志", async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, closeListeners, reply } = stubWindow();
+      const { fireBeforeQuit, shouldQuitAfterClose } = makeFlag();
+      let answer!: (allow: boolean) => void;
+      const confirmDiscard = vi.fn(() => new Promise<boolean>(resolve => { answer = resolve; }));
+      const quit = vi.fn();
+      attachQuitGuard(win, { confirmDiscard, shouldQuitAfterClose, quit });
+      fireBeforeQuit();
+      fireClose(closeListeners);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(confirmDiscard).toHaveBeenCalledExactlyOnceWith("unknown");
+      fireBeforeQuit();
+      expect(fireClose(closeListeners).preventDefault).toHaveBeenCalledOnce();
+      expect(win.webContents.send).toHaveBeenCalledOnce();
+      expect(win.destroy).not.toHaveBeenCalled();
+      answer(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(win.destroy).not.toHaveBeenCalled();
+      fireClose(closeListeners);
+      reply(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(win.destroy).toHaveBeenCalledOnce();
+      expect(quit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("渲染层始终不可达时可再次选择退出，Cmd+Q 在销毁后收尾", async () => {
+    const { win, closeListeners } = stubWindow();
+    vi.mocked(win.webContents.send).mockImplementation(() => { throw new Error("unavailable"); });
+    const { fireBeforeQuit, shouldQuitAfterClose } = makeFlag();
+    const confirmDiscard = vi.fn(async () => false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const quit = vi.fn();
+    attachQuitGuard(win, { confirmDiscard, shouldQuitAfterClose, quit });
+    fireClose(closeListeners);
+    await settle();
+    expect(confirmDiscard).toHaveBeenCalledExactlyOnceWith("unknown");
+    expect(win.destroy).not.toHaveBeenCalled();
+    fireBeforeQuit();
+    fireClose(closeListeners);
+    await settle();
+    expect(win.destroy).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
+  it("已解决全部草稿时继续原退出，无需再次确认", async () => {
+    const { win, closeListeners, reply } = stubWindow();
+    const { fireBeforeQuit, shouldQuitAfterClose } = makeFlag();
+    const confirmDiscard = vi.fn(async () => false), quit = vi.fn();
+    attachQuitGuard(win, { confirmDiscard, shouldQuitAfterClose, quit });
+    fireBeforeQuit();
+    fireClose(closeListeners); reply("reviewing"); await settle();
+    fireClose(closeListeners); reply("resolved-review"); await settle();
+    expect(confirmDiscard).not.toHaveBeenCalled();
+    expect(win.destroy).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+  });
 
   it.each([true,false])("retains Cmd+Q only if the same review is still visible (%s)", async same=>{
     const {win,closeListeners,reply}=stubWindow();
@@ -289,6 +362,7 @@ const electronState = vi.hoisted(() => ({
     options: Electron.BrowserWindowConstructorOptions;
     closeListeners: Array<(event: { preventDefault(): void }) => void>;
     replyFromRenderer(dirty: unknown): void;
+    isDestroyed: ReturnType<typeof vi.fn>;
     destroy: () => void;
     webContents: { on: ReturnType<typeof vi.fn>; mainFrame: object; send: ReturnType<typeof vi.fn>; isLoadingMainFrame: ReturnType<typeof vi.fn> };
     setTitleBarOverlay: ReturnType<typeof vi.fn>;
@@ -297,14 +371,25 @@ const electronState = vi.hoisted(() => ({
   destroyCalls: 0,
   messageBoxCalls: 0,
   messageBoxResponse: 0,
+  lastMessageBox: undefined as Electron.MessageBoxOptions | undefined,
+  locale: vi.fn(() => "zh-CN"),
   beforeQuitListeners: [] as Array<(event: { preventDefault(): void }) => void>,
   secondInstance: undefined as undefined | ((argv?: string[]) => void),
   ready: Promise.resolve(),
   claimLock: vi.fn(() => true),
   ipcHandlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
   quitCalls: 0,
+  onlineClose: vi.fn(),
   popup: vi.fn((options: Electron.PopupOptions) => options.callback?.()),
 }));
+
+vi.mock(import("../../src/main/online/execution.js"), async load => {
+  const actual = await load();
+  return { ...actual, createOnlineExecutionHost: (options: Parameters<typeof actual.createOnlineExecutionHost>[0]) => {
+    const host = actual.createOnlineExecutionHost(options);
+    return { ...host, close() { electronState.onlineClose(); return host.close(); } };
+  } };
+});
 
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -348,7 +433,8 @@ vi.mock("electron", () => {
     static getAllWindows() { return electronState.windows; }
     /** 按真实事件形态派发渲染层应答（webContents.ipc 面）。 */
     replyFromRenderer(dirty: unknown): void {
-      for (const listener of this.ipcListeners.get("app:dirty-check:reply") ?? []) listener({}, dirty);
+      const check = this.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.AppDirtyCheck).at(-1);
+      for (const listener of this.ipcListeners.get(IpcEvent.AppDirtyCheckReply) ?? []) listener({}, check?.[1], dirty);
     }
     loadURL() {}
     loadFile() {}
@@ -364,6 +450,7 @@ vi.mock("electron", () => {
     app: {
       whenReady: () => electronState.ready,
       isReady: () => true,
+      getLocale: electronState.locale,
       requestSingleInstanceLock: electronState.claimLock,
       getPath: () => "/tmp/apicc-main-quit-test-userdata",
       on: (event: string, listener: (event: { preventDefault(): void }, argv?: string[]) => void) => {
@@ -380,8 +467,9 @@ vi.mock("electron", () => {
     dialog: {
       showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
       showSaveDialog: async () => ({ canceled: true }),
-      showMessageBox: async () => {
+      showMessageBox: async (_win: unknown, options: Electron.MessageBoxOptions) => {
         electronState.messageBoxCalls += 1;
+        electronState.lastMessageBox = options;
         return { response: electronState.messageBoxResponse };
       },
     },
@@ -525,7 +613,31 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
     expect(electronState.destroyCalls).toBe(destroyedBefore + 1);
   });
 
-  it("取消一次退出后再次退出仍等待期间新启动的 Mock 实例", async () => {
+  it("状态未知时原生确认默认取消，明确同意后才退出", async () => {
+    const before = electronState.destroyCalls;
+    electronState.messageBoxResponse = 0;
+    fireClose(win.closeListeners);
+    win.replyFromRenderer({ dirty: false });
+    await settle();
+    expect(electronState.lastMessageBox).toMatchObject({
+      type: "warning", defaultId: 0, cancelId: 0, buttons: ["取消", "仍然退出"],
+      message: expect.stringContaining("无法确认"), detail: expect.stringContaining("丢失"),
+    });
+    expect(electronState.destroyCalls).toBe(before);
+    expect(electronState.onlineClose).not.toHaveBeenCalled();
+    electronState.locale.mockReturnValueOnce("en-US");
+    electronState.messageBoxResponse = 1;
+    fireClose(win.closeListeners);
+    win.replyFromRenderer("unknown");
+    await settle();
+    expect(electronState.lastMessageBox).toMatchObject({
+      defaultId: 0, cancelId: 0, buttons: ["Cancel", "Quit Anyway"],
+      message: expect.stringMatching(/unsaved/i), detail: expect.stringMatching(/lost/i),
+    });
+    expect(electronState.destroyCalls).toBe(before + 1);
+  });
+
+  it("RA-24 keeps services alive through menu and window cancellation, then awaits shutdown after confirmation", async () => {
     const temporary = await makeTempRoot("apicc-b3-fix1-quit-");
     const workspace = makeWorkspace();
     workspace.groups[0]!.projects[0] = ContractProjectSchema.parse({ ...createMockConfiguredProject(), id: IDS.projectOne });
@@ -548,12 +660,7 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
       const first = await invoke(IpcChannel.MockStart, { locator, sourceProjectRevision: initial.sourceProjectRevision, port: 0 }) as { address: { port: number } };
 
       const firstQuit = fireBeforeQuit();
-      expect(firstQuit.preventDefault).toHaveBeenCalled();
-      await settle();
-      await settle();
-      await expect(fetch(`http://127.0.0.1:${first.address.port}/items/item-7`)).rejects.toThrow();
-      // Simulate the before-quit pass generated by main's app.quit() continuation.
-      expect(fireBeforeQuit().preventDefault).not.toHaveBeenCalled();
+      expect(firstQuit.preventDefault).not.toHaveBeenCalled();
 
       electronState.messageBoxResponse = 1;
       const destroyedBeforeCancel = electronState.destroyCalls;
@@ -562,16 +669,38 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
       win.replyFromRenderer(true);
       await settle();
       expect(electronState.destroyCalls).toBe(destroyedBeforeCancel);
+      expect((await fetch(`http://127.0.0.1:${first.address.port}/items/item-7`)).status).toBe(200);
+      fireClose(win.closeListeners); await settle(); win.replyFromRenderer(true); await settle();
+      expect(electronState.destroyCalls).toBe(destroyedBeforeCancel);
+      expect(electronState.onlineClose).not.toHaveBeenCalled();
+      expect((await fetch(`http://127.0.0.1:${first.address.port}/items/item-7`)).status).toBe(200);
+      electronState.messageBoxResponse = 0;
+      fireBeforeQuit();
+      fireClose(win.closeListeners); win.replyFromRenderer("unknown"); await settle();
+      expect(electronState.destroyCalls).toBe(destroyedBeforeCancel);
+      expect(electronState.onlineClose).not.toHaveBeenCalled();
+      expect((await fetch(`http://127.0.0.1:${first.address.port}/items/item-7`)).status).toBe(200);
+      await invoke(IpcChannel.MockStop, { locator, sourceProjectRevision: initial.sourceProjectRevision });
+      await expect(fetch(`http://127.0.0.1:${first.address.port}/items/item-7`)).rejects.toThrow();
 
       const current = await invoke(IpcChannel.MockGet, locator) as { sourceProjectRevision: string };
       const second = await invoke(IpcChannel.MockStart, { locator, sourceProjectRevision: current.sourceProjectRevision, port: 0 }) as { address: { port: number } };
       expect((await fetch(`http://127.0.0.1:${second.address.port}/items/item-7`)).status).toBe(200);
 
       const secondQuit = fireBeforeQuit();
-      expect(secondQuit.preventDefault).toHaveBeenCalled();
+      expect(secondQuit.preventDefault).not.toHaveBeenCalled();
+      electronState.messageBoxResponse = 0;
+      fireClose(win.closeListeners); await settle(); win.replyFromRenderer(true); await settle();
+      expect(electronState.destroyCalls).toBe(destroyedBeforeCancel + 1);
+      expect(electronState.onlineClose).not.toHaveBeenCalled();
+      // The app.quit continuation sees no live window after the guard destroys it.
+      win.isDestroyed.mockReturnValueOnce(true);
+      expect(fireBeforeQuit().preventDefault).toHaveBeenCalled();
       await settle();
       await settle();
       await expect(fetch(`http://127.0.0.1:${second.address.port}/items/item-7`)).rejects.toThrow();
+      expect(electronState.onlineClose).toHaveBeenCalledTimes(1);
+      expect(fireBeforeQuit().preventDefault).not.toHaveBeenCalled();
     } finally {
       await temporary.dispose();
     }
@@ -587,6 +716,43 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
     expect(electronState.destroyCalls).toBeGreaterThanOrEqual(1);
     expect(electronState.quitCalls).toBe(quitCallsBefore + 1);
   });
+});
+
+it.each(["stress", "module"])("先保护询问超时前启动的任务，确认后也复查新任务 (%s)", async task => {
+  vi.useFakeTimers();
+  try {
+    const { win, closeListeners, reply } = stubWindow();
+    let active = false;
+    const notify = vi.fn(), confirmDiscard = vi.fn(async () => {
+      active = true;
+      return true;
+    });
+    attachQuitGuard(win, {
+      confirmDiscard,
+      hasActiveStress: () => task === "stress" && active, notifyActiveStress: notify,
+      hasActiveModule: () => task === "module" && active, notifyActiveModule: notify,
+    });
+    fireClose(closeListeners);
+    active = true;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(confirmDiscard).not.toHaveBeenCalled();
+    expect(win.destroy).not.toHaveBeenCalled();
+    active = false;
+    fireClose(closeListeners);
+    reply("unknown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(confirmDiscard).toHaveBeenCalledExactlyOnceWith("unknown");
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(win.destroy).not.toHaveBeenCalled();
+    active = false;
+    fireClose(closeListeners);
+    reply(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win.destroy).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('rechecks active local stress runs after the renderer responds, even without dirty files', async () => {

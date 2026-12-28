@@ -941,6 +941,30 @@
                 "type": "string"
               }
             },
+            "boundary": {
+              "type": "object",
+              "properties": {
+                "previous": {
+                  "type": "number"
+                },
+                "limit": {
+                  "type": "number"
+                },
+                "adjacent": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "previous",
+                "limit",
+                "adjacent"
+              ],
+              "additionalProperties": false
+            },
+            "replace": {
+              "type": "boolean",
+              "const": true
+            },
             "suggestion": {
               "type": "number"
             },
@@ -1741,6 +1765,30 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "boundary": {
+                  "type": "object",
+                  "properties": {
+                    "previous": {
+                      "type": "number"
+                    },
+                    "limit": {
+                      "type": "number"
+                    },
+                    "adjacent": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "previous",
+                    "limit",
+                    "adjacent"
+                  ],
+                  "additionalProperties": false
+                },
+                "replace": {
+                  "type": "boolean",
+                  "const": true
                 },
                 "suggestion": {
                   "type": "number"
@@ -5419,6 +5467,30 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "boundary": {
+                  "type": "object",
+                  "properties": {
+                    "previous": {
+                      "type": "number"
+                    },
+                    "limit": {
+                      "type": "number"
+                    },
+                    "adjacent": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "previous",
+                    "limit",
+                    "adjacent"
+                  ],
+                  "additionalProperties": false
+                },
+                "replace": {
+                  "type": "boolean",
+                  "const": true
                 },
                 "suggestion": {
                   "type": "number"

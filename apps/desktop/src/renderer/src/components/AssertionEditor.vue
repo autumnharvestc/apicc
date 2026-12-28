@@ -8,14 +8,15 @@ import { builtinAssertDescriptors } from "@apicc/core/schema";
 import { compileRegex } from "@apicc/core/assert/regex";
 import type { Assertion } from "@apicc/core";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
+import { useCaseJsonDrafts, type CaseJsonOwner } from "../stores/caseJsonDrafts.js";
 
 type AssertionResult = { code?: string; row?: number; sample?: number; id: string; pass: boolean; message?: string; actual?: string; expected?: string; differencePath?: string };
 
-const props = defineProps<{ assertions: Assertion[]; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
+const props = defineProps<{ assertions: Assertion[]; jsonOwner?: CaseJsonOwner; readOnly?: boolean; operators?: AssertionOperatorDTO[]; workbench?: boolean; results?: AssertionResult[]; canAdd?: boolean }>();
 const emit = defineEmits<{ (e: "validity", message: string): void; (e: "add"): void }>();
 const { t, te, locale } = useI18n();
 const errors = reactive<Record<string, string>>({});
-const parseErrors = reactive<Record<string, string>>({});
+const invalid = useCaseJsonDrafts(() => props.jsonOwner, "assertion");
 const operators = computed(() => props.operators ?? Object.entries(builtinAssertDescriptors).map(([op, descriptor]) => ({ op, descriptor })));
 const targets = ["status", "responseTime", "header", "bodyText", "bodyJson", "bodyXml", "cookie"];
 const descriptor = (row: Assertion) => operators.value.find((item) => item.op === row.op)?.descriptor;
@@ -56,7 +57,7 @@ function validate() {
       delete errors[row.id];
     } catch (error) { errors[row.id] = error instanceof Error ? error.message : String(error); }
   }
-  emit("validity", [...Object.values(parseErrors), ...Object.values(errors)].join("; "));
+  emit("validity", invalid.hasLocalErrors() ? t("testing.invalidField") : Object.values(errors).join("; "));
 }
 function set(row: Assertion, field: keyof Assertion, value: unknown) {
   if (props.readOnly) return;
@@ -69,7 +70,7 @@ function target(row: Assertion, value: Assertion["target"]) {
   if (value !== "header") delete row.headerName; else row.headerName ??= "";
   if (value !== "cookie") delete row.cookieName; else row.cookieName ??= "";
   if (!["bodyJson", "bodyXml"].includes(value)) delete row.path; else row.path ??= value === "bodyJson" ? "$" : "/";
-  if (value !== "bodyXml") { delete row.namespaces; delete parseErrors[`${row.id}:namespaces`]; }
+  if (value !== "bodyXml") { delete row.namespaces; invalid.set(row.id, "namespaces"); }
   validate();
 }
 function json(row: Assertion, field: "options" | "namespaces", value: string) {
@@ -81,13 +82,14 @@ function json(row: Assertion, field: "options" | "namespaces", value: string) {
       if (!parsed || Array.isArray(parsed) || typeof parsed !== "object" || (field === "namespaces" && Object.values(parsed).some((item) => typeof item !== "string"))) throw new Error(t("testing.objectRequired"));
       Object.assign(row, { [field]: parsed });
     }
-    delete parseErrors[`${row.id}:${field}`]; validate();
-  } catch (error) { parseErrors[`${row.id}:${field}`] = error instanceof Error ? error.message : String(error); validate(); }
+    invalid.set(row.id, field);
+  } catch { invalid.set(row.id, field, value); }
+  validate();
 }
 function remove(index: number) {
   if (props.readOnly) return;
   const id = props.assertions[index]!.id;
-  delete errors[id]; delete parseErrors[`${id}:options`]; delete parseErrors[`${id}:namespaces`]; props.assertions.splice(index, 1); validate();
+  delete errors[id]; invalid.set(id, "options"); invalid.set(id, "namespaces"); props.assertions.splice(index, 1); validate();
 }
 </script>
 <template>
@@ -140,13 +142,22 @@ function remove(index: number) {
           <span v-if="failure.message">{{ contractFailure(failure.code, failure.message, locale) }}</span>
         </div>
       </details>
-      <details class="advanced-options"><summary :title="t('testPresentation.advanced')" :aria-label="t('testPresentation.advanced')"><EllipsisOutlined v-if="workbench" /><span v-else>{{ t('testPresentation.advanced') }}</span></summary>
+      <details class="advanced-options" :open="!!invalid.get(row.id,'options') || !!invalid.get(row.id,'namespaces')"><summary :title="t('testPresentation.advanced')" :aria-label="t('testPresentation.advanced')"><EllipsisOutlined v-if="workbench" /><span v-else>{{ t('testPresentation.advanced') }}</span></summary>
       <label>{{ t('testing.match') }}<select :value="row.match ?? 'first'" :disabled="readOnly" @change="set(row, 'match', ($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
-      <label>{{ t('testing.options') }}<a-input :value="row.options ? JSON.stringify(row.options) : ''" :disabled="readOnly" data-testid="assert-options" @update:value="value => json(row, 'options', value ?? '')" /></label>
-      <label class="qualifier" v-if="row.target === 'bodyXml'">{{ t('testing.namespaces') }}<a-input :value="JSON.stringify(row.namespaces ?? {})" :disabled="readOnly" @update:value="value => json(row, 'namespaces', value ?? '')" /></label>
+      <template v-for="field of (['options','namespaces'] as const)" :key="field">
+        <template v-if="field === 'options' || row.target === 'bodyXml'">
+          <label :class="{qualifier:field==='namespaces'}">{{ t('testing.' + field) }}
+            <a-input :value="invalid.get(row.id,field) ?? (field==='options' ? JSON.stringify(row.options) ?? '' : JSON.stringify(row.namespaces ?? {}))"
+              :disabled="readOnly" :aria-invalid="!!invalid.get(row.id,field)" :data-testid="'assert-'+field"
+              @update:value="value => json(row, field, value ?? '')" />
+          </label>
+          <p v-if="invalid.get(row.id,field)" role="alert" class="row-error">{{ t("testing.invalidField") }}
+            <button type="button" :disabled="readOnly" :data-testid="'assert-reset-'+field" @click="invalid.set(row.id, field); validate()">{{ t("testing.resetField") }}</button>
+          </p>
+        </template>
+      </template>
       </details>
       <p v-if="errors[row.id]" role="alert" class="row-error">{{ errors[row.id] }}</p>
-      <p v-if="parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`]" role="alert" class="row-error">{{ parseErrors[`${row.id}:options`] || parseErrors[`${row.id}:namespaces`] }}</p>
     </div>
     <button type="button" class="add-assertion" data-testid="assert-add" :disabled="readOnly || !canAdd" @click="emit('add')"><PlusOutlined /> {{ t('case.addAssert') }}</button>
   </div>

@@ -68,6 +68,7 @@ export class OnlineApiError extends Error {
 /** Only known member categories cross the desktop boundary; never upstream text. */
 const memberErrorMessages: Readonly<Record<string, string>> = {
   attachment_version_conflict: "附件版本已变化 / Attachment changed（attachment_version_conflict）",
+  project_scope_conflict: "项目分组已变化，请重新进入项目 / Reopen the project in its current group（project_scope_conflict）",
   attachment_bindings_conflict: "默认路径已变化 / Default bindings changed（attachment_bindings_conflict）",
   attachment_size_limit: "附件超过大小限制 / Attachment exceeds size limit（attachment_size_limit）",
   attachment_missing: "附件不可用 / Attachment unavailable（attachment_missing）",

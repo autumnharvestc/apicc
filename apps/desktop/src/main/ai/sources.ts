@@ -17,7 +17,8 @@ import type { OnlineProjectView, OnlineLocalResult, OnlineReport } from "../../s
 export interface CapturedAiSource {
   policy?: AiPolicyResolver;
   snapshot: ProjectSnapshot; source: AiSourceBinding; projectKey: string; business: AiBusinessRequest;
-  currentDraft?: { locator: import("@apicc/core").AiApiLocator; contract: import("@apicc/core").ApiContract; documentation?: string; editRevision: number };
+  currentDraft?: { locator: import("@apicc/core").AiApiLocator; contract: import("@apicc/core").ApiContract; documentation?: string; editRevision: number;
+    requestCase?: NonNullable<AiPrepareInput["currentDraft"]>["requestCase"] };
   assertCurrent(signal: AbortSignal): Promise<void>;
 }
 export interface DesktopAiSourceOptions {
@@ -164,7 +165,9 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
       if (input.currentDraft) {
         const draftRevision = source.kind === "online" ? onlineDraftRevision : getSourceApiRevision(structuredClone(selected.api) as import("@apicc/core").ApiAsset);
         if (input.currentDraft.contract.id !== business.target.apiId || input.currentDraft.sourceApiRevision !== draftRevision) throw new Error("ai-draft-source-changed");
-        currentDraft = { locator: business.target, contract: structuredClone(input.currentDraft.contract), documentation: input.currentDraft.documentation, editRevision: source.editRevision };
+        if (input.currentDraft.requestCase && !input.generation) throw new Error("ai-generation-purpose");
+        currentDraft = { locator: business.target, contract: structuredClone(input.currentDraft.contract), documentation: input.currentDraft.documentation,
+          requestCase: structuredClone(input.currentDraft.requestCase), editRevision: source.editRevision };
       }
     } else if (input.currentDraft) throw new Error("ai-report-does-not-overlay-draft");
     return { snapshot, source, projectKey, business, currentDraft, policy, async assertCurrent(s) { await checkSource(s); for (const report of reportChecks) await report.assertCurrent(s); } };

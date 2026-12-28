@@ -117,3 +117,22 @@ it("separates interrupted requests from assertion failures and offers a clear cl
     expect(view.text().match(/已开始 2 个用例/g)).toHaveLength(1);
   } finally {view.unmount();}
 });
+
+it("U-05 distinguishes all rows and individual rows before opening a case record", async () => {
+  const project = {workspaceId:"w",groupId:"g",projectId:"p"};
+  const rows = [undefined,0,1].map((rowIndex, index) => ({
+    historyId:"history-" + index, createdAt:"2030-01-01T08:11:22.345Z", result:"passed",
+    apiName:"Products", caseName:"Lookup", rowIndex,
+  }));
+  const { i18n } = createI18nInstance(); i18n.global.locale.value = "zh-CN";
+  const run = { readArchiveList:async () => [], readCaseRuns:async () => rows };
+  const view = mount(LocalRunRecords, {props:{project,workspace:{root:"/fixture"} as never,run:run as never,reportError:vi.fn()},global:{plugins:[i18n]}});
+  try {
+    await flushPromises();
+    const links = view.findAll('[data-testid="case-run-record"]');
+    expect(links.map(link=>link.text())).toEqual(["Products / Lookup · 全部行", "Products / Lookup · 仅第 1 行", "Products / Lookup · 仅第 2 行"]);
+    expect(view.emitted("open-debug-record")).toBeUndefined();
+    await links[2]!.trigger("click");
+    expect(view.emitted("open-debug-record")).toEqual([["history-2"]]);
+  } finally { view.unmount(); }
+});

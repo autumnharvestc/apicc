@@ -187,6 +187,7 @@
     "suiteLimit": "无法计算有限的执行范围或预计超过 50,000 次",
     "executions": "预计 {n} 次",
     "fileRows": "文件行数待执行端读取",
+    "allCaseRows": "全部行",
     "oneRow": "仅第 {n} 行",
     "allRows": "全部 {n} 行",
     "range": "执行范围",
@@ -353,6 +354,7 @@
     "fileUnavailable": "无法读取请求文件，请检查路径和访问权限。"
   },
   "runImprovements": {
+    "useSavedVersion": "仅本次运行已保存版本 {revision}，保留当前草稿",
     "search": "搜索模块、接口、路径或用例",
     "reveal": "显示已选",
     "hidden": "已选目标不在当前列表中",
@@ -820,6 +822,14 @@
     }
   },
   "testing": {
+    "invalidField": "JSON 格式或结构有误。请修正或放弃此字段的未解析输入。",
+    "resetField": "放弃未解析输入",
+    "boundInput": "绑定字段由数据列提供。要改为固定值，请先解除绑定。",
+    "invalidBinding": "用例请求与数据绑定不一致，请恢复绑定字段或先解除绑定。",
+    "staleCase": "接口或用例已更新。请先处理草稿，再重新打开接口。",
+    "cancelPreview": "取消预览",
+    "importAppendLimit": "仅预览前 {limit} 行。应用导入将追加全部 {count} 行。",
+    "importReplaceLimit": "仅预览前 {limit} 行。应用导入将用全部 {count} 行替换当前表格。",
     "exportSaved": "导出使用已保存版本",
     "previewTitle": "选择范围与规模",
     "caseData": "用例数据", "externalFile": "旧本机文件引用", "externalFileHint": "外部 JSON 单元仍须为字符串；相对路径从工作区根目录解析。旧空文件按一次无数据执行。",
@@ -961,6 +971,7 @@
       "saved": "已保存 {name}。",
       "written": "已保存 {name}。",
       "converged": "服务器已包含 {name} 的更改。",
+      "superseded": "已收到 {name} 的旧版保存回执。请核对最新版本和草稿。",
       "recovered": "已核实 {name} 的更改保存在服务器。",
       "conflict": "{name} 有冲突，草稿已保留。",
       "busy": "{name} 的保存仍在处理。",
@@ -1067,10 +1078,18 @@
   "requestTabs": {
     "title": "请求",
     "freeName": "自由请求",
+    "draftCopy": "草稿副本",
+    "savedCopy": "已保存版本的副本",
+    "independent": "保存前不继承模块和文件夹设置",
     "freeShort": "自由",
     "assetShort": "接口",
     "newFree": "新建 HTTP 请求",
-    "closeConfirm": "此请求页签中的未保存修改或运行任务将被丢弃。确定关闭该页签？"
+    "closeCount": "关闭 {count} 个请求页签？",
+    "stopOnClose": "运行中，关闭将取消请求",
+    "stopAndClose": "停止并关闭",
+    "cancelDeclined": "“{name}”尚未确认停止，已保留页签。请查看运行状态后重试。",
+    "closeChanged": "“{name}”内容或执行状态已变化，请重新核对。",
+    "keepProject": "项目“{name}”仍有请求待处理，已保留项目和草稿。"
   },
   "debugLoop": {
     "freeSaveCollapseModule": "收起新建模块",
@@ -1873,6 +1892,8 @@
     },
     "headerValue": "请求头值",
     "errorCodes": {
+      "response-invalid": "服务响应为空或协议格式无效，请检查模型与协议配置。",
+      "ai-probe-invalid": "服务已响应，模型返回的测试结果未通过结构校验。请检查模型与输出格式。",
       "credential-attached": "请先移除本机凭据。",
       "connection-in-use": "请先迁移或删除关联模型。",
       "credential-cleanup-failed": "凭据已解绑，但未能清理本机加密副本。请在供应商处吊销密钥并重新加载设置。",
@@ -2065,7 +2086,7 @@
     "saved": "配置已保存",
     "test": "测试连接",
     "testing": "测试中…",
-    "testOk": "连接成功",
+    "testOk": "连接成功。仅验证本次连接和简单结构化响应，尚未验证业务生成效果。",
     "testFail": "连接失败",
     "baseUrlRequired": "请填写 API 地址",
     "modelRequired": "请填写模型",
@@ -2157,6 +2178,8 @@
     "editRevision": "草稿编辑代次",
     "draftState": "草稿状态",
     "unsavedDraft": "未保存草稿",
+    "currentEditor": "当前编辑器",
+    "caseEditor": "当前用例覆盖",
     "savedSource": "已保存来源",
     "projectVersion": "项目版本",
     "observationSource": "观测报告来源",
@@ -2719,7 +2742,8 @@
       "saved-copy": "原接口已保存。其他协议草稿或调试设置已保留在此副本中，另存前请重新选择位置。",
       "referenced": "该项目项仍被使用，请先处理下列引用。"
     },
-    "deleteImpact": "删除后无法恢复，所含接口页签及其未保存修改也将关闭。",
+    "deleteImpact": "删除后无法恢复，所含接口页签将关闭，确认时未保存的修改将被丢弃。",
+    "removedDraft": "接口已删除。此页签保留了未保存的输入，仅供查看，不能发送或保存。请在关闭前复制需要的内容。",
     "referenceKinds": {
       "workflow": "工作流",
       "suite": "测试套件",

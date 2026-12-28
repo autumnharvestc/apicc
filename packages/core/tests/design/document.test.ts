@@ -124,6 +124,47 @@ describe("document export", () => {
     expect(html).not.toContain("C:\\private\\upload.bin");
   });
 
+  it.each(["clipboard", "denied", "true", "false", "throw"] as const)("reports the actual offline copy result and removes temporary textareas for %s", async mode => {
+    const html = document.renderDocumentHtml(multiApiProjection());
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]!;
+    let click!: (event: unknown) => Promise<void>;
+    const code = { textContent: "GET /sample?alpha=1" };
+    const button = { dataset: {} as Record<string, string>, textContent: "Copy",
+      closest: () => ({ querySelector: () => code }) };
+    let temporary = 0, copied = "";
+    const area = { value: "", setAttribute() {}, style: {}, select() {}, remove() { temporary--; } };
+    const clipboard = mode === "clipboard" || mode === "denied" ? {
+      async writeText(value: string) {
+        if (mode === "denied") throw Error("denied");
+        copied = value;
+      },
+    } : undefined;
+    runInNewContext(script, {
+      navigator: { clipboard },
+      document: {
+        documentElement: { lang: "en", style: { setProperty() {} } },
+        getElementById: () => ({ getBoundingClientRect: () => ({ height: 100 }), addEventListener() {} }),
+        querySelectorAll: () => [],
+        addEventListener(event: string, handler: typeof click) { if (event === "click") click = handler; },
+        createElement: () => area, body: { append() { temporary++; } },
+        execCommand(command: string) {
+          if (mode === "throw") throw Error("unsupported");
+          if (command !== "copy" || mode !== "true") return false;
+          copied = area.value;
+          return true;
+        },
+      },
+      window: { addEventListener() {} },
+    });
+    await click({ target: { closest: () => button } });
+    const success = mode === "true" || mode === "clipboard";
+    expect(temporary).toBe(0);
+    expect(code.textContent).toBe("GET /sample?alpha=1");
+    expect(copied).toBe(success ? code.textContent : "");
+    expect(button.textContent).toBe(success ? "Copied" : "Copy failed. Select the text and copy it manually.");
+    expect(button.dataset.readerZh).toBe(success ? "已复制" : "复制失败，请选中原文手动复制");
+  });
+
   it("uses stable project order and selected dependency closure for each supported scope", () => {
     const projection = multiApiProjection();
     const project = multiApiProject();

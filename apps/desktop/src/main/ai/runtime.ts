@@ -243,10 +243,13 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const resolved = structuredClone(base);
         resolved.budgets = { ...resolved.budgets, deadlineMs: base.protection.connectionTestTimeoutMs, requestTimeoutMs: base.protection.connectionTestTimeoutMs,
           maxOutputTokens: Math.min(16, base.budgets.maxOutputTokens), totalOutputTokens: Math.min(16, base.budgets.maxOutputTokens), maxRequests: 1, transportRetries: 0, repairAttempts: 0 };
-        return authenticated(captureSettings(document.revision,resolved.connection), signal, () => host.run({ resolved, signal }, async session => {
-          await session.invoke({ kind: "initial", messages: [{ role: "user", content: 'Return JSON {"ok":true}' }], outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } });
-          return { ok: true as const };
+        const accepted = await authenticated(captureSettings(document.revision,resolved.connection), signal, () => host.run({ resolved, signal }, async session => {
+          const result = await session.invoke({ kind: "initial", messages: [{ role: "user", content: 'Return JSON {"ok":true}' }], outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false } });
+          try { return isDeepStrictEqual(JSON.parse(result.text), { ok: true }); }
+          catch { return false; }
         }));
+        if (!accepted) throw new Error("ai-probe-invalid");
+        return { ok: true as const };
       });
     },
     async discover(input: { operationId: string; connectionId: string }, owner: object): Promise<import("../../shared/ai/contract.js").AiDiscoverResultDto> {

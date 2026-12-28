@@ -9,10 +9,11 @@ import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/r
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
 import { applyParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
-import { switchProtocolDraft } from "../stores/assetDrafts.js";
+import { clearAssetControlDrafts, moveAssetControlDrafts, setAssetControlDraft, switchProtocolDraft } from "../stores/assetDrafts.js";
 import { invalidRequestDraft } from "../stores/design.js";
 import { computed, inject, nextTick, ref, toRaw, watch } from "vue";
 import CopyTargetImpact from "./CopyTargetImpact.vue";
+import ContractImpactReview from "./ContractImpactReview.vue";
 import EffectiveSettings from "./EffectiveSettings.vue";
 import { authSelection, commonOverrides, settingsKey } from "../stores/containerSettings.js";
 import { useI18n } from "vue-i18n";
@@ -149,7 +150,23 @@ const credentialContextKey = computed(() => {
 const saveFeedback = ref<"" | "debugLoop.freeSavedInherited" | "debugLoop.requestSaved" | "editor.saved">("");
 const saveError = ref("");
 const contractSaveError = "design-invalid-json";
-watch(() => props.designControls?.activeControlDrafts, () => {
+const activeControls = computed(() => isFreeRequest.value ? freeSession.value?.controlDrafts : props.designControls?.activeControlDrafts);
+function updateControl(path: string, value: string, error: string | null) {
+  const free = freeSession.value;
+  if (free) { setAssetControlDraft(free, path, value, error); free.draftRevision++; }
+  else if (!isFreeRequest.value) props.designControls?.setControlDraft(path, value, error);
+}
+function clearControls(prefix: string) {
+  const free = freeSession.value;
+  if (free) { clearAssetControlDrafts(free, prefix); free.draftRevision++; }
+  else if (!isFreeRequest.value) props.designControls?.clearControlDrafts(prefix);
+}
+function moveControls(from: string, to: string) {
+  const free = freeSession.value;
+  if (free) { moveAssetControlDrafts(free, from, to); free.draftRevision++; }
+  else if (!isFreeRequest.value) props.designControls?.moveControlDrafts(from, to);
+}
+watch(activeControls, () => {
   if (saveError.value === contractSaveError) saveError.value = "";
 }, { deep: true });
 const saveDiskFailure = ref<LocalWorkspaceFailure | null>(null);
@@ -210,7 +227,7 @@ const authReference = computed(() => {
   if (auth?.kind === "apikey") return auth.value.id;
   return null;
 });
-const editorTitle = computed(() => isFreeRequest.value ? t("requestTabs.freeName") : metadata.value?.name || t("requestWorkbench.title"));
+const editorTitle = computed(() => isFreeRequest.value ? freeSession.value?.copy?.contract.metadata.name || t("requestTabs.freeName") : metadata.value?.name || t("requestWorkbench.title"));
 const methodTone = computed(() => {
   const current = request.value;
   const method = (current && "method" in current ? current.method : "GET").toLowerCase();
@@ -231,7 +248,7 @@ const bodyKindLabel = computed(() => {
   if (!current || current.protocol !== "http") return "";
   return t(`contract.body.${current.body.kind}`);
 });
-const invalidRequest = computed(() => !isFreeRequest.value && invalidRequestDraft(props.designControls?.activeControlDrafts));
+const invalidRequest = computed(() => invalidRequestDraft(activeControls.value));
 const hasUnsaved = computed(() => props.hasDrafts || props.editor.dirty);
 watch([invalidRequest, invalidAddress, hasUnsaved], ([rules, address, dirty]) => {
   if (rules || address || (dirty && saveFeedback.value === "editor.saved")) saveFeedback.value = "";
@@ -425,6 +442,7 @@ async function submitFreeSave() {
   const target = freeSaveTarget.value?.target;
   if (!tab || tab.source.kind !== "free" || !current || !target || !props.saveFreeRequest || !freeSaveName.value.trim()
     || freeSaveBusy.value || freeSaveNeedsReload.value) return;
+  if (invalidRequest.value) { saveError.value = contractSaveError; return; }
   if (freeSession.value?.urlDraftInvalid) {
     saveError.value = t("editor.invalidFullUrl");
     return;
@@ -650,6 +668,7 @@ function editParameterValue(location: ParameterLocation, binding: ParameterBindi
 }
 
 function clearParameterDraft(location: ParameterLocation, id: string) {
+  if (freeSession.value) return clearControls(`contract.request.${parameterKeys[location]}.${id}`);
   if (!isFreeRequest.value && request.value && request.value === props.editor.api?.contract.request) {
     emit("clear-parameter-draft", `contract.request.${parameterKeys[location]}.${id}`);
   }
@@ -723,6 +742,7 @@ const linkedCasesTrigger = ref<HTMLButtonElement>();
 function closeLinkedCases(loaded: boolean) {
   linkedCasesOpen.value = false;
   if (loaded) {
+    clearControls("contract.request");
     saveFeedback.value = "";
   }
   void nextTick(() => linkedCasesTrigger.value?.focus({ preventScroll: true }));
@@ -747,6 +767,7 @@ function metadataTags(value: string) {
   if (metadata.value) metadata.value.tags = value.split(",").map((tag) => tag.trim()).filter(Boolean);
 }
 
+const impacts = ref<InstanceType<typeof ContractImpactReview>>();
 async function saveRequest(requestOnly: boolean) {
   if (savingCurrent.value || invalidAddress.value || props.editor.readOnly || props.refreshingDisk || (requestOnly ? diskConflict.value?.request : blockedAssetSave.value) || !request.value || pendingRestoreFields.value.length) return;
   const operation = ++saveOperation;
@@ -757,9 +778,13 @@ async function saveRequest(requestOnly: boolean) {
   saveError.value = "";
   saveDiskFailure.value = null;
   try {
+    const pending = impacts.value?.beforeSave(requestOnly);
+    const ids = pending ? await pending : [];
+    if (!ids || operation !== saveOperation || props.editor.readOnly || props.refreshingDisk || pendingRestoreFields.value.length) return;
     if (requestOnly) {
       await props.editor.saveRequestDraft(currentRestoreMatches.value ? tabDebugState.value?.fields ?? props.debug.restoredFields : []);
-    } else await props.editor.save();
+    } else if (ids.length) await props.editor.save(ids);
+    else await props.editor.save();
     if (operation === saveOperation && (sameProjectSaveValue(JSON.parse(before),request.value) || !props.editor.dirty)) saveFeedback.value = requestOnly ? "debugLoop.requestSaved" : "editor.saved";
   } catch (error) {
     if (operation === saveOperation) {
@@ -774,10 +799,13 @@ async function saveRequest(requestOnly: boolean) {
 
 <template>
   <section v-if="request" class="editor" data-testid="request-editor" :data-source-kind="isFreeRequest ? 'free' : 'asset'">
+    <ContractImpactReview v-if="!isFreeRequest" ref="impacts" :session="editor.sessions[editor.activeKey ?? '']"
+      :context="credentialContextKey" :models="models ?? assets?.models" :components="assets?.components" :disabled="editor.readOnly || refreshingDisk" />
     <header class="editor-header">
       <div class="request-heading">
         <div class="request-heading-text">
-          <div v-if="requestPath" class="request-path" :title="requestPath" tabindex="0">{{ requestPath }}</div>
+          <div v-if="freeSession?.copy" class="request-path" data-testid="copy-scope">{{t(freeSession.copyFromDraft?"requestTabs.draftCopy":"requestTabs.savedCopy")}} · {{t("requestTabs.independent")}}</div>
+          <div v-else-if="requestPath" class="request-path" :title="requestPath" tabindex="0">{{ requestPath }}</div>
           <h2 :title="editorTitle">{{ editorTitle }}</h2>
         </div>
         <a-tag v-if="editor.readOnly" data-testid="request-readonly-badge">{{ t("workspace.readonlyBadge") }}</a-tag>
@@ -786,7 +814,7 @@ async function saveRequest(requestOnly: boolean) {
           :aria-expanded="metadataOpen" @click="metadataOpen = !metadataOpen">{{ t("requestWorkbench.details") }}</button>
         <button v-if="metadata" ref="linkedCasesTrigger" type="button" class="editor-detail-button" data-testid="linked-cases-open"
           aria-haspopup="dialog" @click="linkedCasesOpen = true">{{ linkedCasesTitle }}</button>
-        <RequestLinkedCases v-if="metadata && linkedCasesOpen" :title="linkedCasesTitle" :editor="editor" :debug="debug" :cases="cases"
+        <RequestLinkedCases v-if="metadata && linkedCasesOpen" :title="linkedCasesTitle" :editor="editor" :debug="debug" :cases="cases" :controls="activeControls"
           :tab-state="tabDebugState" :environment="environment" :project-environment-id="projectEnvironment?.value"
           :refreshing-disk="refreshingDisk" :capture-response-expansion="captureResponseExpansion" @close="closeLinkedCases" />
         <a-button v-if="metadata && suggestCases && !compactSuggest" size="small" data-testid="ai-suggest-btn"
@@ -814,7 +842,7 @@ async function saveRequest(requestOnly: boolean) {
             <span :data-testid="sendAction === 'cancel' ? 'debug-cancel' : 'send-btn'">{{ sendAction === "cancel" ? t('debugLoop.cancelRun') : sending ? t('editor.sending') : t('editor.send') }}</span>
           </button>
           <a-button v-if="!isFreeRequest" data-testid="save-btn" :loading="savingCurrent" :disabled="invalidAddress || savingCurrent || editor.readOnly || refreshingDisk || blockedAssetSave || pendingRestoreFields.length > 0" @click="saveRequest(false)">{{ t('editor.save') }}</a-button>
-          <a-button v-else data-testid="save-free-btn" :disabled="invalidAddress || editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ freeSession?.copy?t("common.save"):t('debugLoop.freeSaveAsApi') }}</a-button>
+          <a-button v-else data-testid="save-free-btn" :disabled="invalidRequest || invalidAddress || editor.readOnly || refreshingDisk || freeSession?.urlDraftInvalid || pendingRestoreFields.length > 0 || !props.saveFreeRequest" @click="openFreeSaveDialog">{{ freeSession?.copy?t("common.save"):t('debugLoop.freeSaveAsApi') }}</a-button>
           <ActionMenu ref="requestMore" :key="credentialContextKey" test-id="request-more" :label="t('requestWorkbench.more')" :items="moreItems" @select="selectRequestAction"><EllipsisOutlined /></ActionMenu>
         </div>
       </div>
@@ -828,6 +856,7 @@ async function saveRequest(requestOnly: boolean) {
         <span v-if="caseResult.message" class="assertion-failure" :title="caseResult.message">{{ caseResult.message }}</span>
       </p>
       <p v-if="freeSession?.urlDraftInvalid" class="request-feedback error" role="alert" data-testid="free-url-draft-error">{{ freeSession.urlDraft.includes('#') ? t('quality.removeFragment') : t('editor.invalidFullUrl') }}</p>
+      <p v-if="freeSession && invalidRequest" class="request-feedback error" role="alert">{{ t("design.fixInvalidContract") }}</p>
       <p v-if="environmentUnavailable" class="request-feedback error" role="status">{{ t("environmentShortcut.unavailable") }}</p>
       <section v-if="environmentChoiceOpen" class="migration-choice" data-testid="request-environment-migration"
         aria-labelledby="request-environment-title" @keydown.esc.stop="environmentChoiceOpen = false">
@@ -886,7 +915,7 @@ async function saveRequest(requestOnly: boolean) {
       <a-alert v-if="saveError" type="error" show-icon :message="saveError" data-testid="free-save-error" />
       <template #footer>
         <a-button data-testid="free-save-cancel" :disabled="freeSaveBusy" @click="closeFreeSaveDialog">{{ t("debugLoop.freeSaveCancel") }}</a-button>
-        <a-button type="primary" data-testid="free-save-submit" :disabled="editor.readOnly || freeSession?.urlDraftInvalid || !freeSaveTarget || freeSaveNeedsReload || !freeSaveName.trim() || !props.saveFreeRequest || pendingRestoreFields.length > 0 || tabDebugState?.fields.some((field) => field.needsInput)" :loading="freeSaveBusy" @click="submitFreeSave">{{ t("debugLoop.freeSaveSubmit") }}</a-button>
+        <a-button type="primary" data-testid="free-save-submit" :disabled="invalidRequest || editor.readOnly || freeSession?.urlDraftInvalid || !freeSaveTarget || freeSaveNeedsReload || !freeSaveName.trim() || !props.saveFreeRequest || pendingRestoreFields.length > 0 || tabDebugState?.fields.some((field) => field.needsInput)" :loading="freeSaveBusy" @click="submitFreeSave">{{ t("debugLoop.freeSaveSubmit") }}</a-button>
       </template>
     </a-modal>
 
@@ -914,12 +943,10 @@ async function saveRequest(requestOnly: boolean) {
               :location="location" :models="models ?? assets?.models ?? []" :components="parameterComponents(location)"
               :read-only="editor.readOnly" :view-model="viewModel"
               :draft-scope="'contract.request.' + parameterKeys[location] + '.' + binding.id + '.schema'"
-              :drafts="isFreeRequest ? undefined : designControls?.activeControlDrafts"
+              :drafts="activeControls"
               @update:value="editParameterValue(location, binding, $event)" @bind="bindParameter(location, index, $event)"
               @remove="removeParameter(location, index)"
-              @update:control-draft="(p,v,e) => !isFreeRequest && designControls?.setControlDraft(p,v,e)"
-              @clear:control-drafts="p => !isFreeRequest && designControls?.clearControlDrafts(p)"
-              @move:control-drafts="(a,b) => !isFreeRequest && designControls?.moveControlDrafts(a,b)" />
+              @update:control-draft="updateControl" @clear:control-drafts="clearControls" @move:control-drafts="moveControls" />
             <button type="button" class="add-row" :class="{ 'add-row-empty': !parameterList(location).length }" :disabled="editor.readOnly" :data-testid="`add-${location}`" @click="addParameter(location)"><PlusOutlined /> {{ t('editor.addRow') }}</button>
           </div>
         </div>
@@ -982,10 +1009,8 @@ async function saveRequest(requestOnly: boolean) {
             </div>
             <HttpBodyEditor :request="request" :models="models ?? assets?.models ?? []" :read-only="editor.readOnly" :view-model="viewModel"
               :api="api" :context-key="credentialContextKey" draft-scope="contract.request.body"
-              :drafts="isFreeRequest ? undefined : designControls?.activeControlDrafts"
-              @update:control-draft="(p,v,e)=>!isFreeRequest && designControls?.setControlDraft(p,v,e)"
-              @clear:control-drafts="p=>!isFreeRequest && designControls?.clearControlDrafts(p)"
-              @move:control-drafts="(a,b)=>!isFreeRequest && designControls?.moveControlDrafts(a,b)" />
+              :drafts="activeControls"
+              @update:control-draft="updateControl" @clear:control-drafts="clearControls" @move:control-drafts="moveControls" />
           </div>
         </div>
       </a-tab-pane>

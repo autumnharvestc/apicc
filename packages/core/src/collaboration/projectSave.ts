@@ -8,6 +8,8 @@ import { ContractProjectSchema, type ContractCollection, type ContractFolder, ty
 import { resolveExecutionEnvironment, selectEffectiveCases } from "../domain/executionSelection.js";
 import { findProjectApi } from "../workflow/references.js";
 import { WorkflowSchema } from "../workflow/model.js";
+import { applyEditedContractChoices } from "../sync/testImpact.js";
+import { hasValidCaseBindings } from "../testing/boundRequest.js";
 
 export const ProjectApiTargetSchema = z.object({ collectionId: z.string().uuid(), folderIds: z.array(z.string().uuid()), apiId: z.string().uuid() }).strict();
 export type ProjectApiTarget = z.infer<typeof ProjectApiTargetSchema>;
@@ -15,7 +17,8 @@ const stamp = z.string().regex(/^[a-f0-9]{64}$/);
 export const PhysicalCaseSchema = z.object({ caseId: z.string().min(1), scope: z.string().min(1) }).strict();
 const CaseDeletion = PhysicalCaseSchema.extend({ baseline: ApiTestCaseSchema }).strict();
 export const ProjectSaveOperationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("api"), appendContractCases: z.literal(true).optional(), target: ProjectApiTargetSchema, baseline: ApiAssetSchema, submitted: ApiAssetSchema, dependencies: stamp }).strict(),
+  z.object({ kind: z.literal("api"), appendContractCases: z.literal(true).optional(), boundaryUpdates: z.array(stamp).min(1).max(128).optional(),
+    target: ProjectApiTargetSchema, baseline: ApiAssetSchema, submitted: ApiAssetSchema, dependencies: stamp }).strict(),
   z.object({ kind: z.literal("case"), target: ProjectApiTargetSchema, baselineRequest: ApiRequestSchema, baseline: ApiTestCaseSchema.nullable(),
     submitted: ApiTestCaseSchema, deletes: z.array(CaseDeletion), dependencies: stamp }).strict(),
   z.object({ kind: z.literal("workflow-create"), workflow: WorkflowSchema }).strict(),
@@ -101,7 +104,7 @@ export function projectSaveDependencies(project: ContractProject, operation: Pro
   const containers = containerDependencies(project, [current.collection, ...current.folders]);
   if (operation.kind === "api") {
     const { baseline, submitted } = operation;
-    if (operation.appendContractCases) return fingerprint([assetReferences(project, submitted), ...containers]);
+    if (operation.appendContractCases || operation.boundaryUpdates) return fingerprint([assetReferences(project, submitted), ...containers]);
     if (baseline.contract.metadata.status !== submitted.contract.metadata.status && submitted.contract.metadata.status === "published") {
       return fingerprint([assetReferences(project, submitted), ...containers]);
     }
@@ -202,6 +205,7 @@ export function applyProjectSave(project: ContractProject, operation: ProjectSav
       const { baseline, submitted } = operation;
       if (baseline.contract.id !== operation.target.apiId || submitted.contract.id !== operation.target.apiId) return refuse("identity-changed", "api");
       if (operation.appendContractCases) {
+        if (operation.boundaryUpdates) return refuse("unsupported-change", "case");
         // A preview approves new cases for one fixed API. It never grants an API edit,
         // a deletion, or permission to merge onto another contract revision.
         const appended = submitted.cases.slice(baseline.cases.length);
@@ -217,6 +221,15 @@ export function applyProjectSave(project: ContractProject, operation: ProjectSav
         return { status: "ready", project: ContractProjectSchema.parse(next), changed: true };
       }
       if (!sameProjectSaveValue(baseline.cases, submitted.cases)) return refuse("unsupported-change", "case");
+      if (operation.boundaryUpdates) {
+        let reviewed: ApiAsset;
+        try { reviewed = applyEditedContractChoices(baseline, submitted, project, operation.boundaryUpdates); }
+        catch { return refuse("unsupported-change", "case"); }
+        if (sameProjectSaveValue(latest, reviewed)) return { status: "ready", project, changed: false };
+        // A decision is valid for the exact reviewed contract and case set only.
+        if (!sameProjectSaveValue(latest, baseline)) return refuse("dependency-changed", "case");
+        latest.cases = reviewed.cases;
+      }
       const { metadata: baseMetadata, request: baseRequest, responses: baseResponses, ...baseRest } = baseline.contract;
       const { metadata, request, responses, ...rest } = submitted.contract;
       const { metadata: oldMetadata, request: oldRequest, responses: oldResponses, ...oldRest } = latest.contract;
@@ -255,6 +268,8 @@ export function applyProjectSave(project: ContractProject, operation: ProjectSav
       const stored = old && operation.baseline
         ? mergeFields(operation.baseline, operation.submitted, old, "case", target, confirmed)
         : mergeValue(undefined, operation.submitted, old, "case", "case", target, confirmed)!;
+      // Independently merged request and binding fields must still form a valid pair.
+      if (!hasValidCaseBindings(stored, next.components)) return refuse("unsupported-change", "case", "requestOverride", target);
       latest.cases = latest.cases.filter(item => !deletes.has(caseKey(item)));
       const index = latest.cases.findIndex(item => caseKey(item) === targetKey);
       if (index < 0) latest.cases.push(stored); else latest.cases[index] = stored;

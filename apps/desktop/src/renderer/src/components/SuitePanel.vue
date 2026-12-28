@@ -35,6 +35,11 @@ const suiteError = computed(() => {
 });
 onBeforeUnmount(() => props.testing.invalidatePreview());
 const onlinePreview = ref<ReturnType<NonNullable<typeof props.externalPreview>>>();
+function cancelPreview() {
+  onlinePreview.value = undefined;
+  props.testing.invalidatePreview();
+  if (error.value.includes("run-launch-preview-")) error.value = "";
+}
 async function preview() {
   if (props.testing.dirty || !props.testing.current) return;
   if (props.externalPreview) onlinePreview.value = props.externalPreview(allowDraft.value);
@@ -290,6 +295,8 @@ function analyzeReport() {
       </div>
       <p v-if="externalRunIssue" role="status">{{ externalRunIssue }}</p>
 
+        <button v-if="(testing.preview || testing.previewing || onlinePreview) && !testing.running"
+          type="button" data-testid="suite-preview-cancel" class="ghost-action" @click="cancelPreview">{{ t('testing.cancelPreview') }}</button>
         <div v-if="testing.preview" class="form-card" data-testid="suite-preview-result"><h4 class="sub-label">{{ t('testing.previewTitle') }}</h4><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === testing.preview!.plan.datasetId)?.name ?? t('testing.none') }}</p><p>{{ t('quality.environment') }} · {{ previewEnvironment }}</p><p v-if="testing.preview.plan.entries.some(row=>row.kind==='workflow')">{{t('quality.dynamic')}}</p><p>{{ t('testing.scale', { entries: testing.preview.plan.entries.length, rows: testing.preview.outerRows, executions: testing.preview.plannedExecutions }) }}</p><div class="table-scroll"><table data-testid="suite-preview-table"><thead><tr><th>#</th><th>{{ t('testingUi.kind') }}</th><th>{{ t('testingUi.executions') }}</th><th>{{ t('testingUi.resolvedCases') }}</th></tr></thead><tbody><tr v-for="(entry,index) in testing.preview.plan.entries" :key="entry.id"><th>{{ index + 1 }}</th><td>{{ entry.kind === 'case' ? t('testingUi.case') : entry.kind === 'workflow' ? t('testingUi.workflow') : entry.kind }}</td><td>{{ testing.preview.entries[index]?.plannedExecutions ?? '—' }}</td><td><p v-if="entry.workflowId"><span :title="entry.workflowId">{{ testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId }}</span></p><div v-for="item in entry.cases" :key="JSON.stringify(item.locator)" :title="[item.locator.collectionId, ...item.locator.folderIds, item.locator.apiId, item.locator.caseId, item.locator.scope].join(' / ')">{{ resolvedCaseName(item.locator) }} · {{ item.locator.scope === 'base' ? t('testWorkbench.baseCase') : item.locator.scope }}<small v-if="caseSummary(item.locator)?.modulePath"> · {{ caseSummary(item.locator)?.modulePath }}</small></div></td></tr></tbody></table></div><div v-if="testing.preview.sources.length" class="table-scroll"><table><thead><tr><th>{{ t('testingUi.source') }}</th><th>{{ t('testing.rows') }}</th><th>{{ t('testingUi.notes') }}</th></tr></thead><tbody><tr v-for="(source,index) in testing.preview.sources" :key="index"><td :title="source.label">{{ sourceName(source.label) }}</td><td>{{ source.rowCount }}</td><td>{{ source.legacyEmptyFallback ? t('testing.legacyEmpty') : '—' }}</td></tr></tbody></table></div></div>
       <section v-if="onlinePreview" class="form-card" data-testid="suite-online-preview">
         <h3>{{ t('testing.previewTitle') }}</h3><p>{{ t('testAssets.dataset') }} · {{ testing.view?.datasets.find(item => item.id === onlinePreview!.datasetId)?.name ?? t('testing.none') }}</p>

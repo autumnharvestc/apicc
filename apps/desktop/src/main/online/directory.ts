@@ -2,6 +2,7 @@ import { rankDuplicate } from "../../shared/directoryChange.js";
 import { ApiAssetSchema, ContractProjectSchema, createDefaultCollectionId, isDefaultCollectionId, sanitizeNodeName,
   type ContractCollection, type ContractFolder, type ContractProject } from "@apicc/core";
 import { makeDefaultApi } from "../session.js";
+import { stressCallers } from "../removalReferences.js";
 import type { OnlineDirectoryChange, OnlineDirectoryNodeTarget, OnlineDirectoryResult, OnlineDirectoryWrite, OnlineProjectView } from "../../shared/online/execution.js";
 import { isBlankOnlineProject } from "./projectAssets.js";
 import { isDeepStrictEqual } from "node:util";
@@ -45,7 +46,7 @@ function locateNode(project: ContractProject, target: OnlineDirectoryNodeTarget)
   return target.kind === "folder" ? container : container?.apis.find(asset => asset.contract.id === target.apiId);
 }
 
-function deletionReferences(project: ContractProject, target: OnlineDirectoryNodeTarget) {
+export function deletionReferences(project: ContractProject, target: OnlineDirectoryNodeTarget, caseIds?: ReadonlySet<string>) {
   const selected = locateNode(project, target);
   const apiIds = new Set<string>();
   function collect(container: ContractCollection | ContractFolder) {
@@ -56,22 +57,21 @@ function deletionReferences(project: ContractProject, target: OnlineDirectoryNod
   else if (selected) collect(selected);
   const references: Array<{ kind: "workflow" | "suite" | "stress-plan"; id: string; name: string }> = [];
   for (const workflow of project.workflows) {
-    if (workflow.nodes.some(node => node.kind === "request" && node.apiId && apiIds.has(node.apiId))) {
+    if (workflow.nodes.some(node => node.kind === "request" && node.apiId && apiIds.has(node.apiId)
+      && (!caseIds || node.caseId && caseIds.has(node.caseId)))) {
       references.push({ kind: "workflow", id: workflow.id, name: workflow.name });
     }
   }
   for (const suite of project.suites ?? []) {
     const selection = suite.selection;
     if (selection.kind === "query" ? target.kind === "collection" && selection.collectionIds?.includes(target.collectionId)
-      : selection.entries.some(entry => entry.kind === "case" && entry.collectionId === target.collectionId && apiIds.has(entry.apiId))) {
+      : selection.entries.some(entry => entry.kind === "case" && entry.collectionId === target.collectionId && apiIds.has(entry.apiId)
+        && (!caseIds || caseIds.has(entry.caseId)))) {
       references.push({ kind: "suite", id: suite.id, name: suite.name });
     }
   }
-  for (const saved of project.stressPlans ?? []) {
-    const targets = saved.plan.scenarios?.map(s => s.target) ?? [saved.plan.target];
-    if (targets.some(stress => stress.kind === "case" && stress.collectionId === target.collectionId && apiIds.has(stress.apiId))) {
-      references.push({ kind: "stress-plan", id: saved.id, name: saved.name });
-    }
+  for (const saved of stressCallers(project.stressPlans, target.collectionId, apiIds, caseIds)) {
+    references.push({ kind: "stress-plan", id: saved.id, name: saved.name });
   }
   return references;
 }

@@ -9,12 +9,15 @@ import { isPersistedCase, type RequestTabDebugState, type useDebugStore } from "
 import { caseUnit } from "../stores/editorDiskRefresh.js";
 import { jsonCopy, sameDiskValue } from "../stores/diskDrafts.js";
 import type { DebugEnvironmentSelection } from "../debugEnvironment.js";
+import { hasInactiveProtocolEdits, type AssetControlDraft } from "../stores/assetDrafts.js";
+import { hasAlternateBody, requestRevision } from "../lib/requestBody.js";
 
 const props = defineProps<{
   title: string;
   editor: ReturnType<typeof useEditorStore>;
   debug: ReturnType<typeof useDebugStore>;
   cases?: ReturnType<typeof useCasesStore>;
+  controls?: Record<string, AssetControlDraft>;
   tabState: RequestTabDebugState | null;
   environment: DebugEnvironmentSelection | null;
   projectEnvironmentId?: string | null;
@@ -59,7 +62,8 @@ const blocked = computed(() => {
   if (props.refreshingDisk || owner.diskConflicts?.asset || owner.diskConflicts?.request || owner.diskConflicts?.[caseUnit(target)]) {
     return text("conflict");
   }
-  if (props.cases?.diskDraftUnits(props.editor.activeKey!, owner.generation).includes(caseUnit(target))) return t("testWorkbench.fixValidation");
+  if (props.cases?.diskDraftUnits(props.editor.activeKey!, owner.generation).includes(caseUnit(target))
+    || props.cases?.hasUnresolvedRestoreInput?.(props.editor.activeKey!, owner.generation,target)) return t("testWorkbench.fixValidation");
   if (!isPersistedCase(owner, target)) return text("unsaved");
   return "";
 });
@@ -74,7 +78,13 @@ const runIssue = computed(() => {
 const current = computed(() => session.value?.api.contract.request);
 // 继承时直接运行的是落盘的接口请求，不能把正在编辑的请求草稿当成默认值。
 const source = computed(() => selected.value?.requestOverride ?? saved.value?.contract.request);
-const dirty = computed(() => !sameDiskValue(current.value, saved.value?.contract.request));
+const replacing = computed(() => {
+  const raw = Object.entries(props.controls ?? {}).filter(([path]) => path === "contract.request" || path.startsWith("contract.request."));
+  const inactive = session.value?.protocolDrafts;
+  return raw.length || hasAlternateBody(current.value) || inactive && hasInactiveProtocolEdits(inactive)
+    ? JSON.stringify([raw, requestRevision(current.value), inactive]) : undefined;
+});
+const dirty = computed(() => !!replacing.value || !sameDiskValue(current.value, saved.value?.contract.request));
 const restored = computed(() => {
   const owner = session.value;
   if (!owner || !props.editor.activeKey) return null;
@@ -94,6 +104,7 @@ function load() {
       settings: (state ?? props.debug).settings, ...(environmentId ? { environmentId } : {}) }, true, props.editor)) return;
     if (state) state.projectEnvironmentAdopted = adopted;
   } else owner.api.contract.request = jsonCopy(request);
+  owner.protocolDrafts = {};
   emit("close", true);
 }
 function run() {
@@ -109,7 +120,7 @@ function run() {
 
 <template>
   <LinkedCaseDialog :title="title" :items="items" :selected="selected" :current="current" :source="source"
-    :dirty="dirty" :restored="restored" :blocked="blocked" :read-only="editor.readOnly" :busy="busy"
+    :dirty="dirty" :replacing-inputs="replacing" :restored="restored" :blocked="blocked" :read-only="editor.readOnly" :busy="busy"
     :environment-name="environmentName || (environment?.value ? t('environmentShortcut.unavailable') : undefined)"
     :run-issue="runIssue" :revision="session?.sourceApiRevision" :generation="session?.generation"
     @select="select" @load="load" @run="run" @close="emit('close', false)" />

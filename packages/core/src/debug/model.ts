@@ -71,6 +71,8 @@ export const DebugInvocationSchema = z.discriminatedUnion("mode", [
     mode: z.literal("free"),
     project: DebugProjectIdentitySchema,
     draftId: z.string().uuid(),
+    // Presentation only. Never resolve a saved asset or inherit its credentials from a copy.
+    copyLabel: z.string().min(1).max(300).regex(/^[^\u0000-\u001f\u007f]+$/).optional(),
     request: ApiRequestSchema,
     parameters: z.record(z.string(), z.string()),
     fields: z.array(DebugFieldStateSchema),

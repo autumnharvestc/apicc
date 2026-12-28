@@ -22,7 +22,7 @@ type Context = {
   owner: string; revision: string; writable: boolean; environmentId?: string;
   read: () => Promise<SettingsSnapshot>;
   write: (path: string, value: ContainerValue, current: SettingsSnapshot) => Promise<void>;
-  environment: (id: string) => void;
+  environment: (id: string, header?: NonNullable<WorkbenchPosition["environmentHeader"]>) => void;
 };
 export const sections = ["info", "urls", "variables", "parameters", "auth", "pre", "post", "request"] as const;
 export type Section = typeof sections[number];
@@ -267,7 +267,7 @@ export function useContainerSettings(store: ReturnType<typeof createContainerTab
     void open(path, section, field).then(ok => { if (!ok) unavailable(); });
   }
   const manager = { list, active, title, kindLabel, place, open, close, finishClose, pendingClose, save, visit, reload, project, loading, failed, writable, environmentId,
-    environment: (id: string) => context.value?.environment(id) };
+    environment: (id: string, header?: NonNullable<WorkbenchPosition["environmentHeader"]>) => context.value?.environment(id, header) };
   provide(settingsKey, manager);
   return manager;
 }

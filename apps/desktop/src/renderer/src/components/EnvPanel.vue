@@ -433,6 +433,21 @@ function errorMessage(error: unknown) {
 }
 
 const detail = ref<HTMLElement>();
+watch([contextReady, () => position.value.environmentHeader], async ([ready, header]) => {
+  if (!ready || !header || !scope.value || props.reviewMissingProject) return;
+  const owner = position.value;
+  pane.value = "gparams";
+  scope.value.pane = "gparams";
+  filter.value = "";
+  await nextTick();
+  if (position.value !== owner || owner.environmentHeader !== header) return;
+  owner.environmentHeader = null;
+  const row = scope.value?.headerRows[header.index];
+  if (!row?.enabled || row.key.toLowerCase() !== header.key.toLowerCase()) return;
+  const input = detail.value?.querySelectorAll<HTMLInputElement>('[data-testid="env-global-header-key"]')[header.index];
+  input?.focus({ preventScroll: true });
+  input?.scrollIntoView?.({ block: "nearest" });
+}, { immediate: true, flush: "post" });
 function addVariable(rows: VarRow[]) {
   filter.value="";
   const id = crypto.randomUUID();

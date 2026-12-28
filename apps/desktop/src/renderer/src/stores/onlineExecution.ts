@@ -51,16 +51,18 @@ function submissionKey(target: TaskTarget, planId?: string): string {
   return JSON.stringify([invocation.mode, collectionId, folderIds, apiId,
     ...(invocation.mode === "case" ? [invocation.case.caseId, invocation.case.scope] : [])]);
 }
-export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; rowIndex?:number; debugRequestLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
+export type RunRecord = { context: OnlineExecutionContext; runId: string; submittedAt: string; target: {kind: TaskTarget['kind']; suiteId?: string; suiteVersion?: string; stressPlanId?: string; stressVersion?: string; stressTrial?: true; rowIndex?:number; debugRequestLocator?: ApiLocator; debugCaseLocator?: ApiLocator; debugDraftId?: string; sentVersion?: number}; targetName?: string; location: ExecutionLocation; locationName?: string; environmentId?: string; environmentName?: string; pending: boolean; stopRequested?: boolean; result?: OnlineLocalResult; localReport?: OnlineReport; job?: OnlineJob; fleetJobs?: OnlineJob[]; agentRef?: JobRef; agentDebugLink?: DebugRunLink; error: string };
 type CachedContext = { context: OnlineExecutionContext; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
 export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
-export type OnlineAssetSaveFeedback = { status: "saving" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
+export type OnlineAssetSaveFeedback = { status: "saving" | "superseded" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
+  references?: Extract<OnlineAssetEditResult, { status: "conflict" }>["references"];
   review?: () => DraftReview | undefined;
   retryKind?: "api" | "case";
   reason?: OnlineAssetSaveRejection; disposition?: "written" | "converged" | "recovered";
   details?: { baseline?: unknown; submitted?: unknown; current?: unknown } };
 type SaveRecord = { input: OnlineAssetEditWrite; feedback: OnlineAssetSaveFeedback;
+  accessLost?: boolean;
   draftOwner?: object;
   review?: (view: OnlineProjectView, conflict: ProjectSaveConflict) => DraftReview | undefined;
   onSaved?: (view: OnlineProjectView) => void; result?: OnlineAssetEditResult };
@@ -117,14 +119,19 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     }
     return memoProject;
   }
+  let accessEpoch = 0;
   function loseProjectAccess() {
+    accessEpoch++;
+    for (const record of assetSaves.get(key(store.context))?.values() ?? []) record.accessLost = true;
     store.projectAccessLost = true;
     store.view = null; store.latestView = null; store.project = null; store.saved = "";
     store.projectedDirectoryFiles = [];
     store.projectedDirectoryDeletes = [];
     store.closeUpdatePreview(); store.saveFeedback = null;
   }
-  function acceptProjectView(context: OnlineExecutionContext, view: OnlineProjectView, preserveDraft: boolean) {
+  function acceptProjectView(context: OnlineExecutionContext, view: OnlineProjectView, preserveDraft: boolean, authorizedRead = false) {
+    // A cached write receipt is not evidence that this user can still read the project.
+    if (store.projectAccessLost && !authorizedRead) return false;
     if (key(context) !== key(store.context) || !store.visible || !sameScope(view, context)) return false;
     const previous = store.view?.assets.version;
     if (previous !== undefined) {
@@ -146,7 +153,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     store.saved = JSON.stringify(view.project);
     return true;
   }
-  function observeProject(context: OnlineExecutionContext, view: OnlineProjectView) {
+  function observeProject(context: OnlineExecutionContext, view: OnlineProjectView, authorizedRead = false) {
+    if (store.projectAccessLost && !authorizedRead) return false;
     if (!sameScope(view, context) || key(context) !== key(store.context) || !store.visible) return false;
     if (store.latestView && BigInt(view.assets.version) < BigInt(store.latestView.assets.version)) return true;
     if (store.view?.assets.contractProjectId && store.view.assets.contractProjectId !== view.assets.contractProjectId) {
@@ -159,7 +167,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       return false;
     }
     store.latestView = view;
-    if (!store.view) return acceptProjectView(context, view, false);
+    if (!store.view) return acceptProjectView(context, view, false, authorizedRead);
     if (!preview && view.project && !view.problems.length && sameProjectSaveValue(savedProject(), view.project)) {
       store.view = view; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = [];
     }
@@ -196,6 +204,14 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (!records || !store.visible || !store.view) return;
     for (const [subject, record] of records) {
       if (record.result?.status === "saved") {
+        if (record.accessLost || BigInt(record.result.view.assets.version) < BigInt(store.view.assets.version)) {
+          // A fresh read or another writer has already advanced the applied view.
+          // Never replay the older change or acknowledge the draft against that view.
+          record.feedback = { status: "superseded", target: record.feedback.target };
+          records.delete(subject);
+          setFeedback(record);
+          continue;
+        }
         if (acceptAssetEdit(record, record.result)) {
           records.delete(subject);
           record.onSaved?.(record.result.view);
@@ -228,9 +244,10 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (result.status === "rejected" || result.status === "unknown") feedback.reason = result.reason;
     if (result.status === "conflict") {
       feedback.conflict = result.conflict;
+      feedback.references = result.references;
       feedback.details = projectSaveDetails(record.input.change, result.conflict, result.view.project);
       const { view, conflict } = result;
-      if (record.review && sameScope(view, context) && view.project?.id === record.input.contractProjectId) {
+      if (!result.references?.length && record.review && sameScope(view, context) && view.project?.id === record.input.contractProjectId) {
         feedback.review = () => {
           const current = () => record.feedback === feedback && store.saveFeedback === feedback
             && key(store.context) === key(context) && store.visible && !store.projectAccessLost;
@@ -253,7 +270,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       setFeedback(record);
     }
     prune();
-    return result.status === "saved" ? result.view : null;
+    return result.status === "saved" && !record.accessLost && record.feedback.status !== "superseded" ? result.view : null;
   }
   const stop = () => { if (timer) clearTimeout(timer); timer = undefined; };
   const schedule = () => {
@@ -436,9 +453,10 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       if (checking?.token === token) return checking.promise;
       const promise = (async () => {
         try {
+          const epoch = accessEpoch;
           const view = OnlineProjectViewSchema.parse(await api.onlineExecution({ operation: "assets", context }));
-          if (!current(token, context)) return false;
-          const accepted = observeProject(context, view);
+          if (!current(token, context) || epoch !== accessEpoch) return false;
+          const accepted = observeProject(context, view, true);
           if (accepted) store.projectReadIssue = "";
           deliverSaves(context);
           return accepted;
@@ -822,7 +840,11 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       const environmentId = target.kind === 'stress' ? target.plan.environmentId ?? store.environmentId : store.environmentId ?? suite?.environmentId;
       const locationName = location.kind === 'agent' ? store.agents?.agents.find(agent => agent.id === location.agentId)?.name : undefined;
       const environmentName = store.project?.environments.find(env => env.id === environmentId)?.name;
-      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind, ...(invocation?.mode==="case" && invocation.rowIndex!==undefined?{rowIndex:invocation.rowIndex}:{}), ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
+      // A running case pins its endpoint path. Only ordinary requests participate in the request history lookup.
+      const run: RunRecord = shallowReactive({ context, runId, submittedAt: new Date().toISOString(), target: { kind: target.kind,
+        ...(invocation?.mode === "case" ? {debugCaseLocator:plain(invocation.locator),
+          ...(invocation.rowIndex !== undefined ? {rowIndex:invocation.rowIndex} : {})} : {}),
+        ...(target.kind === "suite" ? { suiteId: target.suiteId, suiteVersion: store.view.assets.version } : {}), ...(savedPlan ? { stressPlanId: savedPlan.id, stressVersion: store.view.assets.version } : {}), ...(stress?.trial ? { stressTrial: true as const } : {}), ...(invocation && invocation.mode !== 'case'
         ? { sentVersion: requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId,location.kind==="local" && store.project ? privateRevision({root:"online:"+JSON.stringify(context),locator:{...context.scope,projectId:store.project.id}}) : 0),
           ...(invocation.mode === 'request' ? {debugRequestLocator: plain(invocation.locator)} : { debugDraftId: invocation.draftId }) }
         : {}) }, targetName, location, locationName, environmentId, environmentName, pending: true, error: '' });

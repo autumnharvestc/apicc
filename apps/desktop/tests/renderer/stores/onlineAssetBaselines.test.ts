@@ -4,7 +4,7 @@ import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import OnlineRequestTabs from '../../../src/renderer/src/components/OnlineRequestTabs.vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
-import { adoptContractRows, planContractTests } from '@apicc/core/schema';
+import { adoptContractRows, planContractTests, reviewEditedContract } from '@apicc/core/schema';
 import { createHash } from 'node:crypto';
 import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apicc/core';
 import { projectAssetsManifestHash } from '@apicc/execution/host';
@@ -238,7 +238,7 @@ async function fixture(route:'directory'|'adapter',configure?:(project:ContractP
   const path=`33/collections/${locator.collectionId}/apis/${locator.apiId}/api.yaml`;
   if(route==='directory')await online.selectNode('api',path); else await adapter.editor.load(locator);
   return {
-    online,adapter,calls,locator,
+    online,adapter,calls,locator,api,
     draft:()=>route==='directory'?online.editorApi!:adapter.editor.api!,
     current:()=>project.collections[0]!.apis[0]!,
     save:()=>route==='directory'?online.saveApi():adapter.editor.save(),
@@ -247,6 +247,64 @@ async function fixture(route:'directory'|'adapter',configure?:(project:ContractP
     async close(){adapter.stop();online.execution.setVisible(false);await host.close();},
   };
 }
+
+it.each(["before","after"] as const)("keeps the reauthorized version when an old write returns %s reauthorization",async timing=>{
+  const f=await fixture("adapter");
+  let release!:()=>void,ready!:()=>void, denied=false;
+  const wait=new Promise<void>(resolve=>{release=resolve;});
+  const written=new Promise<void>(resolve=>{ready=resolve;});
+  const real=f.api.onlineExecution, execution=f.online.execution;
+  f.api.onlineExecution=async input=>{
+    if(input.operation==="assets" && denied) throw Error("online-project-access-lost");
+    const response=await real(input);
+    if(input.operation==="saveAssetEdit"){ready();await wait;}
+    return response;
+  };
+  try{
+    f.draft().contract.metadata.name="mine-v2";
+    const save=f.save().then(()=>"applied",()=> "withheld");
+    await written;
+    expect(f.current().contract.metadata.name).toBe("mine-v2");
+    denied=true;
+    expect(await execution.checkForUpdates()).toBe(false);
+    expect(execution.projectAccessLost).toBe(true);
+    if(timing==="before"){release();await save;}
+    await f.remote(project=>{project.collections[0]!.apis[0]!.contract.metadata.name="theirs-v3";});
+    denied=false;
+    expect(await execution.checkForUpdates()).toBe(true);
+    release();await save;
+    expect(execution.view?.assets.version).toBe("3");
+    expect(execution.project?.collections[0]!.apis[0]!.contract.metadata.name).toBe("theirs-v3");
+    expect(execution.confirmedProject()!.collections[0]!.apis[0]!.contract.metadata.name).toBe("theirs-v3");
+    expect(f.calls.filter(call=>call.method==="PUT")).toHaveLength(1);
+  }finally{release();await f.close();}
+});
+
+it.each(['directory','adapter'] as const)('saves only a reviewed boundary replacement and the changed contract together via %s', async route => {
+  const f = await fixture(route, project => {
+    const api = project.collections[0]!.apis[0]!, request = api.contract.request;
+    if (request.protocol !== "http") throw Error("HTTP expected");
+    request.method = "POST";
+    request.body = { kind: "json", content: '{"quantity":4}', schema: { kind: "object", required: ["quantity"],
+      properties: { quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: true } };
+    const row = planContractTests(api, project).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+    api.cases.push(...adoptContractRows([row], () => crypto.randomUUID()));
+  });
+  try {
+    const before = clone(f.current()), request = f.draft().contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    request.body.schema.properties.quantity!.maximum = 50;
+    const choices = reviewEditedContract(before, clone(f.draft()), f.online.execution.confirmedProject()!).filter(row => row.replace);
+    expect(choices.map(item => item.suggestion)).toEqual([50,51]);
+    const selected = [choices[0]!.changeId!];
+    if (route === 'directory') await f.online.saveApi(selected);
+    else await f.adapter.editor.save(selected);
+    expect(f.calls.filter(item => item.method === 'PUT')).toHaveLength(1);
+    expect(f.current().cases.slice(0,-1)).toEqual(before.cases.slice(0,-1));
+    expect(f.current().cases.at(-1)).toMatchObject({ id: before.cases.at(-1)!.id, requestOverride: { body: { content: '{"quantity":50}' } } });
+    expect(f.draft().cases).toEqual(f.current().cases);
+  } finally { await f.close(); }
+});
 
 it('copies the pending request together with cases saved independently after opening its tab', async () => {
   const f = await fixture('directory');

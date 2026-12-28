@@ -13,7 +13,7 @@ import type { CollaborationLocalSource } from "../../../shared/online/collaborat
 import { buildSavedCaseInvocation, type LaunchKind } from "../execution/launch.js";
 import { useLaunchMessages, launchError } from "../execution/launchMessages.js";
 import { apiSessionKey, projectSessionKey } from "../stores/localIdentity.js";
-import { isPersistedCase } from "../stores/debug.js";
+import { hasCaseDraft } from "../execution/savedCaseGuard.js";
 import RunLaunchForm from "./RunLaunchForm.vue";
 import RunWorkflowInputs from "./RunWorkflowInputs.vue";
 
@@ -151,6 +151,14 @@ const effectiveCase = computed(() => {
 const apiCount = computed(() => new Set([...(collection.value?.cases ?? []), ...(collection.value?.skipped ?? [])].map(item => JSON.stringify([item.folderIds, item.apiId]))).size);
 const caseTab = computed(() => chosenCase.value ? props.debug.requestTabForSession(apiSessionKey(props.workspace.root, chosenCase.value.locator)) : null);
 const caseState = computed(() => caseTab.value ? props.debug.requestTabs[caseTab.value.tabId] : undefined);
+const savedOnly = ref(false);
+const caseDraft = computed(() => !!chosenCase.value &&
+  hasCaseDraft(props.editor,props.cases,props.workspace.root,chosenCase.value.locator,chosenCase.value));
+const moduleDraft = computed(() => kind.value === "module" && !!props.projectLocator &&
+  collection.value?.cases.some(row=>hasCaseDraft(props.editor,props.cases,props.workspace.root,
+    {...props.projectLocator!, collectionId:selected.value,folderIds:[...row.folderIds],apiId:row.apiId},row)));
+watch([caseDraft,moduleDraft,intent,()=>catalog.value?.context.revision,()=>props.workspace.revision,selected,scope],
+  ()=>{savedOnly.value=false;},{flush:"sync"});
 const reason = computed(() => {
   if (readError.value || previewError.value) return readError.value || previewError.value;
   if (!scope.value || (props.readOnly && !props.workspace.readOnly)) return label("unavailable");
@@ -161,12 +169,11 @@ const reason = computed(() => {
   if (kind.value === "module" && !collection.value?.cases.length) return label("no-cases");
   if (chosenCase.value) {
     if (!effectiveCase.value) return label("scope-unavailable");
-    const key = apiSessionKey(props.workspace.root, chosenCase.value.locator), session = props.editor.sessions[key];
-    const identity = chosenCase.value;
-    if (session && (!isPersistedCase(session, identity) || props.cases.overrideDrafts.get(JSON.stringify([JSON.stringify([key, session.generation]), identity.caseId, identity.scope]))?.error)) return label("save-before-running");
+    if (caseDraft.value && !savedOnly.value) return label("save-before-running");
     if (caseState.value?.sending || caseState.value?.starting) return label("busy");
   }
   if (suite.value && (!props.testing.current || props.testing.transitioning)) return label("unavailable");
+  if (moduleDraft.value && !savedOnly.value) return label("save-before-running");
   if (suite.value && props.testing.suite?.id === suite.value.id && props.testing.dirty) return label("save-before-running");
   if (suite.value && props.testing.otherDrafts?.().some(row=>row.kind==="suite" && row.asset.id===suite.value?.id)) return label("save-before-running");
   if (workflow.value) {
@@ -202,6 +209,7 @@ async function start(confirmOrigin = false) {
     if (!stillSelected() || captured !== intent.value || reason.value) return;
     if (current.context.revision !== data.context.revision || catalog.value !== data) { changed(); return; }
     const context = current.context;
+    savedOnly.value = false;
     let file: string | undefined, feedback: string | undefined;
     if (kind.value === "module" && collection.value) {
       const value = await props.run.runCollection(context.root, { ...context.project, collectionId: selected.value }, collection.value.environmentName,
@@ -213,7 +221,7 @@ async function start(confirmOrigin = false) {
       const invocation = buildSavedCaseInvocation(identity.locator, { caseId: identity.caseId, scope: identity.scope }, props.environmentId ?? undefined, caseState.value?.settings ?? props.debug.settings);
       const result = await props.run.runSavedCase(invocation, context);
       if (result && !result.historyId) {
-        ownerPosition.sessionCases.unshift({ historyId:"", runId:result.runId, historyUncertain:result.historyUncertain, counts:{passed:result.run.passed,failed:result.run.failed},createdAt:new Date().toISOString(),apiName:identity.route.apiName,
+        ownerPosition.sessionCases.unshift({ historyId:"", rowIndex:invocation.rowIndex, runId:result.runId, historyUncertain:result.historyUncertain, counts:{passed:result.run.passed,failed:result.run.failed},createdAt:new Date().toISOString(),apiName:identity.route.apiName,
           caseName:identity.label,result:result.failureKind==="aborted" ? "aborted" : result.run.failed || result.failureKind ? "failed" : "passed" });
         ownerPosition.sessionCases.splice(100);
       }
@@ -292,6 +300,10 @@ async function cancel() {
 <template>
   <RunLaunchForm ref="form" :choice="chosenCase" v-model:search="position.launchSearch" v-model:kind="kind" v-model:selected="selected" :kinds="kinds" :choices="choices" :reason="reason" :notice="notice"
     :loading="loading || reading" :busy="busy && position.pendingLocalLaunch?.id === selected" :disabled="busy || !!pendingOrigin || (!!workflow && !inputsValid)" @launch="start()">
+    <label v-if="(caseDraft || moduleDraft) && catalog" class="saved-version-choice">
+      <input type="checkbox" v-model="savedOnly" :disabled="busy" data-testid="launch-saved-only" />
+      {{ t('runImprovements.useSavedVersion', { revision:catalog.context.revision.slice(0,12) }) }}
+    </label>
     <dl class="launch-facts">
       <template v-if="chosenCase"><dt>{{ label('api') }}</dt><dd>{{ effectiveCase?.apiName ?? chosenCase.detail }}</dd><dt>{{ t('run.case') }}</dt><dd>{{ chosenCase.label }}</dd>
         <template v-if="chosenCase.dataRows"><dt>{{ label("data") }}</dt><dd>{{ chosenCase.dataRows === "file" ? label('dataDriven') : t("runImprovements.rows",{n:chosenCase.dataRows}) }}</dd></template>

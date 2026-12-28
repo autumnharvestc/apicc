@@ -164,6 +164,19 @@ const isEmpty = computed(() => {
 });
 const emptyText = computed(() => props.emptyText ?? t("tree.empty"));
 const ops = reactive(useDirectoryTools(props, () => rootNode.value, () => props.onlineProject ? !!props.onlineWritable : !isReadOnly.value));
+const directoryListOpen = ref(false);
+watch(() => ops.state, () => { directoryListOpen.value=false; });
+function directoryDropdown(open:boolean) { directoryListOpen.value=open; }
+// The select can emit "closed" during its key handler, before the same Escape
+// bubbles to the modal. Keep that event with the select, even for an empty list.
+const dropdownEscapes = new WeakSet<KeyboardEvent>();
+function rememberDropdownEscape(event:KeyboardEvent) {
+  if (event.key !== "Escape" || !(event.target instanceof Element)) return;
+  if (directoryListOpen.value || event.target.closest('.ant-select-open,[aria-expanded="true"]')) dropdownEscapes.add(event);
+}
+function finishDropdownEscape(event:KeyboardEvent) {
+  if (dropdownEscapes.has(event)) event.stopPropagation();
+}
 const treeData = computed<TreeDataNode[]>(() => {
   const mapNodes = (nodes?: TreeNodeDTO[]): TreeDataNode[] =>
     (nodes ?? []).filter((node): boolean => node.kind !== "file").sort((a,b) => ops.sort==="manual" ? 0 : ops.compare(a,b)).map((n) => {
@@ -583,7 +596,19 @@ async function startDelete(node: TreeNodeDTO) {
     projectDelete: node.kind === "project",
     run: async () => {
       if (props.workspace.root !== root || generation !== scopeGeneration) return;
-      if (node.kind !== "project") { await props.tree.deleteNode(target, async () => true); return; }
+      if (node.kind !== "project") {
+        const tools=props.tools;
+        const containsRequests=["api","folder","collection"].includes(node.kind);
+        if (containsRequests) {
+          const blockers=tools?.moveBlockers?.(node.kind,[node.id]) ?? [];
+          if (blockers.length) {
+            props.reportError(ops.say("请先停止相关运行并保存或放弃修改","Stop active requests and save or discard changes")+" · "+blockers.join("、"));
+            return;
+          }
+        }
+        await props.tree.deleteNode(target,async()=>true,containsRequests ? tools?.reconcileDeletion : undefined);
+        return;
+      }
       await props.api.nodeDelete({ kind: "project", locator: node.locator });
       emit("project-deleted", root, node.locator);
       await refreshCommittedDirectory(root, generation);
@@ -782,26 +807,27 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
       <p v-if="dialog.projectDelete && projectDrafts" class="impact-warning">{{ t("projectDirectory.deleteProjectDrafts") }}</p>
     </ConfirmDialog>
     <a-modal v-if="ops.state" open :title="ops.state.mode === 'order' ? ops.say('调整顺序','Reorder') : ops.state.mode === 'copy' ? ops.say('复制','Duplicate') : ops.say('移动到','Move to')"
-      :mask-closable="false" :closable="!ops.busy" @cancel="ops.close">
-      <div class="directory-form">
+      :mask-closable="false" :keyboard="!directoryListOpen" :closable="!ops.busy" @cancel="ops.close">
+      <div class="directory-form" @keydown.capture="rememberDropdownEscape" @keydown="finishDropdownEscape">
         <strong>{{ ops.state.entry.title }}{{ ops.state.items.length > 1 ? ' × ' + ops.state.items.length : '' }}</strong>
         <div v-if="ops.state.mode==='order'" class="directory-sort" data-testid="directory-arrange">
           <a-button v-for="button in ops.buttons" :key="button.label" :disabled="button.disabled || ops.busy" @click="ops.reorder(ops.state.entry,button.before,ops.state.stamp)">{{ button.label }}</a-button>
         </div>
         <template v-else>
           <template v-if="ops.state.mode==='copy'">
-            <label v-if="ops.state.draft">{{ ops.say('复制来源','Source') }}
-              <a-select v-model:value="ops.version" :options="[{value:'draft',label:ops.say('当前草稿','Current draft')},{value:'saved',label:ops.say('已保存版本','Saved version')}]"/>
+            <label v-if="ops.state.hasDraft">{{ ops.say('复制来源','Source') }}
+              <a-select v-model:value="ops.version" data-testid="directory-copy-source" @dropdown-visible-change="directoryDropdown" :options="[{value:'draft',label:ops.say('当前草稿','Current draft')},{value:'saved',label:ops.say('已保存版本','Saved version')}]"/>
             </label>
+            <div v-if="ops.copyInvalid" role="alert" data-testid="directory-copy-invalid">{{ ops.copyInvalid }}</div>
             <label v-if="ops.state.items.length===1">{{ ops.say('名称','Name') }}
               <a-input v-model:value="ops.name" data-testid="directory-name" :maxlength="256"/>
             </label>
             <label v-if="tools?.projects?.length">{{ ops.say('目标项目','Project') }}
-              <a-select v-model:value="ops.targetProject" show-search option-filter-prop="label" :options="[{value:'',label:ops.say('当前项目','This project')},...tools.projects.map(p=>({value:p.id,label:p.label}))]" @change="ops.target=''"/>
+              <a-select v-model:value="ops.targetProject" data-testid="directory-copy-project" @dropdown-visible-change="directoryDropdown" show-search option-filter-prop="label" :options="[{value:'',label:ops.say('当前项目','This project')},...tools.projects.map(p=>({value:p.id,label:p.label}))]" @change="ops.target=''"/>
             </label>
           </template>
           <label>{{ ops.say('目标位置','Destination') }}
-            <a-select v-model:value="ops.target" show-search option-filter-prop="label" :options="ops.destinations" data-testid="directory-destination"/>
+            <a-select v-model:value="ops.target" @dropdown-visible-change="directoryDropdown" show-search option-filter-prop="label" :options="ops.destinations" data-testid="directory-destination"/>
           </label>
           <div v-if="ops.loading" role="status">{{ops.say("加载中…","Loading…")}}</div>
           <div v-else-if="ops.summary" class="directory-impact" data-testid="directory-impact">
@@ -813,9 +839,16 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
             <span v-if="ops.summary.folders||ops.summary.rows.length>1">{{ops.say("接口","Endpoints")}} {{ops.summary.apis}} · {{ops.state.mode === "copy" ? ops.say("携带用例","Cases included") : ops.say("用例","Cases")}} {{ops.summary.cases}}</span>
             <span v-if="ops.summary.changed.length">{{ops.say("继承变化","Inheritance changes")}} · {{ops.summary.changed.join(" · ")}}</span>
             <span v-if="ops.summary.dependencies.required.length">{{ops.say("新建依赖","Dependencies")}} · {{ops.summary.dependencies.required.join(" · ")}}</span>
+            <span v-if="ops.summary.dependencies.caseInputs?.length" role="status">
+              {{ ops.say("用例运行时提供，普通调试不会带入，请先检查目标项目变量", "Case inputs are absent from regular debug requests. Check the destination project variables") }}
+              · {{ ops.summary.dependencies.caseInputs.join(", ") }}
+            </span>
+            <span v-if="ops.choices.some(choice => choice.kind === 'variable')">
+              {{ ops.say("缺少可用变量时，取消复制，在目标项目的「环境 → 全局变量」中补齐并保存，再回来复制。", "For missing inputs, cancel, save the variables under Environments → Global variables in the destination project, then copy again.") }}
+            </span>
             <label v-for="choice in ops.choices" :key="choice.key" class="directory-mapping">
               <span>{{ choice.kind === 'variable' ? ops.say('项目变量','Project variable') : ops.say('用例环境','Case environment') }} · {{ choice.source }}</span>
-              <a-select v-if="choice.options.length" v-model:value="ops.mappingValues[choice.key]"
+              <a-select v-if="choice.options.length" v-model:value="ops.mappingValues[choice.key]" @dropdown-visible-change="directoryDropdown"
                 :aria-label="choice.source" :options="choice.options" show-search option-filter-prop="label" allow-clear
                 :placeholder="ops.say('选择目标','Select destination')" data-testid="directory-mapping"/>
               <span v-else role="alert">{{ ops.say('目标项目没有可选项','No matching options in the destination') }}</span>
@@ -826,7 +859,10 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
           <a-checkbox v-if="ops.targetProject && ops.summary?.dependencies.required.length" v-model:checked="ops.includeDependencies">{{ops.say('复制引用的组件、模型和数据集','Copy referenced components, models and datasets')}}</a-checkbox>
           <a-checkbox v-if="ops.state.mode==='copy'" v-model:checked="ops.includeCases">{{ ops.say('包含测试用例','Include test cases') }}</a-checkbox>
         </template>
-        <div role="alert" v-if="ops.error">{{ ops.error }}</div>
+        <div v-if="ops.moveBlockers.length" role="alert" data-testid="directory-move-drafts">
+          {{ ops.say("请先停止相关运行并保存或放弃修改", "Stop active requests and save or discard changes") }} · {{ ops.moveBlockers.join("、") }}
+        </div>
+        <div role="alert" v-if="ops.error && ops.error !== ops.copyInvalid">{{ ops.error }}</div>
       </div>
       <template #footer>
         <a-button data-testid="directory-close" :disabled="ops.busy" @click="ops.close">{{ ops.say('取消','Cancel') }}</a-button>

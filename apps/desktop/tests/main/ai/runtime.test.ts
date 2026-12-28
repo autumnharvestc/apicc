@@ -535,7 +535,7 @@ describe("desktop AI runtime", () => {
   });
 
   it("I1 bounds unknown captures by the existing schema capacity and recycles cancelled reservations before late reads finish", async () => {
-    const f = await setup(), owner = {}, original = f.personal.repository.read;
+    const f = await setup(async (url, init = {}) => { f.calls.push({ url: String(url), init }); return response('{"ok":true}'); }), owner = {}, original = f.personal.repository.read;
     let release!: () => void; const gate = new Promise<void>(r => { release = r; }); f.personal.repository.read = async () => { await gate; return original(); };
     const ids = Array.from({ length: 40 }, () => randomUUID());
     const pending = ids.map(operationId => f.runtime.testConnection({ operationId, modelProfileId: "m" }, owner).catch(error => error));
@@ -776,6 +776,22 @@ describe("desktop AI runtime", () => {
       expect(runtime.cancel(id, {})).toEqual({ cancelled: false }); expect(runtime.cancel(id, owner)).toEqual({ cancelled: true });
       expect(repairSignal?.aborted).toBe(true); release(response()); expect(await pending).toBeInstanceOf(Error); expect(calls).toBe(2);
     } finally { release(response()); runtime.clearOwner(owner); }
+  });
+
+  it("U-08 requires the fixed probe reply, never echoes output and never retries invalid responses", async () => {
+    const outputs = ["", " ", "not-json", "{}", '{"ok":"true"}', '{"ok":false}', '{"ok":true,"extra":"private-sample"}'];
+    let text = "";
+    const transport = vi.fn(async () => response(text));
+    const { runtime } = await setup(transport);
+    const probe = () => runtime.testConnection({ modelProfileId: "m", operationId: randomUUID() }, {});
+    for (const [index, value] of outputs.entries()) {
+      text = value;
+      await expect(probe()).rejects.toThrow(value === "" ? "response-invalid" : "ai-probe-invalid");
+      expect(transport).toHaveBeenCalledTimes(index + 1);
+    }
+    text = '  {"ok":true} ';
+    await expect(probe()).resolves.toEqual({ ok: true });
+    expect(transport).toHaveBeenCalledTimes(outputs.length + 1);
   });
 
   it("uses an explicit fixed probe without project content and honors its one-second protection deadline", async () => {

@@ -7,7 +7,8 @@ import { useI18n } from "vue-i18n";
 import { RadioGroup as ARadioGroup, RadioButton as ARadioButton } from "ant-design-vue";
 import type { ApiRequest, ModelAsset, SchemaNode } from "@apicc/core";
 import type { ApiccApi } from "../../../shared/types.js";
-import { bodyKinds, editBodyKind } from "../lib/requestBody.js";
+import { bodyKinds, editBodyKind, reviewBodyDrafts, selectGraphqlOperation } from "../lib/requestBody.js";
+import TextBodyFeedback from "./TextBodyFeedback.vue";
 import UploadRules from "./UploadRules.vue";
 import GraphqlRules from "./GraphqlRules.vue";
 import XmlRules from "./XmlRules.vue";
@@ -21,7 +22,7 @@ type Drafts=Record<string,{value:string;error:string}>;
 const props=defineProps<{
   request: Extract<ApiRequest,{protocol:"http"}>; readOnly:boolean; models:ModelAsset[];
   draftScope:string; drafts?:Drafts; api?:Pick<ApiccApi,"debugPickFile">;
-  online?:boolean; design?:boolean; contextKey?:string;
+  online?:boolean; design?:boolean; contextKey?:string; reviewDrafts?:boolean;
   viewModel?:(id:string,trigger:HTMLElement)=>void;
 }>();
 const emit=defineEmits<{
@@ -31,14 +32,25 @@ const emit=defineEmits<{
 }>();
 const {t,locale}=useI18n();
 const zh=computed(()=>locale.value.startsWith("zh"));
-const body=computed(()=>props.request.body);
+const reviewing = computed(() => props.readOnly && props.reviewDrafts);
+const retained = computed(() => reviewing.value ? reviewBodyDrafts(props.request.body, props.draftScope) : []);
+const reviewKind = ref<string>();
+watch([retained, () => props.contextKey], () => { reviewKind.value = undefined; }, { flush: "sync" });
+const preview = computed(() => retained.value.find(item => item.body.kind === reviewKind.value) ?? retained.value[0]);
+const body = computed(() => preview.value?.body ?? props.request.body);
+const bodyDrafts = computed(() => preview.value && body.value.kind !== props.request.body.kind ? preview.value.drafts : props.drafts);
+const visibleKinds = computed(() => reviewing.value ? retained.value.map(item => item.body.kind) : bodyKinds);
 const structure=ref(false);
 watch(body,current=>{structure.value=sections.get(toRaw(current))??false},{immediate:true,flush:"sync"});
 function tab(value:boolean){structure.value=value;sections.set(toRaw(body.value),value)}
-function update(p:string,v:string,e:string|null){emit("update:controlDraft",p,v,e)}
-function clear(p:string){emit("clear:control-drafts",p)}
-function move(from:string,to:string){emit("move:control-drafts",from,to)}
+function update(p:string,v:string,e:string|null){if(!reviewing.value)emit("update:controlDraft",p,v,e)}
+function clear(p:string){if(!reviewing.value)emit("clear:control-drafts",p)}
+function move(from:string,to:string){if(!reviewing.value)emit("move:control-drafts",from,to)}
 function switchTo(kind:string){
+  if (reviewing.value) {
+    if (retained.value.some(item => item.body.kind === kind)) reviewKind.value = kind;
+    return;
+  }
   if(props.readOnly)return;
   props.request.body=editBodyKind(body.value,kind,{prefix:props.draftScope,drafts:props.drafts??{},clear,restore:update});
 }
@@ -75,8 +87,9 @@ const variablesIssue=computed(()=>{
       <select v-if="design" data-testid="design-body-kind" :value="body.kind" :disabled="readOnly" :aria-label="t('editor.bodyKind')" @change="switchTo(($event.target as HTMLSelectElement).value)">
         <option v-for="k in bodyKinds" :key="k" :value="k">{{t('contract.body.'+k)}}</option>
       </select>
-      <a-radio-group v-else class="kinds" size="small" data-testid="body-kind" :value="body.kind" :disabled="readOnly" @update:value="v=>switchTo(String(v))">
-        <a-radio-button v-for="k in bodyKinds" :key="k" :value="k">{{t('contract.body.'+k)}}</a-radio-button>
+      <a-radio-group v-else class="kinds" size="small" data-testid="body-kind" :value="body.kind" :disabled="readOnly && retained.length < 2"
+        :aria-label="t('editor.bodyKind')" @update:value="v=>switchTo(String(v))">
+        <a-radio-button v-for="k in visibleKinds" :key="k" :value="k">{{t('contract.body.'+k)}}</a-radio-button>
       </a-radio-group>
       <label v-if="body.kind==='json'||body.kind==='xml'||body.kind==='text'||body.kind==='urlencoded'||body.kind==='multipart'" class="required">
         <input v-model="body.required" :disabled="readOnly" type="checkbox" :data-testid="design?'design-body-required':'body-required'">
@@ -90,34 +103,56 @@ const variablesIssue=computed(()=>{
         <BodyExamples :body="body" :read-only="readOnly"/>
       </div>
       <JsonBodyValues v-if="body.kind==='json'" v-show="!structure" :body="body" :models="models" :read-only="readOnly"/>
-      <textarea v-show="!structure" :aria-label="t('design.bodyContent')" v-model="body.content" :disabled="readOnly" :data-testid="design?'design-body-content':'body-content'" rows="9"></textarea>
+      <textarea v-show="!structure" :aria-label="t('design.bodyContent')" v-model="body.content" :readonly="reviewing" :disabled="readOnly && !reviewing" :data-testid="design?'design-body-content':'body-content'" rows="9"></textarea>
+      <TextBodyFeedback v-if="body.kind==='text' && !structure && body.schema" :schema="body.schema" :models="models" :value="body.content"/>
       <div class="body-schema" v-show="structure" :data-testid="online?'online-body-schema':'body-schema'">
-        <label class="media">{{t('design.contentType')}}<input data-testid="body-media-type" :value="body.mediaType" :disabled="readOnly"
+        <label class="media">{{t('design.contentType')}}<input data-testid="body-media-type" :value="body.mediaType" :readonly="reviewing" :disabled="readOnly && !reviewing"
           :placeholder="body.kind==='xml'?'application/xml':body.kind==='text'?'text/plain':'application/json'" @change="setMediaType"></label>
-        <XmlRules :view-model="viewModel" v-if="body.kind==='xml'" :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+        <XmlRules :view-model="viewModel" v-if="body.kind==='xml'" :body="body" :drafts="bodyDrafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
         <component v-else :is="body.kind==='text'?TextRules:SchemaEditor" :key="body.kind" :model-value="body.schema" :models="models" :read-only="readOnly" removable
           :example-json="body.kind==='json'?body.content:undefined" :view-model="viewModel"
-          :draft-scope="draftScope+'.schema'" :drafts="drafts" @update:model-value="setSchema" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+          :draft-scope="draftScope+'.schema'" :drafts="bodyDrafts" @update:model-value="setSchema" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
       </div>
     </template>
     <FormBodyEditor :view-model="viewModel" v-else-if="body.kind==='multipart'||body.kind==='urlencoded'" :body="body" :models="models" :read-only="readOnly"
-      :online="online" :design="design" :api="api" :scope="draftScope" :drafts="drafts" :context-key="contextKey"
+      :online="online" :design="design" :api="api" :scope="draftScope" :drafts="bodyDrafts" :context-key="contextKey" :copyable="reviewing"
       @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     <template v-else-if="body.kind==='binary'">
-      <BodyFileField :online="online" :target="body" :api="api" :read-only="readOnly" :context-key="contextKey"/>
-      <UploadRules :target="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+      <BodyFileField :online="online" :target="body" :api="api" :read-only="readOnly" :context-key="contextKey" :copyable="reviewing"/>
+      <UploadRules :target="body" :drafts="bodyDrafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     </template>
     <template v-else-if="body.kind==='graphql'">
-      <label>{{t('design.graphqlQuery')}}<textarea v-model="body.query" :aria-label="t('design.graphqlQuery')" :disabled="readOnly" :data-testid="online?'body-query':'body-graphql-query'" rows="6"></textarea></label>
-      <label>{{t('design.graphqlOperationName')}}<input v-model="body.operationName" :aria-label="t('design.graphqlOperationName')" :disabled="readOnly" :data-testid="design?'design-graphql-operation-name':'body-graphql-operation'"></label>
-      <label>{{t('design.graphqlVariables')}}<textarea v-model="body.variables" :aria-label="t('design.graphqlVariables')" :disabled="readOnly" :data-testid="online?'body-variables':'body-graphql-variables'" :aria-invalid="!!variablesIssue" rows="4"></textarea></label>
+      <label>{{t('design.graphqlQuery')}}<textarea v-model="body.query" :aria-label="t('design.graphqlQuery')" :readonly="reviewing" :disabled="readOnly && !reviewing" :data-testid="online?'body-query':'body-graphql-query'" rows="6"></textarea></label>
+      <label>{{t('design.graphqlOperationName')}}<input :value="body.operationName" @input="!readOnly && selectGraphqlOperation(body, ($event.target as HTMLInputElement).value)" :aria-label="t('design.graphqlOperationName')" :readonly="reviewing" :disabled="readOnly && !reviewing" :data-testid="design?'design-graphql-operation-name':'body-graphql-operation'"></label>
+      <label>{{t('design.graphqlVariables')}}<textarea v-model="body.variables" :aria-label="t('design.graphqlVariables')" :readonly="reviewing" :disabled="readOnly && !reviewing" :data-testid="online?'body-variables':'body-graphql-variables'" :aria-invalid="!!variablesIssue" rows="4"></textarea></label>
       <span role="alert" v-if="variablesIssue">{{variablesIssue}}</span>
-      <GraphqlRules :view-model="viewModel" :body="body" :drafts="drafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
+      <section v-if="preview?.variables.length" class="retained-inputs" data-testid="retained-graphql-variables">
+        <strong>{{ zh ? '其他操作的变量' : 'Variables for other operations' }}</strong>
+        <label v-for="item in preview.variables" :key="item.name">
+          {{ item.name || (zh ? '匿名操作' : 'Anonymous operation') }}
+          <textarea :value="item.value" readonly rows="3"></textarea>
+        </label>
+      </section>
+      <GraphqlRules :view-model="viewModel" :body="body" :drafts="bodyDrafts" :read-only="readOnly" :models="models" :draft-scope="draftScope" @update:control-draft="update" @clear:control-drafts="clear" @move:control-drafts="move"/>
     </template>
+    <section v-if="preview?.parts.length" class="retained-inputs" data-testid="retained-multipart-parts">
+      <strong>{{ zh ? '切换分段类型前的输入' : 'Inputs retained when switching part types' }}</strong>
+      <fieldset v-for="part in preview.parts" :key="part.index">
+        <legend>{{ zh ? '第 ' + (part.index + 1) + ' 项' : 'Part ' + (part.index + 1) }} · {{ part.name }}</legend>
+        <label v-if="part.entry.kind === 'text'">
+          {{ zh ? '文本' : 'Text' }}
+          <textarea :value="part.entry.value" readonly rows="2"></textarea>
+        </label>
+        <BodyFileField v-else :target="part.entry" :index="part.index" :online="online" read-only copyable />
+      </fieldset>
+    </section>
   </section>
 </template>
 <style scoped>
 .http-body{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.retained-inputs{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;font-size:12px;overflow-wrap:anywhere}
+.retained-inputs fieldset{min-width:0;margin:0;border:1px solid var(--border);border-radius:5px}
+.retained-inputs legend{max-width:100%;padding:0 4px}
 .bar,.kinds{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .kinds :deep(.ant-radio-button-wrapper){font-size:12px;border-radius:5px;border:1px solid var(--border);background:var(--panel);color:var(--text-muted)}
 .kinds :deep(.ant-radio-button-wrapper:before){display:none}

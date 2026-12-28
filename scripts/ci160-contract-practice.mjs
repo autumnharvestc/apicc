@@ -73,7 +73,7 @@ export function revisePracticeCollection(source) {
     const request = api.contract.request;
     request.cookies[0] = { ...parameter('QA-count', 'qa-lab-count'), id: request.cookies[0].id };
     const base = { id: 'base', name: '回显 ' + title, scope: 'base', parameters: {}, preOperations: [], postOperations: [],
-      assertions: [status('200'), { id: 'echo-item', target: 'bodyJson', match: 'first', path: '$.item', op: 'eq', expected: 'lab-' + kind + '/3' }],
+      assertions: [status('200'), { id: 'echo-item', target: 'bodyJson', match: 'first', path: '$.item', op: 'regex', expected: '^lab-' + kind + '/[1-5]$' }],
       tags: [], extractors: [{ id: 'echo-item', name: 'echo_' + kind, selector: { target: 'bodyJson', match: 'first', path: '$.item' },
         required: true, sensitive: false, method: 'value' }] };
     api.cases = [base, ...api.cases.filter(c => c.scope !== 'base' || !['base', failureId].includes(c.id))];
@@ -85,12 +85,8 @@ export function revisePracticeCollection(source) {
   return result;
 }
 
-/** Write an isolated upgraded workspace without changing the original template. */
-async function upgrade(source, output) {
-  if (!source || !output || existsSync(output) || resolve(output).startsWith(resolve(source) + sep))
-    throw Error('请指定模板路径和独立、尚不存在的输出目录');
-  source = resolve(source);
-  output = resolve(output);
+async function practiceTemplate(source) {
+  if (!source || !existsSync(source)) throw Error('缺少验收工作区模板');
   const loaded = await fileStorage.load(source);
   if (loaded.readOnly || loaded.problems.length) throw Error('请检查模板格式');
   const group = loaded.workspace.groups.find(g => g.id === '82000000-0000-4000-8000-000000000002');
@@ -100,6 +96,23 @@ async function upgrade(source, output) {
   const before = encodeContractProjectFiles(project).files;
   project.collections[index] = revisePracticeCollection(project.collections[index]);
   const after = encodeContractProjectFiles(project).files;
+  return { before, after, group, project };
+}
+
+/** Inspect what ships, independently from the in-memory generator. Never repair in place. */
+export async function checkPracticeTemplate(source) {
+  const { before, after } = await practiceTemplate(source);
+  if (before.size !== after.size || [...after].some(([name, content]) => before.get(name) !== content))
+    throw Error('契约练习与回显服务不匹配。请从原模板生成独立副本，再检查交付目录。');
+}
+
+/** Write an isolated upgraded workspace without changing the original template. */
+export async function upgrade(source, output) {
+  if (!source || !output || existsSync(output) || resolve(output).startsWith(resolve(source) + sep))
+    throw Error('请指定模板路径和独立、尚不存在的输出目录');
+  source = resolve(source);
+  output = resolve(output);
+  const { before, after, group, project } = await practiceTemplate(source);
   cpSync(source, output, { recursive: true, force: false, errorOnExist: true });
   for (const [path, content] of after) {
     if (before.get(path) === content) continue;
@@ -108,7 +121,10 @@ async function upgrade(source, output) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);
   }
-  const checked = await fileStorage.load(output);
-  if (checked.readOnly || checked.problems.length) throw Error('请检查修订后的模板');
+  await checkPracticeTemplate(output);
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) await upgrade(...process.argv.slice(2));
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [source, output] = process.argv.slice(2);
+  if (source === '--check') await checkPracticeTemplate(output);
+  else await upgrade(source, output);
+}

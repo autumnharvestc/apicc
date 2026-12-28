@@ -5,7 +5,7 @@
 // 并钉住任务 8 新增的可选 reportError 通道（case-save 拒绝不再静默吞没）。
 import { openSchema, applySchema } from "./schemaActions.js";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
-import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { Input as AInput } from "ant-design-vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -75,6 +75,50 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("U-04 protects bound values in the form, batch and raw editors while allowing independent fields", async () => {
+    const { wrapper, api, apiLocator, editor } = await mountCasePanel({workbench: true});
+    const item = editor.api!.cases[0]!;
+    const request = JSON.parse(JSON.stringify(editor.api!.contract.request)) as import("@apicc/core").ApiRequest;
+    request.query = ["pageSize", "filter"].map<import("@apicc/core").ParameterBinding>((name,index) => ({
+      kind:"inline", id:crypto.randomUUID(), name, value:index ? "all" : "{{page}}", enabled:true, required:false,
+      description:"", schema:{kind:"scalar",type:index ? "string" : "integer"},
+    }));
+    item.requestOverride = request;
+    item.dataDriver = { kind:"dataset", datasetId:crypto.randomUUID(), bindings:[{field:"query.pageSize", column:"page", type:"integer"}] };
+    await flushPromises();
+    const fields = wrapper.get('[data-testid="case-request-fields"]');
+    expect(fields.get('[data-testid="bound-parameter-value"]').attributes("disabled")).toBeDefined();
+    await fields.get('[data-testid="bulk-edit-query"]').trigger("click"); await flushPromises();
+    const modal = new DOMWrapper(document.body);
+    await modal.get('[data-testid="bulk-text"]').setValue("pageSize=4\nfilter=updated");
+    expect(modal.get('[data-testid="bulk-apply"]').attributes("disabled")).toBeDefined();
+    expect(modal.get('[data-testid="bulk-binding-error"]').text()).toContain("解除绑定");
+    await modal.get('[data-testid="bulk-text"]').setValue("pageSize={{page}}\nfilter=updated");
+    await modal.get('[data-testid="bulk-apply"]').trigger("click"); await flushPromises();
+    expect(item.requestOverride.query.map(field => field.value)).toEqual(["{{page}}","updated"]);
+    const valid = JSON.stringify(item.requestOverride);
+    const invalid = JSON.parse(valid) as typeof request;
+    invalid.query[0]!.value = "4";
+    const raw = wrapper.get('[data-testid="case-request-override-json"]');
+    await raw.setValue(JSON.stringify(invalid)); await flushPromises();
+    expect(wrapper.get('[data-testid="case-request-override-error"]').text()).toContain("解除绑定");
+    expect(item.requestOverride.query[0]!.value).toBe("{{page}}");
+    const save = vi.spyOn(api,"caseDraftSave");
+    await wrapper.get('[data-testid="case-save"]').trigger("click");
+    expect(save).not.toHaveBeenCalled();
+    await raw.setValue(valid); await flushPromises();
+    expect(wrapper.find('[data-testid="case-request-override-error"]').exists()).toBe(false);
+
+    const original = await api.apiGet(apiLocator);
+    const locator = { ...apiLocator, caseId:item.id, scope:item.scope };
+    const stale = JSON.parse(JSON.stringify({ ...item, requestOverride:invalid })) as typeof item;
+    await expect(api.caseDraftSave(locator, stale, original.sourceApiRevision, [], [])).rejects.toThrow(/绑定/);
+    await expect(api.caseSave(locator, stale, original.sourceApiRevision, [])).rejects.toThrow(/绑定/);
+    await expect(api.apiSave(apiLocator, {...original.api, cases:[stale]}, original.sourceApiRevision)).rejects.toThrow(/绑定/);
+    expect((await api.apiGet(apiLocator)).api).toEqual(original.api);
+    expect(await api.runsList()).toHaveLength(0);
+  });
+
   it("clears the bound case request and its settings only on confirmation", async () => {
     const { wrapper, editor, cases } = await mountCasePanel({ workbench: true });
     const item = editor.api!.cases[0]!;
@@ -360,6 +404,49 @@ describe("CasePanel", () => {
       expect(operations.findAll('textarea')[0]!.element.value).toBe('first()');
     } finally { localStorage.setItem('apicc.locale', 'zh-CN'); }
   });
+  it.each([true, false])("U-07 keeps invalid option and extraction input by physical case and blocks stale saves (workbench %s)", async workbench => {
+    const { wrapper, editor, cases, api, apiLocator } = await mountCasePanel({ workbench });
+    const first = editor.api!.cases[0]!;
+    cases.select(first.id, first.scope);
+    first.assertions = [{ id: "same-row", target: "status", op: "eq", expected: "200", options: { keep: true } }];
+    first.extractors = [{ id: "same-row", name: "result", method: "value", selector: { target: "status" }, defaultValue: 7 }];
+    await cases.save(); await flushPromises();
+    const write = vi.spyOn(api, "caseDraftSave");
+    const field = (id: string) => wrapper.get('[data-testid="' + id + '"]');
+    await field("assert-options").setValue('{"keep":');
+    await field("extraction-default").setValue("[1,");
+    const key = editor.activeKey!, session = editor.sessions[key]!;
+    expect(cases.diskDraftUnits(key, session.generation)).toHaveLength(1);
+    expect(editor.dirty).toBe(true);
+    const other = cases.addCase({ name: "Independent", scope: "base" });
+    await flushPromises();
+    expect(field("case-save").attributes("disabled")).toBeUndefined();
+    cases.select(first.id, first.scope); await flushPromises();
+    expect(field("assert-options").element).toHaveProperty("value", '{"keep":');
+    expect(field("extraction-default").element).toHaveProperty("value", "[1,");
+    expect(field("extraction-default").attributes("aria-invalid")).toBe("true");
+    expect(wrapper.get(".advanced-options").attributes("open")).toBeDefined();
+    expect(wrapper.get(".extraction-card").attributes("open")).toBeDefined();
+    expect(wrapper.text()).toContain("JSON 格式或结构有误");
+    expect(field("case-save").attributes("disabled")).toBeDefined();
+    await expect(cases.save()).rejects.toThrow("invalid-case-input");
+    await expect(editor.save()).rejects.toThrow("invalid-case-input");
+    expect(write).not.toHaveBeenCalled();
+    const old = (await api.apiGet(apiLocator)).api.cases.find(row => row.id === first.id)!;
+    expect(old.assertions[0]!.options).toEqual({ keep: true });
+    expect(old.extractors![0]!.defaultValue).toBe(7);
+    await field("assert-reset-options").trigger("click");
+    expect(field("case-save").attributes("disabled")).toBeDefined();
+    await field("extraction-default").setValue("false");
+    expect(cases.diskDraftUnits(key, session.generation)).toEqual([]);
+    expect(field("case-save").attributes("disabled")).toBeUndefined();
+    await cases.save();
+    expect(write).toHaveBeenCalledTimes(1);
+    const saved = (await api.apiGet(apiLocator)).api.cases;
+    expect(saved.find(row => row.id === first.id)?.extractors?.[0]?.defaultValue).toBe(false);
+    expect(saved.some(row => row.id === other.id)).toBe(false);
+  });
+
   it("G validates typed constants and clears only hidden XML namespace parse errors", async () => {
     const row: Assertion = { id: "typed", target: "bodyText", op: "length", expected: "0" };
     const { i18n } = createI18nInstance(); const panel = mount(AssertionEditor, { props: { assertions: [row] }, global: { plugins: [i18n] } });

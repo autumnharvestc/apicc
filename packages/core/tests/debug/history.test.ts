@@ -671,3 +671,25 @@ it("indexes explicit launch records separately per project across reopen and del
   await reopened.delete(launched!.historyId);
   expect(await reopened.listTasks(first)).toEqual([]);
 });
+
+it("U-05 retains the selected row in a reopened project's task list without reading or running it again", async () => {
+  const root = await privateRoot();
+  const store = createDebugHistoryStore({root});
+  const taskProject = "d".repeat(64);
+  const identity = {...locator, caseId:"a-case", scope:"base" as const};
+  const owner = createDebugHistoryOwnerKey(root, {sourceKind:"asset", mode:"case", case:identity});
+  const hits = serverHits;
+  for (const rowIndex of [undefined, 0, 1]) {
+    const result = completedResult();
+    result.runId = "run-" + (rowIndex ?? "all");
+    result.mode = "case";
+    result.replay = { mode: "case", sourceKind:"asset", case:identity, rowIndex, parameters:{}, fields:[], available:true };
+    await store.append(result, { ownerKey: owner, taskProject });
+  }
+  const rows = await createDebugHistoryStore({root}).listTasks(taskProject);
+  expect(rows).toHaveLength(3);
+  expect(rows.find(item => item.runId === "run-all")?.rowIndex).toBeUndefined();
+  expect(rows.find(item => item.runId === "run-0")?.rowIndex).toBe(0);
+  expect(rows.find(item => item.runId === "run-1")?.rowIndex).toBe(1);
+  expect(serverHits).toBe(hits);
+});

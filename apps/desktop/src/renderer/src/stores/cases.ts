@@ -12,6 +12,15 @@ import { duplicateCase } from "../../../shared/directoryChange.js";
 export interface CaseIdentity { caseId: string; scope: string }
 type PendingCaseDelete = CaseDraftDeletion & { kind: "explicit" | "scope-migration"; replacementScope?: string; generation: number };
 type PendingCaseFields = CaseIdentity & { generation: number; fields: DebugFieldState[]; originalValues: Record<string, string> };
+type OverrideDraft = { text: string; error: string; parked?: unknown };
+
+function* sessionOverrides(drafts: Map<string, OverrideDraft>, sessionKey: string, generation: number) {
+  const context = JSON.stringify([sessionKey, generation]);
+  for (const [key, draft] of drafts) {
+    const [owner, caseId, scope] = JSON.parse(key) as [string, string, string];
+    if (owner === context) yield [caseUnit({ caseId, scope }), draft] as const;
+  }
+}
 
 function unresolvedFields(record: PendingCaseFields, row: ApiTestCase, request: ApiRequest): DebugFieldState[] {
   return record.fields.filter(field => {
@@ -50,7 +59,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
       savingKeys: [] as string[],
       pendingDeletes: {} as Record<string, PendingCaseDelete[]>,
       pendingRestoreFields: {} as Record<string, PendingCaseFields[]>,
-      overrideDrafts: new Map<string, { text: string; error: string; parked?:unknown }>(),
+      overrideDrafts: new Map<string, OverrideDraft>(),
     }),
     getters: {
       selectedCaseId(): string | null { return this.selectedCase?.caseId ?? null; },
@@ -71,22 +80,34 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
         this.pendingDeletes[sessionKey] = pending;
       },
       diskDraftUnits(sessionKey: string, generation: number): EditorUnit[] {
-        const context = JSON.stringify([sessionKey, generation]);
-        return [...this.overrideDrafts.keys()].flatMap((key) => {
-          const [owner, caseId, scope] = JSON.parse(key) as [string, string, string];
-          return owner === context ? [caseUnit({ caseId, scope })] : [];
-        });
+        const session = editor.sessions[sessionKey];
+        const units = new Set(session?.generation === generation ? session.caseJsonDrafts?.keys() : []);
+        for (const [unit] of sessionOverrides(this.overrideDrafts, sessionKey, generation)) units.add(unit);
+        return [...units];
       },
-      hasUnresolvedRestoreInput(sessionKey: string, generation: number): boolean {
+      sessionDraftInputs(key: string) {
+        const session = editor.sessions[key];
+        if (!session) return;
+        const { generation } = session;
+        return {
+          json: Array.from(session.caseJsonDrafts ?? [], ([unit, fields]) => [unit, [...fields]]),
+          overrides: [...sessionOverrides(this.overrideDrafts, key, generation)],
+          deletions: this.pendingDeletes[key]?.filter(item => item.generation === generation),
+          restore: this.pendingRestoreFields[key]?.filter(item => item.generation === generation),
+        };
+      },
+      hasUnresolvedRestoreInput(sessionKey: string, generation: number, target?: CaseIdentity): boolean {
         const session = editor.sessions[sessionKey];
         if (!session || session.generation !== generation) return false;
         return (this.pendingRestoreFields[sessionKey] ?? []).some((item) => {
-          if (item.generation !== generation) return false;
+          if (item.generation !== generation || (target && (target.caseId!==item.caseId || target.scope!==item.scope))) return false;
           const selected = session.api.cases.find((testCase) => testCase.id === item.caseId && testCase.scope === item.scope);
           return !!selected && unresolvedFields(item, selected, session.api.contract.request).length > 0;
         });
       },
       copyCase(identity: CaseIdentity, version:"saved"|"draft", suffix:string): ApiTestCase {
+        if (version === "draft" && editor.activeKey && editor.sessions[editor.activeKey]?.caseJsonDrafts?.has(caseUnit(identity)))
+          throw new Error("invalid-case-input");
         if (!editor.api || editor.readOnly) throw Error("case-copy-unavailable");
         const match=(item:ApiTestCase)=>item.id===identity.caseId&&item.scope===identity.scope;
         const draft=editor.api.cases.find(match);
@@ -164,6 +185,12 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
           }
           if (pending.length > 0) this.pendingDeletes[sessionKey] = pending;
         }
+        const previousUnit = caseUnit({ caseId, scope: currentScope });
+        const inputs = session?.caseJsonDrafts?.get(previousUnit);
+        if (inputs && session?.caseJsonDrafts) {
+          session.caseJsonDrafts.delete(previousUnit);
+          session.caseJsonDrafts.set(caseUnit({ caseId, scope: nextScope }), inputs);
+        }
         target.scope = nextScope;
         this.selectedCase = { caseId, scope: nextScope };
         return true;
@@ -177,6 +204,7 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
         const sessionKey = editor.activeKey;
         const session = sessionKey ? editor.sessions[sessionKey] : undefined;
         removePendingCaseFields(this.pendingRestoreFields, sessionKey, { caseId, scope });
+        session?.caseJsonDrafts?.delete(caseUnit({ caseId, scope }));
         if (sessionKey && session) {
           const persistedCases = (JSON.parse(session.snapshot) as { cases: ApiTestCase[] }).cases;
           const pending = reconcilePendingDeletes(this.pendingDeletes, sessionKey, session.generation, session.snapshot);
@@ -232,6 +260,8 @@ export function useCasesStore(_api: ApiccApi, editor: Editor) {
       },
 
       resolveDiskDraft(key: string, unit: EditorUnit): void {
+        const inputs = editor.sessions[key]?.caseJsonDrafts;
+        if (unit === "asset") inputs?.clear(); else inputs?.delete(unit);
         const matches = (item: CaseIdentity) => unit === "asset" || caseUnit(item) === unit;
         this.pendingDeletes[key] = (this.pendingDeletes[key] ?? []).filter((item) => !matches(item));
         this.pendingRestoreFields[key] = (this.pendingRestoreFields[key] ?? []).filter((item) => !matches(item));

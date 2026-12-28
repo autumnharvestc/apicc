@@ -11,13 +11,14 @@ type SavedOverride = {
 import CaseRequestFields from "./CaseRequestFields.vue";
 import { privateRevision } from "../execution/privateRevision.js";
 import { caseVersion } from "../execution/resultVersion.js";
+import { canRunOnlineSavedCase } from "../execution/savedCaseGuard.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton, Input as AInput, Select as ASelect, Tooltip as ATooltip } from "ant-design-vue";
 import { DashboardOutlined, EllipsisOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
 import type { DatasetAsset, TestCase } from "@apicc/core";
 import ContractTestPlan from "./ContractTestPlan.vue";
-import { ApiRequestSchema } from "@apicc/core/schema";
+import { ApiRequestSchema, hasValidCaseBindings } from "@apicc/core/schema";
 import type { useCasesStore } from "../stores/cases.js";
 import type { CaseIdentity } from "../stores/cases.js";
 import { isPersistedCase, type useDebugStore } from "../stores/debug.js";
@@ -90,7 +91,8 @@ const requestTabState = computed(() => requestTab.value && props.debug
 const environment = computed(() => props.projectEnvironment ?? (props.workbench && props.debug
   ? debugEnvironmentSelection(props.editor, props.debug, requestTab.value) : null));
 const session = computed(() => props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
-const validationError = computed(() => overrideError.value || assertionError.value || extractionError.value);
+const validationError = computed(() => overrideError.value || assertionError.value || extractionError.value
+  || (invalidJson.value ? t("testing.invalidField") : ""));
 const saving = ref(new Set<string>());
 const saveError = ref("");
 const diskFailure = ref<LocalWorkspaceFailure | null>(null);
@@ -114,7 +116,10 @@ const selected = computed(() => {
   const identity = requestTabState.value ? requestTabState.value.selectedCase : props.cases.selectedCase;
   return list.find((c) => c.id === identity?.caseId && c.scope === identity.scope) ?? list[0] ?? null;
 });
-const diskCaseBlocked = computed(() => !!selected.value && !!session.value?.diskConflicts?.[caseUnit(identityOf(selected.value))]);
+const jsonOwner = computed(() => selected.value && session.value
+  ? { session: session.value, unit: caseUnit(identityOf(selected.value)) } : undefined);
+const invalidJson = computed(() => !!jsonOwner.value?.session.caseJsonDrafts?.has(jsonOwner.value.unit));
+const diskCaseBlocked = computed(() => invalidJson.value || !!selected.value && !!session.value?.diskConflicts?.[caseUnit(identityOf(selected.value))]);
 watch(observedBasis, basis=>{ if(!basis)assertionBasis.value="contract" });
 const generationDataset=ref("");
 let generationMounted=true;
@@ -125,6 +130,8 @@ const bindings=computed(()=>{
   const driver=selected.value?.dataDriver;
   return driver&&'kind' in driver ? driver.bindings??[] : [];
 });
+const bindingError = computed(() => selected.value && !hasValidCaseBindings(selected.value)
+  ? t("testing.invalidBinding") : "");
 function suggestFields(kind:import("../../../shared/ai/generation.js").GenerationTask["kind"]) {
   const current=selected.value, owner=contextKey.value;
   if(!current||!props.ai||generationBlocked.value)return;
@@ -139,7 +146,8 @@ function suggestFields(kind:import("../../../shared/ai/generation.js").Generatio
   const contract=JSON.parse(JSON.stringify(original.api.contract));
   if(current.requestOverride)contract.request=JSON.parse(JSON.stringify(current.requestOverride));
   void props.ai.fetchSuggestions(undefined,undefined,valid,undefined,{
-    sourceApiRevision:original.sourceApiRevision,contract
+    sourceApiRevision:original.sourceApiRevision,contract,
+    requestCase:{...identityOf(current),override:!!current.requestOverride},
   },{
     identity:identityOf(current),task:kind==="bind"?{kind,datasetId:datasetId!}:{kind},getDataset,
   });
@@ -173,6 +181,7 @@ const runReason = computed(() => selected.value ? unavailableRunReason(selected.
 // 保存状态徽标：未保存 / 保存中，直接呈现在标题行。
 const saveState = computed(() => {
   if (savingCurrent.value) return { tone: "busy", text: t("localStressDraft.saving") };
+  if (invalidJson.value) return { tone: "warn", text: t("testing.unsaved") };
   if (!props.editor.dirty) return null;
   if (props.workbench && selected.value && session.value && isPersistedCase(session.value, identityOf(selected.value))) {
     return { tone: "warn", text: locale.value === "zh-CN" ? "其他更改未保存" : "Other changes are unsaved" };
@@ -199,14 +208,17 @@ function identityOf(testCase: TestCase): CaseIdentity {
 }
 
 function unavailableRunReason(testCase: TestCase): string {
-  if (props.externalRun && (props.externalRunIssue || props.editor.dirty)) return props.externalRunIssue || t("testWorkbench.saveToRun");
+  if (!hasValidCaseBindings(testCase)) return t("testing.invalidBinding");
+  if (props.externalRun && props.externalRunIssue) return props.externalRunIssue;
   if (savingCurrent.value) return t("testWorkbench.saving");
   if (props.debug?.caseRunFor(props.editor, identityOf(testCase))?.pending) return t("testWorkbench.running");
   if (busy.value) return t("testWorkbench.otherRun");
-  if ((testCase === selected.value && validationError.value) || overrideBuffers.get(overrideKey(identityOf(testCase)))?.error) {
+  if ((testCase === selected.value && validationError.value) || overrideBuffers.get(overrideKey(identityOf(testCase)))?.error
+    || session.value?.caseJsonDrafts?.has(caseUnit(identityOf(testCase)))) {
     return t("testWorkbench.fixValidation");
   }
-  if (!session.value || !isPersistedCase(session.value, identityOf(testCase))) return t("testWorkbench.saveToRun");
+  if (!session.value || !isPersistedCase(session.value, identityOf(testCase))
+    || (props.externalRun && !canRunOnlineSavedCase(props.editor, props.cases, identityOf(testCase)))) return t("testWorkbench.saveToRun");
   if (environment.value?.value && !environment.value.options.some((option) => option.key === environment.value!.value)) {
     return t("environmentShortcut.unavailable");
   }
@@ -227,7 +239,8 @@ const batchPending = computed(() => props.ai?.adoption.filter(row => !row.previo
 function batchAvailable() {
   return !props.readOnly && !props.refreshingDisk && !saving.value.has(contextKey.value)
     && props.canOperate?.() !== false && !props.cases.savingKeys.includes(props.editor.activeKey ?? "")
-    && !batchPending.value.some(item => overrideBuffers.has(overrideKey(item)) || !!session.value?.diskConflicts?.[caseUnit(item)]);
+    && !batchPending.value.some(item => overrideBuffers.has(overrideKey(item)) || !!session.value?.diskConflicts?.[caseUnit(item)]
+      || session.value?.caseJsonDrafts?.has(caseUnit(item)));
 }
 async function saveAdoption() {
   const owner = contextKey.value;
@@ -287,6 +300,7 @@ async function stopCase(){
 async function runCase(identity: CaseIdentity, rowIndex?:number) {
   if (props.canOperate?.() === false) return;
   const active = props.editor.api?.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
+  if (active && (!hasValidCaseBindings(active) || overrideBuffers.get(overrideKey(identity))?.error)) return;
   if (props.workbench && (!active || unavailableRunReason(active))) return;
   try {
     // debug.send captures the complete editor/root identity before its own save await.
@@ -312,8 +326,8 @@ function commitDeletions() {
 }
 async function saveCases(includeDeletions = false) {
   if (props.readOnly || props.refreshingDisk || diskCaseBlocked.value || !selected.value || savingCurrent.value || props.canOperate?.() === false) return;
-  if (validationError.value) {
-    props.reportError?.(new Error(validationError.value));
+  if (validationError.value || bindingError.value) {
+    props.reportError?.(new Error(validationError.value || bindingError.value));
     return;
   }
   const key = contextKey.value;
@@ -331,6 +345,10 @@ async function saveCases(includeDeletions = false) {
     // The online collaboration notice describes expected conflicts and unknown results for this draft.
     if (e instanceof Error && e.message === "online-save-feedback") return;
     if (key === contextKey.value && selected.value?.id === identity.caseId && selected.value.scope === identity.scope) {
+      if (String(e).includes("case-binding-invalid")) {
+        saveError.value = t("testing.invalidBinding");
+        return;
+      }
       saveError.value = diskErrorMessage(e, t);
       if (e instanceof LocalWorkspaceError) diskFailure.value = e.failure;
       else props.reportError?.(e);
@@ -427,6 +445,7 @@ function updateRequestOverride(value: string) {
     if (!value.trim()) throw new Error(t("testWorkbench.emptyOverride"));
     const parsed = ApiRequestSchema.parse(JSON.parse(value));
     if (parsed.protocol !== props.editor.api?.contract.request.protocol) throw new Error("用例请求覆盖必须与接口协议一致");
+    if (!hasValidCaseBindings({ dataDriver: selected.value.dataDriver, requestOverride: parsed })) throw new Error(t("testing.invalidBinding"));
     selected.value.requestOverride = parsed;
     overrideError.value = "";
     overrideBuffers.delete(key);
@@ -595,7 +614,7 @@ function removeOp(kind: "pre" | "post", index: number) {
               :disabled="readOnly || savingCurrent || !selected || diskCaseBlocked" @click="commitDeletions">
               {{ t("nav.apply", { n: cases.pendingNames().length }) }}
             </a-button>
-            <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent" @click="saveCases()">{{ t("case.save") }}</a-button>
+            <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent || !!bindingError || (!!bindings.length && !!overrideError)" @click="saveCases()">{{ t("case.save") }}</a-button>
       </div>
 
       <div class="case-layout">
@@ -707,7 +726,7 @@ function removeOp(kind: "pre" | "post", index: number) {
               :disabled="readOnly || savingCurrent || !selected || diskCaseBlocked" @click="commitDeletions">
               {{ t("nav.apply", { n: cases.pendingNames().length }) }}
             </a-button>
-            <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent"
+            <a-button size="small" type="primary" data-testid="case-save" :disabled="readOnly || refreshingDisk || diskCaseBlocked || savingCurrent || !!bindingError || (!!bindings.length && !!overrideError)"
               @click="saveCases()">{{ t("case.save") }}</a-button>
             <RevisionLink kind="case" :parent="editor.locator?.apiId" :asset-id="selected.id" :scope="selected.scope" />
             <ActionMenu test-id="case-detail-more" :label="t('requestWorkbench.more')"
@@ -764,6 +783,8 @@ function removeOp(kind: "pre" | "post", index: number) {
         <label>{{ t('testing.caseData') }}<select :value="!selected.dataDriver ? 'none' : selectedDatasetId ?? 'file'" :disabled="readOnly || !!bindings.length" @change="dataDriver(($event.target as HTMLSelectElement).value)"><option value="none">{{ t('testing.none') }}</option><option value="file">{{ t('testing.externalFile') }}</option><option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option><option v-if="selectedDatasetId && !datasets?.some(item => item.id === selectedDatasetId)" :value="selectedDatasetId">{{ selectedDatasetId }}</option></select></label>
         <section v-if="bindings.length" class="bound-columns" data-testid="case-bindings">
           <strong>{{t('generation.bind')}}</strong>
+          <span v-if="bindingError" role="alert" class="override-error" data-testid="case-binding-error">{{ bindingError }}</span>
+          <span v-else>{{ t("testing.boundInput") }}</span>
           <span v-for="binding in bindings" :key="binding.field">{{binding.field}} ← {{binding.column}}</span>
           <a-button size="small" :disabled="readOnly || savingCurrent || refreshingDisk || diskCaseBlocked" @click="detachBindings">{{t('generation.detach')}}</a-button>
         </section>
@@ -782,7 +803,7 @@ function removeOp(kind: "pre" | "post", index: number) {
             <button type="button" v-if="selected.requestOverride" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-copy-saved" @click="copyDefaultRequest">{{ t('quality.savedRequest') }}</button>
             <button type="button" v-if="undoRequest" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
           </div>
-          <CaseRequestFields :online="!!externalRun" v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
+          <CaseRequestFields :bindings="bindings" :online="!!externalRun" v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
           <details v-if="selected.requestOverride" :open="!!overrideError"><summary>{{t('quality.rawRequest')}}</summary>
           <a-textarea :value="overrideJson" :disabled="readOnly" :rows="8"
             :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" /></details>
@@ -807,13 +828,13 @@ function removeOp(kind: "pre" | "post", index: number) {
         </div>
         <p v-if="observedBasis" class="group-note">{{ t('ai.selectedObservationRow', { index: observedBasis.caseIndex + 1 }) }}</p>
         <div class="group-body">
-        <AssertionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:assertions`" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
+        <AssertionEditor :key="`${contextKey}:${selected.id}:${selected.scope}:assertions`" :json-owner="jsonOwner" :workbench="workbench" :assertions="selected.assertions" :read-only="readOnly" :operators="operators" :results="assertionResults" :can-add="selected.assertions.length < 256" @add="addAssertion" @validity="message => assertionError = message" />
         </div>
         </section>
-        <details :open="!workbench" class="case-card group-card extraction-card">
+        <details :open="!workbench || invalidJson" class="case-card group-card extraction-card">
         <summary class="group-head"><span class="group-title">{{ t('testing.extractions') }}</span><span class="group-count">{{ selected.extractors?.length ?? 0 }}</span></summary>
         <div class="group-body">
-        <ExtractionEditor :key="`${editor.activeKey}:${selected.id}:${selected.scope}:extractions`" :items="selected.extractors ?? (selected.extractors = [])" :read-only="readOnly" @validity="message => extractionError = message" />
+        <ExtractionEditor :key="`${contextKey}:${selected.id}:${selected.scope}:extractions`" :json-owner="jsonOwner" :items="selected.extractors ?? (selected.extractors = [])" :read-only="readOnly" @validity="message => extractionError = message" />
         </div>
         </details>
         <p v-if="assertionError || extractionError" class="override-error" role="alert">{{ assertionError || extractionError }}</p>
@@ -858,7 +879,7 @@ function removeOp(kind: "pre" | "post", index: number) {
         <template #footer>
           <a-button @click="copyTarget=undefined">{{ locale==='zh-CN'?'取消':'Cancel' }}</a-button>
           <a-button @click="copyCurrentCase('saved')">{{ locale==='zh-CN'?'已保存版本':'Saved version' }}</a-button>
-          <a-button type="primary" @click="copyCurrentCase('draft')">{{ locale==='zh-CN'?'当前草稿':'Draft' }}</a-button>
+          <a-button type="primary" :disabled="session?.caseJsonDrafts?.has(caseUnit(copyTarget.identity))" @click="copyCurrentCase('draft')">{{ locale==='zh-CN'?'当前草稿':'Draft' }}</a-button>
         </template>
       </a-modal>
       <ConfirmDialog v-if="workbench" :open="deleteTarget !== null"

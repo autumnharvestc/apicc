@@ -225,6 +225,7 @@ export interface ResponseSnapshot { status: number; headers: Record<string, stri
 export interface DebugOutput { run: RunResult; outcome: CaseOutcome; response?: ResponseSnapshot }
 /** run:collection 入参：envName 按环境名引用（与 DebugInput 同语义，规格 §6）。 */
 export interface CaseRunRecord {
+  rowIndex?: number;
   runId?:string; historyUncertain?:true; counts?:{passed:number;failed:number};
   historyId:string; createdAt:string; apiName?:string; caseName?:string; result:"passed"|"failed"|"aborted";
 }
@@ -472,7 +473,7 @@ export interface ApiccApi extends TestingApi {
   apiSaveRecovery(input: import("./saveRecovery.js").RecoveryAction): Promise<import("./saveRecovery.js").InterruptedSave[]>;
   apiCreateFromRequestDraft(input: CreateApiFromRequestDraftInput): Promise<CreateApiFromRequestDraftResult>;
   debugProjectContext(locator: ProjectLocator): Promise<DebugProjectContext>;
-  apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview?: import("./contractPreview.js").ContractPreview): Promise<ApiSaveResult>;
+  apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview?: import("./contractPreview.js").ApiSavePreview): Promise<ApiSaveResult>;
   apiRequestDraftSave(locator: ApiLocator, request: import("@apicc/core").ApiRequest, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<ApiRequestDraftSaveResult>;
   caseSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;
   caseDraftSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, deletedCases: CaseDraftDeletion[], fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;

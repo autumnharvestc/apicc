@@ -280,9 +280,14 @@ export const IpcArgsSchemas = {
   [IpcChannel.DebugProjectContext]: z.tuple([ProjectLocatorSchema]),
   [IpcChannel.ApiSave]: z.union([
     z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1)]),
-    z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1), z.object({
-      kind: z.literal("append-contract-cases"), models: z.array(ModelAssetSchema), components: z.array(ComponentAssetSchema),
-    }).strict()]),
+    z.tuple([ApiLocatorSchema, ApiAssetSchema, z.string().min(1), z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("append-contract-cases"), models: z.array(ModelAssetSchema), components: z.array(ComponentAssetSchema),
+      }).strict(),
+      z.object({
+        kind: z.literal("update-contract-boundaries"), ids: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).max(128),
+      }).strict(),
+    ])]),
   ]),
   [IpcChannel.ApiRequestDraftSave]: z.tuple([ApiLocatorSchema, ApiRequestSchema, z.string().min(1), z.array(DebugFieldStateSchema)]),
   [IpcChannel.CaseSave]: z.tuple([CaseLocatorSchema, ApiTestCaseSchema, z.string().min(1), z.array(DebugFieldStateSchema)]),

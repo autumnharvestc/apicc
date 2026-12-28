@@ -1,12 +1,13 @@
 import { projectRevisions, encodeContractWorkspace } from "@apicc/core";
 import type { RevisionInput, RevisionResult } from "../shared/revisions.js";
 import {subtreeAssets} from "../shared/directoryTransfer.js";
-import { assertContractPreview, contractPreview, type ContractPreview } from "../shared/contractPreview.js";
+import { assertContractPreview, contractPreview, type ApiSavePreview } from "../shared/contractPreview.js";
 import { rankDuplicate, applyDirectoryChange, type DirectoryChange, type DirectoryReceipt } from "../shared/directoryChange.js";
 import { loadSyncState } from "@apicc/core/sync";
-import { guardPublishedWorkflows } from "@apicc/core/schema";
+import { applyEditedContractChoices, guardPublishedWorkflows } from "@apicc/core/schema";
 import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
 import { createStressPlanRepository, localWorkflowUsages } from "./stressPlans.js";
+import { stressCallers } from "./removalReferences.js";
 import type { ApiRequestDraftSaveResult, CaseDraftSaveResult, WorkflowSummary } from "../shared/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -74,7 +75,7 @@ import {
   type Workflow,
   type WorkflowStatus,
 } from "@apicc/core";
-import { ApiRequestSchema, MockProjectConfigSchema } from "@apicc/core/schema";
+import { ApiRequestSchema, hasValidCaseBindings, MockProjectConfigSchema } from "@apicc/core/schema";
 import { commitWritePlan } from "@apicc/core/sync";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { resolveWorkspaceDirectory, sameWorkspaceDirectory, type WorkspaceDirectory } from "./workspaceDirectory.js";
@@ -185,7 +186,7 @@ type WorkspaceTransition = <T>(commit: () => T, verifyTarget: () => Promise<void
 export interface DraftWriteContext { readonly root: string; readonly revision: string; readonly generation: number }
 
 interface ActiveSession extends SessionView { directory: WorkspaceDirectory; partial?: true }
-interface MutationResult<T> { value: T; deletions?: string[]; noCommit?: true }
+interface MutationResult<T> { value: T; deletions?: string[]; noCommit?: true; assertDependencies?: () => void }
 export interface ImportMutationReceipt<T> {
   value: T;
   committed: boolean;
@@ -301,6 +302,12 @@ function projectApis(project: ContractProject): ApiAsset[] {
     walkFolders(collection.folders, (folder) => result.push(...folder.apis));
   }
   return result;
+}
+
+function checkCaseBindings(project: ContractProject, item: ApiTestCase) {
+  if (!hasValidCaseBindings(item, project.components)) {
+    throw new Error("用例请求与数据绑定不一致，请恢复绑定字段或先解除绑定。");
+  }
 }
 
 function projectAssetContext(project: ContractProject) {
@@ -641,6 +648,21 @@ export function makeDefaultApi(input: CreateApiInput, newId: SessionOptions["new
 export function createSession(options: SessionOptions = {}) {
   const storage = options.storage ?? fileStorage;
   const listLocalPlans = options.listLocalPlans ?? ((root, scope) => createStressPlanRepository(root).list(scope));
+  function guardRemoval(root: string, project: ContractProject, locator: ProjectLocator & { collectionId: string },
+    apiIds: ReadonlySet<string>, removed?: ReadonlySet<string>, api?: ApiLocator) {
+    if (!apiIds.size || removed?.size === 0) return;
+    const { workspaceId, groupId, projectId, collectionId } = locator;
+    const scope = { workspaceId, groupId, projectId };
+    const assertDependencies = () => {
+      const library = options.listLocalPlans ? options.listLocalPlans(root, scope) : createStressPlanRepository(root).list(scope, true);
+      const plans = stressCallers([...(project.stressPlans ?? []), ...library], collectionId, apiIds, removed);
+      if (plans.length) throw Error("以下压测计划仍引用待删除的接口或用例，请先处理引用：" + plans.map(plan => plan.name).join("、"));
+    };
+    assertDependencies();
+    if (removed) for (const id of removed) guardWorkflowReferences(project, apiIds, id, api);
+    else guardWorkflowReferences(project, apiIds, undefined, api);
+    return assertDependencies;
+  }
   const newId = options.newId ?? (() => randomUUID());
   let active: ActiveSession | null = null;
   const knownDirectories = new Map<string, WorkspaceDirectory>();
@@ -873,6 +895,7 @@ export function createSession(options: SessionOptions = {}) {
         const disk = await stableWorkspace(current);
         let proposed = parsed;
         let deletions = result.deletions ?? [];
+        let assertDependencies = result.assertDependencies;
         if (!sameProjectSaveValue(disk.workspace, current.workspace)) {
           const merged = assertIndependentWorkspaceSave(current.root, current.workspace, parsed, disk.workspace, unit);
           const rebased = clone(disk.workspace);
@@ -880,6 +903,7 @@ export function createSession(options: SessionOptions = {}) {
           proposed = ContractWorkspaceSchema.parse(rebased);
           checkWorkflowDependencies(disk.workspace,proposed);
           deletions = replayed.deletions ?? [];
+          assertDependencies = replayed.assertDependencies;
           if (merged) {
             // Return the merged write unit, without applying unrelated disk
             // updates to the open session before the user reviews them.
@@ -903,7 +927,7 @@ export function createSession(options: SessionOptions = {}) {
         }
         const saved = delta.files.size || delta.deletions.length
           ? await commitWritePlan(current.root, { files: delta.files }, { expectedRevision: disk.revision,
-            deletions: delta.deletions, assertDirectory: () => verifyWorkspaceDirectory(current.directory) })
+            deletions: delta.deletions, assertDirectory: () => verifyWorkspaceDirectory(current.directory), assertDependencies })
           : { revision: disk.revision };
         await verifyWorkspaceDirectory(current.directory);
         active = { root: current.root, directory: current.directory, workspace: parsed, revision: saved.revision,
@@ -912,7 +936,8 @@ export function createSession(options: SessionOptions = {}) {
         return clone(result.value);
       }
       await verifyWorkspaceDirectory(current.directory);
-      const saved = await storage.save(current.root, parsed, await workspaceSaveOptions(current, result.deletions ?? []));
+      const saveOptions = { ...await workspaceSaveOptions(current, result.deletions ?? []), assertDependencies: result.assertDependencies };
+      const saved = await storage.save(current.root, parsed, saveOptions);
       active = { ...current, partial: undefined, workspace: parsed, revision: saved.revision };
       return clone(result.value);
     });
@@ -1428,12 +1453,12 @@ function setContainerOperations(
     knownCredentialLiterals: readonly string[] = [],
     draftWriteContext?: DraftWriteContext,
     expectedSourceApiRevision?: string,
-    preview?: ContractPreview,
+    preview?: ApiSavePreview,
   ): Promise<{ api: ApiAsset; sourceApiRevision: string; sourceProjectRevision: string }> {
     const locator = parseLocator(ApiLocatorSchema, locatorValue, "API");
     const submitted = ApiAssetSchema.parse(clone(inputValue));
     return mutate((candidate, current, replaying, merged) => {
-      const input = merged ?? submitted;
+      let input = merged ?? submitted;
       if (draftWriteContext) assertDraftWriteContext(draftWriteContext, current);
       if (containsKnownCredentialLiteral(input, knownCredentialLiterals)) {
         throw new Error("拒绝保存包含已知凭据字面值的接口资源。");
@@ -1452,11 +1477,20 @@ function setContainerOperations(
           throw new WorkspaceStorageError("revision-conflict", `API source revision conflict at ${JSON.stringify(locator)}: expected ${expectedSourceApiRevision}, received ${actualRevision}`);
         }
       }
-      if (preview) assertContractPreview(preview, contractPreview(located.project.id, located.api, located.project));
+      if (preview?.kind === "append-contract-cases") assertContractPreview(preview, contractPreview(located.project.id, located.api, located.project));
+      if (preview?.kind === "update-contract-boundaries") {
+        if (merged) throw Error("contract-stale");
+        input = applyEditedContractChoices(located.api, input, located.project, preview.ids);
+      }
       if (input.contract.id !== locator.apiId) throw new Error("API contract.id must match its locator");
+      for (const item of input.cases) {
+        if (!item.dataDriver || !("bindings" in item.dataDriver)) continue;
+        const original = located.api.cases.find(existing => existing.id === item.id && existing.scope === item.scope);
+        if (!sameProjectSaveValue(original, item)) checkCaseBindings(located.project, item);
+      }
       const removed = located.api.cases.filter((before) => !input.cases.some((after) => after.id === before.id && after.scope === before.scope));
       const removedLogicalCases = new Set(removed.map((testCase) => testCase.id).filter((caseId) => !input.cases.some((item) => item.id === caseId)));
-      for (const caseId of removedLogicalCases) guardWorkflowReferences(located.project, new Set([locator.apiId]), caseId, locator);
+      const assertDependencies = guardRemoval(current.root, located.project, locator, new Set([locator.apiId]), removedLogicalCases, locator);
       const container = locator.folderIds.length
         ? findFolder(located.collection, locator.folderIds)?.folder
         : located.collection;
@@ -1483,7 +1517,7 @@ function setContainerOperations(
           sourceApiRevision: getSourceApiRevision(input),
           sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision,
         },
-        deletions: removedCaseFiles,
+        deletions: removedCaseFiles, assertDependencies,
       };
     }, { kind: "api", locator });
   }
@@ -1519,6 +1553,7 @@ function setContainerOperations(
       if (!replaying && actualRevision !== expectedSourceApiRevision) {
         throw new WorkspaceStorageError("revision-conflict", `API source revision conflict at ${JSON.stringify(locator)}: expected ${expectedSourceApiRevision}, received ${actualRevision}`);
       }
+      checkCaseBindings(located.project, input);
       const index = located.api.cases.findIndex((testCase) => testCase.id === locator.caseId && testCase.scope === locator.scope);
       if (index < 0) located.api.cases.push(input);
       else located.api.cases[index] = input;
@@ -1606,6 +1641,7 @@ function setContainerOperations(
       if (deletedCases.some((identity) => identity.caseId === locator.caseId && identity.scope === locator.scope)) {
         throw new Error("不能同时保存并删除同一物理用例。");
       }
+      checkCaseBindings(located.project, input);
       const removalTargets = deletedCases.map((identity) => {
         const target = located.api.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
         if (!target) throw new Error(`Case version not found: ${identity.caseId} / ${identity.scope}`);
@@ -1617,11 +1653,8 @@ function setContainerOperations(
         && !(item.id === locator.caseId && item.scope === locator.scope),
       );
       nextCases.push(input);
-      for (const caseId of new Set(removalTargets.map((item) => item.id))) {
-        if (!nextCases.some((item) => item.id === caseId)) {
-          guardWorkflowReferences(located.project, new Set([locator.apiId]), caseId, locator);
-        }
-      }
+      const removed = new Set(removalTargets.map(item => item.id).filter(id => !nextCases.some(item => item.id === id)));
+      const assertDependencies = guardRemoval(current.root, located.project, locator, new Set([locator.apiId]), removed, locator);
       const updated = ApiAssetSchema.parse({
         ...located.api,
         cases: nextCases,
@@ -1634,7 +1667,7 @@ function setContainerOperations(
       if (index < 0) throw new Error(`API not found at complete locator: ${JSON.stringify(locator)}`);
       container.apis[index] = updated;
       const deletions = removalTargets.flatMap((target) => knownExactFile(current.workspace, casePath(locator, target)));
-      return { value: { testCase: input, sourceApiRevision: getSourceApiRevision(updated),
+      return { assertDependencies, value: { testCase: input, sourceApiRevision: getSourceApiRevision(updated),
         sourceProjectRevision: createProjectSnapshot(located.project).definitionRevision }, ...(deletions.length ? { deletions } : {}) };
     }, { kind: "case", locator, case: { id: locator.caseId, scope: locator.scope }, deletes: deletedCases });
   }
@@ -1646,12 +1679,13 @@ function setContainerOperations(
       const index = located.api.cases.findIndex((testCase) => testCase.id === locator.caseId && testCase.scope === locator.scope);
       if (index < 0) throw new Error(`Case version not found: ${locator.caseId} / ${locator.scope}`);
       const target = located.api.cases[index];
+      let assertDependencies: (() => void) | undefined;
       if (!located.api.cases.some((testCase, itemIndex) => itemIndex !== index && testCase.id === target.id)) {
-        guardWorkflowReferences(located.project, new Set([locator.apiId]), target.id, locator);
+        assertDependencies = guardRemoval(current.root, located.project, locator, new Set([locator.apiId]), new Set([target.id]), locator);
       }
       located.api.cases.splice(index, 1);
       const path = casePath(locator, target);
-      return { value: undefined, deletions: knownExactFile(current.workspace, path) };
+      return { value: undefined, deletions: knownExactFile(current.workspace, path), assertDependencies };
     });
   }
 
@@ -2064,6 +2098,7 @@ function setContainerOperations(
     return mutate((candidate, current) => {
       const workspaceBefore = current.workspace;
       let deletions: string[] = [];
+      let assertDependencies: (() => void) | undefined;
       switch (node.kind) {
         case "group": {
           checkedWorkspace(candidate, node.locator.workspaceId);
@@ -2085,7 +2120,7 @@ function setContainerOperations(
           if (projectAssetContext(found.project).referencesTo({ kind: "collection", id: found.collection.id }).length) throw new Error("Cannot delete referenced collection; suite callers remain.");
           const ids = new Set([ ...found.collection.apis.map((api) => api.contract.id) ]);
           walkFolders(found.collection.folders, (folder) => folder.apis.forEach((api) => ids.add(api.contract.id)));
-          guardWorkflowReferences(found.project, ids);
+          assertDependencies = guardRemoval(current.root, found.project, node.locator, ids);
           found.project.collections = found.project.collections.filter((item) => item.id !== found.collection.id);
           deletions = knownFilesWithPrefix(workspaceBefore, `groups/${found.group.id}/projects/${found.project.id}/collections/${found.collection.id}/`);
           break;
@@ -2097,7 +2132,7 @@ function setContainerOperations(
           if (projectAssetContext(found.project).referencesTo({ kind: "folder", id: folderPath.folder.id }).length) throw new Error("Cannot delete referenced folder; suite callers remain.");
           const apiIds = new Set(folderPath.folder.apis.map((api) => api.contract.id));
           walkFolders(folderPath.folder.folders, (folder) => folder.apis.forEach((api) => apiIds.add(api.contract.id)));
-          guardWorkflowReferences(found.project, apiIds);
+          assertDependencies = guardRemoval(current.root, found.project, node.locator, apiIds);
           const siblings = node.locator.folderIds.length === 1
             ? found.collection.folders
             : findFolder(found.collection, node.locator.folderIds.slice(0, -1))?.folder.folders;
@@ -2109,7 +2144,7 @@ function setContainerOperations(
         }
         case "api": {
           const found = locateApiInCandidate(candidate, node.locator);
-          guardWorkflowReferences(found.project, new Set([found.api.contract.id]), undefined, node.locator);
+          assertDependencies = guardRemoval(current.root, found.project, node.locator, new Set([found.api.contract.id]), undefined, node.locator);
           const container = node.locator.folderIds.length
             ? findFolder(found.collection, node.locator.folderIds)?.folder
             : found.collection;
@@ -2157,7 +2192,7 @@ function setContainerOperations(
           break;
         }
       }
-      return { value: undefined, deletions };
+      return { value: undefined, deletions, assertDependencies };
     });
   }
 

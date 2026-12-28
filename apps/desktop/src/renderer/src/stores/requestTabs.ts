@@ -21,7 +21,10 @@ export interface RequestTabsDeps {
   isRunning: (tabId: string) => boolean;
   confirmClose: (tabId: string, state: RequestCloseState) => Promise<boolean>;
   confirmCloseMany?: (tabs: RequestTab[], state: RequestCloseState) => Promise<boolean>;
-  cancelRun: (tabId: string) => Promise<void>;
+  cancelRun: (tabId: string) => Promise<boolean>;
+  draftStamp?: (tabId: string) => string;
+  runningId?: (tabId: string) => string | null;
+  closeBlocked?: (tabId: string, reason: "changed" | "cancel") => void;
   evict: (tabId: string) => void;
 }
 
@@ -121,17 +124,39 @@ export function createRequestTabsStore(deps: RequestTabsDeps) {
         return this.closeMany([tabId], true);
       },
 
-      async closeProject(root: string, project: ProjectLocator, confirmed = false): Promise<boolean> {
-        const ids = this.order.filter((id) => {
+      projectTabIds(root: string, project: ProjectLocator): string[] {
+        return this.order.filter((id) => {
           const tab = this.tabs[id];
           return !!tab && tab.root === root && sameProject(tab.project, project);
         });
-        return this.closeMany(ids, !confirmed);
       },
 
-      async closeMany(tabIds: string[], ask: boolean): Promise<boolean> {
+      async closeProject(root: string, project: ProjectLocator, confirmed = false): Promise<boolean> {
+        const ids = this.projectTabIds(root, project);
+        return !ids.length || this.closeMany(ids, !confirmed, { root, project });
+      },
+
+      async closeMany(tabIds: string[], ask: boolean, owner?: { root: string; project: ProjectLocator }): Promise<boolean> {
         const selected = tabIds.map((id) => this.tabs[id]).filter((tab): tab is RequestTab => !!tab);
         if (selected.length === 0 || selected.some((tab) => closing.has(tab.tabId))) return false;
+        const approved = new Set(tabIds);
+        const snapshots = selected.map(tab => ({ tab, id:tab.tabId, generation:tab.generation,
+          dirty: deps.isDirty(tab.tabId), stamp: deps.draftStamp?.(tab.tabId),
+          running:deps.isRunning(tab.tabId), runId:deps.runningId?.(tab.tabId) }));
+        const unchanged = () => {
+          // A project close will evict every editor in its scope. A new tab
+          // opened during confirmation or cancellation was never approved.
+          const added = owner && this.projectTabIds(owner.root, owner.project).find(id => !approved.has(id));
+          if (added) {
+            deps.closeBlocked?.(added, "changed");
+            return false;
+          }
+          const changed = snapshots.find(({tab,id,generation,dirty,stamp,running,runId}) =>
+            this.tabs[id] !== tab || tab.generation !== generation || dirty !== deps.isDirty(id) ||
+            stamp !== deps.draftStamp?.(id) || (deps.isRunning(id) && (!running || deps.runningId?.(id) !== runId)));
+          if (changed) deps.closeBlocked?.(changed.id, "changed");
+          return !changed;
+        };
         const closeState = selected.reduce<RequestCloseState>((state, tab) => ({
           dirty: state.dirty || deps.isDirty(tab.tabId),
           running: state.running || deps.isRunning(tab.tabId),
@@ -142,13 +167,19 @@ export function createRequestTabsStore(deps: RequestTabsDeps) {
             : await (deps.confirmCloseMany?.(selected, closeState) ?? deps.confirmClose(selected[0]!.tabId, closeState));
           if (!accepted) return false;
         }
+        if (selected.some(tab => closing.has(tab.tabId)) || !unchanged()) return false;
         for (const tab of selected) closing.add(tab.tabId);
         try {
           for (const tab of selected) {
             if (!deps.isRunning(tab.tabId)) continue;
-            try { await deps.cancelRun(tab.tabId); }
-            catch (error) { console.warn(`关闭请求签时取消运行失败（tab=${tab.tabId}）: ${error instanceof Error ? error.message : String(error)}`); }
+            if (!unchanged()) return false;
+            const accepted = await deps.cancelRun(tab.tabId).catch(() => false);
+            if (!accepted) {
+              deps.closeBlocked?.(tab.tabId, "cancel");
+              return false;
+            }
           }
+          if (!unchanged()) return false;
           for (const tab of selected) {
             if (this.tabs[tab.tabId] !== tab) continue;
             try { deps.evict(tab.tabId); }

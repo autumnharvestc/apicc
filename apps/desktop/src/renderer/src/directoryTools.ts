@@ -22,6 +22,8 @@ export type DirectoryBridge = {
   id: string;
   scope: string;
   revision: string;
+  moveBlockers?: (type: string, ids: string[], parents?: string[], target?: string) => string[];
+  reconcileDeletion?: () => Promise<void>;
   inspect: (project?: string) => Promise<DirectoryView>;
   apply: (
     change: DirectoryChange,
@@ -36,7 +38,8 @@ export type DirectoryBridge = {
     withCases: boolean,
     target: string,
   ) => Promise<void>;
-  draft: (node: TreeNodeDTO) => ApiAsset | undefined;
+  /** undefined means clean. null means an incomplete draft that cannot be copied. */
+  draft: (node: TreeNodeDTO) => ApiAsset | null | undefined;
   projects?: { id: string; label: string; locations?: { value: string; label: string }[] }[];
 };
 type Mode = "order" | "copy" | "move";
@@ -92,7 +95,7 @@ export function useDirectoryTools(
     mode: Mode;
     items: Entry[];
     stamp: string;
-    draft?: ApiAsset;
+    hasDraft: boolean;
     before?: string | null;
   }>();
   const includeDependencies = ref(false),
@@ -256,15 +259,20 @@ export function useDirectoryTools(
       if (active) loading.value = false;
     }
   });
+  const copyDraft = computed(() => state.value?.hasDraft && version.value === "draft"
+    ? props.tools?.draft(state.value.entry.node) : undefined);
+  const copyInvalid = computed(() => state.value?.hasDraft && version.value === "draft" && !copyDraft.value
+    ? describe("directory-incomplete") : "");
+  watch(version, () => { error.value = ""; });
   const summary = computed(() => {
-    if (!state.value || !sourceView.value || !targetView.value) return;
+    if (copyInvalid.value || !state.value || !sourceView.value || !targetView.value) return;
     try {
       return directoryPreview(
         sourceView.value.project,
         targetView.value.project,
         state.value.items,
         target.value,
-        version.value === "draft" ? state.value.draft : undefined,
+        copyDraft.value ?? undefined,
         state.value.mode === "copy",
         includeCases.value,
         name.value.trim(),
@@ -292,11 +300,18 @@ export function useDirectoryTools(
   const unresolved = computed(() => (summary.value?.dependencies.blocked ?? [])
     .filter(code => !choices.value.some(choice => choice.key === code))
     .map(code => code === "credential" ? say("需重新配置认证", "Credential required")
-      : code === "file" ? say("引用了项目文件", "Project file reference") : code.startsWith("shadow · ") ? say("变量作用域冲突","Variable scope conflict") + code.slice(6) : code));
+      : code === "file" ? say("引用了项目文件", "Project file reference") : code.startsWith("shadow · ") ? say("变量作用域冲突","Variable scope conflict") + code.slice(6) : code)
+    .concat(choices.value.filter(({ key, options }) => mappingValues.value[key] &&
+      !options.some(option => option.value === mappingValues.value[key]))
+      .map(({ source }) => say("目标映射不可用，请重新选择", "Choose another destination") + " · " + source)));
   const collision = computed(() => mappings.value.some((row, i, all) => row.target &&
     all.some((item, j) => i !== j && item.kind === row.kind && item.target === row.target)));
+  const moveBlockers = computed(() => state.value?.mode === "move"
+    ? props.tools?.moveBlockers?.(state.value.entry.type, state.value.items.map(x => x.id),
+      state.value.items.map(x => x.parent), target.value) ?? [] : []);
   const blocked = computed(
     () =>
+      moveBlockers.value.length > 0 ||
       loading.value ||
       !summary.value ||
       summary.value.rows.some((row) => row.clash) ||
@@ -325,11 +340,11 @@ export function useDirectoryTools(
     if (!e || busy.value || !props.tools || !writable() || e.fixed || (mode === "order" && !manual.value)) return;
     const items = selected(e);
     if (mode === "order" && items.some((item) => item.parent !== e.parent)) return;
-    const draft = mode === "copy" && items.length === 1 && e.type === "api" ? props.tools.draft(node) : undefined;
+    const hasDraft = mode === "copy" && items.length === 1 && e.type === "api" && props.tools.draft(node) !== undefined;
     copied.value = "";
-    state.value = { entry: e, mode, items, draft, stamp: props.tools.revision, before };
+    state.value = { entry: e, mode, items, hasDraft, stamp: props.tools.revision, before };
     error.value = "";
-    version.value = draft ? "draft" : "saved";
+    version.value = hasDraft ? "draft" : "saved";
     includeCases.value = false;
     includeDependencies.value = false;
     targetProject.value = "";
@@ -339,7 +354,7 @@ export function useDirectoryTools(
     name.value = base;
     const names = new Set(siblings(e).map((x) => x.label));
     for (let n = 2; names.has(name.value); n++) name.value = base + " " + n;
-    if (!options && !draft && mode === "copy" && items.length === 1 && e.type === "api") void seed();
+    if (!options && !hasDraft && mode === "copy" && items.length === 1 && e.type === "api") void seed();
   }
   function describe(reason: unknown) {
     const code = String(reason);
@@ -354,7 +369,8 @@ export function useDirectoryTools(
     if (code.includes("directory-local-plan"))
       return say("本地压测计划仍引用原模块，请先调整计划", "Update the local load plan before moving this target");
     if (code.includes("directory-incomplete"))
-      return say("先补齐草稿中缺失的字段，或改用已保存版本", "Complete missing draft fields or use the saved version");
+      return say("请检查草稿中无效的设计或用例 JSON、缺失的字段，或改用已保存版本",
+        "Check the draft for invalid design or case JSON and missing fields, or use the saved version");
     if (code.includes("directory-draft"))
       return say("请先保存或关闭受影响的草稿", "Save or close the affected drafts first");
     return say(
@@ -396,14 +412,14 @@ export function useDirectoryTools(
   async function seed() {
     const current = state.value,
       bridge = props.tools;
-    if (!current || !bridge || busy.value || !writable()) return;
+    if (!current || !bridge || busy.value || !writable() || copyInvalid.value) return;
     busy.value = true;
     try {
       if (current.stamp !== bridge.revision) throw Error("directory-target-changed");
       await bridge.seed(
         current.entry,
         name.value.trim(),
-        version.value === "draft" ? current.draft : undefined,
+        copyDraft.value ?? undefined,
         includeCases.value,
         target.value,
       );
@@ -439,7 +455,7 @@ export function useDirectoryTools(
           ...(mappings.value.length ? { mappings: mappings.value } : {}),
           suffix: locale.value === "zh-CN" ? " - 副本" : " - Copy",
           ...(items.length === 1 ? { name: name.value.trim() } : {}),
-          ...(version.value === "draft" && current.draft ? { draft: current.draft } : {}),
+          ...(copyDraft.value ? { draft: copyDraft.value } : {}),
         },
         stamp,
         undefined,
@@ -543,6 +559,8 @@ export function useDirectoryTools(
     choices, mappingValues, collision, unresolved,
     destinations,
     summary,
+    copyInvalid,
+    moveBlockers,
     loading,
     blocked,
     confirm,

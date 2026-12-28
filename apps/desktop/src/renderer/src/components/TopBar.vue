@@ -45,6 +45,20 @@ const activeLocalProjectTab = computed(() => {
   if (!tab || !("projectLocator" in tab) || props.workspace.root !== tab.workspaceRef.dir) return null;
   return tab;
 });
+const localTabIds = computed(() => (props.tabs.tabs ?? (activeLocalProjectTab.value ? [activeLocalProjectTab.value] : []))
+  .filter(tab => "projectLocator" in tab).map(tab => tab.tabId));
+const networkReset = ref<Record<string, number>>({});
+defineExpose({
+  openNetwork() {
+    if (!activeLocalProjectTab.value) return false;
+    section.value = "network"; settingsOpen.value = true;
+    return true;
+  },
+  discardNetwork() {
+    const id = activeLocalProjectTab.value?.tabId;
+    if (id) networkReset.value[id] = (networkReset.value[id] ?? 0) + 1;
+  },
+});
 const workspaceContext = ref<"local" | "online">(props.online.activeWorkspace ? "online" : "local");
 watch(() => props.workspace.root, () => { workspaceContext.value = "local"; }, { flush: "sync" });
 watch(() => props.online.activeWorkspace?.id, (id) => { workspaceContext.value = id ? "online" : "local"; }, { flush: "sync" });
@@ -167,9 +181,10 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
       <section v-show="section==='network'">
         <h3 v-if="activeLocalProjectTab">{{ workspace.findProject?.(activeLocalProjectTab.projectLocator)?.label??activeLocalProjectTab.projectLocator.projectId }}</h3>
         <p v-else role="status">{{t("quality.networkScope")}}</p>
-        <KeepAlive><NetworkSettings
-        v-if="activeLocalProjectTab"
-        :key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
+        <!-- Evict only the closed project's form. A reopened project starts a new tab lifetime. -->
+        <KeepAlive v-for="tabId in localTabIds" :key="tabId + ':' + (networkReset[tabId] ?? 0)"><NetworkSettings
+        v-if="activeLocalProjectTab && activeLocalProjectTab.tabId === tabId"
+        :key="tabId"
         :project-key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
         @network-state="(key,dirty,busy)=>emit('network-state',key,dirty,busy)"
         :api="api"

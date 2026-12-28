@@ -75,8 +75,24 @@ function state(row: Row) {
   if (own(row)) return say("本层设置","Explicit");
   return row.source.kind === "default" ? "" : say("继承","Inherited");
 }
+function headerOrigin(row: Row) {
+  if (row.kind !== "headers" || row.generated || !project.value || !["project", "module", "folder"].includes(row.source.kind)) return;
+  const ids = path.value.split("/"), end = ids.indexOf(row.source.id);
+  const global = row.source.kind === "project";
+  if (!global && end < 0) return;
+  const params = global ? project.value.globals.headers
+    : locateContainer(project.value, ids.slice(0, end + 1).join("/")).settings?.headers ?? [];
+  // Globals skip disabled rows. In a container the last row may deliberately suppress inheritance.
+  const matches = params.flatMap((item, i) => match(row, item.key) ? [i] : []);
+  const index = matches.filter(i => !global || params[i]!.enabled).at(-1);
+  return index === undefined ? undefined : { index, key: row.key, duplicate: matches.length > 1, global };
+}
 function sourceLabel(row: Row) {
-  return [sources.value[row.source.kind], row.source.name].filter(Boolean).join(" · ");
+  const origin = headerOrigin(row);
+  const order = origin?.duplicate && (origin.global
+    ? say("同名取最后一个启用行","Last enabled row wins")
+    : say("同名取最后一行，禁用也覆盖","Last row wins, including disabled rows"));
+  return [sources.value[row.source.kind], row.source.name, order].filter(Boolean).join(" · ");
 }
 function isParam(row: Row) { return (row.kind === "headers" || row.kind === "query") && !row.generated; }
 // Appended values share a visible inherited group. Replaced groups expose only the override marker.
@@ -90,7 +106,7 @@ function canRestore(row: Row) {
 function match(row: Row, key: string) { return row.kind === "headers" ? key.toLowerCase() === row.key.toLowerCase() : key === row.key; }
 function jump(row: Row) {
   if (!project.value || own(row)) return;
-  if (row.source.kind === "project" || row.source.kind === "environment") return controls.environment(row.source.kind === "project" ? "gparams" : row.source.id);
+  if (row.source.kind === "project" || row.source.kind === "environment") return controls.environment(row.source.kind === "project" ? "gparams" : row.source.id, headerOrigin(row));
   const ids = path.value.split("/");
   const end = ids.indexOf(row.source.id);
   if (end < 0) return;
@@ -98,7 +114,10 @@ function jump(row: Row) {
   const kind = row.generated ? "auth" : row.kind;
   let field = row.generated ? "auth" : row.key;
   if (kind === "requestSettings") field = kind + ":" + field;
-  if (kind === "headers" || kind === "query") {
+  if (kind === "headers") {
+    const origin = headerOrigin(row);
+    if (origin) field = kind + ":" + origin.index;
+  } else if (kind === "query") {
     const params = locateContainer(project.value, target).settings?.[kind] ?? [];
     const occurrences = rows.value.slice(0, rows.value.indexOf(row)).filter(item =>
       item.source.id === row.source.id && item.kind === kind && item.key === row.key).length;

@@ -23,6 +23,10 @@ export function projectAssetText(locale: string) {
     authPrompt: (name: string) => zh ? `切换「${name}」的认证方式将替换当前凭据引用，凭据本身会保留。` : `Changing authentication on “${name}” will replace the current credential reference and keep the credential itself.`,
     source: { api: zh ? "接口" : "API", folder: zh ? "文件夹" : "Folder", collection: zh ? "模块" : "Module" },
     discard: zh ? "放弃更改" : "Discard changes",
+    discardNewModel: zh ? "放弃新建模型" : "Discard new model",
+    discardNewComponent: zh ? "放弃新建组件" : "Discard new component",
+    discardNewPrompt: (name: string) => zh ? `放弃「${name}」？此草稿尚未保存，放弃后无法恢复。选择取消可保留草稿。`
+      : `Discard “${name}”? This unsaved draft cannot be restored. Choose Cancel to keep it.`,
     saveAuth: zh ? "先保存认证组件，再管理凭据。" : "Save this authentication component to manage its credentials.",
     discardPrompt: (name: string) => zh ? `放弃「${name}」的更改？该资产将恢复到已保存的版本。` : `Discard changes to “${name}” and restore its saved version?`,
     deletePrompt: (name: string) => zh ? `删除「${name}」？该资产的定义及未保存的更改将一并移除，无法撤销。` : `Delete “${name}”? Its definition and unsaved changes will be permanently removed.`,

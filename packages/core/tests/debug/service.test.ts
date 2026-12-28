@@ -292,6 +292,7 @@ describe("Core debug service", () => {
       mode: "free",
       project: { workspaceId: ids.workspaceId, groupId: ids.groupId, projectId: ids.projectId },
       draftId: "10000000-0000-4000-8000-000000000031",
+      copyLabel: "Search · Draft copy",
       environmentId: contractExecutionIds.environment,
       request,
       parameters: {},
@@ -309,6 +310,8 @@ describe("Core debug service", () => {
     expect(freeUrl.pathname).toBe("/free/environment-value");
     expect([...freeUrl.searchParams.entries()].sort()).toEqual([["global", "global-value"], ["scope", "environment-value"]]);
     expect(observedDebugHeaders).toEqual([{ freeScope: "environment-value" }]);
+    expect(result.outcomes[0]?.apiName).toBe("Search · Draft copy");
+    expect(hits).toHaveLength(1);
     expect(JSON.stringify(project)).toBe(projectBefore);
     expect(JSON.stringify(snapshot.project)).toBe(snapshotBefore);
     expect(result.mode).toBe("free");

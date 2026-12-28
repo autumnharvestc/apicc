@@ -4,6 +4,7 @@ import type { ApiAsset, ContractProject } from "@apicc/core";
 
 type Definitions = Pick<ContractProject, "models" | "components">;
 export interface ContractPreview extends Definitions { kind: "append-contract-cases" }
+export type ApiSavePreview = ContractPreview | { kind: "update-contract-boundaries"; ids: string[] };
 
 // Only the saved contract informs generation. Unrelated models and existing case
 // overrides must not invalidate the preview.

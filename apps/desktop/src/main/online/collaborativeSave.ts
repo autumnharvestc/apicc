@@ -7,6 +7,7 @@ import { ProjectAssetsSchema, type AssetDelta, type ProjectAssets } from "@apicc
 import { projectAssetsManifestHash } from "@apicc/execution/host";
 import type { OnlineAssetEditResult, OnlineAssetEditWrite, OnlineAssetSaveRejection, OnlineProjectView } from "../../shared/online/execution.js";
 import { readOnlineProject } from "./projectAssets.js";
+import { deletionReferences } from "./directory.js";
 import type { OnlineSession } from "./session.js";
 
 type Binding = ReturnType<OnlineSession["captureExecution"]>;
@@ -118,6 +119,19 @@ export function createOnlineAssetEditor(fetcher?: typeof fetch, recovery?: SaveR
         const decision = applyProjectSave(before.project, input.change);
         if (decision.status === "conflict") return { ...decision, view: before };
         if (!decision.changed) return { status: "saved", view: before, disposition: "converged" };
+        if (input.change.kind === "case" && input.change.deletes.length) {
+          const target = input.change.target;
+          const previous = findProjectSaveApi(before.project, target);
+          const next = findProjectSaveApi(decision.project, target);
+          if (!previous || !next) return reject("identity");
+          const remaining = new Set(next.cases.map(item => item.id));
+          const removed = new Set(previous.cases.map(item => item.id).filter(id => !remaining.has(id)));
+          if (removed.size) {
+            const references = deletionReferences(before.project, { kind: "api", ...target }, removed);
+            if (references.length) return { status: "conflict", view: before, references,
+              conflict: { area: "case", reason: "dependency-changed", field: "references" } };
+          }
+        }
         const delta = await deltaFor({ ...before, project: before.project }, decision.project);
         if (!delta) return reject("invalid");
         const change = input.change;

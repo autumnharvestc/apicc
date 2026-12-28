@@ -10,6 +10,7 @@ import type { useDesignStore } from "../stores/design.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import { localDocumentDirectory, documentMatches } from "../lib/documentScope.js";
 import DesignScopePreview from "./DesignScopePreview.vue";
+import ContractImpactReview from "./ContractImpactReview.vue";
 import EmptyState from "./EmptyState.vue";
 import ContractDesigner from "./ContractDesigner.vue";
 import DocumentPreview from "./DocumentPreview.vue";
@@ -127,15 +128,23 @@ onUnmounted(() => {
   if (previewTimer) clearTimeout(previewTimer);
 });
 
+const impacts = ref<InstanceType<typeof ContractImpactReview>>();
 async function onSave() {
   if (props.readOnly) return;
   savedVersion.value = null;
   try {
     // Reconcile the design draft with the current editor generation before it can write documentation.
     props.design.load();
-    const submittedVersion = props.design.committedContentVersion;
-    await props.design.save();
-    savedVersion.value = submittedVersion;
+    const pending = impacts.value?.beforeSave();
+    const ids = pending ? await pending : [];
+    if (!ids || props.readOnly) return;
+    const identity = props.design.sessionIdentity;
+    if (ids.length) await props.design.save(ids);
+    else await props.design.save();
+    // Applying selected boundary replacements can change the committed content.
+    if (identity === props.design.sessionIdentity && !props.editor.dirty && !props.design.dirty) {
+      savedVersion.value = props.design.committedContentVersion;
+    }
   } catch (e) {
     savedVersion.value = null;
     props.reportError?.(e);
@@ -187,7 +196,11 @@ async function exportDocument(saveFirst: boolean,draft=false) {
     if (saveFirst) {
       if (invalidControlDrafts.value) throw new Error(t("design.exportInvalidDraft"));
       props.design.load();
-      await props.design.save();
+      const pending = impacts.value?.beforeSave();
+      const ids = pending ? await pending : [];
+      if (!ids || props.readOnly || !exportOpen.value) return;
+      if (ids.length) await props.design.save(ids);
+      else await props.design.save();
       session = props.editor.sessions[props.editor.activeKey ?? ""];
       if (!session || exportSessionIdentity(session) !== exportIdentity) throw new Error(t("design.exportContextChanged"));
     }
@@ -219,6 +232,8 @@ function exportSessionIdentity(session: NonNullable<ReturnType<typeof useEditorS
 
 <template>
   <section class="design-panel" data-testid="design-panel">
+    <ContractImpactReview ref="impacts" :session="editor.sessions[editor.activeKey ?? '']" :context="editor.activeKey ?? ''"
+      :models="assets?.models" :components="assets?.components" :disabled="readOnly || invalidControlDrafts" />
     <EmptyState v-if="!editor.api" :text="t('design.empty')" />
     <template v-else>
       <header class="toolbar">

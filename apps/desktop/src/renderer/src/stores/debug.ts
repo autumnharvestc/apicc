@@ -1,4 +1,6 @@
 import { debugVerdict } from "../execution/debugVerdict.js";
+import { copyLabel } from "../execution/copyLabel.js";
+import { currentLocale } from "../i18n/bridge.js";
 import { privateRevision } from "../execution/privateRevision.js";
 import { requestVersion, invocationSettings } from "../lib/requestVersion.js";
 import { validateRequestAddress } from "@apicc/core/request/address";
@@ -78,15 +80,18 @@ function projectOf(locator: ApiLocator): ProjectLocator {
   return { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId };
 }
 
-function requestTabDraftSnapshot(state: Pick<RequestTabDebugState,
-  "settings" | "selectedEnvironmentId" | "parameters" | "fields" | "parentHistoryId">): string {
-  return JSON.stringify({
+export function requestTabDraftInputs(state: RequestTabDebugState) {
+  return {
     settings: state.settings,
     selectedEnvironmentId: state.selectedEnvironmentId,
     parameters: state.parameters,
     fields: state.fields,
     parentHistoryId: state.parentHistoryId,
-  });
+  };
+}
+
+function requestTabDraftSnapshot(state: RequestTabDebugState): string {
+  return JSON.stringify(requestTabDraftInputs(state));
 }
 
 function copyLocator(locator: ApiLocator): ApiLocator {
@@ -301,8 +306,11 @@ export function useDebugStore(
         };
         value.draftSnapshot = requestTabDraftSnapshot(value);
         // A component may read its previous tab while Vue is unmounting it.
-        if (!requestTabs || requestTabs.isCurrent(tab.tabId, tab.generation, tab.root)) this.requestTabs[tab.tabId] = value;
-        return value;
+        if (requestTabs && !requestTabs.isCurrent(tab.tabId, tab.generation, tab.root)) return value;
+        this.requestTabs[tab.tabId] = value;
+        // Return the stored proxy even for the first call. Identity checks on a
+        // just-created session must agree with later reads from the Pinia store.
+        return this.requestTabs[tab.tabId]!;
       },
       applyFreeHistoryRestore(
         tab: RequestTab,
@@ -431,8 +439,11 @@ export function useDebugStore(
           sessionGeneration = session.generation;
         }
         const privateVersion=privateRevision({root:tab.root,locator:tab.project});
-        const ownerIsCurrent = () => {
-          if (!requestTabs.isCurrent(tab.tabId, tab.generation, tab.root) || getContext().root !== tab.root) return false;
+        const generation=tab.generation;
+        const sameOwner = () => {
+          const live=requestTabs.tabs[tab.tabId];
+          if (!live || live.generation!==generation || live.root!==tab.root
+            || this.requestTabs[tab.tabId]!==state || getContext().root !== tab.root) return false;
           if (tab.source.kind === "asset") {
             const key = apiSessionKey(tab.root, tab.source.locator);
             const current = key ? editorValue.sessions[key] : undefined;
@@ -443,6 +454,9 @@ export function useDebugStore(
           return current?.root === tab.root && current.generation === sessionGeneration
             && current.draftId === tab.source.draftId && sameProject(current.project, tab.source.project);
         };
+        // Block new submissions while closing, but still settle the exact owner
+        // if completion wins a race with an unsuccessful cancellation.
+        const ownerIsCurrent = () => requestTabs.isCurrent(tab.tabId,generation,tab.root) && sameOwner();
         state.starting = true;
         state.sending = true;
         state.activeRunId = null;
@@ -471,7 +485,7 @@ export function useDebugStore(
             result = await api.debugWait({ runId: started.runId, ...(invocation.mode === "case" ? { includeHistoryId: true } : {}) });
           } else throw new Error("缺少调试调用信息");
           onSettled?.(result, null);
-          if (ownerIsCurrent()) {
+          if (sameOwner()) {
             state.sentVersion = invocation && invocation.mode !== "case"
               ? requestVersion(invocation.request, invocation.parameters, invocation.settings, invocation.environmentId, privateVersion) : undefined;
             state.result = result;
@@ -482,9 +496,11 @@ export function useDebugStore(
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           onSettled?.(null, message);
-          if (ownerIsCurrent()) state.error = message;
+          if (sameOwner()) state.error = message;
         } finally {
-          if (requestTabs.isCurrent(tab.tabId, tab.generation, tab.root) && this.requestTabs[tab.tabId] === state) {
+          // A close may still be waiting for cancellation acknowledgement. An
+          // unconfirmed close keeps this owner, so it must observe settlement.
+          if (requestTabs.tabs[tab.tabId]?.generation === generation && this.requestTabs[tab.tabId] === state) {
             state.sending = false;
             state.starting = false;
             state.activeRunId = null;
@@ -556,6 +572,7 @@ export function useDebugStore(
             mode: "free",
             project: { ...session.project },
             draftId: session.draftId,
+            ...(session.copy ? { copyLabel:copyLabel(session.copy.contract.metadata.name,!!session.copyFromDraft,currentLocale()) } : {}),
             request: JSON.parse(JSON.stringify(session.request)) as typeof session.request,
             parameters: { ...state.parameters },
             fields: state.fields.map((field) => ({ ...field })),

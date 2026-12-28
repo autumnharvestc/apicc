@@ -99,12 +99,15 @@ public class ProjectAssetsService {
         return after;
     }
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
-    public ProjectAssets restore(UserAccount caller,String ws,String project,String revision,String expected,AssetDelta draft) {
+    public ProjectAssets restore(UserAccount caller,String ws,String project,String revision,String expected,String expectedGroupId,AssetDelta draft) {
         var delta=transactions.execute(status->{
             var entity=authorized(caller,ws,project,true);
+            requireGroup(entity, expectedGroupId);
+            if (draft != null) requireGroup(entity, draft.expectedGroupId());
             var now=readLocked(entity);
             if(!now.version().equals(expected)) throw error(HttpStatus.CONFLICT,"version_conflict","项目已变化，请重新比较");
             var then=revisions.read(entity.id(),revision);
+            if (expectedGroupId == null && (draft == null || draft.expectedGroupId() == null)) requireGroup(entity, then.groupId());
             if(!Objects.equals(now.contractProjectId(),then.contractProjectId())) throw error(HttpStatus.CONFLICT,"contract_identity_conflict","项目身份已变化");
             if(draft!=null) {
                 if(!Objects.equals(expected,draft.expectedVersion()) || !Objects.equals(now.contractProjectId(),draft.contractProjectId())
@@ -122,6 +125,10 @@ public class ProjectAssetsService {
         var classification=classifyAtomic(caller,fixed);
         return transactions.execute(status->commitWithRevision(caller,ws,project,delta,classification,"restore",revision));
     }
+    void requireGroup(ProjectRecord entity, String expectedGroupId) {
+        if (expectedGroupId != null && EntityIds.parse(expectedGroupId) != entity.groupId())
+            throw error(HttpStatus.CONFLICT, "project_scope_conflict", "项目分组已变化，请重新进入项目");
+    }
     private record Candidate(ProjectRecord entity,ProjectAssets current,com.fasterxml.jackson.databind.JsonNode after,List<String> paths) {}
     private Candidate prepare(UserAccount caller, String ws, String project, AssetDelta delta) {
         var entity = authorized(caller, ws, project, true);
@@ -131,8 +138,7 @@ public class ProjectAssetsService {
             throw error(HttpStatus.BAD_REQUEST, "validation_failed", "需要有效的 contract-files-v1 项目变更");
         // Moving a project does not change its asset version. Check its group under
         // the project lock at both preparation and final commit.
-        if (delta.expectedGroupId() != null && EntityIds.parse(delta.expectedGroupId()) != entity.groupId())
-            throw error(HttpStatus.CONFLICT, "project_scope_conflict", "项目分组已变化，请重新进入项目");
+        requireGroup(entity, delta.expectedGroupId());
         long expected = version(delta.expectedVersion());
         if (expected != Long.parseLong(current.version())) throw error(HttpStatus.CONFLICT, "version_conflict", "项目版本已变化");
         if ((long)delta.changes().size() + delta.deletes().size() > ((Number)configs.policyForProject(entity.workspaceId(),entity.id()).get("maxAssetChangeFiles")).longValue())

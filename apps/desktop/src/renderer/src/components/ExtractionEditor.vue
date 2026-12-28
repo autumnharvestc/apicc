@@ -4,7 +4,9 @@ import { useI18n } from "vue-i18n";
 import { ExtractionListSchema, type ExtractionDefinition } from "@apicc/core/schema";
 import { compileRegex } from "@apicc/core/assert/regex";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
-const props = defineProps<{ items: ExtractionDefinition[]; readOnly?: boolean }>();
+import { useCaseJsonDrafts, type CaseJsonOwner } from "../stores/caseJsonDrafts.js";
+const props = defineProps<{ items: ExtractionDefinition[]; jsonOwner?: CaseJsonOwner; readOnly?: boolean }>();
+const invalid = useCaseJsonDrafts(() => props.jsonOwner, "extraction");
 const emit = defineEmits<{ (e: "validity", message: string): void }>();
 const { t } = useI18n();
 const errors = reactive<Record<string, Record<string, string>>>({});
@@ -19,7 +21,8 @@ function validate() {
     }
   }
   const parsed = ExtractionListSchema.safeParse(props.items);
-  emit("validity", [...Object.values(errors).flatMap(Object.values), ...(parsed.success ? [] : parsed.error.issues.map(item => item.message))].join("; "));
+  emit("validity", invalid.hasLocalErrors() ? t("testing.invalidField")
+    : [...Object.values(errors).flatMap(Object.values), ...(parsed.success ? [] : parsed.error.issues.map(item => item.message))].join("; "));
 }
 const fieldError = (row: ExtractionDefinition, key: string) => errors[row.id]?.[key] ?? "";
 const residualError = (row: ExtractionDefinition) => Object.entries(errors[row.id] ?? {}).filter(([key]) => !fieldKeys.includes(key)).map(([, value]) => value).join("; ");
@@ -31,7 +34,7 @@ function selector(row: ExtractionDefinition, key: string, value: unknown) {
   if (key === "target") {
     if (value !== "header") delete row.selector.headerName;
     if (value !== "cookie") delete row.selector.cookieName;
-    if (value !== "bodyXml") { delete row.selector.namespaces; delete errors[row.id]?.namespaces; }
+    if (value !== "bodyXml") { delete row.selector.namespaces; invalid.set(row.id, "namespaces"); }
     if (value !== "bodyXml" && value !== "bodyJson") delete row.selector.path;
   }
   validate();
@@ -46,15 +49,26 @@ function json(row: ExtractionDefinition, field: "defaultValue" | "namespaces", v
   if (props.readOnly) return;
   try {
     const owner = field === "namespaces" ? row.selector : row;
-    if (!value.trim()) delete (owner as Record<string, unknown>)[field]; else Object.assign(owner, { [field]: JSON.parse(value) });
-    delete errors[row.id]?.[field]; validate();
-  } catch (error) { (errors[row.id] ??= {})[field] = error instanceof Error ? error.message : String(error); validate(); }
+    if (!value.trim()) delete (owner as Record<string, unknown>)[field];
+    else {
+      const parsed: unknown = JSON.parse(value);
+      if (field === "namespaces" && (!parsed || Array.isArray(parsed) || typeof parsed !== "object" || Object.values(parsed).some(item => typeof item !== "string"))) throw Error();
+      Object.assign(owner, { [field]: parsed });
+    }
+    invalid.set(row.id, field);
+  } catch { invalid.set(row.id, field, value); }
+  validate();
 }
 function regex(row: ExtractionDefinition, field: string, value: unknown) {
   change(row, field, value);
 }
 function add() { if (!props.readOnly) { props.items.push({ id: crypto.randomUUID(), name: "value", selector: { target: "bodyJson", path: "$", match: "first" }, method: "value", required: true, sensitive: false }); validate(); } }
-function remove(index: number) { if (!props.readOnly) { delete errors[props.items[index]!.id]; props.items.splice(index, 1); validate(); } }
+function remove(index: number) {
+  if (props.readOnly) return;
+  const id = props.items[index]!.id;
+  delete errors[id]; invalid.set(id, "namespaces"); invalid.set(id, "defaultValue");
+  props.items.splice(index, 1); validate();
+}
 </script>
 <template>
   <div class="extraction-editor" :class="{ 'is-readonly': readOnly }">
@@ -80,10 +94,26 @@ function remove(index: number) { if (!props.readOnly) { delete errors[props.item
         <label class="field"><span class="field-label">{{ t('testing.regexMatch') }}</span><select :value="row.regexMatch ?? 'first'" :disabled="readOnly" @change="change(row,'regexMatch',($event.target as HTMLSelectElement).value)"><option value="first">{{ t('testPresentation.first') }}</option><option value="all">{{ t('testPresentation.all') }}</option></select></label>
         <p class="hint">{{ t('testing.regexHint') }}</p>
       </template>
-      <label v-if="row.selector.target === 'bodyXml'" class="field"><span class="field-label">{{ t('testing.namespaces') }}</span><input :value="JSON.stringify(row.selector.namespaces ?? {})" :disabled="readOnly" @change="json(row,'namespaces',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'namespaces')" class="field-error" role="alert">{{ fieldError(row, 'namespaces') }}</span></label>
+      <div v-if="row.selector.target === 'bodyXml'" class="field">
+        <label><span class="field-label">{{ t('testing.namespaces') }}</span>
+          <input :value="invalid.get(row.id, 'namespaces') ?? JSON.stringify(row.selector.namespaces ?? {})" :aria-invalid="!!invalid.get(row.id, 'namespaces')"
+            data-testid="extraction-namespaces" :disabled="readOnly" @input="json(row,'namespaces',($event.target as HTMLInputElement).value)" />
+        </label>
+        <span v-if="invalid.get(row.id, 'namespaces')" role="alert" class="field-error">{{ t("testing.invalidField") }}
+          <button type="button" :disabled="readOnly" @click="invalid.set(row.id, 'namespaces'); validate()">{{ t("testing.resetField") }}</button>
+        </span>
+      </div>
       <label class="field field-check"><input type="checkbox" :checked="row.required ?? true" :disabled="readOnly" @change="change(row,'required',($event.target as HTMLInputElement).checked)" /><span>{{ t('testing.required') }}</span></label>
       <label class="field field-check"><input type="checkbox" :checked="row.sensitive ?? false" :disabled="readOnly" data-testid="extraction-sensitive" @change="change(row,'sensitive',($event.target as HTMLInputElement).checked)" /><span>{{ t('testing.sensitive') }}</span></label>
-      <label class="field"><span class="field-label">{{ t('testing.defaultValue') }}</span><input :value="row.defaultValue === undefined ? '' : JSON.stringify(row.defaultValue)" :disabled="readOnly" @change="json(row,'defaultValue',($event.target as HTMLInputElement).value)" /><span v-if="fieldError(row, 'defaultValue')" class="field-error" role="alert">{{ fieldError(row, 'defaultValue') }}</span></label>
+      <div class="field">
+        <label><span class="field-label">{{ t('testing.defaultValue') }}</span>
+          <input :value="invalid.get(row.id, 'defaultValue') ?? JSON.stringify(row.defaultValue) ?? ''" :aria-invalid="!!invalid.get(row.id, 'defaultValue')"
+            data-testid="extraction-default" :disabled="readOnly" @input="json(row,'defaultValue',($event.target as HTMLInputElement).value)" />
+        </label>
+        <span v-if="invalid.get(row.id, 'defaultValue')" role="alert" class="field-error">{{ t("testing.invalidField") }}
+          <button type="button" data-testid="extraction-reset-default" :disabled="readOnly" @click="invalid.set(row.id, 'defaultValue'); validate()">{{ t("testing.resetField") }}</button>
+        </span>
+      </div>
       <div class="field field-action"><button type="button" class="remove-extraction" :disabled="readOnly" :title="t('testing.remove')" :aria-label="t('testing.remove')" @click="remove(index)"><DeleteOutlined /></button></div>
       <p v-if="residualError(row)" class="row-error" role="alert">{{ residualError(row) }}</p>
     </div>

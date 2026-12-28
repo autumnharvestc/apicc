@@ -58,7 +58,10 @@ function targetFacts(task: FullOnlineJob["task"], project?: ContractProject, out
 }
 
 export function debugTargetFacts(invocation: DebugInvocation, scope: FullOnlineJob["task"]["scope"], project?: ContractProject, output?: Output) {
-  if (invocation.mode === "free") return {};
+  if (invocation.mode === "free") {
+    if (!invocation.copyLabel) return {};
+    return {name: output?.kind==="debug" ? output.result.outcomes[0]?.apiName : invocation.copyLabel};
+  }
   const locator = invocation.locator;
   if (invocation.mode === "case" && apiLocatorKey(locator) !== apiLocatorKey(invocation.case)) return {};
   let container: ContractCollection | ContractFolder | undefined;

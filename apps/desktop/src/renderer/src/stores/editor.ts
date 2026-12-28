@@ -13,7 +13,7 @@ import type { ApiLocator, EnvironmentLocator, ProjectLocator } from "../../../sh
 import type { RequestTab } from "./requestTabs.js";
 import { apiSessionKey, projectSessionKey, type LocalWorkspaceContext } from "./localIdentity.js";
 import { currentDiskRead, diskApi, diskProject } from "./diskDrafts.js";
-import { hasInactiveProtocolEdits, type ProtocolDraftOwner } from "./assetDrafts.js";
+import { hasInactiveProtocolEdits, hasAssetControlDrafts, type AssetControlDraftOwner, type ProtocolDraftOwner } from "./assetDrafts.js";
 import { caseUnit, reconcileEditorSession, restoreEditorDiskUnit, type EditorDiskConflict, type EditorUnit, type ExtraEditorDrafts } from "./editorDiskRefresh.js";
 
 export interface EditorSession {
@@ -28,11 +28,13 @@ export interface EditorSession {
   generation: number;
   diskEpoch?: number;
   diskConflicts?: Partial<Record<EditorUnit, EditorDiskConflict>>;
+  caseJsonDrafts?: Map<EditorUnit, Map<string, string>>;
 }
 
-export interface FreeRequestSession {
+export interface FreeRequestSession extends AssetControlDraftOwner {
   copy?:ApiAsset;
   copySourceId?:string;
+  copyFromDraft?:boolean;
   includeCopiedCases?:boolean;
   tabId: string;
   root: string;
@@ -81,9 +83,10 @@ function activeSession(state: { sessions: Record<string, EditorSession>; activeK
 }
 
 export function hasLocalEditorDrafts(session: EditorSession | FreeRequestSession) {
+  if ("api" in session && session.caseJsonDrafts?.size) return true;
   if (hasInactiveProtocolEdits(session.protocolDrafts) || ("api" in session ? hasAssetBodyEdits(session.api) : hasAlternateBody(session.request))) return true;
   return "api" in session ? JSON.stringify(session.api) !== session.snapshot
-    : !!session.copy || session.urlDraftInvalid || JSON.stringify(session.request) !== session.snapshot;
+    : !!session.copy || session.urlDraftInvalid || hasAssetControlDrafts(session) || JSON.stringify(session.request) !== session.snapshot;
 }
 
 /** Asset editor sessions are keyed by directory plus the full immutable API location. */
@@ -262,6 +265,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           || !sameProject(session.project, invocation.project)) return null;
         session.request = copy(invocation.request);
         session.snapshot = JSON.stringify(session.request);
+        session.controlDrafts = {};
         session.protocolDrafts = {};
         session.urlDraft = requestUrl(session.request);
         session.urlDraftInvalid = false;
@@ -283,6 +287,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
           && free.draftId === tab.source.draftId && sameProject(free.project, tab.source.project)
           && free.urlDraft === expectedUrlDraft.urlDraft && free.urlDraftInvalid === expectedUrlDraft.urlDraftInvalid
           && free.draftRevision === expectedUrlDraft.draftRevision
+          && !hasAssetControlDrafts(free, "contract.request", true)
           && JSON.stringify(free.request) === JSON.stringify(submittedRequest)
           && sameDiskValue(detail.api.contract.request, submittedRequest)
           && !this.sessions[key];
@@ -396,7 +401,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         original.sourceProjectRevision = saved.sourceProjectRevision;
       },
 
-      async save(): Promise<ApiAsset | null> {
+      async save(boundaryUpdates?: string[]): Promise<ApiAsset | null> {
         const current = activeSession(this);
         if (!current) return null;
         const context = getContext();
@@ -405,6 +410,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (Object.values(current.diskConflicts ?? {}).some(Boolean)) throw new Error("disk-draft-blocked");
         if (validateRequestAddress(current.api.contract.request)) throw new Error("request-address");
         for (const guard of fullAssetSaveGuards) guard(current);
+        if (current.caseJsonDrafts?.size) throw new Error("invalid-case-input");
 
         const key = this.activeKey!;
         const generation = current.generation;
@@ -414,7 +420,9 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         const submitted = copy(current.api);
         const submittedSnapshot = JSON.stringify(submitted);
         const bodyVersion = assetBodyRevision(current.api);
-        const saved = await api.apiSave(fixedLocator, submitted, expectedSourceApiRevision);
+        const saved = boundaryUpdates?.length
+          ? await api.apiSave(fixedLocator, submitted, expectedSourceApiRevision, { kind: "update-contract-boundaries", ids: [...boundaryUpdates] })
+          : await api.apiSave(fixedLocator, submitted, expectedSourceApiRevision);
         const original = this.sessions[key];
         if (original?.generation === generation && original.diskEpoch === diskEpoch) {
           original.snapshot = JSON.stringify(saved.api);
@@ -466,6 +474,7 @@ export function useEditorStore(api: ApiccApi, getContext: () => LocalWorkspaceCo
         if (context.root !== current.root) throw new Error("当前工作区已切换，拒绝保存到其他工作区");
         if (context.readOnly) throw new Error("工作区处于只读模式，不能保存用例");
         if ([identity, ...deletedCases].some((item) => current.diskConflicts?.[caseUnit(item)])) throw new Error("disk-draft-blocked");
+        if ([identity, ...deletedCases].some(item => current.caseJsonDrafts?.has(caseUnit(item)))) throw new Error("invalid-case-input");
         const existing = current.api.cases.find((item) => item.id === identity.caseId && item.scope === identity.scope);
         if (newCase && (existing || newCase.id !== identity.caseId || newCase.scope !== identity.scope || deletedCases.length))
           throw new Error("case-capture-unavailable");

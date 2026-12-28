@@ -141,6 +141,8 @@ const referenceImpact = z.object({
 const testImpact = z.object({
   apiId: z.string().uuid(), apiName: z.string(), caseId: z.string(), name: z.string(), field: z.string(),
   current: z.string(), next: z.string(), keys: z.array(z.string()),
+  boundary: z.object({ previous: z.number(), limit: z.number(), adjacent: z.number() }).strict().optional(),
+  replace: z.literal(true).optional(),
   suggestion: z.number().optional(), changeId: SyncHashSchema.optional(),
 }).strict();
 export type SyncTestImpact = z.output<typeof testImpact>;

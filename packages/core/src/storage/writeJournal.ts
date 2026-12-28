@@ -42,6 +42,8 @@ export interface SaveOptions {
   revisionSource?: import("./projectRevisions.js").RevisionSource;
   faultInjector?: WriteFaultInjector;
   assertDirectory?: () => Promise<void>;
+  /** Read-only check for dependencies guarded by this lock but outside the definition revision. */
+  assertDependencies?: () => void;
 }
 
 interface JournalFileRecord {
@@ -641,12 +643,16 @@ export async function commitWritePlan(
     await rm(operationAbsolute, { recursive: true, force: true });
   };
 
+  let checkingDependencies = false;
   try {
     await assertWriteLease();
     const currentRevision = await calculateWorkspaceRevision(base);
     if (currentRevision !== options.expectedRevision) throw new WorkspaceStorageError("revision-conflict", "Workspace revision conflict");
     for (const action of actions) await ensureRegularTarget(base, action.path);
     await assertWriteLease();
+    checkingDependencies = true;
+    options.assertDependencies?.();
+    checkingDependencies = false;
 
     const journalRoot = safeAbsolute(base, writeJournalDirectoryPath());
     await ensureDirectory(dirname(journalRoot));
@@ -731,6 +737,7 @@ export async function commitWritePlan(
     await assertWriteLease().then(() => rm(operationAbsolute, { recursive: true, force: false })).catch(() => undefined);
     return { revision };
   } catch (error) {
+    if (checkingDependencies) throw error;
     // If the root moved, leave its own journal with that directory. Never
     // restore or remove staged files through a path now held by another root.
     await assertWriteLease();

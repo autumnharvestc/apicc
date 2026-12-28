@@ -365,13 +365,19 @@ describe('online execution readable projection', () => {
       expect(writes).toHaveLength(2);
     } finally { wrapper.unmount(); adapter.stop(); execution.setVisible(false); }
   });
-  it.each(["run", "restore"] as const)('preserves online case override, inherit and selection on %s', async flow => {
+  it.each(["run", "restore", "inactive-operation", "remote-operation", "remote-contract"] as const)('preserves online case override, inherit and selection on %s', async flow => {
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     const asset = project.collections[0]!.apis[0]!;
     const originalCase = asset.cases[0]!;
     const rowsId=crypto.randomUUID();
     project.datasets=[{formatVersion:1,id:rowsId,name:"QA rows",columns:["item"],rows:[{item:"a"},{item:"b"}]}];
     originalCase.dataDriver={kind:"dataset",datasetId:rowsId};
+    if (flow === "inactive-operation" || flow.startsWith("remote-")) {
+      if (asset.contract.request.protocol !== "http") throw Error("HTTP fixture required");
+      originalCase.requestOverride = { ...structuredClone(asset.contract.request), body: {
+        kind:"graphql", query:"query Search { id } query Detail { id }", operationName:"Search", variables:'{"qty":4}'
+      }};
+    }
     const otherCase = { ...structuredClone(originalCase), id: crypto.randomUUID(), name: "缺少订单号" };
     asset.cases.push(otherCase);
     const otherApi = structuredClone(asset);
@@ -438,6 +444,47 @@ describe('online execution readable projection', () => {
       const pick = wrapper.findAll('[data-testid^="test-api-"]').find(button => button.get('.api-name').text() === asset.contract.metadata.name)!;
       await pick.trigger('click');
       await vi.waitFor(() => expect(wrapper.find('[data-testid="case-request-copy-default"]').exists()).toBe(true));
+      if (flow.startsWith("remote-")) {
+        const current = adapter.editor.api!;
+        current.cases.find(row=>row.id===otherCase.id)!.name="draft B";
+        const newer = structuredClone(project);
+        const apiAtHead = newer.collections[0]!.apis[0]!;
+        const override = apiAtHead.cases[0]!.requestOverride;
+        if(override?.protocol!=="http"||override.body.kind!=="graphql")throw Error("Missing override");
+        if(flow==="remote-operation") override.body.variables='{"qty":9}';
+        else apiAtHead.contract.metadata.name="changed contract";
+        remote=viewOf(newer,2);
+        expect(execution.acceptDirectoryView(EXECUTION_CONTEXT,remote)).toBe(true);
+        await flushPromises();
+        expect(adapter.editor.api!.cases.find(row=>row.id===otherCase.id)!.name).toBe("draft B");
+        expect(runButton().attributes("disabled")).toBeDefined();
+        await runButton().trigger("click");await flushPromises();
+        expect(run).toBeUndefined();
+        expect(writes).toHaveLength(0);
+        return;
+      }
+      if (flow === "inactive-operation") {
+        const {selectGraphqlOperation} = await import("../../../src/renderer/src/lib/requestBody.js");
+        const request = adapter.editor.api!.cases[0]!.requestOverride;
+        if (request?.protocol !== "http" || request.body.kind !== "graphql") throw Error("Missing GraphQL override");
+        const body = request.body;
+        selectGraphqlOperation(body, "Detail");
+        body.variables = '{"id":"parked"}';
+        await flushPromises();
+        expect(runButton().attributes("disabled")).toBeDefined();
+        selectGraphqlOperation(body,"Search");
+        await flushPromises();
+        expect(adapter.editor.dirty).toBe(true);
+        expect(body.variables).toBe('{"qty":4}');
+        expect(runButton().attributes("disabled")).toBeUndefined();
+        await runButton().trigger("click");
+        await vi.waitFor(() => expect(run).toMatchObject({ operation:"run", expectedVersion:"1",
+          target:{kind:"debug",invocation:{mode:"case",case:{caseId:originalCase.id}}} }));
+        expect(writes).toHaveLength(0);
+        selectGraphqlOperation(body,"Detail");
+        expect(body.variables).toBe('{"id":"parked"}');
+        return;
+      }
       if (flow === "restore") {
         await wrapper.findAll('.case-choice').find(button => button.text() === otherCase.name)!.trigger('click');
         await wrapper.setProps({ view: 'api' });

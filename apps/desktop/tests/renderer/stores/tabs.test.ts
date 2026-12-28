@@ -1149,6 +1149,22 @@ describe("工作区级关闭（closeWorkspaceTabs，任务 6，不变量 4）", 
     expect(tabs.activeTabId).toBeNull(); // 无相邻签 → 回主页
   });
 
+  it("D-09 工作区关闭途中打开新项目应停止退出并保留新签", async () => {
+    const { deps } = makeDeps();
+    deps.online.sessions["ws-1"] = sessionStub("ws-1");
+    deps.online.activeWorkspaceId = "ws-1";
+    let release!: () => void;
+    deps.evictProjectSessions = () => new Promise<void>(resolve => { release = resolve; });
+    const tabs = createTabsStore(deps);
+    await tabs.openProjectTab(ONLINE_REF, P1);
+    const closing = tabs.closeWorkspaceTabs(ONLINE_REF);
+    await tabs.openProjectTab(ONLINE_REF, P2);
+    release();
+    expect(await closing).toBe(false);
+    expect(tabs.tabs.map(tabProjectId)).toEqual(["p-2"]);
+    expect(tabs.activeTabId).toBe("tab-2");
+  });
+
   it("空签工作区 no-op 不抛", async () => {
     const { deps } = makeDeps();
     const tabs = createTabsStore(deps);

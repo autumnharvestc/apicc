@@ -7,6 +7,8 @@ import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import GraphqlRules from "../../../src/renderer/src/components/GraphqlRules.vue";
 import XmlRules from "../../../src/renderer/src/components/XmlRules.vue";
 import UploadRules from "../../../src/renderer/src/components/UploadRules.vue";
+import HttpBodyEditor from "../../../src/renderer/src/components/HttpBodyEditor.vue";
+import { hasHiddenBodyEdits } from "../../../src/renderer/src/lib/requestBody.js";
 
 enableAutoUnmount(afterEach);
 const global = (english = false) => {
@@ -15,6 +17,59 @@ const global = (english = false) => {
   return { plugins: [i18n] };
 };
 const action = (name: string) => '[data-testid="' + name + '"]';
+
+function bodyEditor(body: RequestBody, online = false) {
+  const initial = { protocol: "http" as const, method: "POST" as const, baseUrl: "https://fixture.invalid",
+    path: "/", pathParams: [], query: [], headers: [], cookies: [], auth: { kind: "none" as const }, body };
+  const request: typeof initial = reactive(initial) as typeof initial;
+  const view = mount(HttpBodyEditor, { props: { request, online, readOnly: false, models: [], draftScope: "body" }, global: global() });
+  return { request, view };
+}
+
+it.each([true,false])("restores GraphQL variables per operation, including invalid drafts, without serializing hidden values online=%s", async online => {
+  const query = "query Search($qty:Int!){orders} query Detail($id:ID!){order}";
+  const initial = { kind: "graphql" as const, query, operationName: "Search", variables: '{"qty":4}' };
+  const { request, view } = bodyEditor({ ...initial }, online);
+  const operation = view.get(action("body-graphql-operation"));
+  const variables = view.get<HTMLTextAreaElement>(action(online ? "body-variables" : "body-graphql-variables"));
+  await operation.setValue("Detail");
+  expect(variables.element.value).toBe("");
+  await variables.setValue('{"id":"detail-only"}');
+  await operation.setValue("Search");
+  expect(variables.element.value).toBe('{"qty":4}');
+  expect(JSON.parse(JSON.stringify(request.body))).toEqual(initial);
+  expect(hasHiddenBodyEdits(request.body)).toBe(true);
+  await operation.setValue("Detail");
+  expect(variables.element.value).toBe('{"id":"detail-only"}');
+  await variables.setValue('{"id":');
+  await operation.setValue("Search");
+  expect(variables.attributes("aria-invalid")).toBe("false");
+  await operation.setValue("Detail");
+  expect(variables.attributes("aria-invalid")).toBe("true");
+  expect(variables.element.value).toBe('{"id":');
+  const other = bodyEditor({ ...initial }, online);
+  await other.view.get(action("body-graphql-operation")).setValue("Detail");
+  expect(other.request.body).toMatchObject({ variables: "" });
+});
+
+it("compares raw text against length and enum independently, keeps negative values intact and defers templates", async () => {
+  const { view, request } = bodyEditor({kind:"text",content:"ab",schema:{kind:"scalar",type:"string",minLength:2,maxLength:5,enum:["ab","abcde"]}});
+  const feedback = () => view.get(action("text-body-feedback")).text();
+  expect(feedback()).toContain("2 B");
+  const raw = view.get(action("body-content"));
+  await raw.setValue("a");
+  expect(feedback()).toContain("短于");
+  await raw.setValue("abcdef");
+  expect(feedback()).toContain("超出");
+  expect(feedback()).toContain("枚举");
+  expect(feedback()).toContain("6 B");
+  expect(request.body).toMatchObject({content:"abcdef"});
+  await raw.setValue("{{dynamic}}");
+  expect(feedback()).toContain("变量解析");
+  expect(feedback()).not.toContain("超出");
+  await raw.setValue("abcde");
+  expect(feedback()).not.toContain("超出");
+});
 
 it("finds inactive GraphQL drafts and discards removed-operation controls without clearing other fields", async () => {
   const query = "query A($n:Int){x} query AB($price:Int){y}";

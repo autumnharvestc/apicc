@@ -242,8 +242,16 @@ describe("online project asset draft lifetime", () => {
       expect(panel.get('[data-testid="asset-model-select-' + second + '"]').text()).toContain("订单");
       await panel.get('[data-testid="asset-model-select-' + first + '"]').trigger("click");
       await panel.get('[data-testid="asset-model-name"]').setValue("订单");
+      const dialog = new DOMWrapper(document.body);
+      await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      expect(dialog.get('[role="dialog"]').text()).toContain(first.slice(0,8));
+      expect(dialog.get('[role="dialog"]').text()).not.toContain(second.slice(0,8));
+      await dialog.get('[data-testid="dialog-cancel"]').trigger("click");
+      expect(drafts.models.get(first)?.value.name).toBe("订单");
+      expect(drafts.models.get(second)?.value.name).toBe("订单");
       await panel.get('[data-testid="asset-model-name"]').setValue("第二次改名");
       await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      await dialog.get('[data-testid="dialog-confirm"]').trigger("click");
       expect(panel.find('[data-testid="asset-model-select-' + first + '"]').exists()).toBe(false);
       expect(f.versions.get("33")).toBe(1);
       const other = await f.show(B);
@@ -327,8 +335,10 @@ describe("online project asset draft lifetime", () => {
       expect(f.versions.get("33")).toBe(1);
       await panel.get('[data-testid="asset-tab-components"]').trigger("click");
       await panel.get('[data-testid="asset-component-discard"]').trigger("click");
+      await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
       await panel.get('[data-testid="asset-tab-models"]').trigger("click");
       await panel.get('[data-testid="asset-model-discard"]').trigger("click");
+      await new DOMWrapper(document.body).get('[data-testid="dialog-confirm"]').trigger("click");
       expect(f.adapter.hasDrafts(owner(A))).toBe(false);
       expect(f.versions.get("33")).toBe(1);
     } finally { f.clean(); }

@@ -10,6 +10,7 @@ import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import type { ApiLocator } from "../../../src/shared/locations.js";
 import type { ComponentAsset, ModelAsset } from "@apicc/core";
+import { adoptContractRows, planContractTests } from "@apicc/core/schema";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { useDesignStore } from "../../../src/renderer/src/stores/design.js";
@@ -73,6 +74,48 @@ async function clickTeleported(testId: string): Promise<void> {
 }
 
 describe("DesignPanel", () => {
+  it("reviews a saved generated input before direct editing, cancels with zero writes and applies exactly one replacement", async () => {
+    const { wrapper, editor, api } = await mountDesignPanel({}, async (api, locator) => {
+      const saved = await api.apiGet(locator);
+      const request = saved.api.contract.request;
+      if (request.protocol !== "http") throw Error("HTTP expected");
+      request.method = "POST";
+      request.body = { kind: "json", content: '{"quantity":4}', schema: { kind: "object", required: ["quantity"],
+        properties: { quantity: { kind: "scalar", type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: true } };
+      const row = planContractTests(saved.api).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+      saved.api.cases.push(...adoptContractRows([{ ...row, name: "Old limit" }], () => crypto.randomUUID()));
+      await api.apiSave(locator, saved.api, saved.sourceApiRevision);
+      return { models: [], components: [] };
+    });
+    const before = (await api.apiGet(editor.locator!)).api, write = vi.spyOn(api, "apiSave");
+    const request = editor.api!.contract.request;
+    if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+    request.body.schema.properties.quantity!.maximum = 50;
+    const open = async () => { await wrapper.get('[data-testid="design-save"]').trigger("click"); await flushPromises(); };
+    const dialog = () => new DOMWrapper(document.body).get('[data-testid="contract-impact"]');
+    await open();
+    expect(dialog().text()).toContain("Old limit");
+    expect(dialog().text()).toContain("100 → 50");
+    expect(dialog().text()).toContain("相邻越界值 51");
+    await clickTeleported("impact-cancel");
+    expect(write).not.toHaveBeenCalled();
+    expect((await api.apiGet(editor.locator!)).api).toEqual(before);
+    await open();
+    await dialog().get('input[data-suggestion="50"]').setValue(true);
+    request.body.schema.properties.quantity!.maximum = 49;
+    await flushPromises();
+    expect(write).not.toHaveBeenCalled();
+    request.body.schema.properties.quantity!.maximum = 50;
+    await open();
+    await dialog().get('input[data-suggestion="51"]').setValue(true);
+    await clickTeleported("impact-confirm");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="design-saved"]').exists()).toBe(true));
+    expect(write).toHaveBeenCalledOnce();
+    const after = (await api.apiGet(editor.locator!)).api;
+    expect(after.cases.slice(0, -1)).toEqual(before.cases.slice(0, -1));
+    expect(after.cases.at(-1)).toMatchObject({ id: before.cases.at(-1)!.id,
+      requestOverride: { body: { content: '{"quantity":51}' } } });
+  });
   it("exports the current local draft without saving its content or publishing a copy", async () => {
     const { wrapper, api, design, editor }=await mountDesignPanel();
     design.setContent('only-in-local-draft');

@@ -1,11 +1,35 @@
 import {expect,it} from "vitest";
 import {createDefaultRegistry} from "@apicc/core";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
-import {oid} from "./mcp-online.fixture.js";
+import {oid, onlineFixture} from "./mcp-online.fixture.js";
+import {createMcpSource} from "../src/mcp/source.js";
+import {rmSync} from "node:fs";
 import {perform} from "../src/automation/operations.js";
 import {changeOperations} from "../src/automation/changes.js";
 import {textDetail} from "../src/automation/toolResult.js";
 import {versionOperations} from "../src/automation/versions.js";
+
+it("RA-05 uses the current online group for revision requests while validating the original project",async()=>{
+  const f=await onlineFixture();
+  const old={...f.assets,groupId:"8"};
+  const source=await createMcpSource({...f.deps,onlineProfile:"online-member",mcpFetch:async(input,init)=>{
+    if(String(input).includes("/revisions/1")) {
+      expect(String(input)).toContain("/revisions/1?expectedGroupId=2");
+      return Response.json(old);
+    }
+    return f.deps.mcpFetch!(input,init);
+  }});
+  try {
+    const ctx={source,allowWrite:true,signal:new AbortController().signal,privateRoot:f.home,remote:false,registry:createDefaultRegistry()};
+    const diff=()=>perform(versionOperations.find(o=>o.name==="revisions-diff")!,ctx,{projectId:"3"},{version:"1"});
+    await expect(diff()).resolves.toMatchObject({sourceGroupId:"8",currentGroupId:"2",items:[]});
+    old.projectId="4";
+    await expect(diff()).rejects.toThrow("version-scope");
+    old.projectId="3";old.contractProjectId=oid(7);
+    await expect(diff()).rejects.toThrow("version-scope");
+    expect(f.requests.some(item=>item.url.includes("business.example"))).toBe(false);
+  }finally{await source.close();rmSync(f.home,{recursive:true,force:true});}
+});
 
 it("uses the original project's pinned revision for a scoped restore, refuses drift and preserves later independent work",async()=>{
   const f=await localCaseExecutionFixture();

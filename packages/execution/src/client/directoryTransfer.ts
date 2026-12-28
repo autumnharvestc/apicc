@@ -6,7 +6,7 @@ import {
 } from "@apicc/core/schema";
 import type { ApiAsset, ApiRequest, AuthBinding, ContractFolder, ContractProject } from "@apicc/core";
 type MappingChoice = Omit<DirectoryMapping, "target"> & { key: string; fixed: boolean; options: { value: string; label: string }[] };
-export type Transfer = { required: string[]; blocked: string[]; choices?: MappingChoice[] };
+export type Transfer = { required: string[]; blocked: string[]; choices?: MappingChoice[]; caseInputs?: string[] };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 // Only executable fields own dependencies. Response examples, schema defaults and
@@ -14,14 +14,13 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 export type DirectoryMapping = { kind: "variable" | "environment"; source: string; target: string };
 
 const reservedNames = new Set(["baseUrl", "$timestamp", "$isoTimestamp", "$uuid", "$randomInt"]);
-function caseKeys(project: ContractProject, asset: ApiAsset) {
+function caseInputs(project: ContractProject, asset: ApiAsset) {
   return asset.cases.map(row => {
     const keys = new Set(Object.keys(row.parameters));
     const driver = row.dataDriver;
     if (driver && "datasetId" in driver) {
       for (const col of project.datasets?.find(item => item.id === driver.datasetId)?.columns ?? []) keys.add(col);
     }
-    for (const item of row.extractors ?? []) keys.add(item.name);
     return keys;
   });
 }
@@ -29,7 +28,7 @@ function shadowedKeys(from: ContractProject, to: ContractProject, assets: ApiAss
   const module = to.collections.find(item => item.id === target?.split("/")[0]);
   const names = new Set(Object.keys(module?.variables ?? {}));
   for (const item of to.environments) for (const key of Object.keys(item.variables)) names.add(key);
-  for (const asset of assets) for (const set of caseKeys(from, asset)) for (const key of set) names.add(key);
+  for (const asset of assets) for (const set of caseInputs(from, asset)) for (const key of set) names.add(key);
   return names;
 }
 function mappingTargets(project: ContractProject, kind: DirectoryMapping["kind"]) {
@@ -46,6 +45,8 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
     environment: mappingTargets(to, "environment"),
   };
   let localKeys: Set<string>[] = [];
+  let defaultRequest = false;
+  const runtimeInputs = new Set<string>();
   const selected = new Map<string, string>(), used = new Set<string>();
   const destinations = new Set<string>();
   const choices = new Map<string, MappingChoice>();
@@ -68,15 +69,26 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
       // a partial runtime override into an unrelated project-level binding.
       if (localKeys.some(keys => keys.has(source))) {
         if (!localKeys.every(keys => keys.has(source))) blocked.add("shadow · " + source);
+        else if (defaultRequest) runtimeInputs.add(source);
         return source;
       }
     }
     const next = selected.get(key);
     if (!next) {
       blocked.add(key);
-      choices.set(key, { kind, source, key, fixed: fixed || !!choices.get(key)?.fixed, options: options[kind] });
+      // One mapping applies to every use of this source. Intersect across
+      // cases without hiding extraction names from unrelated, earlier inputs.
+      const prior = choices.get(key);
+      const candidates = prior?.options ?? options[kind];
+      const available = kind === "variable"
+        ? candidates.filter(option => !localKeys.some(keys => keys.has(option.value)))
+        : candidates;
+      choices.set(key, { kind, source, key, fixed: fixed || !!prior?.fixed, options: available });
     }
-    else used.add(key);
+    else {
+      if (kind === "variable" && localKeys.some(keys => keys.has(next))) blocked.add("shadow · " + next);
+      used.add(key);
+    }
     return next ?? source;
   }
   // Preserve the stored representation, including escaped literal query tokens.
@@ -136,9 +148,12 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
     }
   }
   function asset(item: ApiAsset) {
-    const layers = caseKeys(from, item);
-    localKeys = layers;
+    const layers = caseInputs(from, item);
+    // A request override never supplies bindings to the default request.
+    localKeys = layers.filter((_, index) => !item.cases[index]!.requestOverride);
+    defaultRequest = true;
     request(item.contract.request);
+    defaultRequest = false;
     for (const [index, testCase] of item.cases.entries()) {
       localKeys = [layers[index]!];
       // Environment names are only meaningful in the source project.
@@ -146,8 +161,10 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
       if (testCase.dataDriver && "sourcePath" in testCase.dataDriver) blocked.add("file");
       if (testCase.requestOverride) request(testCase.requestOverride);
       for (const op of [...testCase.preOperations, ...testCase.postOperations]) template(op.content, false, true);
-      for (const assertion of testCase.assertions) if (assertion.expected !== undefined) assertion.expected = template(assertion.expected);
       for (const [name, parameter] of Object.entries(testCase.parameters)) testCase.parameters[name] = template(parameter);
+      // The runner publishes response extractions after the post-script, before assertions.
+      localKeys = [new Set([...layers[index]!, ...(testCase.extractors ?? []).map(item => item.name)])];
+      for (const assertion of testCase.assertions) if (assertion.expected !== undefined) assertion.expected = template(assertion.expected);
     }
     localKeys = [];
   }
@@ -158,7 +175,7 @@ function inspectDependencies(blocked: Set<string>, from: ContractProject, to: Co
     for (const row of node.settings?.query ?? []) row.value = template(row.value, true);
     for (const op of [...node.preOperations, ...node.postOperations]) template(op.content, false, true);
   }
-  return { asset, folder, auth, complete, choices };
+  return { asset, folder, auth, complete, choices, runtimeInputs };
 }
 
 // Same-project moves can leave request templates without their source module's variables.
@@ -290,7 +307,9 @@ export function transferDependencies(
     for (const [root, edges] of bindings) remap(root, edges);
     for (const append of additions) append();
   }
-  return { required: [...required], blocked: [...blocked], ...(inspect.choices.size ? { choices: [...inspect.choices.values()] } : {}) };
+  return { required: [...required], blocked: [...blocked],
+    ...(inspect.choices.size ? { choices: [...inspect.choices.values()] } : {}),
+    ...(inspect.runtimeInputs.size ? { caseInputs: [...inspect.runtimeInputs] } : {}) };
 }
 export function subtreeAssets(node: Pick<ContractFolder, "apis" | "folders">): ApiAsset[] {
   return [...node.apis, ...node.folders.flatMap(subtreeAssets)];

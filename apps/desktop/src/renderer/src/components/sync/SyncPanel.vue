@@ -70,7 +70,13 @@ function setChoices(next: Choices, remember = true) {
 function acceptSafe() {
   setChoices([...props.store.decisions, ...safe.value.map(({ change }) => ({ changeId: change.changeId, decision: 'take-source' as const }))]);
 }
-function decide(entry: Choices[number]) { setChoices([...props.store.decisions.filter(item => item.changeId !== entry.changeId), entry]); }
+function decide(entry: Choices[number]) {
+  const rows = props.store.candidate?.candidate.testImpacts;
+  const current = rows?.find(row => row.changeId === entry.changeId);
+  const alternatives = current?.replace && entry.decision === "take-source"
+    ? rows?.filter(row => row.replace && row.apiId === current.apiId && row.caseId === current.caseId).map(row => row.changeId) : undefined;
+  setChoices([...props.store.decisions.filter(item => item.changeId !== entry.changeId && !alternatives?.includes(item.changeId)), entry]);
+}
 let lastUndecided = '';
 function focusNext() {
   const rows = undecided.value;
@@ -345,7 +351,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <strong>{{ row.choice?.decision === 'take-source' ? t('sync.takeSource') : row.choice?.decision === 'keep-current' ? t('sync.keepCurrent') : t('sync.mapExisting') }}</strong>
             <span v-if="row.choice?.decision === 'map-existing'"> · {{ store.candidate?.candidate.mappingTargets?.find(item => item.id === (row.choice?.decision === 'map-existing' ? row.choice.existingEntityId : ''))?.label }}</span>
           </li></ol>
-          <p v-for="item in store.candidate?.candidate.testImpacts?.filter(i => i.changeId && store.decisions.some(d => d.changeId === i.changeId && d.decision === 'take-source'))" :key="item.changeId">{{ trOps('新增用例','Add case') }} · {{ item.apiName }} / {{ item.name }} · {{ item.suggestion }}</p>
+          <p v-for="item in store.candidate?.candidate.testImpacts?.filter(i => i.changeId && store.decisions.some(d => d.changeId === i.changeId && d.decision === 'take-source'))" :key="item.changeId">{{ item.replace ? trOps('更新生成用例','Update generated case') : trOps('新增用例','Add case') }} · {{ item.apiName }} / {{ item.name }} · {{ item.field }} · {{ item.suggestion }}</p>
           <button data-testid="sync-review-confirm" class="is-primary" type="button" :disabled="hiddenSource || !!store.blockReason || !can('sync.apply')" @click="applyReviewed">{{ t('sync.apply') }}</button>
           <button data-testid="sync-review-cancel" type="button" @click="cancelReview">{{ t('common.cancel') }}</button>
         </div>

@@ -160,11 +160,22 @@ it.each([{ content: "{bad", status: 200, count: 2, error: /business-output-inval
   await expect(suggest(f)).rejects.toThrow(options.error); expect(f.calls).toHaveLength(options.count);
 });
 it("probe remains bound and minimal, while new malformed inputs and missing host give readable errors", async () => {
-  const f = setup(); await configure(f); expect(await f.deps.handle("ai:connection-test", f.event, { modelProfileId: "m", operationId: randomUUID() })).toEqual({ ok: true });
-  const body = JSON.parse(String(f.calls[0]!.init.body)); expect(body.messages).toHaveLength(1); expect(body.messages[0].content).toContain("JSON");
+  const f = setup(JSON.stringify({ ok: true }));
+  await configure(f);
+  expect(await f.deps.handle("ai:connection-test", f.event, { modelProfileId: "m", operationId: randomUUID() })).toEqual({ ok: true });
+  expect(f.calls).toHaveLength(1);
+  const body = JSON.parse(String(f.calls[0]!.init.body));
+  expect(body.messages).toEqual([{ role: "user", content: 'Return JSON {"ok":true}' }]);
   await expect(f.deps.handle("ai:prepare-assistance", f.event, {} as never)).rejects.toThrow(/ai:prepare-assistance/);
   await expect(f.deps.handle("ai:connection-test", f.event, {} as never)).rejects.toThrow(/ai:connection-test/);
   const noHost = createIpcDeps({ session: createSession(), pickDirectory: async () => "", saveFile: async () => "" }); await expect(noHost.handle("ai:settings-read", f.event)).rejects.toThrow(/未配置/);
+});
+it("U-08 rejects a valid case suggestion as a connection probe over IPC", async () => {
+  const f = setup(valid);
+  await configure(f);
+  await expect(f.deps.handle("ai:connection-test", f.event, { modelProfileId: "m", operationId: randomUUID() }))
+    .rejects.toThrow("ai-probe-invalid");
+  expect(f.calls).toHaveLength(1);
 });
 it.each(["ai:suggest", "ai:test-config"] as const)("T9 %s cannot send a legacy key to a renderer-selected address or expose it via old reads/writes", async channel => {
   const f = setup(); f.keyStore.save("sk-unconfirmed-legacy"); expect(await f.deps.handle("ai:get-config", f.event)).toEqual({ hasKey: false });

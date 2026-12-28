@@ -85,6 +85,7 @@ async function firstError(){
   await nextTick();document.querySelector<HTMLInputElement>('[data-testid=dataset-panel] input[aria-invalid=true]')?.focus();
 }
 
+const importPreviewLimit = 100;
 const projection = computed(() => {
   const preview = props.testing.importPreview;
   if (!preview || !dataset.value) return null;
@@ -338,7 +339,11 @@ function download() {
           <div class="exchange-controls"><select data-testid="dataset-import-mode" :aria-label="t('testing.applyImport')" v-model="importMode">
             <option value="replace">{{ t('quality.replace') }}</option><option value="append">{{ t('quality.append') }}</option>
           </select><span>{{ t('quality.changes',projection) }}</span>
-          <span v-if="projection.oversized" class="error" role="alert">{{ t('quality.limit') }}</span></div><div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,100)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
+          <span v-if="projection.oversized" class="error" role="alert">{{ t('quality.limit') }}</span></div>
+          <p v-if="testing.importPreview.rows.length > importPreviewLimit" role="status" data-testid="dataset-import-limit">
+            {{ t(importMode === 'append' ? 'testing.importAppendLimit' : 'testing.importReplaceLimit', { count: testing.importPreview.rows.length, limit: importPreviewLimit }) }}
+          </p>
+          <div class="table-scroll import-table"><table data-testid="dataset-import-table"><thead><tr><th>#</th><th v-for="column in testing.importPreview.columns" :key="column">{{ column }}</th></tr></thead><tbody><tr v-for="(row,index) in testing.importPreview.rows.slice(0,importPreviewLimit)" :key="index"><th>{{ index + 1 }}</th><td v-for="column in testing.importPreview.columns" :key="column"><code v-if="Object.hasOwn(row, column)">{{ JSON.stringify(row[column]) }}</code><span v-else class="hint">{{ t('testing.missing') }}</span></td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
         <button :title="t('testing.exportSaved')" :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
         <p class="hint">{{ t('testing.csvHint') }}</p>
         <template v-if="exported"><p>{{ t('quality.download',{format:exported.format.toUpperCase(),count:dataset.rows.length}) }}</p><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>

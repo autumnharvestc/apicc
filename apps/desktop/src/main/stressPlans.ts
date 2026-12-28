@@ -81,10 +81,14 @@ export function createStressPlanRepository(root: string) {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError || error instanceof z.ZodError) return null; throw error; }
   }
   return { get,
-    list(scope: ProjectLocator): SavedStressPlan[] {
+    list(scope: ProjectLocator, strict = false): SavedStressPlan[] {
       const dir = directory(scope); let files: string[];
       try { files = readdirSync(dir); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
-      return files.filter((f) => f.endsWith(".json") && z.string().uuid().safeParse(f.slice(0, -5)).success).flatMap((f) => { const result = get(scope, f.slice(0, -5)); return result ? [result] : []; }).sort((a, b) => b.updatedAt - a.updatedAt);
+      return files.filter((f) => f.endsWith(".json") && z.string().uuid().safeParse(f.slice(0, -5)).success).flatMap((f) => {
+        const result = get(scope, f.slice(0, -5));
+        if (!result && strict) throw Error("无法核对本地压测计划，请检查计划库后重试。");
+        return result ? [result] : [];
+      }).sort((a, b) => b.updatedAt - a.updatedAt);
     },
     save(scope: ProjectLocator, value: z.input<typeof StressPlanSaveInputSchema>): SavedStressPlan {
       const input = StressPlanSaveInputSchema.parse(value); const id = input.id ?? randomUUID();

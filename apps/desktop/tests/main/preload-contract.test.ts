@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
 import type { ApiccApi } from "../../src/shared/types.js";
 import type { ApiTestCase } from "@apicc/core";
-import { IpcChannel } from "../../src/shared/channels.js";
+import { IpcChannel, IpcEvent } from "../../src/shared/channels.js";
+import { askRendererDirty } from "../../src/main/quitGuard.js";
+import { parseIpcArgs } from "../../src/shared/ipc-contract.js";
 import { createStressPreloadApi } from "../../src/preload/stressBridge.js";
 import { stressV2Report } from '../helpers/stressV2.js';
 import { toTreeNode } from "../../src/main/tree.js";
@@ -190,7 +193,15 @@ describe("typed preload contract", () => {
     const importApply = { planToken: "00000000-0000-4000-8000-000000000031", allowLossy: false };
     const importPlan = { previewToken: "00000000-0000-4000-8000-000000000032", mode: "project" as const, target: groupLocator, name: "imported" };
     const importUndo = { undoToken: "00000000-0000-4000-8000-000000000033" };
+    const boundary = { kind: "update-contract-boundaries" as const, ids: ["a".repeat(64)] };
+    const save = (preview: unknown) => parseIpcArgs(IpcChannel.ApiSave, [apiLocator, asset, "source-revision", preview]);
+    expect(save(boundary)[3]).toEqual(boundary);
+    for (const preview of [{ ...boundary, ids: [] }, { ...boundary, ids: ["z".repeat(64)] },
+      { ...boundary, ids: ["a".repeat(63)] }, { ...boundary, models: [] }]) {
+      expect(() => save(preview)).toThrow();
+    }
     const cases: Array<{ invoke: () => Promise<unknown>; channel: string; payload: unknown[] }> = [
+      { invoke: () => api.apiSave(apiLocator, asset, "source-revision", boundary), channel: IpcChannel.ApiSave, payload: [apiLocator, asset, "source-revision", boundary] },
       { invoke: () => api.wsOpen("C:/fixture"), channel: IpcChannel.WsOpen, payload: ["C:/fixture"] },
       { invoke: () => api.wsCreate("C:/new", "new workspace"), channel: IpcChannel.WsCreate, payload: ["C:/new", "new workspace"] },
       { invoke: () => api.treeGet(), channel: IpcChannel.TreeGet, payload: [] },
@@ -272,7 +283,7 @@ describe("typed preload contract", () => {
       await test.invoke();
       expect(electron.invoke).toHaveBeenLastCalledWith(test.channel, ...test.payload);
     }
-    expect(cases).toHaveLength(69);
+    expect(cases).toHaveLength(70);
   });
 
   it("validates stress results at the actual preload boundary", async () => {
@@ -310,15 +321,51 @@ describe("typed preload contract", () => {
     }
   });
 
-  it("forwards dirty-check responses without exposing the Electron event", async () => {
+  it("pairs actual dirty checks with one current responder, without exposing event or request ID", async () => {
     const api = await exposedApi();
+    const ipc = new EventEmitter();
+    electron.send.mockImplementation((channel, ...args) => ipc.emit(channel, {}, ...args));
+    const check = () => askRendererDirty({
+      on() {}, destroy() {},
+      webContents: {
+        ipc,
+        send(channel, ...args) {
+          for (const [name, receive] of electron.on.mock.calls) {
+            if (name === channel) receive({ sender: "private" }, ...args);
+          }
+        },
+      },
+    });
+    const early = check();
+    expect(electron.send).toHaveBeenCalledExactlyOnceWith(IpcEvent.AppDirtyCheckReply, expect.any(Number), "unknown");
+    await expect(early).resolves.toBe("unknown");
     const handler = vi.fn(() => true);
     api.onDirtyCheck(handler);
-    const listener = electron.on.mock.calls[0]?.[1] as () => void;
-
-    listener();
+    await expect(check()).resolves.toBe(true);
+    expect(handler).toHaveBeenCalledExactlyOnceWith();
+    api.onDirtyCheck(() => false);
+    await expect(check()).resolves.toBe(false);
     expect(handler).toHaveBeenCalledOnce();
-    expect(electron.send).toHaveBeenCalledWith("app:dirty-check:reply", true);
+    for (const [dirty, action, expected] of [
+      [true, true, "reviewing"], [true, "still-reviewing", "still-reviewing"],
+      [true, "continue-review", "continue-review"], [false, "continue-review", "resolved-review"],
+      [false, false, false], [true, false, true],
+    ] as const) {
+      const review = vi.fn(() => action);
+      api.onDirtyCheck(() => dirty, review);
+      await expect(check()).resolves.toBe(expected);
+      expect(review).toHaveBeenCalledExactlyOnceWith(dirty);
+    }
+    const fail = () => { throw new Error("private error"); };
+    for (const [read, review] of [
+      [fail, undefined], [() => false, fail], [() => undefined as never, () => "continue-review" as const],
+      [() => "resolved-review" as never, undefined], [() => false, () => null as never],
+    ] as const) {
+      api.onDirtyCheck(read, review);
+      await expect(check()).resolves.toBe("unknown");
+      expect(electron.send).toHaveBeenLastCalledWith(IpcEvent.AppDirtyCheckReply, expect.any(Number), "unknown");
+    }
+    expect(ipc.listenerCount(IpcEvent.AppDirtyCheckReply)).toBe(0);
   });
   it("validates stress progress and detaches its exact listener", () => {
     const listeners = new Map<string, (_event: unknown, value: import("../../src/shared/types.js").StressProgressDTO) => void>();

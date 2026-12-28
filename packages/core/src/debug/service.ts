@@ -194,7 +194,7 @@ function prepareFreeExecution(snapshot: ProjectSnapshot, invocation: DebugFreeIn
     contract: {
       formatVersion: 1,
       id: temporaryApiId,
-      metadata: { name: "Free request", description: "", tags: [], version: "1", status: "draft" },
+      metadata: { name: invocation.copyLabel ?? "Free request", description: "", tags: [], version: "1", status: "draft" },
       request: cloneDefinitionValue(invocation.request) as ApiRequest,
       responses: [],
     },

@@ -233,6 +233,28 @@ describe("online execution main boundary", () => {
       expect(f.requests.slice(start).every(call => call.method === "GET")).toBe(true);
     } finally { await f.host.close(); }
   });
+  it("refuses removing the last case scope when a saved plan appeared on the remote project", async () => {
+    const baseline = assetsFixture();
+    const remote = assetsFixture(project => {
+      const collection = project.collections[0]!, asset = collection.apis[0]!;
+      const target = { kind: "case", collectionId: collection.id, apiId: asset.contract.id, caseId: asset.cases[0]!.id };
+      project.stressPlans = [{ formatVersion: 1, id: "protect-case", name: "Protected plan", updatedAt: 1,
+        plan: StressPlanSchema.parse({ formatVersion: 1, target, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } }) }];
+    });
+    const collection = baseline.project.collections[0]!, asset = collection.apis[0]!, removed = asset.cases[0]!;
+    const change = { kind: "case" as const, target: { collectionId: collection.id, folderIds: [], apiId: asset.contract.id },
+      baseline: null, baselineRequest: asset.contract.request, submitted: { ...removed, id: randomUUID() },
+      deletes: [{ caseId: removed.id, scope: removed.scope, baseline: removed }] };
+    const f = await fixture(url => url.endsWith("/assets") ? Response.json({ ...remote.assets, version: "2" }) : undefined);
+    try {
+      await expect(f.host.handle({ context, operation: "saveAssetEdit", intentId: randomUUID(), contractProjectId: baseline.project.id, baseVersion: "1",
+        change: { ...change, dependencies: projectSaveDependencies(baseline.project, change) } }))
+        .resolves.toMatchObject({ status: "conflict", conflict: { area: "case", field: "references" },
+          references: [{ kind: "stress-plan", name: "Protected plan" }] });
+      expect(f.requests.some(row => row.method === "PUT")).toBe(false);
+    } finally { await f.host.close(); }
+  });
+
   it("saves a stale formal API edit while an unrelated workflow already exists on the server", async () => {
     const baseline = assetsFixture();
     const remote = assetsFixture(project => {
@@ -875,13 +897,21 @@ describe("online execution main boundary", () => {
   // Break caught: enabled online dataset controls falling through to the local-root proxy.
   it("imports and exports dataset content through the scoped online editor and real host", async () => {
     const datasetId = '00000000-0000-4000-8000-000000000081';
-    const { project, assets } = assetsFixture(project => { project.datasets = [{ formatVersion: 1, id: datasetId, name: 'Quotes and types', columns: ['name', 'count'], rows: [{ name: 'a"b', count: 2 }, { name: '', count: null }] }]; });
+    const special = '00000000-0000-4000-8000-000000000082';
+    const { project, assets } = assetsFixture(project => { project.datasets = [
+      { formatVersion: 1, id: datasetId, name: 'Quotes and types', columns: ['name', 'count'], rows: [{ name: 'a"b', count: 2 }, { name: '', count: null }] },
+      { formatVersion: 1, id: special, name: 'Own keys', columns: ['toString', 'constructor'], rows: [{ toString: 0, constructor: false }, {}] },
+    ]; });
     const f = await fixture(url => url.endsWith('/assets') ? Response.json(assets) : undefined);
     const api = { onlineExecution: (input: OnlineExecutionInput) => f.host.handle(input), assertionOperators: async () => [] } as unknown as ApiccApi;
     const execution = createOnlineExecutionStore(api); execution.activate(context); execution.project = project; execution.view = { assets, project, problems: [] };
     const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
     const editorContext = { root: adapter.editorRoot(), project: adapter.locator(), revision: '1' };
     try {
+      const specialInput = { context: editorContext, locator: { ...adapter.locator(), datasetId: special } };
+      await expect(adapter.bridge.exportDataset({ ...specialInput, format: 'csv' })).resolves.toBe('"toString","constructor"\r\n"0","false"\r\n"",""');
+      const expectedRows: Record<string, number | boolean>[] = [{ toString: 0, constructor: false }, {}];
+      expect(JSON.parse(await adapter.bridge.exportDataset({ ...specialInput, format: 'json' }))).toStrictEqual(expectedRows);
       await expect(adapter.bridge.importDataset({ context: editorContext, format: 'csv', content: 'name,count\r\nAlice,2' })).resolves.toEqual({ columns: ['name', 'count'], rows: [{ name: 'Alice', count: '2' }] });
       await expect(adapter.bridge.exportDataset({ context: editorContext, locator: { ...adapter.locator(), datasetId }, format: 'csv' })).resolves.toBe('"name","count"\r\n"a""b","2"\r\n"","null"');
       await expect(adapter.bridge.exportDataset({ context: editorContext, locator: { ...adapter.locator(), datasetId }, format: 'json' })).resolves.toBe('[\n  {\n    "name": "a\\"b",\n    "count": 2\n  },\n  {\n    "name": "",\n    "count": null\n  }\n]');

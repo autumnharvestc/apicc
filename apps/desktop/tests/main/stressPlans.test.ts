@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync, readdirSync, readFileSync, mkdirSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,14 @@ const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: "workflo
 const fault = vi.hoisted(() => ({ replace: false }));
 vi.mock("node:fs", async (original) => { const fs = await original<typeof import("node:fs")>(); return { ...fs, renameSync: (...args: Parameters<typeof fs.renameSync>) => { if (fault.replace) throw new Error("interrupted replace"); return fs.renameSync(...args); } }; });
 describe("project stress plan repository", () => {
+  it("prevents destructive reference checks from silently skipping corrupt plan files", () => {
+    const root = temporaryRoot(), repo = createStressPlanRepository(root);
+    const saved = repo.save(scope, { name: "Unreadable", plan });
+    const folder = join(root, ".apicc", "stress-plans");
+    writeFileSync(join(folder, readdirSync(folder)[0]!, saved.id + ".json"), "{");
+    expect(repo.list(scope)).toEqual([]);
+    expect(() => repo.list(scope, true)).toThrow("无法核对本地压测计划");
+  });
   it("rejects stale writes and stale deletes and reopens a copied project independently", () => {
     const root = temporaryRoot(), repo = createStressPlanRepository(root);
     const a = repo.save(scope, { name: "before", plan });

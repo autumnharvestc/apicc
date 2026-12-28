@@ -118,6 +118,30 @@ describe('readable synchronization panel', () => {
       expect(f.store.localCheckId).toBe('');
     } finally { f.unmount(); }
   });
+  it('shows both new limits and selects at most one replacement for a generated case', async () => {
+    const view = candidateView();
+    const choices = [50,51].map((suggestion,index) => ({ apiId: id(20), apiName: 'Order', caseId: id(21), name: 'Generated 100',
+      current: 'upper', next: 'invalid', field: 'body.quantity', keys: ['maximum'], suggestion, changeId: String(7 + index).repeat(64),
+      replace: true as const, boundary: { previous: 100, limit: 50, adjacent: 51 } }));
+    view.candidate.testImpacts = choices;
+    const f = await mountSyncPanel('zh-CN', { transport: input => input.operation === 'candidate' ? Promise.resolve(view) : undefined });
+    try {
+      f.store.activate(localScope()); await f.store.load(); await f.flush();
+      f.store.candidate = view; await f.flush();
+      const impacts = f.wrapper.get('.sync-test-impacts');
+      expect(impacts.text()).toContain('100 → 50');
+      expect(impacts.text()).toContain('相邻越界值 51');
+      expect(impacts.text()).toContain('更新生成用例');
+      const options = impacts.findAll('[data-testid="sync-suggest-case"]');
+      expect(f.store.decisions).toEqual([]);
+      await options[0]!.setValue(true);
+      await options[1]!.setValue(true);
+      expect(f.store.decisions.filter(d => d.decision === 'take-source')).toEqual([{ changeId: choices[1]!.changeId, decision: 'take-source' }]);
+      await options[1]!.setValue(false);
+      expect(f.store.decisions.some(d => d.decision === 'take-source')).toBe(false);
+    } finally { f.unmount(); }
+  });
+
   it('keeps existing tests until a boundary suggestion is selected', async () => {
     const view = candidateView();
     const changeId = '8'.repeat(64);

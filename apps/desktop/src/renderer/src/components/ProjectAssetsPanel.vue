@@ -413,14 +413,38 @@ async function saveComponent() {
   } finally { owner.pending.delete(key); }
 }
 
-const confirmation = shallowRef<{ item: Asset; action: "discard" | "delete"; version: string }>();
+function displayName(item: Asset) {
+  return item.name.trim() || t("kind" in item ? "contract.newComponent" : "contract.newModel");
+}
+const duplicateNames = computed(() => {
+  const seen = new Set<string>(), duplicates = new Set<string>();
+  for (const row of [...models.value, ...components.value]) {
+    const name = displayName(row);
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
+  }
+  return duplicates;
+});
+function assetLabel(item: Asset) {
+  const name = displayName(item);
+  return duplicateNames.value.has(name) ? name + " · " + item.id.slice(0, 8) : name;
+}
+const confirmation = shallowRef<{ item: Asset; action: "discard" | "delete"; creation: boolean; version: string }>();
+const confirmationTitle = computed(() => {
+  const target = confirmation.value;
+  if (target?.action === "delete") return t("contract.assetDelete");
+  if (target?.creation) return "kind" in target.item ? copy.value.discardNewComponent : copy.value.discardNewModel;
+  return copy.value.discard;
+});
 function version(item: Asset) {
   const saved = "kind" in item ? props.assets.components.find(row => componentKey(row) === identity(item))
     : props.assets.models.find(row => row.id === item.id);
   const draft = "kind" in item ? componentDrafts.value.get(componentKey(item))?.text : modelDrafts.value.get(item.id)?.value;
   const prefix = "kind" in item ? componentScope(componentKey(item)) : modelScope(item.id);
   const controls = Object.entries(drafts.value.controlDrafts).filter(([path]) => path === prefix || path.startsWith(prefix + "."));
-  return JSON.stringify([props.assets.projectLocator, saved, controls, draft ?? (saved && "kind" in saved ? assetText(saved) : saved)]);
+  const baseline = "kind" in item ? componentDrafts.value.get(componentKey(item))?.baseline : modelDrafts.value.get(item.id)?.baseline;
+  return JSON.stringify([props.assets.projectLocator, props.credentialContextKey, saved, baseline ?? (saved && assetText(saved)),
+    controls, draft ?? (saved && "kind" in saved ? assetText(saved) : saved)]);
 }
 watch([drafts, selectedModelId, selectedComponentKey, activeSection, () => props.readOnly], () => {
   confirmation.value = undefined;
@@ -466,14 +490,11 @@ function requestAction(item: Asset, action: "discard" | "delete") {
   if (owner.pending.has(key)) return;
   clearMessages();
   const draft = "kind" in item ? owner.components.get(key) : owner.models.get(item.id);
-  if (action === "discard" && draft?.baseline === "") {
-    if (canRemoveDraft(item)) forget(owner, item, adjacent(item));
-    return;
-  }
+  if (action === "discard" && draft?.baseline === "" && !canRemoveDraft(item)) return;
   if (action === "delete" && (props.readOnly || draft?.baseline === "")) return;
   if ("kind" in item) selectComponent(item);
   else { selectedModelId.value = item.id; activeSection.value = "models"; }
-  confirmation.value = { item, action, version: version(item) };
+  confirmation.value = { item, action, creation: draft?.baseline === "", version: version(item) };
 }
 
 async function confirmAction() {
@@ -485,7 +506,7 @@ async function confirmAction() {
   if (target.action === "discard") {
     if ("kind" in item && persistedComponent.value) resetComponentDraft();
     else if (!("kind" in item) && persistedModel.value) resetModelDraft();
-    else forget(owner, item, adjacent(item));
+    else if (canRemoveDraft(item)) forget(owner, item, adjacent(item));
     return;
   }
   if (props.readOnly || ("kind" in item ? componentChanged(key) : modelChanged(item.id)) || !canRemoveDraft(item)) return;
@@ -559,7 +580,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
             </div>
             <div v-for="item in filteredModels" :key="item.id" class="asset-row">
               <button type="button" class="asset-choice" :title="item.name" :data-testid="'asset-model-select-' + item.id" :aria-pressed="selectedModelId === item.id" @click="selectedModelId = item.id; targetMissing = false">
-                <span class="asset-choice-main"><strong>{{ item.name || t('contract.newModel') }}</strong><span v-if="item.description" class="asset-choice-meta">{{ item.description }}</span></span>
+                <span class="asset-choice-main"><strong>{{ assetLabel(item) }}</strong><span v-if="item.description" class="asset-choice-meta">{{ item.description }}</span></span>
                 <span v-if="modelDirty(drafts, item.id)" class="draft-dot" :title="t('desktopPresentation.status.draft')" :aria-label="t('desktopPresentation.status.draft')"></span>
               </button>
               <AssetMenu v-if="modelDrafts.get(item.id)?.baseline !== ''" :label="item.name" row :test-id="'asset-row-delete-' + item.id"
@@ -571,7 +592,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
           <header class="editor-toolbar" tabindex="-1" data-testid="asset-model-toolbar">
             <h3 :title="selectedModelDraft.value.name || t('contract.newModel')">{{ selectedModelDraft.value.name || t('contract.newModel') }}</h3>
             <span v-if="selectedModelDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
-            <button v-if="selectedModelDirty" type="button" class="ghost-button" data-testid="asset-model-discard" :disabled="savingModel" @click="requestAction(selectedModelDraft.value, 'discard')">{{ newModel ? t('common.cancel') : copy.discard }}</button>
+            <button v-if="selectedModelDirty" type="button" class="ghost-button" data-testid="asset-model-discard" :disabled="savingModel" @click="requestAction(selectedModelDraft.value, 'discard')">{{ newModel ? copy.discardNewModel : copy.discard }}</button>
             <RevisionLink v-if="!newModel" kind="model" :asset-id="selectedModelDraft.value.id" />
             <button type="button" class="primary" data-testid="asset-model-save" :disabled="readOnly || modelConflict || invalidModelSchema || savingModel" @click="saveModel">{{ t(savingModel ? 'nav.saving' : 'contract.assetSave') }}</button>
             <AssetMenu v-if="!newModel" :label="selectedModelDraft.value.name || t('contract.newModel')" test-id="asset-model-delete"
@@ -579,7 +600,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
           </header>
           <div class="asset-fields">
             <p v-if="modelConflict" class="alert" role="alert">{{ t('projectTools.assetChanged') }}</p>
-            <button v-if="modelConflict && persistedModel" type="button" class="ghost-button" data-testid="asset-model-use-saved" @click="resetModelDraft">{{ t('projectTools.useSavedAsset') }}</button>
+            <button v-if="modelConflict && persistedModel" type="button" class="ghost-button" data-testid="asset-model-use-saved" :disabled="savingModel" @click="requestAction(selectedModelDraft.value, 'discard')">{{ t('projectTools.useSavedAsset') }}</button>
             <div class="asset-metadata">
             <label class="asset-field"><span>{{ t('assetEditor.modelName') }}</span><input v-model="selectedModelDraft.value.name" data-testid="asset-model-name" :disabled="modelLocked" :placeholder="t('assetEditor.modelName')" /></label>
             <label class="asset-field"><span>{{ t('assetEditor.description') }}</span><input v-model="selectedModelDraft.value.description" data-testid="asset-model-description" :disabled="modelLocked" :placeholder="t('assetEditor.description')" /></label>
@@ -621,7 +642,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
             </div>
             <div v-for="item in filteredComponents" :key="componentKey(item)" class="asset-row">
               <button type="button" class="asset-choice" :title="item.name" :data-testid="'asset-component-select-' + item.kind + '-' + item.id" :aria-pressed="selectedComponentKey === componentKey(item)" @click="selectComponent(item); targetMissing = false">
-                <span class="asset-choice-main"><strong>{{ item.name || t('contract.newComponent') }}</strong><span class="asset-choice-meta">{{ t('contract.componentKind.' + item.kind) }}</span></span>
+                <span class="asset-choice-main"><strong>{{ assetLabel(item) }}</strong><span class="asset-choice-meta">{{ t('contract.componentKind.' + item.kind) }}</span></span>
                 <span v-if="componentDirty(drafts, componentKey(item))" class="draft-dot" :title="t('desktopPresentation.status.draft')" :aria-label="t('desktopPresentation.status.draft')"></span>
               </button>
               <AssetMenu v-if="componentDrafts.get(componentKey(item))?.baseline !== ''" :label="item.name" row :test-id="'asset-row-delete-' + item.id"
@@ -633,7 +654,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
           <header class="editor-toolbar" tabindex="-1" data-testid="asset-component-toolbar">
             <h3 :title="componentWorking?.name || t('contract.newComponent')">{{ componentWorking?.name || t('contract.newComponent') }}</h3>
             <span v-if="selectedComponentDirty" class="chip chip-warn">{{ t('desktopPresentation.status.draft') }}</span>
-            <button v-if="selectedComponentDirty && componentWorking" type="button" class="ghost-button" data-testid="asset-component-discard" :disabled="savingComponent" @click="requestAction(componentWorking, 'discard')">{{ newComponent ? t('common.cancel') : copy.discard }}</button>
+            <button v-if="selectedComponentDirty && componentWorking" type="button" class="ghost-button" data-testid="asset-component-discard" :disabled="savingComponent" @click="requestAction(componentWorking, 'discard')">{{ newComponent ? copy.discardNewComponent : copy.discard }}</button>
             <RevisionLink v-if="!newComponent" kind="component" :asset-id="componentWorking?.id" />
             <button type="button" class="primary" data-testid="asset-component-save" :disabled="readOnly || componentConflict || !!componentValidation || invalidComponentControls || savingComponent" @click="saveComponent">{{ t(savingComponent ? 'nav.saving' : 'contract.assetSave') }}</button>
             <AssetMenu v-if="!newComponent && componentWorking" :label="componentWorking?.name || t('contract.newComponent')" test-id="asset-component-delete"
@@ -643,7 +664,7 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
             <p v-if="componentConflict" class="alert" role="alert">{{ t('projectTools.assetChanged') }}</p>
             <p v-if="componentValidation" class="alert" role="alert" data-testid="asset-component-validation">{{ componentValidation }}</p>
             <p v-else-if="invalidComponentControls" class="alert" role="alert">{{ t('design.fixInvalidContract') }}</p>
-            <button v-if="persistedComponent && (componentConflict || !!componentValidation)" type="button" class="ghost-button" data-testid="asset-component-use-saved" @click="resetComponentDraft">{{ t('projectTools.useSavedAsset') }}</button>
+            <button v-if="persistedComponent && componentWorking && (componentConflict || !!componentValidation)" type="button" class="ghost-button" data-testid="asset-component-use-saved" :disabled="savingComponent" @click="requestAction(componentWorking, 'discard')">{{ t('projectTools.useSavedAsset') }}</button>
             <template v-if="componentWorking">
               <div class="asset-metadata">
             <label class="asset-field"><span>{{ t('assetEditor.componentName') }}</span><input v-model="componentWorking.name" data-testid="asset-component-name" :disabled="componentLocked || !componentTextMatchesValue" :placeholder="t('assetEditor.componentName')" /></label>
@@ -672,9 +693,10 @@ function moveControlDrafts(from: string, to: string) { moveAssetControlDrafts(dr
         :usages="relation === 'incoming' ? usages : undefined" @jump="navigate($event)" @locate="emit('locate-owner', $event)" />
       <button v-if="diskFailure && refreshFromDisk" type="button" class="ghost-button" data-testid="asset-refresh-disk" :disabled="refreshingDisk" @click="refreshAfterFailure">{{ t('diskRefresh.action') }}</button>
     </div>
-    <ConfirmDialog :open="!!confirmation" :title="confirmation?.action === 'delete' ? t('contract.assetDelete') : copy.discard" danger
-      :confirm-text="confirmation?.action === 'delete' ? t('contract.assetDelete') : copy.discard" @cancel="confirmation = undefined" @confirm="confirmAction">
-      <template v-if="confirmation">{{ confirmation.action === 'delete' ? copy.deletePrompt(confirmation.item.name) : copy.discardPrompt(confirmation.item.name) }}</template>
+    <ConfirmDialog :open="!!confirmation" :title="confirmationTitle" danger
+      :confirm-text="confirmationTitle" @cancel="confirmation = undefined" @confirm="confirmAction">
+      <template v-if="confirmation">{{ confirmation.action === 'delete' ? copy.deletePrompt(assetLabel(confirmation.item))
+        : confirmation.creation ? copy.discardNewPrompt(assetLabel(confirmation.item)) : copy.discardPrompt(assetLabel(confirmation.item)) }}</template>
     </ConfirmDialog>
   </component>
 </template>

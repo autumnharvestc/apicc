@@ -4,13 +4,13 @@ import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { debugEvidence } from "../../ai/evidenceNavigation.js";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { hasOnlinePlanEdits } from "../../stores/onlinePlanDrafts.js";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { createOnlineStore } from "../../stores/online.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
-import type { ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apicc/core";
+import type { ApiRequest, ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apicc/core";
 import { DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
 import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
 import { buildBindIndex, type WfBindIndex } from "../../wf/wfBindings.js";
@@ -23,6 +23,7 @@ import type { ApiLocator } from "../../../../shared/locations.js";
 import type { CaseIdentity } from "../../stores/cases.js";
 import { apiSessionKey } from "../../stores/localIdentity.js";
 import { caseUnit } from "../../stores/editorDiskRefresh.js";
+import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
 import OnlineMaterials from "./OnlineMaterials.vue";
@@ -33,9 +34,12 @@ import { jsonCopy, sameDiskValue } from "../../stores/diskDrafts.js";
 import ProjectAssetsPanel from "../ProjectAssetsPanel.vue";
 import ActionMenu from "../ActionMenu.vue";
 import { addressError } from "../../lib/requestAddress.js";
+import { hasAlternateBody, requestRevision } from "../../lib/requestBody.js";
 import RequestPreview from "../RequestPreview.vue";
 import DebugSettings from "../DebugSettings.vue";
 import { requestVersion, invocationSettings } from "../../lib/requestVersion.js";
+import { copyLabel } from "../../execution/copyLabel.js";
+import { canRunOnlineSavedCase } from "../../execution/savedCaseGuard.js";
 import type { RequestSettingsOverride } from "@apicc/core";
 import RequestCapture from "../RequestCapture.vue";
 import { saveNewRequestCase, type RequestSource } from "../../stores/requestCapture.js";
@@ -254,13 +258,31 @@ function caseAvailable(target: CaseIdentity) {
   const visibility = caseVisibility.value, key = JSON.stringify([target.caseId, target.scope]);
   return !visibility || !visibility.saved.has(key) || visibility.readable.has(key);
 }
+function savedCaseIssue(target: CaseIdentity) {
+  if (businessRunIssue.value) return businessRunIssue.value;
+  const editor = props.adapter.editor, locator = editor.locator;
+  const session = editor.activeKey && editor.sessions[editor.activeKey];
+  const project = execution.value.confirmedProject();
+  const api = locator && project && findProjectSaveApi(project, locator);
+  if (!session || !api) return t("workbenchPosition.unavailable");
+  const baseline = JSON.parse(session.snapshot) as typeof session.api;
+  const match = (item: { id:string; scope:string }) => item.id === target.caseId && item.scope === target.scope;
+  if (!sameProjectSaveValue(api.contract, baseline.contract) ||
+      !sameProjectSaveValue(api.cases.find(match), baseline.cases.find(match))) return t("testing.staleCase");
+  return "";
+}
+const selectedCaseIssue = computed(() => {
+  if (pane.value !== "cases") return businessRunIssue.value;
+  const target = props.adapter.cases.selectedCase;
+  return target ? savedCaseIssue(target) : businessRunIssue.value;
+});
 const caseUnavailable = computed(() => {
   const selected = props.adapter.cases.selectedCase;
   if (!selected) return false;
   return !caseAvailable(selected) || !props.adapter.editor.api?.cases.some(c => c.id === selected.caseId && c.scope === selected.scope);
 });
 const selectedEntry = computed(() => {
-  if (props.directoryDraft) return;
+  if (props.directoryDraft || props.online.editorRemoved) return;
   const project = execution.value.project, scope = execution.value.context?.scope.projectId;
   const path = props.online.editorPath;
   if (!project || !scope || !path?.startsWith(scope + "/")) return;
@@ -334,6 +356,13 @@ const selectedCase = computed(() => {
   return selected ? items?.find(item => item.id === selected.caseId && item.scope === selected.scope) : items?.[0];
 });
 const linkedSource = computed(() => selectedCase.value?.requestOverride ?? savedEntry.value?.contract.request);
+function alternateBodyStamp(current?: ApiRequest) {
+  return hasAlternateBody(current) ? String(requestRevision(current)) : undefined;
+}
+const replacingInputs = ref<string>();
+watchEffect(() => {
+  replacingInputs.value = linkedCasesOpen.value ? alternateBodyStamp(request.value) : undefined;
+});
 const loadBlocked = computed(() => {
   const slot = requestBuffer.value;
   if (!slot?.api || !savedEntry.value || !selectedCase.value) return t("testPresentation.noCases");
@@ -343,7 +372,7 @@ const loadBlocked = computed(() => {
   if (session) {
     const draft = session.api.cases.find(item => item.id === id && item.scope === scope);
     const invalid = props.adapter.cases.diskDraftUnits(key, session.generation).includes(caseUnit({ caseId: id, scope }));
-    if (invalid || !sameDiskValue(draft, selectedCase.value)) {
+    if (invalid || props.adapter.cases.hasUnresolvedRestoreInput(key, session.generation,{caseId:id,scope}) || !sameDiskValue(draft, selectedCase.value)) {
       return locale.value.startsWith("zh") ? "请先在「测试」中核对并保存此用例。" : "Review and save this case in Tests first.";
     }
   }
@@ -352,7 +381,11 @@ const loadBlocked = computed(() => {
     || (latest && !sameDiskValue(findProjectSaveApi(latest, selectedEntry.value!), savedEntry.value))) {
     return locale.value.startsWith("zh") ? "请先核对项目更新和用例版本。" : "Review project updates and the saved case first.";
   }
-  if (hasAssetControlDrafts(slot, "request") || hasInactiveProtocolEdits(slot)) {
+  return "";
+});
+const loadOnlyIssue = computed(() => {
+  const slot = requestBuffer.value;
+  if (slot && (hasAssetControlDrafts(slot, "request") || hasInactiveProtocolEdits(slot))) {
     return locale.value.startsWith("zh") ? "请先处理未完成的请求字段或其他协议草稿。" : "Resolve unfinished request fields or other protocol drafts first.";
   }
   return "";
@@ -365,10 +398,51 @@ const loadReadOnly = computed(() => {
     || !session.projects.some(row => row.id === context.scope.projectId)
     || readOnly.value || !props.online.canEdit(props.online.editorPath);
 });
+const linkedRunBusy = ref(false);
+const linkedRunIssue = computed(() => {
+  const item = selectedCase.value, locator = selectedEntry.value, project = execution.value.project;
+  if (!item || !locator || !project || !savedEntry.value) return t("testPresentation.noCases");
+  if (loadReadOnly.value) return t("projectWorkbench.readOnlyRun");
+  if (linkedRunBusy.value || props.online.saving) return t("testWorkbench.otherRun");
+  if (businessRunIssue.value) return businessRunIssue.value;
+  if (execution.value.hasProjectUpdates) return t("onlineTesting.saveBlocked");
+  try {
+    const {chain} = resolveExecutionEnvironment(project,locator.collectionId,execution.value.environmentId);
+    if (selectEffectiveCases(savedEntry.value.cases,chain,item.id)[0]?.scope !== item.scope) return t("testWorkbench.scopeUnavailable");
+  } catch { return t("environmentShortcut.unavailable"); }
+  return "";
+});
+const linkedRunOwners = reactive(new Map<string,string>());
+async function runLinkedCase() {
+  const locator = selectedEntry.value, item = selectedCase.value, address = debugPathKey.value;
+  if (!linkedCasesOpen.value || !locator || !item || loadBlocked.value || linkedRunIssue.value) return;
+  linkedRunBusy.value = true;
+  try {
+    const previous = execution.value.resultSelection;
+    const pending = runOnlineCase(execution.value,locator,{caseId:item.id,scope:item.scope});
+    const selection = execution.value.resultSelection;
+    if (selection && selection !== previous && "runId" in selection) {
+      // Only submissions made by this API dialog belong in its response viewer.
+      for (const id of linkedRunOwners.keys()) if (!execution.value.submissions.some(row=>row.runId===id)) linkedRunOwners.delete(id);
+      linkedRunOwners.set(selection.runId,address);
+      debugHistorySelection.set(address,selection.runId);
+      responseOpen.value = true;
+      linkedCasesOpen.value = false;
+    }
+    await pending;
+  } finally { linkedRunBusy.value = false; }
+}
 function loadLinkedCase() {
   const slot = requestBuffer.value, template = linkedSource.value;
-  if (!linkedCasesOpen.value || !slot?.api || !template || loadBlocked.value || loadReadOnly.value
+  if (!linkedCasesOpen.value || !slot?.api || !template || loadBlocked.value || loadOnlyIssue.value || loadReadOnly.value
     || props.online.saving || execution.value.running) return;
+  // A round trip to the same body object can change its WeakMap drafts without
+  // triggering a render. Refresh the preview and require a new confirmation.
+  const current = alternateBodyStamp(slot.api.contract.request);
+  if (current !== replacingInputs.value) {
+    replacingInputs.value = current;
+    return;
+  }
   slot.api.contract.request = jsonCopy(template);
   delete slot.inactiveProtocols;
   delete slot.protocolBaseline;
@@ -458,6 +532,7 @@ const sessionDebugHistory = computed(() => {
   if (!where) return [];
   return execution.value.submissions.filter(item => {
     if (item.target.debugDraftId && item.target.debugDraftId === requestBuffer.value?.debugDraftId) return true;
+    if (linkedRunOwners.get(item.runId) === debugPathKey.value) return true;
     const saved = item.target.debugRequestLocator;
     return saved && saved.workspaceId === where.workspaceId && saved.groupId === where.groupId
       && saved.projectId === where.projectId && saved.apiId === where.apiId;
@@ -734,7 +809,8 @@ async function debugRequest() {
   debugHistorySelection.delete(address);
   responseError.value = "";
   const pending = execution.value.run({ kind: "debug", invocation: {
-    ...(draft.value ? { mode: "free" as const, draftId: draft.value.id, project: props.adapter.locator() }
+    ...(draft.value ? { mode: "free" as const, draftId: draft.value.id, project: props.adapter.locator(),
+        ...(draft.value.copy ? {copyLabel:copyLabel(draft.value.name,!!draft.value.copyFromDraft,locale.value)} : {}) }
       : { mode: "request" as const, locator: locator! }),
     request: JSON.parse(JSON.stringify(requestValue)), parameters: { ...debugParameters.value }, fields: [],
     ...invocationSettings(requestValue, debugSettings.value),
@@ -888,7 +964,7 @@ async function runCase(selected: CaseIdentity, version?:string,rowIndex?:number)
   const locator = props.adapter.editor.locator;
   if (!caseAvailable(selected) || !props.adapter.editor.api?.cases.some(c => c.id === selected.caseId && c.scope === selected.scope) || selectedApi.value !== JSON.stringify(locator)) return;
   props.adapter.cases.select(selected.caseId, selected.scope);
-  if (!locator || !selected || props.adapter.editor.dirty || businessRunIssue.value) return;
+  if (!locator || !selected || !canRunOnlineSavedCase(props.adapter.editor, props.adapter.cases, selected) || savedCaseIssue(selected)) return;
   const seen=new Set(execution.value.submissions.map(item=>item.runId));
   const prior=externalCaseRun.value;
   const fullVerdict=prior?.rowIndex===undefined && prior?.result ? debugVerdict(prior.result) : prior?.fullVerdict;
@@ -1064,9 +1140,11 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :parameters="debugParameters" :collection-id="selectedEntry?.collectionId" :folder-ids="selectedEntry?.folderIds" :environment-id="execution.environmentId || undefined"
             :location="execution.location.kind === 'agent' ? t('onlineExecution.agent') : undefined" @close="previewOpen = false" />
           <LinkedCaseDialog v-if="linkedCasesOpen && savedEntry && request" :title="linkedTitle" :items="savedEntry.cases"
+            :run-issue="linkedRunIssue" @run="action(runLinkedCase)"
             :selected="selectedCase" :current="request" :source="linkedSource" :revision="requestBuffer?.version"
-            :dirty="!sameDiskValue(request, savedEntry.contract.request)" :restored="Object.keys(debugParameters).length ? debugParameters : null"
-            :blocked="loadBlocked" :read-only="loadReadOnly" :busy="online.saving || execution.running"
+            :dirty="!!replacingInputs || !sameDiskValue(request, savedEntry.contract.request)" :replacing-inputs="replacingInputs"
+            :restored="Object.keys(debugParameters).length ? debugParameters : null"
+            :blocked="loadBlocked" :load-issue="loadOnlyIssue" :read-only="loadReadOnly" :busy="online.saving || execution.running"
             :environment-name="execution.project?.environments.find(env => env.id === execution.environmentId)?.name"
             @select="item => linkedCase = { caseId: item.id, scope: item.scope }" @load="loadLinkedCase" @close="linkedCasesOpen = false" />
           <DebugSettings v-if="debugSettingsOpen" :api="adapter.bridge" :protocol="request?.protocol" :agent="execution.location.kind === 'agent'" :open="debugSettingsOpen" v-model:overrides="debugSettings" @close="debugSettingsOpen = false" />
@@ -1156,7 +1234,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             :testing="adapter.testing" :ai="ai" :read-only="readOnly" :report-error="reportError"
             :interface-ready="!!selectedApi && selectedApi === JSON.stringify(adapter.editor.locator) && !pendingApi"
             :execution-location="[execution.location,execution.environmentId]" :envs="adapter.envs" :external-case-run="externalCaseRun" :open-external-record="openCaseRecord"
-            :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-stop="stopCase" :external-run="runCase" :external-run-issue="businessRunIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
+            :case-available="caseAvailable" :case-unavailable="caseUnavailable" :interface-loading="!!pendingApi" :external-stop="stopCase" :external-run="runCase" :external-run-issue="selectedCaseIssue" :stress-disabled="readOnly || adapter.editor.dirty || execution.running"
             :external-suite-status="suiteStatus" @suite-record="id => action(() => showBusinessRecord(id))"
             :external-suite-preview="suitePreview" :external-suite-run="suiteRun" :suite-environment-id="execution.environmentId" :suggest-cases="ai ? () => ai!.fetchSuggestions() : undefined" @stress="stressCase" />
           <OnlineStressPanel ref="stressPanel" :ai="ai" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('new-workflow')" @record="id => action(() => showBusinessRecord(id))" />

@@ -11,6 +11,7 @@ import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+import { editBodyKind, hasAlternateBody } from "../../../src/renderer/src/lib/requestBody.js";
 import OnlineProjectAssets from "../../../src/renderer/src/components/online/OnlineProjectAssets.vue";
 import type { ApiLocator } from "../../../src/shared/locations.js";
 import { FullOnlineJobSchema, type OnlineExecutionContext, type OnlineExecutionInput, type OnlineReport } from "../../../src/shared/online/execution.js";
@@ -64,6 +65,13 @@ function agentSubmission(locator: ApiLocator, value: ReturnType<typeof captured>
     agentRef: { jobId: job.jobId, agentId: job.agentId, executionId: job.executionId } };
 }
 const drawer = () => new DOMWrapper(document.body);
+function editAlternateText(request: ApiRequest, content: string) {
+  if (request.protocol !== "http" || request.body.kind !== "json") throw Error("Expected a JSON body");
+  const text = editBodyKind(request.body, "text");
+  if (text.kind !== "text") throw Error("Expected a text body");
+  text.content = content;
+  request.body = editBodyKind(text, "json");
+}
 const historyRows = () => drawer().findAll(".debug-history-list li");
 async function restore() {
   const action = drawer().get('[data-testid="online-debug-history-restore"]');
@@ -226,6 +234,64 @@ describe("saved online API debug history", () => {
       expect(f.online.execution.confirmedProject()!.collections[0]!.apis[0]!.cases[0]!.requestOverride!.path).toBe("/override");
     } finally { f.clean(); }
   });
+  it("D-15 warns about hidden body edits and rechecks them even when the displayed online request is unchanged", async () => {
+    const f = await fixture(true);
+    try {
+      const entry = f.online.editorApi!, current = entry.contract.request;
+      const saved = f.online.execution.confirmedProject()!.collections[0]!.apis[0]!;
+      const before = JSON.stringify(saved);
+      const tap = async (id: string) => { await drawer().get(`[data-testid="${id}"]`).trigger("click"); await flushPromises(); };
+      editAlternateText(current, "keep on cancel");
+      expect(current).toEqual(saved.contract.request);
+      await tap("online-debug-more");
+      await tap("linked-cases-open");
+      expect(drawer().get('[data-testid="linked-case-preview"]').text()).toContain("当前请求草稿会保留");
+      await tap("linked-case-load");
+      const warning = drawer().get('[data-testid="linked-case-warning"]').text();
+      expect(warning).toContain("未保存");
+      expect(warning).toContain("其他正文");
+      await tap("linked-case-cancel");
+      expect(entry.contract.request).toBe(current);
+      expect(hasAlternateBody(current)).toBe(true);
+      await tap("linked-case-load");
+      // The JSON object is restored synchronously, so no visible field change
+      // can serve as a substitute for checking the hidden draft's revision.
+      editAlternateText(current, "changed during confirmation");
+      await tap("linked-case-confirm");
+      expect(entry.contract.request).toBe(current);
+      expect(drawer().find('[data-testid="linked-case-confirm"]').exists()).toBe(false);
+      if (current.protocol !== "http") throw Error("Expected an HTTP request");
+      current.body = editBodyKind(current.body, "text");
+      expect(current.body).toMatchObject({ kind: "text", content: "changed during confirmation" });
+      current.body = editBodyKind(current.body, "json");
+      await flushPromises();
+      await tap("linked-case-load");
+      await tap("linked-case-confirm");
+      expect(entry.contract.request).toEqual(saved.cases[0]!.requestOverride);
+      expect(hasAlternateBody(entry.contract.request)).toBe(false);
+      expect(JSON.stringify(f.online.execution.confirmedProject()!.collections[0]!.apis[0]!)).toBe(before);
+      expect(f.calls.map(c => c.operation).filter(op => !["assets", "list", "debugHistoryList"].includes(op))).toEqual([]);
+      expect(f.records.size).toBe(0);
+    } finally { f.clean(); }
+  });
+
+  it("XR-01 dispatches the saved case once, without loading it into an unsaved online request", async () => {
+    const f=await fixture(true);
+    try {
+      const api=f.online.editorApi!;
+      api.contract.request.path="/keep-draft";
+      editAlternateText(api.contract.request, "draft only");
+      const run=vi.spyOn(f.online.execution,"run").mockResolvedValue(undefined);
+      const tap=async (id:string)=>{await drawer().get('[data-testid="'+id+'"]').trigger("click"); await flushPromises();};
+      await tap("online-debug-more"); await tap("linked-cases-open"); await tap("linked-case-run");
+      expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({kind:"debug",invocation:expect.objectContaining({
+        mode:"case",case:expect.objectContaining({caseId:"target",scope:"base",apiId:api.contract.id})
+      })}));
+      expect(api.contract.request.path).toBe("/keep-draft");
+      expect(hasAlternateBody(api.contract.request)).toBe(true);
+    } finally {f.clean();}
+  });
+
   it("previews a saved case, then loads only its request into the active online tab on confirmation", async () => {
     const f = await fixture(true);
     try {
@@ -245,7 +311,7 @@ describe("saved online API debug history", () => {
       const preview = drawer().get('[data-testid="linked-case-preview"]').text();
       expect(preview).toContain("/draft");
       expect(preview).toContain("/override");
-      expect(drawer().find('[data-testid="linked-case-run"]').exists()).toBe(false);
+      expect(drawer().get('[data-testid="linked-case-run"]').attributes("disabled")).toBeUndefined();
       await tap("linked-case-load");
       expect(drawer().get('[data-testid="linked-case-warning"]').text()).toContain("未保存");
       await tap("linked-case-cancel");

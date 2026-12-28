@@ -8,6 +8,7 @@ import { parameterText, planParameterBatch, type ParameterBatch } from "../lib/p
 const props = defineProps<{
   location: "query" | "header" | "path" | "cookie";
   bindings: ParameterBinding[];
+  validate?: (batch: ParameterBatch) => string;
   disabled: boolean;
 }>();
 const emit = defineEmits<{ apply: [batch: ParameterBatch] }>();
@@ -19,7 +20,8 @@ const text = ref("");
 const confirmDelete = ref(false);
 const stale = ref(false);
 const plan = computed(() => planParameterBatch(props.bindings, header.value, text.value));
-const canApply = computed(() => open.value && !props.disabled && !stale.value && !("errorLine" in plan.value)
+const bindingError = computed(() => "errorLine" in plan.value ? "" : props.validate?.(plan.value));
+const canApply = computed(() => open.value && !bindingError.value && !props.disabled && !stale.value && !("errorLine" in plan.value)
   && (!plan.value.removed.length || confirmDelete.value));
 
 function start() {
@@ -57,6 +59,7 @@ function apply() {
         :spellcheck="false" :placeholder="header ? 'Accept: application/json' : 'tag=one\ntag=two'" />
       <p v-if="stale" class="bulk-warning" role="alert">{{ t("parameterBatch.stale") }}</p>
       <p v-else-if="'errorLine' in plan" class="bulk-warning" role="alert">{{ t("parameterBatch.invalid", { line: plan.errorLine }) }}</p>
+      <p v-else-if="bindingError" class="bulk-warning" role="alert" data-testid="bulk-binding-error">{{ bindingError }}</p>
       <template v-else>
         <p role="status">{{ t("parameterBatch.summary", { count: plan.rows.length, added: plan.added }) }}</p>
         <p v-if="plan.retained" data-testid="bulk-retained">{{ t("parameterBatch.retained", { count: plan.retained }) }}</p>

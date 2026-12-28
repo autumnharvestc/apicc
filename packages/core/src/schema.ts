@@ -1,5 +1,6 @@
 /** Side-effect-light schema entry point for renderer/preload runtime validation. */
 export * from "./contract/enterprise.js";
+export { hasValidCaseBindings } from "./testing/boundRequest.js";
 export * from "./ai/config.js";
 export { ContainerSettingsSchema, previewContainerSettings, effectiveAuth, parameterLayers, pathPrefixes,
   type ContainerSettings, type ContainerPreviewRow } from "./request/containerSettings.js";
@@ -235,6 +236,7 @@ export * from "./stress/reportV2.js";
 export { StressStatisticsSchema, type StressStatistics } from "./stress/model.js";
 export * from "./testing/model.js";
 export * from "./testing/contractPlan.js";
+export { reviewEditedContract, applyEditedContractChoices } from "./sync/testImpact.js";
 export { graphqlOperationKey, inferGraphqlVariables } from "./contract/graphql.js";
 export * from "./contract/upload.js";
 export { inferXmlSchema, previewXsd } from "./contract/xml.js";

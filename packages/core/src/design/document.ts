@@ -267,8 +267,11 @@ ${diagnostics}
   window.addEventListener("reader-language-change", () => filter(false));
   document.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-copy-button]");
-    if (!button) return;
+    if (!button || button.disabled) return;
     const code = button.closest(".code-sample").querySelector("code").textContent;
+    button.disabled = true;
+    button.dataset.readerZh = "正在复制"; button.dataset.readerEn = "Copying";
+    button.textContent = document.documentElement.lang === "en" ? "Copying" : "正在复制";
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(code);
       else {
@@ -278,15 +281,21 @@ ${diagnostics}
         area.style.position = "fixed";
         area.style.opacity = "0";
         document.body.append(area);
-        area.select();
-        document.execCommand("copy");
-        area.remove();
+        try {
+          area.select();
+          if (!document.execCommand("copy")) throw new Error("copy-denied");
+        } finally {
+          area.remove();
+        }
       }
       button.dataset.readerZh = "已复制"; button.dataset.readerEn = "Copied";
       button.textContent = document.documentElement.lang === "en" ? "Copied" : "已复制";
     } catch {
-      button.dataset.readerZh = "复制失败"; button.dataset.readerEn = "Copy failed";
-      button.textContent = document.documentElement.lang === "en" ? "Copy failed" : "复制失败";
+      button.dataset.readerZh = "复制失败，请选中原文手动复制";
+      button.dataset.readerEn = "Copy failed. Select the text and copy it manually.";
+      button.textContent = document.documentElement.lang === "en" ? button.dataset.readerEn : button.dataset.readerZh;
+    } finally {
+      button.disabled = false;
     }
   });
   updateSidebarHeight();

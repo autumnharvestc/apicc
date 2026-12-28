@@ -55,6 +55,16 @@ test('QA01 all eight base cases use actual 200 echo responses, and one distinct 
     assert.equal(body('none').length, 0);
     assert.equal(JSON.parse(requests.find(r => r.path === '/echo/lab-negative/4').body).nested.qty, 4);
     assert.deepEqual(encodeContractProjectFiles(project).files, saved);
+    for (const value of ['1', '5']) {
+      const variable = structuredClone(project);
+      for (const api of variable.collections[0].apis) api.contract.request.pathParams[0].value = value;
+      const rerun = await runner.run({ snapshot: createProjectSnapshot(variable),
+        credentialBindings: await prepareCredentialBindings({}, [], {}) }, collection.id);
+      assert.equal(rerun.passed, 8);
+      assert.equal(rerun.failed, 1);
+      assert.equal(requests.slice(-9).filter(r => r.path.endsWith('/' + value)).length, 8);
+    }
+    assert.deepEqual(encodeContractProjectFiles(project).files, saved);
   } finally { server.close(); }
 });
 
@@ -68,6 +78,8 @@ test('QA01 upgrade preserves contract IDs and unrelated cases, and is idempotent
   const upgraded = revisePracticeCollection(fixture);
   assert.deepEqual(upgraded.apis.map(a => a.contract.id), fixture.apis.map(a => a.contract.id));
   assert.equal(upgraded.apis[0].cases[0].assertions[0].expected, '200');
+  const path = new RegExp(upgraded.apis[0].cases[0].assertions[1].expected);
+  assert(path.test('lab-text/1') && !path.test('lab-text/0') && !path.test('lab-none/1'));
   assert.equal(upgraded.apis[0].cases[0].extractors[0].selector.path, '$.item');
   assert.deepEqual(upgraded.apis[0].cases[1], unrelated);
   assert.deepEqual(revisePracticeCollection(upgraded), upgraded);

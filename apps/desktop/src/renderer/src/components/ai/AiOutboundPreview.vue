@@ -35,6 +35,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
       <dt>{{ t('ai.selectedSource') }}</dt>
       <dd>{{ preview.outbound?.resource?.project??preview.source.projectId }}
         <template v-if="preview.outbound?.resource?.api"> / {{ preview.outbound.resource.api }}</template>
+        <template v-if="preview.source.editor"> · {{ t(preview.source.editor==='case'?'ai.caseEditor':'ai.currentEditor') }}</template>
         · {{ t(preview.source.unsaved?'ai.unsavedDraft':'ai.savedSource') }}
       </dd>
       <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t(preview.generation?'generation.'+preview.generation.task.kind:'ai.purposes.'+preview.purpose) }}</span></dd>

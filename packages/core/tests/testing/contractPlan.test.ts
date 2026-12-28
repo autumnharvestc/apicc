@@ -38,6 +38,51 @@ it("authorizes append-only case batches without permitting ordinary API updates 
   latest.collections[0]!.apis[0]!.contract.request.path = "/new";
   expect(applyProjectSave(latest, change).status).toBe("conflict");
 });
+it("reviews 100 → 50 before a direct save and applies exactly one generated input without touching handwritten work", () => {
+  const { project } = parseContractOpenapi({ openapi: "3.1.0", paths: { "/orders": { post: { responses: { 200: { description: "ok" } } } } } });
+  const collection = project.collections[0]!, baseline = orderAsset();
+  collection.apis = [baseline];
+  const row = core.planContractTests(baseline).rows.find(item => item.field === "body.quantity" && item.input === 100)!;
+  const [generated] = core.adoptContractRows([{ ...row, name: "Generated limit" }], () => crypto.randomUUID());
+  const manual = structuredClone(generated!);
+  manual.id = crypto.randomUUID(); manual.tags = []; manual.name = "Keep handwritten";
+  manual.assertions = [{ id: "manual", op: "eq", target: "status", expected: "200", match: "first" }];
+  baseline.cases = [generated!, manual];
+  const before = structuredClone(baseline);
+  const submitted = structuredClone(baseline), request = submitted.contract.request;
+  if (request.protocol !== "http" || request.body.kind !== "json" || request.body.schema?.kind !== "object") throw Error("JSON expected");
+  request.body.schema.properties.quantity!.maximum = 50;
+  const rows = core.reviewEditedContract(baseline, submitted, project);
+  const options = rows.filter(item => item.replace);
+  expect(options.map(item => item.suggestion)).toEqual([50,51]);
+  expect(options[0]).toMatchObject({ name: "Generated limit", field: "body.quantity", current: "upper", next: "invalid",
+    boundary: { previous: 100, limit: 50, adjacent: 51 } });
+  expect(rows.find(item => item.caseId === manual.id)?.replace).toBeFalsy();
+  expect(baseline).toEqual(before);
+  const target = { collectionId: collection.id, folderIds: [], apiId: baseline.contract.id };
+  const save = (boundaryUpdates: string[]) => {
+    const operation = { kind: "api" as const, target, baseline, submitted, boundaryUpdates };
+    return { ...operation, dependencies: projectSaveDependencies(project, operation) };
+  };
+  const change = save([options[1]!.changeId!]);
+  const result = applyProjectSave(project, change);
+  if (result.status !== "ready") throw Error("Expected reviewed update");
+  const saved = result.project.collections[0]!.apis[0]!;
+  expect(saved.cases).toHaveLength(2);
+  expect(saved.cases[0]).toMatchObject({ id: generated!.id, name: generated!.name, tags: ["OpenAPI","above"] });
+  const updated = saved.cases[0]!.requestOverride;
+  if (updated?.protocol !== "http" || updated.body.kind !== "json") throw Error("Expected updated JSON request");
+  expect(JSON.parse(updated.body.content).quantity).toBe(51);
+  expect(saved.cases[1]).toEqual(manual);
+  expect(applyProjectSave(result.project, change)).toMatchObject({ status: "ready", changed: false });
+  expect(applyProjectSave(project, save(options.map(item => item.changeId!))).status).toBe("conflict");
+  expect(applyProjectSave(project, save(["f".repeat(64)])).status).toBe("conflict");
+  const raced = structuredClone(project);
+  raced.collections[0]!.apis[0]!.cases[0]!.name = "Another editor";
+  expect(applyProjectSave(raced, change).status).toBe("conflict");
+  expect(baseline).toEqual(before);
+});
+
 it("generates the ten independent quantity requests without predicting a status or rewriting the contract", () => {
   const api = orderAsset();
   const original = structuredClone(api);

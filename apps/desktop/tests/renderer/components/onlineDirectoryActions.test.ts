@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import SideTree from "../../../src/renderer/src/components/SideTree.vue";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
@@ -8,9 +8,97 @@ import { useTreeStore } from "../../../src/renderer/src/stores/tree.js";
 import { useWorkflowDesignStore } from "../../../src/renderer/src/stores/workflowDesign.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import type { OnlineTreeNodeDTO } from "../../../src/shared/tree-dto.js";
+import { toTreeNode } from "../../../src/main/tree.js";
+import type { DirectoryBridge } from "../../../src/renderer/src/directoryTools.js";
+import { IDS, makeApi, makeWorkspace, projectOne, projectTwo, uuid } from "../../main/helpers/contract-assets.js";
 
 enableAutoUnmount(afterEach);
 const node = (kind: OnlineTreeNodeDTO["kind"], id: string, children: OnlineTreeNodeDTO[] = []): OnlineTreeNodeDTO => ({ source: "online", kind, id, key: id, label: `${kind}节点`, children });
+
+describe("cross-project copy mappings", () => {
+  it.each(["local", "online"] as const)("D-07 rejects an extractor-shadowed assertion before calling the %s bridge", async mode => {
+    const data = makeWorkspace(), from = projectOne(data), to = projectTwo(data);
+    const asset = makeApi(uuid(850), "Orders"), sample = asset.cases[0]!;
+    asset.contract.request.path = "/{{owner}}";
+    sample.extractors = [{ id: "latest", name: "published", method: "value", selector: { target: "bodyJson", path: "$.id" } }];
+    sample.assertions = [{ id: "check", op: "eq", target: "bodyText", expected: "{{expected}}" }];
+    from.collections = [{ ...from.collections[0]!, apis: [asset], folders: [] }];
+    from.workflows = [];
+    to.variables = { input: "hidden-input", published: "hidden-result", check: "hidden-check" };
+    const original = structuredClone(data);
+    const online = mode === "online";
+    const projectId = online ? "33" : from.id, destination = online ? "44" : to.id;
+    const modulePath = projectId + "/collections/" + IDS.collectionOne;
+    const root = node("project", projectId, [node("collection", modulePath, [node("api", modulePath + "/apis/" + asset.contract.id + "/api.yaml")])]);
+    const apply = vi.fn<DirectoryBridge["apply"]>().mockResolvedValue({ parent: IDS.collectionTwo, ids: [uuid(851)] });
+    const tools: DirectoryBridge = {
+      id: projectId, scope: mode, revision: "source-1", apply, seed: vi.fn(), draft: () => undefined,
+      projects: [{ id: destination, label: "Target" }],
+      inspect: async id => id ? { project: to, revision: "target-1" } : { project: from, revision: "source-1" },
+    };
+    const api = createMemoryApi(), workspace = useWorkspaceStore(api), tree = useTreeStore(api, workspace), workflowDesign = useWorkflowDesignStore(api);
+    const debug = vi.spyOn(api, "debugStart"), execute = vi.spyOn(api, "onlineExecution");
+    workspace.tree = toTreeNode(data, tools.revision);
+    workspace.opened = true;
+    const { i18n } = createI18nInstance();
+    i18n.global.locale.value = online ? "en" : "zh-CN";
+    const wrapper = mount(SideTree, { attachTo: document.body, props: {
+      api, workspace, tree, workflowDesign, tools, reportError: vi.fn(),
+      ...(online ? { treeRoot: root, onlineProject: root, readonly: true, onlineWritable: true }
+        : { activeProjectLocator: { workspaceId: data.id, groupId: IDS.groupOne, projectId } }),
+    }, global: { plugins: [i18n] } });
+    const body = new DOMWrapper(document.body);
+    const selects = () => wrapper.findAllComponents({ name: "ASelect" });
+    const fields = () => selects().filter(field => field.attributes("data-testid") === "directory-mapping");
+    const submit = () => body.get('[data-testid="directory-submit"]');
+    await wrapper.get('[data-testid="tree-container-row"] [data-testid="tree-group-toggle"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="tree-api-row"]').exists()).toBe(true));
+    await wrapper.get('[data-testid="tree-api-row"] [data-testid="tree-more"]').trigger("click");
+    await body.get('[data-testid="directory-copy-to"]').trigger("click");
+    await vi.waitFor(() => expect(body.find('[data-testid="directory-destination"]').exists()).toBe(true));
+    const project = selects().find(field => ((field.props("options") ?? []) as { value: string }[]).some(item => item.value === destination))!;
+    project.vm.$emit("update:value", destination);
+    project.vm.$emit("change", destination);
+    await flushPromises();
+    selects().find(field => field.attributes("data-testid") === "directory-destination")!.vm.$emit("update:value", IDS.collectionTwo);
+    await flushPromises();
+    await body.get('.directory-form input[type="checkbox"]').setValue(true);
+    await flushPromises();
+    expect(body.findAll(".directory-mapping").map(label => label.text()), body.get(".directory-form").text()).toEqual([
+      expect.stringContaining("owner"), expect.stringContaining("expected"),
+    ]);
+    expect(body.get(".directory-form").text()).not.toContain("hidden-");
+    expect(submit().text().replace(/\s/g, "")).toBe(online ? "Duplicate" : "复制");
+    expect(submit().attributes("disabled")).toBeDefined();
+    const options = (index: number) => (fields()[index]!.props("options") as { value: string }[]).map(item => item.value);
+    expect(options(0)).toEqual(["input", "published", "check"]);
+    expect(options(1)).toEqual(["input", "check"]);
+    fields()[0]!.vm.$emit("update:value", "input");
+    // A delayed selection from the old list must not bypass either guard.
+    fields()[1]!.vm.$emit("update:value", "published");
+    await flushPromises();
+    expect(body.get('[data-testid="directory-impact"]').text()).toContain(online ? "Choose another destination" : "目标映射不可用");
+    expect(submit().attributes("disabled")).toBeDefined();
+    wrapper.findAllComponents({ name: "AButton" }).find(button => button.attributes("data-testid") === "directory-submit")!.vm.$emit("click");
+    await flushPromises();
+    expect(apply).not.toHaveBeenCalled();
+    expect(tools.seed).not.toHaveBeenCalled();
+    expect(debug).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(data).toEqual(original);
+    fields()[1]!.vm.$emit("update:value", "check");
+    fields()[0]!.vm.$emit("update:value", "published");
+    await flushPromises();
+    expect(submit().attributes("disabled")).toBeUndefined();
+    await submit().trigger("click");
+    await flushPromises();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: "copy", includeCases: true, mappings: [
+      { kind: "variable", source: "owner", target: "published" },
+      { kind: "variable", source: "expected", target: "check" },
+    ] }), "source-1", destination, expect.objectContaining({ revision: "target-1" }));
+  });
+});
 
 describe("online directory action menus", () => {
   it("keeps responses collapsed and navigates by identity without selecting on expansion",async()=>{

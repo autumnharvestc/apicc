@@ -42,6 +42,8 @@ describe('AI outbound confirmation',()=>{
     api.aiPrepareAssistance=async input=>{
       const result=await prepare(input);
       const excluded=input.excludeFields??[];
+      result.preview.source.editor='case';
+      result.preview.source.unsaved=false;
       result.preview.outbound={resource:{project:'Orders',api:'Read invoice'},content:excluded.includes('headers')?'{}':'{"headers":["visible-marker"]}',
         mode:'gateway',target:'office',excludeFields:excluded,bodies:[]};
       return result;
@@ -52,6 +54,9 @@ describe('AI outbound confirmation',()=>{
     const section=()=>document.body.querySelector<HTMLElement>('[data-testid="ai-outbound-preview"]')!;
     const scope=section().querySelector('[data-testid="ai-outbound-scope"]')?.textContent;
     for(const text of ['Orders','Read invoice','office',locale==='en'?'No bodies':'不含正文'])expect(scope).toContain(text);
+    expect(scope).toContain(locale==='en'?'Current case override':'当前用例覆盖');
+    expect(scope).toContain(locale==='en'?'Saved source':'已保存来源');
+    expect(scope).not.toContain(locale==='en'?'Unsaved draft':'未保存草稿');
     expect(section().querySelector('pre')).toBeNull();
     const raw=section().querySelector('details[data-testid="ai-content"]') as HTMLDetailsElement;
     expect(raw.open).toBe(false);expect(raw.textContent).toContain('visible-marker');
