@@ -115,14 +115,16 @@ const currentReport = computed(()=>{
 });
 </script>
 <template>
-  <section class="notifications online-surface">
+  <section class="notifications online-surface" :class="{ 'list-only': !events.length }">
     <aside class="event-list card">
       <header class="card-head">
         <h2>{{ t('runRecords.noticeList') }}</h2>
         <button class="btn-ghost" data-testid="notification-refresh" @click="keepScroll(); refreshToken++">{{ t('runRecords.refresh') }}</button>
       </header>
       <div ref="scroll" class="event-scroll" @scroll="keepScroll">
-        <div v-if="schedules.notifications && !events.length && !schedules.error && !finding" class="empty-state" role="status">
+        <p v-if="!events.length && schedules.error" role="alert" class="notice-error">{{ lookupMessage || reason(schedules.error) }}</p>
+        <p v-else-if="!events.length && finding" role="status" class="empty-state">{{ t('onlineExecution.loading') }}</p>
+        <div v-else-if="schedules.notifications && !events.length" class="empty-state" role="status">
           <BellOutlined aria-hidden="true" />
           <p>{{ t('scheduleNotifications.empty') }}</p>
         </div>
@@ -137,7 +139,7 @@ const currentReport = computed(()=>{
       </div>
       <button v-if="schedules.notifications?.nextBeforeId" :disabled="finding" class="more-events btn-ghost" data-testid="notification-more" @click="schedules.loadNotifications(schedules.notifications.nextBeforeId)">{{ t('schedulePagination.notifications') }}</button>
     </aside>
-    <main class="notice-detail card">
+    <main v-if="events.length" class="notice-detail card">
       <p v-if="schedules.error" role="alert" class="notice-error">{{ lookupMessage || reason(schedules.error) }}</p>
       <p v-if="finding" role="status">{{ locale === 'zh-CN' ? '正在查找通知…' : 'Finding notifications…' }}</p>
       <div v-if="!current && !schedules.error && !finding" class="empty-state">
@@ -174,6 +176,7 @@ const currentReport = computed(()=>{
 .card { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 14px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg); box-shadow: var(--shadow-xs); }
 .card-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 10px; }
 .card-head h2 { margin: 0; flex: 1; min-width: 0; font-size: var(--font-size-lg); font-weight: 600; overflow-wrap: anywhere; }
+.notifications.list-only { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr); }
 .notice-detail { overflow: auto; }
 .notice-detail .section-title { margin: 14px 0 6px; }
 .notice-detail h3.section-title:first-of-type { margin-top: 0; }

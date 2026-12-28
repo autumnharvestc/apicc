@@ -227,7 +227,7 @@ it("reuploads identical dual-worker stress report bytes after a lost archive ACK
   const cfg = config({ heartbeatIntervalMs: 40, transferRetryMinMs: 20, transferRetryMaxMs: 30, transferRetryCycleMs: 50 });
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
-    if (url.endsWith("runner/runtime")) { const body = JSON.parse(String(init?.body)); return Response.json({ registered: true, sessionId: body.sessionId, serverId: "https://control.test/api/v1", configuration: { configVersion: "1", config: cfg } }); }
+    if (url.endsWith("runner/runtime")) { const body = JSON.parse(String(init?.body)); return Response.json({ registered: true, agentId: body.agentId, sessionId: body.sessionId, serverId: "https://control.test/api/v1", configuration: { configVersion: "1", config: cfg } }); }
     if (url.includes("/inputs?")) return Response.json(item.inputs);
     if (url.endsWith("/materials")) return Response.json(item.materials);
     if (url.endsWith("/report?executionId=841")) {
@@ -355,7 +355,7 @@ it("production bootstrap retries identical report bytes after a lost archive ack
   const controller = new AbortController(), commands: AgentCommandV1[] = [], uploads: string[] = [], archive = new Set<string>(); let delivered = false;
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
-    if (url.endsWith("runner/runtime")) { const body = JSON.parse(String(init?.body)); return Response.json({ registered: true, sessionId: body.sessionId, serverId: "https://control.test/api/v1", configuration: { configVersion: "1", config: cfg } }); }
+    if (url.endsWith("runner/runtime")) { const body = JSON.parse(String(init?.body)); return Response.json({ registered: true, agentId: body.agentId, sessionId: body.sessionId, serverId: "https://control.test/api/v1", configuration: { configVersion: "1", config: cfg } }); }
     if (url.includes("/inputs?")) return Response.json(item.inputs);
     if (url.endsWith("/materials")) return Response.json(item.materials);
     if (url.endsWith("/report?executionId=821")) { const bytes = Buffer.from(init?.body as Uint8Array).toString("utf8"), digest = hash(bytes), headers = new Headers(init?.headers); expect(url).toBe("https://control.test/api/v1/runner/jobs/921/report?executionId=821"); expect(init?.method).toBe("PUT"); expect(headers.get("content-type")).toBe("application/octet-stream"); expect(headers.get("X-Report-Hash")).toBe(digest); expect(headers.get("authorization")).toBe("Bearer control-token-private"); uploads.push(bytes); archive.add(digest); if (uploads.length === 1) throw new Error("Archive committed; acknowledgement lost"); return Response.json({ archived: true, reportHash: digest, reportBytes: Buffer.byteLength(bytes) }); }

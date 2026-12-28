@@ -233,11 +233,19 @@ it.each(['zh-CN', 'en'] as const)('P3f distinguishes loaded empty notifications 
     f.online.schedules.notifications = { items: [], nextBeforeId: '6' }; await flushPromises();
     const empty = locale === 'en' ? 'No notifications in the loaded results.' : '已加载的结果中暂无通知。';
     expect(f.view.get('.notifications').text()).toContain(empty);
+    expect(f.view.get('.notifications').classes()).toContain("list-only");
+    expect(f.view.find('.notice-detail').exists()).toBe(false);
+    expect(f.view.get('[data-testid="notification-refresh"]').isVisible()).toBe(true);
     expect(f.view.find('[data-testid="notification-more"]').exists()).toBe(true);
     f.online.schedules.error = 'network-error'; await flushPromises();
     expect(f.view.get('.notifications').text()).not.toContain(empty);
+    expect(f.view.get('.notifications [role="alert"]').text()).not.toBe("");
     f.online.schedules.error = ''; f.online.schedules.notifications = null; await flushPromises();
     expect(f.view.get('.notifications').text()).not.toContain(empty);
+    expect(f.view.find('.notice-detail').exists()).toBe(false);
+    await f.view.get('[data-testid="notification-refresh"]').trigger("click"); await flushPromises();
+    expect(f.view.get('.notifications').classes()).not.toContain("list-only");
+    expect(f.view.get('.notice-detail h2').text()).not.toBe("");
   } finally { f.execution.setVisible(false); }
 });
 
@@ -277,7 +285,11 @@ it.each(['removed','denied','network','stuck'] as const)("distinguishes %s durin
     moved = true;
     await f.view.getComponent(OnlineRunRecordsHost).vm.backToNotification(); await flushPromises();
     expect(f.calls.filter(c => c.operation === 'notifications' && c.beforeId)).toHaveLength(1);
-    expect(f.view.get('.notice-detail [role=alert]').text()).toContain(
+    if (reason === "denied") {
+      expect(f.view.find('.notice-detail').exists()).toBe(false);
+      expect(f.view.find('.event-row').exists()).toBe(false);
+    }
+    expect(f.view.get(reason === "denied" ? '.event-list [role=alert]' : '.notice-detail [role=alert]').text()).toContain(
       reason === "removed" ? "不可用" : reason === "denied" ? "无权" : reason === "network" ? "读取失败" : "分页");
     expect(f.view.find('.notice-detail h2').exists()).toBe(false);
     if (reason === "denied") expect(f.view.find('[data-event="15"]').exists()).toBe(false);

@@ -1139,7 +1139,123 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
-  // Catches leaf entries receiving no shared AI store from the actual composition root.
+  it.each(["launch", "designer"])("keeps one workflow stop across tabs, rejection and completion (%s)", async source => {
+    const language = initI18n();
+    language.setLocale("zh-CN");
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    const tree = await failingApi.treeGet(), project = projectByLabel(tree, "示例项目");
+    const group = tree.children?.find(node => node.kind === "group");
+    if (group?.kind !== "group") throw new Error("Missing workspace group");
+    const other = await realNodeCreate({ kind: "project", parent: group.locator, name: "后台流程项目" });
+    if (other.kind !== "project") throw new Error("Missing second project");
+    const name = "同名流程";
+    const flow = await failingApi.wfCreate({locator:project.locator, name});
+    const where = {...project.locator, workflowId:flow.id};
+    const workspace = wrapper.getComponent(TopBar).props("workspace");
+    const tabs = wrapper.getComponent(ProjectTabs).props("tabs");
+    let finish!: () => void, decline!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const refusal = new Promise<void>(resolve => { decline = resolve; });
+    const execute = failingApi.wfRun.bind(failingApi);
+    const submit = vi.spyOn(failingApi, "wfRun").mockImplementation(async input => { await pending; return execute(input); });
+    const stop = vi.spyOn(failingApi, "wfCancel").mockImplementationOnce(async () => { await refusal; return false; }).mockResolvedValue(true);
+    const controls = () => wrapper.findAll('[data-testid="launch-cancel"], [data-testid="background-run-cancel"], [data-testid="background-workflow"] button, [data-testid="wf-stop"], [data-testid="wf-background-run"] button');
+    const onlyStop = (disabled = false) => {
+      const buttons = controls();
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0]!.text()).toContain("停止");
+      expect(buttons[0]!.attributes("disabled") !== undefined).toBe(disabled);
+      return buttons[0]!;
+    };
+    try {
+      if (flow.executionVersion !== 2) throw new Error("Expected workflow v2");
+      await failingApi.wfSave(where, {...flow, nodes:[{id:"visit",kind:"noop"}]});
+      await failingApi.wfSetStatus(where, "published");
+      await failingApi.wfSetStatus(where, "enabled");
+      const second = await failingApi.wfCreate({locator:other.locator, name});
+      await workspace.refresh();
+      if (source === "launch") {
+        await clickApiAndWait(wrapper);
+        await wrapper.get('[data-testid="rail-run"]').trigger("click"); await flushPromises();
+        await wrapper.get('[data-testid="launch-kind"]').setValue("workflow"); await flushPromises();
+        await wrapper.get(`input[type="radio"][value="${flow.id}"]`).setValue(true); await flushPromises();
+        await wrapper.get('[data-testid="run-btn"]').trigger("click");
+      } else {
+        const design = await openWorkflowDesigner(wrapper);
+        await design.load(workspace.root, where); await flushPromises();
+        await wrapper.get('[data-testid="wf-run"]').trigger("click");
+      }
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const { root, invocationId, locator } = submit.mock.calls[0]![0];
+      expect(locator).toEqual(where);
+      expect(invocationId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(submit.mock.calls[0]![0]).not.toHaveProperty("launchToken");
+      expect(onlyStop().attributes("data-testid")).toBe(source === "launch" ? "launch-cancel" : "wf-stop");
+      if (source === "launch") {
+        const active = wrapper.getComponent(RunView).props("workflowDesign").activeRun!;
+        expect(active.launchToken).toMatch(/^[0-9a-f-]{36}$/);
+        expect(active.launchToken).not.toBe(invocationId);
+        await wrapper.get('[data-testid="runs-history-btn"]').trigger("click"); await flushPromises();
+        expect(onlyStop().attributes("data-testid")).toBe("launch-cancel");
+        expect(wrapper.get('[data-testid="pending-record"] .record-time-zone').text()).toBe("UTC");
+        await wrapper.get('[data-testid="rail-wf"]').trigger("click");
+      } else {
+        await wrapper.get('[data-testid="rail-run"]').trigger("click");
+      }
+      await flushPromises();
+      onlyStop();
+      await tabs.openProjectTab({kind:"local", dir:workspace.root}, {locator:other.locator, name:other.label});
+      await flushPromises();
+      expect(wrapper.findAll('[data-testid="background-run"], [data-testid="background-workflow"]')).toHaveLength(1);
+      if (source === "designer") {
+        await wrapper.get('[data-testid="rail-wf"]').trigger("click"); await flushPromises();
+        const design = wrapper.getComponent(WfDesigner).props("workflowDesign") as ReturnType<typeof useWorkflowDesignStore>;
+        await design.load(workspace.root, {...other.locator, workflowId:second.id}); await flushPromises();
+        expect(design.workflow?.id).toBe(second.id);
+        expect(wrapper.find('[data-testid="wf-background-run"]').exists()).toBe(true);
+      }
+      await onlyStop().trigger("click");
+      expect(stop).toHaveBeenCalledExactlyOnceWith({locator, root, invocationId});
+      onlyStop(true);
+      if (source === "launch") {
+        await wrapper.get('[data-testid="background-run-open"]').trigger("click");
+        await vi.waitFor(() => expect(wrapper.find('[data-testid="active-run"]').exists()).toBe(true));
+        expect(wrapper.get('[data-testid="pending-record"]').text()).toContain("正在停止");
+        onlyStop(true);
+      }
+      if (source === "designer") language.setLocale("en");
+      decline(); await flushPromises();
+      const refusalMessage = () => wrapper.get('[data-testid="app-error"]').text();
+      const en = "The task did not accept cancellation. Check its status and try again.";
+      const zh = "任务未接受取消请求，请核对状态后重试。";
+      expect(refusalMessage()).toContain(source === "designer" ? en : zh);
+      for (const locale of ["zh-CN", "en", "zh-CN"] as const) {
+        language.setLocale(locale); await flushPromises();
+        expect(refusalMessage()).toContain(locale === "en" ? en : zh);
+        expect(refusalMessage()).not.toMatch(/未接受该运行的停止请求|workflow-stop-declined/);
+        expect(controls()[0]!.text()).toBe(locale === "en" ? "Stop" : "停止");
+        expect(controls()[0]!.attributes("disabled")).toBeUndefined();
+        expect(stop).toHaveBeenCalledOnce();
+      }
+      const retry = onlyStop();
+      await Promise.all([retry.trigger("click"), retry.trigger("click")]); await flushPromises();
+      expect(stop).toHaveBeenCalledTimes(2);
+      expect(stop).toHaveBeenLastCalledWith({locator, root, invocationId});
+      onlyStop(true);
+      finish();
+      await vi.waitFor(() => expect(controls()).toHaveLength(0));
+      expect(submit).toHaveBeenCalledOnce();
+    } finally {
+      decline(); finish(); await flushPromises();
+      stop.mockRestore(); submit.mockRestore();
+      wrapper.unmount();
+      language.setLocale("zh-CN");
+      await failingApi.wfDelete(where);
+      await failingApi.nodeDelete({kind:"project", locator:other.locator});
+    }
+  });
+
   it("RA-02 keeps the same cancellable module after closing and reopening its project", async () => {
     const registration = vi.spyOn(failingApi, "onDirtyCheck");
     let finish!: () => void;
@@ -6323,6 +6439,118 @@ describe("App 测试模块装配（M9-D）", () => {
       expect(JSON.stringify(editor.api)).toBe(draft); expect(editor.dirty).toBe(true);
     } finally { release(); editor.load = originalLoad; }
   });
+  it.each(["ai-return-analysis", "nav-back", "interrupted"])("restores the completed suite analysis via %s after locating a real case", async action => {
+    const fixture = createAiBusinessFixture();
+    const names = ["aiSettingsRead", "aiCatalogReload", "aiPrepareAssistance", "aiStart", "aiCancel", "onAiProgress", "aiInspectChoices", "aiReadChoicesPage"] as const;
+    const originals = new Map(names.map(name => [name, failingApi[name]]));
+    for (const name of names) Object.assign(failingApi, { [name]: fixture.api[name] });
+    const reads = vi.spyOn(failingApi, "aiReadChoicesPage");
+    const wrapper = await mountApp();
+    try {
+      await openLocalDir(wrapper);
+      await clickApiAndWait(wrapper);
+      const editor = wrapper.findComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;
+      const { workspaceId, groupId, projectId, collectionId, apiId, folderIds } = editor.locator!;
+      const target = editor.api!.cases[0]!;
+      await wrapper.get('[data-testid="rail-test"]').trigger("click"); await flushPromises();
+      await wrapper.get('[data-testid="test-tab-suites"]').trigger("click"); await flushPromises();
+      const ai = wrapper.findComponent(AiSuggestionsDrawer).props("ai");
+      let mounted = true;
+      await ai.prepareReportAnalysis({
+        source: { kind: "local", project: { workspaceId, groupId, projectId } },
+        report: { kind: "current", expectedReportDigest: "a".repeat(64) },
+        displayed: { verdict: "failed" }, isCurrent: () => mounted,
+        canLocateEvidence: (item: { id: string }) => item.id === "debug:e1",
+        locateEvidence: () => {
+          wrapper.findComponent(TestView).vm.$emit("locate-evidence", {
+            projectId, definitionRevision: "historical", rowIndex: 0, suiteRow: 0,
+            locator: { collectionId, folderIds, apiId, caseId: target.id, scope: target.scope },
+          });
+          mounted = false;
+        },
+      });
+      await ai.confirmAssistance(); await flushPromises();
+      const completed = ai.businessResult;
+      expect(completed?.purpose).toBe("report-analysis");
+      await expectBody("ai-report-analysis").get(".ai-fact-head button").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="ai-return-analysis"]').exists()).toBe(true));
+      expect(wrapper.get('[data-testid="case-row"].active .case-choice-name').text()).toBe(target.name);
+      if (action === "interrupted") {
+        let resume!: () => void;
+        const gate = new Promise<void>(resolve => { resume = resolve; });
+        reads.mockImplementationOnce(async input => { await gate; return fixture.api.aiReadChoicesPage(input); });
+        await wrapper.get('[data-testid="ai-return-analysis"]').trigger("click");
+        expect(reads).toHaveBeenCalledTimes(1);
+        await wrapper.get('[data-testid="rail-run"]').trigger("click"); await flushPromises();
+        resume(); await flushPromises();
+        expect(ai.drawerOpen).toBe(false);
+        expect(wrapper.findComponent(RunView).exists()).toBe(true);
+        expect(fixture.started).toHaveLength(1);
+        return;
+      }
+      await wrapper.get('[data-testid="' + action + '"]').trigger("click");
+      await vi.waitFor(() => expect(ai.drawerOpen).toBe(true));
+      expect(ai.businessResult).toBe(completed);
+      expect(expectBody("ai-report-analysis").text()).toContain("Review the transport failure");
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(fixture.started).toHaveLength(1);
+      expect(fixture.prepared).toHaveLength(1);
+      await wrapper.get(".home-tab").trigger("click"); await flushPromises();
+      expect(ai.businessResult).toBeNull();
+      expect(ai.drawerOpen).toBe(false);
+    } finally {
+      wrapper.unmount();
+      reads.mockRestore();
+      for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) });
+    }
+  });
+
+  it.each(["history denial", "new assets", "new settings"])("watches the online debug analysis after a same-page return and clears it on %s", async reason => {
+    const fixture = createAiBusinessFixture();
+    const names = ["aiSettingsRead", "aiCatalogReload", "aiPrepareAssistance", "aiStart", "aiCancel", "onAiProgress", "aiInspectChoices", "aiReadChoicesPage"] as const;
+    const originals = new Map(names.map(name => [name, failingApi[name]]));
+    for (const name of names) Object.assign(failingApi, { [name]: fixture.api[name] });
+    const { wrapper, online, dispose } = await mountOnlineRequestApp();
+    const reads = vi.spyOn(failingApi, "aiReadChoicesPage");
+    try {
+      const adapter = wrapper.findComponent(OnlineProjectAssets).props("adapter");
+      const locator = adapter.apiEntries()[0]!.locator;
+      const ai = wrapper.findComponent(AiSuggestionsDrawer).props("ai");
+      await ai.prepareReportAnalysis({
+        source: { kind: "online", context: online.execution.context! },
+        report: { kind: "debug", historyId: crypto.randomUUID(), owner: { sourceKind: "asset", mode: "request", locator } },
+        displayed: { verdict: "failed" }, isCurrent: () => true,
+        canLocateEvidence: (item: { id: string }) => item.id === "debug:e1",
+        locateEvidence: () => { ai.drawerOpen = false; },
+      });
+      await ai.confirmAssistance(); await flushPromises();
+      const completed = ai.businessResult;
+      expect(completed?.purpose).toBe("report-analysis");
+      await expectBody("ai-report-analysis").get(".ai-fact-head button").trigger("click");
+      await wrapper.get('[data-testid="ai-return-analysis"]').trigger("click");
+      await vi.waitFor(() => expect(ai.drawerOpen).toBe(true));
+      expect(ai.businessResult).toBe(completed);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(ai.canLocateEvidence("debug:e1")).toBe(true);
+      if (reason === "history denial") {
+        failingApi.onlineExecution = async () => { throw Error("HTTP 403"); };
+        await online.execution.refresh();
+      } else if (reason === "new assets") {
+        const view = online.execution.view!;
+        expect(online.execution.acceptDirectoryView(online.execution.context!, {
+          ...view, assets: { ...view.assets, version: "2" },
+        })).toBe(true);
+      } else ai.settings = null;
+      expect(ai.businessResult).toBeNull();
+      expect(ai.drawerOpen).toBe(false);
+      expect(fixture.started).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+      dispose();
+      for (const name of names) Object.assign(failingApi, { [name]: originals.get(name) });
+    }
+  });
+
   it("R19 evidence locate reveals the exact case from suites/history and respects dirty pane cancellation", async () => {
     const wrapper = await mountApp(); await openLocalDir(wrapper); await clickApiAndWait(wrapper);
     const editor = wrapper.findComponent(RequestEditor).props("editor") as ReturnType<typeof useEditorStore>;

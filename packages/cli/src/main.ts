@@ -2072,7 +2072,11 @@ async function runCliCommand(
     .action(async (opts: { json?: boolean }) => {
       const authDiagnostics = authBindingDiagnostics(pluginLoad, registry);
       if (opts.json || machine) {
-        const data = { enabled: !pluginsDisabled, hostVersion, ...pluginLoad, authDiagnostics };
+        const data = {
+          enabled: !pluginsDisabled, hostVersion,
+          loaded: pluginLoad?.loaded ?? [], disabled: pluginLoad?.disabled ?? [],
+          problems: pluginLoad?.problems ?? [], bindings: pluginLoad?.bindings ?? { protocols: {}, auths: {} }, authDiagnostics,
+        };
         if (machine) machine.set({ status: "succeeded", data });
         else log(JSON.stringify(data));
         return;

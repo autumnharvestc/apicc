@@ -8,6 +8,10 @@ metadata:
     app: apicc-server
 data:
   SERVER_PORT: "8080"
+  APICC_SCHEDULER_MODE: "embedded"
   APICC_SERVER_ALLOW_REGISTRATION: "false"
+  # 与入口 TLS 证书域名、DNS 和 Ingress 同步配置。仅允许可信入口访问后端。
+  APICC_IDENTITY_PUBLIC_ORIGIN: "https://control.example.test"
+  APICC_EXECUTION_CONTROL_BASE_URL: "https://control.example.test/api/v1"
   # 元数据库固定卷内绝对路径（镜像 ENV 已设，此处显式声明便于审计与覆盖）
   SPRING_DATASOURCE_URL: "jdbc:h2:file:/data/metadata;WRITE_DELAY=0"

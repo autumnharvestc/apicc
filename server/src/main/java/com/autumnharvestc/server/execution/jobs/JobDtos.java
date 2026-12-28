@@ -26,7 +26,7 @@ public final class JobDtos {
     public record Exchange(String sessionId,String appliedConfigVersion,Long availableSlots,
         Long availableSharedDebugSlots,List<String> acknowledgements) {}
     public record Application(String configVersion,String appliedConfigVersion,List<String> pendingFields,List<String> restartRequiredFields,String status) {}
-    public record RuntimeRegistration(Long protocolVersion,String sessionId,String coreBuildId,String scriptApiId,
+    public record RuntimeRegistration(Long protocolVersion,String agentId,String sessionId,String coreBuildId,String scriptApiId,
         String nodeVersion,String v8Version,String runtimeCompatibilityId,List<String> capabilities,Application configuration) {}
     public record Batch(List<Map<String,Object>> deliveries,List<Map<String,Object>> commands) {
         public static Batch empty(){return new Batch(List.of(),List.of());}

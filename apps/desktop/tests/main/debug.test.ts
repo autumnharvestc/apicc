@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDefaultRegistry, CredentialError } from "@apicc/core";
+import { createDefaultRegistry, CredentialError, getSourceApiRevision } from "@apicc/core";
 import { createSession } from "../../src/main/session.js";
 import { previewCollectionLaunch } from "../../src/main/collectionLaunch.js";
 import { runCollection, sendDebug } from "../../src/main/debug.js";
@@ -99,6 +99,71 @@ async function setupProjectWithoutCollections() {
   const projectLocator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
   return { session, project, projectLocator };
 }
+
+describe("case draft order", () => {
+  it("preserves the first edited case in the reopened module, request sequence and archive", async () => {
+    const root = await makeTempRoot("apicc-draft-order-"); roots.push(root);
+    const workspace = makeWorkspace(), project = projectOne(workspace), collection = project.collections[0]!;
+    const api = findApi(project, IDS.sharedApi)!;
+    collection.folders = [];
+    collection.preOperations = [];
+    api.contract.request.baseUrl = baseUrl;
+    api.contract.request.auth = { kind: "none" };
+    api.contract.request.path = "/first";
+    const first = { ...api.cases[0]!, scope: "base", name: "first" };
+    const next = { ...first, id: "next", name: "next", requestOverride: { ...api.contract.request, path: "/next" } };
+    api.cases = [first, next];
+    await persistWorkspace(root.path, workspace);
+    const locator = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: project.id, collectionId: collection.id };
+    const at = { ...locator, folderIds: [], apiId: IDS.sharedApi };
+    const session = createSession(); await session.open(root.path);
+    const edited = { ...first, name: "edited first", assertions: [{ id: "status", target: "status" as const, op: "eq" as const, expected: "200" }] };
+    const before = serverHits;
+    const saved = await session.saveDraftCase({ ...at, caseId: first.id, scope: first.scope }, edited,
+      getSourceApiRevision(session.locateApi(at)!.api));
+    const reopened = createSession(); await reopened.open(root.path);
+    const loaded = reopened.locateApi(at)!;
+    expect.soft(loaded.api.cases.map(row => row.id)).toEqual([IDS.sharedCase, "next"]);
+    expect(saved.sourceApiRevision).toBe(getSourceApiRevision(loaded.api));
+    const preview = previewCollectionLaunch(loaded.project, collection.id);
+    expect.soft(preview.cases.map(row => row.caseName)).toEqual(["edited first", "next"]);
+    expect(preview.revision).toBe(saved.sourceProjectRevision);
+    expect(serverHits).toBe(before);
+    const received: string[] = [];
+    const capture = (request: import("node:http").IncomingMessage) => { received.push(request.method + " " + request.url); };
+    server.on("request", capture);
+    try {
+      const result = await runCollection(reopened, { locator, invocationId: crypto.randomUUID(), preview: { root: root.path, revision: preview.revision } });
+      expect.soft(received).toEqual(["GET /first", "GET /next"]);
+      expect(result.passed).toBe(2);
+      expect.soft(result.cases.map(row => row.caseName)).toEqual(["edited first", "next"]);
+      const archive = JSON.parse(readFileSync(join(root.path, ".apicc", "runs", result.archiveFile!), "utf8"));
+      expect(archive.cases).toMatchObject([{ caseId: IDS.sharedCase, caseName: "edited first" }, { caseId: "next", caseName: "next" }]);
+    } finally { server.off("request", capture); }
+  });
+
+  it("updates only the matching scope in place across deletions and appends new cases in selection order", async () => {
+    const { session, locator, api } = await setup();
+    const direct = session.locateApi(locator)!.api;
+    const original = api.cases[0]!;
+    const dev = { ...original, scope: "dev", name: "development" };
+    const suffix = { ...original, id: "tail", name: "tail" };
+    const additions = [{ ...original, id: "remove", name: "remove" }, dev, suffix, { ...original, id: "remove-too" }];
+    const batch = await session.saveApi(locator, { ...direct, cases: [...direct.cases, ...additions] }, [], undefined, getSourceApiRevision(direct));
+    expect(batch.api.cases.map(row => [row.id, row.scope])).toEqual([
+      [IDS.sharedCase, "base"], ["remove", "base"], [IDS.sharedCase, "dev"], ["tail", "base"], ["remove-too", "base"],
+    ]);
+    const saved = await session.saveDraftCase({ ...locator, caseId: dev.id, scope: dev.scope }, { ...dev, name: "edited dev" },
+      batch.sourceApiRevision, [{ caseId: "remove", scope: "base" }, { caseId: "remove-too", scope: "base" }]);
+    const added = { ...original, id: "added", name: "new" };
+    await session.saveDraftCase({ ...locator, caseId: added.id, scope: added.scope }, added, saved.sourceApiRevision);
+    const reopened = createSession(); await reopened.open(session.root!);
+    const rows = reopened.locateApi(locator)!.api.cases;
+    expect(rows.map(row => [row.id, row.scope, row.name])).toEqual([
+      [IDS.sharedCase, "base", original.name], [IDS.sharedCase, "dev", "edited dev"], ["tail", "base", "tail"], ["added", "base", "new"],
+    ]);
+  });
+});
 
 describe("sendDebug", () => {
   it("B01 previews nested effective cases and skipped APIs without sending, then records the actual data rows", async () => {

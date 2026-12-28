@@ -1,0 +1,114 @@
+# apicc 0.1.1-alpha 交付说明
+
+本目录适用于 Windows x64 客户端和 Linux amd64 服务。核对维护者另行提供的 RELEASE.json 摘要后，再按清单逐文件检查 SHA-256。候选目录本身不构成正式发布或签名。
+
+## 选择入口
+
+| 入口 | 首次使用 | 运行条件 |
+| --- | --- | --- |
+| 桌面 | 展开完整目录，打开 `windows-x64/desktop/apicc.exe`，新建本地工作区或添加服务连接 | Windows x64，保留 resources。不要只复制 exe |
+| 便携命令行 | `windows-x64/cli/apicc.cmd --version` 和 `windows-x64/cli/apicc.cmd --help` | 自带 Node 22.19.0，保留同目录运行库。MCP 与 CLI 使用相同版本 |
+| 平台 TypeScript SDK | 将 npm 目录的 platform-sdk 包安装到独立项目。示例和接口声明在包内 | Node.js 22.19 或已验证的兼容运行时。使用配套 CLI 和显式项目引用 |
+| 插件 SDK | 使用 plugin-sdk 包编译，先自测，再向宿主登记 | 插件契约仍为 1。声明应显式允许 0.1.1-alpha |
+| 普通 CLI 分包 | 在独立 Node 项目同时安装 npm 目录的 cli、core、execution、plugin-sdk 四包 | 还需安装声明的第三方依赖。离线机器首选已封装的便携目录 |
+| 服务 | 导入 images 下的 server、collaboration、runner-agent 镜像，按同版本部署指引配置 HTTPS、工作区、项目授权和代理 | 服务和协作运行时须配套。先登记代理、配置项目分配，再启动代理 |
+
+项目许可和随附说明位于外层 LICENSE、NOTICE，桌面位于 resources/apicc，命令行及 npm 包位于各包根，镜像位于 /app。保留 Electron 及 Chromium、Node、自带依赖和镜像中上游组件的许可与声明。
+
+## 交付镜像
+
+以下在完整交付目录根执行，适用 Linux amd64、Bash、Node.js 22.19.0、sha256sum 和带 Compose v2.24 以上的 Docker。需要协作或代理时使用同批镜像。验收包的 load-images.cmd 读取另一套合成资源。请使用本目录的三份 tar。
+
+### 核准和导入
+
+从维护者独立取得 RELEASE.json 的 SHA-256。先核对清单与检查器，再执行随包代码。在受信、只读的解包目录操作，指定本地独占的 Docker 引擎。运行期间停止并发导入或改标签。
+
+~~~bash
+set -euo pipefail
+read -r -p 'RELEASE.json SHA-256: ' anchor
+[[ "$anchor" =~ ^[0-9a-fA-F]{64}$ ]]
+printf '%s  RELEASE.json\n' "$anchor" | sha256sum --check -
+node -e 'const j=JSON.parse(require("node:fs").readFileSync("RELEASE.json","utf8"));for(const f of ["README.md","deploy/images.mjs"]){const h=j.files[f].sha256;if(!/^[0-9a-f]{64}$/.test(h))process.exit(1);console.log(h+"  "+f)}' | sha256sum --check -
+node deploy/images.mjs --files "$anchor"
+node deploy/images.mjs --load "$anchor"
+node deploy/images.mjs --check "$anchor"
+~~~
+
+`--files` 核对 images 和 deploy 两个目录的文件名、类型和摘要，拒绝额外文件、目录和链接，并列出标签在清单中的配置、描述符和平台清单 ID。请直接运行随包文件，私有配置放在这两个目录之外。`--load` 先检查三个本地标签，复用匹配项，仅导入缺项。任一已存在标签的身份、版本、提交或平台不符就停止，保留原镜像，换独立环境排查。`--check` 要求三项均已加载。仅用 Kubernetes 的节点完成 `--files` 后按 Kubernetes 部分单独导入。
+
+### 单机和协作
+
+单机、独立代理示例和 Kubernetes 是三条部署路径，各自有控制服务和数据卷。新安装选择一条，升级前核对既有卷和配置。交付模板已固定当前版本，并禁止构建或拉取。私有输入保存在解包目录外。将 deploy/server.env.example 复制到私有目录中新文件，空库设置 32 至 128 位随机 base64url 激活码，已有管理员的卷不设置激活码。下例只暴露回环入口。
+
+~~~bash
+export APICC_SERVER_ENV_FILE=/absolute/private/server.env
+export APICC_SERVER_BIND_ADDRESS=127.0.0.1
+export APICC_SERVER_PORT=8080
+stack=(docker compose --project-name apicc-release --env-file "$APICC_SERVER_ENV_FILE" -f deploy/docker-compose.yml)
+"${stack[@]}" config --quiet
+"${stack[@]}" config --images
+start_server() {
+  "${stack[@]}" up -d --no-build --pull never --wait --wait-timeout 180 "$@"
+  local cid
+  cid=$("${stack[@]}" ps -q server)
+  node deploy/images.mjs --id "$anchor" apicc-server "$(docker container inspect --format '{{.Image}}' "$cid")"
+  curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
+    --connect-timeout 3 --max-time 5 "http://127.0.0.1:${APICC_SERVER_PORT}/api/v1/ping"
+}
+start_server
+~~~
+
+就绪检查通过后从同一回环地址激活并登录。删除私有配置中的一次性激活码，保持项目名和卷不变，在同一终端运行 `start_server --force-recreate`，再次检查运行镜像、就绪状态和账号。任一步超时或失败时先排查，再继续部署。对外服务须通过受信 HTTPS 入口，设置 `APICC_IDENTITY_PUBLIC_ORIGIN` 并阻止绕过入口。
+
+需要协作时，在首次执行 config 前向 stack 追加以下内容。RPC 密钥文件须独立生成、供受信服务只读，内容为至少 32 位可打印 ASCII，无内嵌空白。启用后另用 `apicc-collaboration` 和对应容器 ID 核对运行身份。
+
+~~~bash
+export APICC_COLLABORATION_SECRET_FILE=/absolute/private/collaboration-rpc
+export APICC_COLLABORATION_IN_FLIGHT_BYTES=134217728
+export APICC_COLLABORATION_HEADROOM_BYTES=201326592
+stack+=(-f deploy/docker-compose.collaboration.yml --profile collaboration)
+~~~
+
+使用项目凭据时，另将独立的 32 字节原始主密钥路径赋给 `APICC_MASTER_KEY_FILE`，设置稳定的 `APICC_EXECUTION_MATERIALS_KEY_ID`，在 config 前追加 `stack+=(-f deploy/docker-compose.materials.yml)`。容器 UID 10001 需能读取该文件。其他部署方式将它只读挂载并通过 `APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE` 指向容器内路径。恢复旧库必须使用匹配的原密钥和标识。
+
+### 独立代理和 Kubernetes
+
+- 代理使用随包 `deploy/runner-agent/README.md` 的 HTTPS 引导说明和同目录 agent.env.example。先启动控制端、完成激活，再登记代理、授权分配并启动代理。核对两个容器的实际 `.Image`，角色分别为 `apicc-server` 和 `apicc-runner-agent`。已自行导入镜像并选择别名时，完成 `--files` 后可跳过标准标签的导入和检查。把 `config --images` 中实际选择的名称赋给相应变量，启动前用 `node deploy/images.mjs --id "$anchor" apicc-runner-agent "$(docker image inspect --format '{{.Id}}' "$APICC_AGENT_IMAGE")"` 核对，控制镜像同理。无需改名。
+- Kubernetes 随包 `deploy/k8s/README.md` 使用 `imagePullPolicy: Never`。先在每个可调度节点导入并核对标签，再在单独的私有工作目录复制 deploy/k8s 清单并配置 TLS、网络策略和持久卷。以下为使用 k3s 的节点示例，必须有可信的 OCI 描述符 `descriptorId`。旧 Docker 归档只有 `configId` 时在导入前停止，请向维护者索取带 OCI 索引的同版本交付包。已有同名标签时先核对，遇到重复或不一致立即停止。
+
+~~~bash
+set -euo pipefail
+expected=$(node deploy/images.mjs --descriptor "$anchor" apicc-server)
+[[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+tag=$(node -e 'console.log("apicc-server:"+JSON.parse(require("node:fs").readFileSync("RELEASE.json","utf8")).version)')
+server_id() {
+  sudo k3s ctr --namespace k8s.io images list |
+    awk -v t="$tag" '
+      NR==1 && ($1!="REF" || $3!="DIGEST") { exit 1 }
+      $1==t || $1=="docker.io/" t || $1=="docker.io/library/" t { if(NF<3 || ++n>1)exit 1; print $3 }
+      END { if(NR==0)exit 1 }'
+}
+id=$(server_id)
+if [[ -z "$id" ]]; then
+  sudo k3s ctr --namespace k8s.io images import images/apicc-server.tar
+  id=$(server_id)
+fi
+[[ "$id" == "$expected" ]] || { echo 'OCI descriptor mismatch' >&2; exit 1; }
+~~~
+
+在已授权的正确集群与命名空间部署后，在原解包目录取 Pod 实际镜像 ID，再查一次清单。身份缺失或不符时停止切换。
+
+~~~bash
+id=$(kubectl get pods -l app=apicc-server -o jsonpath='{.items[*].status.containerStatuses[?(@.name=="server")].imageID}')
+node deploy/images.mjs --id "$anchor" apicc-server "$id"
+~~~
+
+升级或恢复前暂停新提交，按最新版本更新全局调度控制，确认已停用并等待归档完成。使用独立卷演练。保留升级前的数据库、代理账本、密钥、原始标签及完整交付目录。
+
+## 升级和回退
+
+1. 保留旧安装目录、镜像标识、配置、密钥和匹配的数据库及数据卷备份。先在新目录和新卷上演练恢复。确认服务与数据可以配套回退后再升级。
+2. 停止新提交并处理在途作业。先在独立环境核对登录、读取项目、调试收件、历史和执行代理，再决定是否切换。升级期间不要让两个版本向同一数据目录写入。
+3. 回退前停止新实例并保留新数据的独立副本，避免把升级后的数据直接交给旧服务。用匹配的旧版本、配置和升级前备份恢复到新卷，核对项目及权限，再切回入口。单独处理备份以后的写入，未经确认不要重放业务请求。
+
+本交付目录不含验收替身、演示账号、业务数据、登录会话或私有密钥。

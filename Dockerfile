@@ -43,6 +43,11 @@ RUN addgroup -S -g 10001 apicc && adduser -S -u 10001 -G apicc apicc \
 COPY --from=server /build/target/apicc-server-*.jar /app/app.jar
 COPY --from=console /build/apps/admin-web/dist/ /app/console/
 COPY --from=console /build/apps/share-viewer/dist/ /app/share-viewer/
+ARG APICC_REVISION
+LABEL org.opencontainers.image.version="0.1.1-alpha" \
+      org.opencontainers.image.revision="${APICC_REVISION}" \
+      org.opencontainers.image.licenses="MIT"
+COPY LICENSE NOTICE /app/
 USER apicc
 ENV SERVER_PORT=8080 \
     APICC_SERVER_DATADIR=/data \

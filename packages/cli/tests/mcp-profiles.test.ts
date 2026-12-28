@@ -16,6 +16,8 @@ function fixture() {
     mcpFetch: (async (url, init) => {
       requests.push({ url: String(url), init });
       if (String(url).endsWith("/auth/login")) return Response.json({ token: "SYNTHETIC_MEMBER_TOKEN", expiresAt: "2099-01-01T00:00:00Z", user: { id: "7", username: "member", displayName: "member", role: "USER" } });
+      if (String(url).endsWith("/workspaces/1/projects")) return Response.json([{ id: "3", groupId: "2", name: "online-project" }]);
+      if (String(url).endsWith("/workspaces/1/projects/3/access")) return Response.json({ member: true, accountEnabled: true, effectiveRole: "EDITOR" });
       if (String(url).endsWith("/auth/logout")) return new Response(null, { status: 204 });
       return Response.json(status === 200 ? { id: userId, username: "member", displayName: "member", role: "USER" } : { code: "forbidden" }, { status });
     }) as typeof fetch };

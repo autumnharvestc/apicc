@@ -58,7 +58,9 @@ it('T11 shows independent assertion conditions and their basis in the existing d
   (ai as unknown as { businessResult: unknown }).businessResult = fixtureBusinessResult('assertion-suggestion'); ai.drawerOpen = true;
   mount(AiSuggestionsDrawer, { props: { ai }, global: { plugins: [createI18nInstance().i18n] } }); await flushPromises();
   expect(document.body.textContent).toContain('$.customer.region');
-  for (const text of ['bodyJson', 'eq', 'north', 'Region is required by the API contract']) expect(document.body.textContent).toContain(text);
+  for (const text of ['JSON 正文', '等于', 'north', 'Region is required by the API contract']) expect(document.body.textContent).toContain(text);
+  expect(document.querySelector('.ai-assertion-details [title="bodyJson"]')?.textContent).toBe('JSON 正文');
+  expect(document.querySelector('.ai-assertion-details [title="eq"]')?.textContent).toBe('等于');
   expect(document.body.textContent).toMatch(/契约/);
 });
 

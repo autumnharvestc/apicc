@@ -13,11 +13,21 @@ interface OnlineCapability {
   member: MemberExecutionClient;
   rememberAgentJob(projectId: string, job: OnlineJob): string;
 }
+/** Host-private, limited to one collection operation. No material handles or authority leave the host. */
+export interface LocalCollectionSnapshot {
+  readonly project: McpProjectRead;
+  assertActive(signal: AbortSignal): void;
+  verify(signal: AbortSignal): Promise<void>;
+}
 interface LocalCapability {
   kind: "local";
   root: string;
   authenticate(signal: AbortSignal): Promise<void>;
   isInvalid(): boolean;
+  collection?: {
+    available(): boolean;
+    open(expected: McpProjectRead, signal: AbortSignal): Promise<LocalCollectionSnapshot>;
+  };
 }
 export type McpExecutionCapability = OnlineCapability | LocalCapability;
 const capabilities = new WeakMap<McpSource, McpExecutionCapability>();

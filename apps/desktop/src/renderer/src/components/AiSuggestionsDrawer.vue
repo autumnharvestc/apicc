@@ -23,7 +23,7 @@ import '../styles/ai-presentation.css';
  * editor.api.cases，不自动保存——裁定③）；关闭经 @close 调 dismissSuggestions 丢弃（零落盘）。
  * 组件零 i18n 内联中文。
  */
-const emit=defineEmits<{evidence:[id:string]}>();
+const emit=defineEmits<{evidence:[id:string, index?:number]}>();
 const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void }>();
 const { t, te, locale } = useI18n();
 const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessError === "missing-model");
@@ -111,7 +111,9 @@ function downloadAnalysis() {
       @exclude="ai.excludeFields($event)" @confirm="ai.confirmAssistance()" />
     <AiGenerationReview v-else-if="ai.businessResult?.generation" :ai="ai" :info="ai.businessResult.generation" />
     <AiAssertionSuggestions v-else-if="ai.businessResult?.purpose === 'assertion-suggestion'" :ai="ai" />
-    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation" :can-locate="ai.canLocateEvidence" @locate="(id,index)=>{emit('evidence',id);ai.locateEvidence(id,index)}" @export="downloadAnalysis" />
+    <AiReportAnalysis v-else-if="ai.businessResult?.purpose === 'report-analysis'" :result="ai.businessResult" :location="ai.reportLocation"
+      :can-locate="ai.canLocateEvidence" :returned-evidence-id="ai.returnedEvidenceId"
+      @locate="(id,index)=>{emit('evidence',id,index);ai.locateEvidence(id,index)}" @export="downloadAnalysis" />
     <div v-else-if="!missingCaseModel && !errorMessage && (!ai.suggestions || ai.suggestions.length === 0)" class="ai-empty" data-testid="ai-suggestions-empty">
       <InboxOutlined class="ai-empty-icon" />
       <p>{{ t(ai.businessResult ? "generation.empty" : "ai.empty") }}</p>
@@ -141,7 +143,7 @@ function downloadAnalysis() {
               (locale === "en" ? "Same input as another case" : "与其他用例输入相同") }}
           </p>
           <span class="ai-suggest-meta">
-            <span data-testid="ai-suggest-scope">{{ t("ai.colScope") }}: {{ row.scope }}</span>
+            <span data-testid="ai-suggest-scope" :title="row.scope">{{ t("ai.colScope") }}: {{ row.scope === "base" ? t("testWorkbench.baseCase") : row.scope }}</span>
             <span data-testid="ai-suggest-assertions">{{ t("ai.colAssertions") }}: {{ row.assertions.length }}</span>
             <span>{{ t("ai.preOperations") }}: {{ row.preOperations.length }}</span>
             <span data-testid="ai-suggest-postoperations">{{ t("ai.colPostOperations") }}: {{ row.postOperations.length }}</span>

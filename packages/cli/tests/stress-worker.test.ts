@@ -298,7 +298,7 @@ describe("run-stress --shards", () => {
     const isolated = mkdtempSync(join(tmpdir(), "apicc-plugin-soap-")); tempRoots.push(isolated);
     const home = join(isolated, "home"), source = join(isolated, "plugin"), workspaceRoot = join(isolated, "workspace");
     mkdirSync(join(home, ".apicc"), { recursive: true }); mkdirSync(source); mkdirSync(workspaceRoot);
-    const manifest = { manifestVersion: 1, id: "example.soap", name: "soap-plugin", version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./index.mjs", capabilities: ["protocol"], contributions: [{ kind: "protocol", id: "example.soap/protocol.soap" }] };
+    const manifest = { manifestVersion: 1, id: "example.soap", name: "soap-plugin", version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" }, entry: "./index.mjs", capabilities: ["protocol"], contributions: [{ kind: "protocol", id: "example.soap/protocol.soap" }] };
     writeFileSync(join(source, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, type: "module" }));
     writeFileSync(join(source, "apicc-plugin.json"), JSON.stringify(manifest));
     writeFileSync(join(source, "index.mjs"), `export default {manifest:${JSON.stringify(manifest)},setup(ctx){ctx.register({kind:'protocol',id:'example.soap/protocol.soap',supports:['soap'],execute(request,context){return context.transport.execute(request)}})}}`);

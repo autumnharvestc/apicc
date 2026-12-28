@@ -1,4 +1,5 @@
 import { toStressTrial } from "../../../shared/stressTrial.js";
+import { archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { createPinia, defineStore } from "pinia";
 import type { StressThresholds } from "@apicc/core";
 import type { StressPreflightResult } from "../../../shared/types.js";
@@ -137,6 +138,7 @@ export function createStressStore(deps: {
       planState: "idle" as "idle" | "preparing" | "warmup" | "running" | "draining" | "stopping" | "finished",
       progress: null as StressProgressDTO | null,
       history: [] as StressRunSummaryDTO[],
+      historyFailure: undefined as ReturnType<typeof archiveReadFailureCode>,
       baselineFile: null as string | null,
       comparison: null as StressComparison | null,
       comparisonError: null as string | null,
@@ -149,6 +151,7 @@ export function createStressStore(deps: {
       preflightRequest: 0,
       historyRequest: 0,
       comparisonRequest: 0,
+      // Plans and reports compete for the same visible selection. List refreshes are independent.
       planReadRequest: 0,
       planListRequest: 0,
       planSaveRequest: 0,
@@ -200,6 +203,9 @@ export function createStressStore(deps: {
         if (draft) draft.incomplete = incomplete;
         if (incomplete && !this.planConfirmation?.saved) this.denyPlanTarget();
       },
+      cancelSelectionRead() {
+        this.planReadRequest++;
+      },
       reopenDraft(key: string) {
         if (this.running || this.planSaving || this.planDeleting || !this.unsavedPlans.some(item => item.key === key)) return;
         this.rememberPlan();
@@ -238,6 +244,7 @@ export function createStressStore(deps: {
       discardPlan() {
         if (this.running || this.planSaving || this.planDeleting) return;
         const key = this.planDraftKey, draft = this.planDrafts[key]; if (!draft) return;
+        this.planReadRequest++;
         if (!draft.persisted || draft.deleted) {
           delete this.planDrafts[key]; this.planDraftKey = ""; this.plan = null; this.savedPlanId = null; this.planName = "";
           for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) delete this.planTargetIndex[target];
@@ -279,7 +286,7 @@ export function createStressStore(deps: {
         for (const [target, key] of Object.entries(this.planTargetIndex)) if (keys.has(key) || target.startsWith(prefix)) delete this.planTargetIndex[target];
         if (this.planOwner && ownerKey(this.planOwner.root, this.planOwner.scope) === wanted) {
           this.planReadRequest++; this.planOwner = null; this.plan = null; this.planName = ""; this.savedPlanId = null; this.planDraftKey = ""; this.planDefaultTarget = null; this.denyPlanTarget();
-          this.planReport = null; this.planFile = null; this.plans = []; this.history = []; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
+          this.planReport = null; this.planFile = null; this.plans = []; this.history = []; this.historyFailure = undefined; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
         }
         return true;
       },
@@ -352,13 +359,18 @@ export function createStressStore(deps: {
         const owner = this.planOwner, generation = this.generation;
         if (this.running || !owner || !this.planCurrent(owner, generation)) return;
         const request = ++this.planReadRequest, capturedPlan = this.plan;
-        const saved = await api.stressPlansGet(clone(owner.scope), id);
-        if (!saved || this.running || activePlan || request !== this.planReadRequest || this.plan !== capturedPlan || !this.planCurrent(owner, generation)) return;
+        const current = () => !this.running && !activePlan && request === this.planReadRequest
+          && this.plan === capturedPlan && this.planCurrent(owner, generation);
+        const saved = await api.stressPlansGet(clone(owner.scope), id).catch(error => {
+          if (current()) throw error;
+        });
+        if (!saved || !current()) return;
         this.rememberPlan();
         const key = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", id]), old = this.planDrafts[key], value = clone({ name: saved.name, plan: saved.plan });
         if (old && (old.saving || old.incomplete || !samePlanValue(old, old.baseline))) { delete old.deleted; if (!samePlanValue(value, old.baseline)) old.remote = value; else delete old.remote; }
         else this.planDrafts[key] = { root: owner.root, scope: clone(owner.scope), savedId: id, persisted: true, saving: false, ...value, baseline: clone(value) };
         this.selectPlanDraft(key);
+        return true;
       },
       async savePlan() {
         const owner = this.planOwner, generation = this.generation;
@@ -426,17 +438,33 @@ export function createStressStore(deps: {
       async loadStressHistory() {
         const owner = this.planOwner, generation = this.generation, request = ++this.historyRequest;
         if (!owner || !this.planCurrent(owner, generation)) return;
-        const rows = await api.stressRunsList(clone(owner.scope));
-        if (this.planCurrent(owner, generation) && request === this.historyRequest) this.history = rows;
+        const current = () => this.planCurrent(owner, generation) && request === this.historyRequest;
+        try {
+          const rows = await api.stressRunsList(clone(owner.scope));
+          if (!current()) return;
+          this.history = rows;
+          this.historyFailure = undefined;
+        } catch (error) {
+          if (!current()) return;
+          const reason = archiveReadFailureCode(error);
+          if (!reason) throw error;
+          this.historyFailure = reason;
+        }
       },
       async openStressReport(file: string) {
-        const owner = this.planOwner, generation = this.generation, request = ++this.historyRequest;
+        const owner = this.planOwner, generation = this.generation, request = ++this.planReadRequest;
         if (!owner || !this.planCurrent(owner, generation)) return;
-        const value = await api.stressRunsGet(clone(owner.scope), file);
-        if (!this.planCurrent(owner, generation) || request !== this.historyRequest || value?.kind !== "stress") return;
-        if (value.report.projectId && value.report.projectId !== owner.scope.projectId) throw new Error("历史记录不属于当前项目");
-        this.planReport = value.report; this.planFile = file;
-        await this.compareBaseline();
+        const current = () => this.planCurrent(owner, generation) && request === this.planReadRequest;
+        try {
+          const value = await api.stressRunsGet(clone(owner.scope), file);
+          if (!current() || value?.kind !== "stress") return;
+          if (value.report.projectId && value.report.projectId !== owner.scope.projectId) throw new Error("历史记录不属于当前项目");
+          this.planReport = value.report; this.planFile = file;
+          await this.compareBaseline();
+          if (current() && this.planFile === file) return true;
+        } catch (error) {
+          if (current()) throw error;
+        }
       },
       async selectBaseline(file: string | null) {
         this.baselineFile = file; await this.compareBaseline();
@@ -558,6 +586,8 @@ export function createStressStore(deps: {
           }
           if (run.runId && out.runId !== run.runId || out.report.projectId !== run.scope.projectId || out.report.runId !== out.runId
             || JSON.stringify(stressTargetIdentity(out.report.target)) !== JSON.stringify(stressTargetIdentity(run.target))) throw new Error("压测结果身份不匹配");
+          // A new run result supersedes any archive selection still being read.
+          this.planReadRequest++;
           this.planReport = out.report; this.planFile = out.file ?? null; this.planConfirmedOrigins = [];
           await this.compareBaseline();
           return out;
@@ -758,7 +788,7 @@ export function createStressStore(deps: {
         this.error = null;
         this.planOwner = null; this.plan = null; this.plans = []; this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.planDefaultTarget = null;
         this.planReport = null; this.planFile = null; this.progress = null; this.planState = activePlan ? "stopping" : "idle";
-        this.history = []; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
+        this.history = []; this.historyFailure = undefined; this.baselineFile = null; this.comparison = null; this.comparisonError = null;
         this.clearPreflight();
         this.planPendingOrigin = null; this.planConfirmation = null; this.planConfirmedOrigins = [];
       },

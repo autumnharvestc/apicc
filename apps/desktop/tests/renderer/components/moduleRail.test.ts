@@ -42,6 +42,33 @@ function mountRail(view: string, gate: { workspaceOpened: boolean; onlineActive:
 }
 
 describe("ModuleRail（M8 图标导航栏）", () => {
+  it("窄栏保留简短的英文标签、完整的提示与无障碍名称，跟随语言切换", async () => {
+    const { i18n } = createI18nInstance();
+    i18n.global.locale.value = "en";
+    const wrapper = mount(ModuleRail, {
+      props: { view: "wf", gate: { workspaceOpened: true, onlineActive: false, apiSelected: true }, directoryOverlay: true },
+      global: { plugins: [i18n] },
+    });
+    const item = (id: string) => wrapper.get(`[data-testid="rail-${id}"]`);
+    for (const [id, caption, name] of [
+      ["wf", "Flows", "Workflow"], ["envs", "Envs", "Environments"], ["directory", "Tree", "Open API directory"],
+    ] as const) {
+      expect(item(id).get(".rail-label").text()).toBe(caption);
+      expect(item(id).attributes("aria-label")).toBe(name);
+    }
+    const titles = () => wrapper.findAllComponents({ name: "ATooltip" }).map(tip => tip.props("title"));
+    expect(titles()).toEqual(["APIs", "Run", "Workflow", "Test", "Environments"]);
+    expect(item("directory").attributes("title")).toBe("Open API directory");
+    await item("directory").trigger("click");
+    expect(wrapper.emitted("toggle-directory")).toHaveLength(1);
+    await wrapper.setProps({ directoryOpen: true });
+    expect(item("directory").attributes("aria-label")).toBe("Close API directory");
+    i18n.global.locale.value = "zh-CN";
+    await flushPromises();
+    expect(titles()).toEqual(["接口", "运行", "工作流", "测试", "环境"]);
+    expect(["wf", "envs", "directory"].map(id => item(id).get(".rail-label").text())).toEqual(["工作流", "环境", "目录"]);
+  });
+
   it("渲染 5 个模块按钮，顺序与 SWITCH_VIEWS 一致，含语言标签", () => {
     const wrapper = mountRail("api", { workspaceOpened: true, onlineActive: false, apiSelected: false });
     const items = wrapper.findAll("button.rail-item").map((b) => b.attributes("data-testid"));

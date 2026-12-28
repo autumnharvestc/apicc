@@ -1,4 +1,5 @@
 import { evidenceStop } from "./evidenceStop.js";
+import { archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { createPinia, defineStore } from "pinia";
 import type { DebugInvocation, EvidenceIdentity, RunResult } from "@apicc/core";
 import type { CollectionLocator, ProjectLocator } from "../../../shared/locations.js";
@@ -38,6 +39,8 @@ export function useRunStore(api: ApiccApi, guardEvidence?: EvidenceDraftGuard) {
       resultEnvironmentId: undefined as string | null | undefined,
       summaries: [] as Array<RunSummaryDTO | StressRunSummaryDTO>,
       historyOpen: false,
+      historyRequest: 0,
+      historyFailure: undefined as ReturnType<typeof archiveReadFailureCode>,
       stressReport: null as StressReportDTO | null,
       target: null as CollectionLocator | null,
       targetRoot: null as string | null,
@@ -51,6 +54,10 @@ export function useRunStore(api: ApiccApi, guardEvidence?: EvidenceDraftGuard) {
         this.generation += 1;
         this.targetRoot = root;
         this.target = next;
+        this.summaries = [];
+        this.historyFailure = undefined;
+        this.stressReport = null;
+        if (!next) this.historyOpen = false;
         this.result = null;
         this.resultEnvironmentId = undefined;
         this.running = activeEvidence !== null || collectionInFlight;
@@ -113,8 +120,19 @@ export function useRunStore(api: ApiccApi, guardEvidence?: EvidenceDraftGuard) {
         if (attempt.runId) await api.debugCancel({ runId: attempt.runId });
       },
       async loadHistory() {
-        const generation = this.generation; const values = await api.runsList();
-        if (generation === this.generation) this.summaries = values.filter((value) => !value.projectId || value.projectId === this.target?.projectId);
+        const generation = this.generation, request = ++this.historyRequest;
+        const current = () => generation === this.generation && request === this.historyRequest;
+        try {
+          const values = await api.runsList();
+          if (!current()) return;
+          this.summaries = values.filter(value => !value.projectId || value.projectId === this.target?.projectId);
+          this.historyFailure = undefined;
+        } catch (error) {
+          if (!current()) return;
+          const reason = archiveReadFailureCode(error);
+          if (!reason) throw error;
+          this.historyFailure = reason;
+        }
       },
       async openRun(file: string): Promise<RunResult | StressReportDTO | null> {
         const generation = this.generation; const projectId = this.target?.projectId;

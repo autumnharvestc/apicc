@@ -237,13 +237,14 @@ test('review an existing pinned runtime package in a new SDK importer without tr
   git('init','--quiet');git('add','.');
   git('-c','user.name=fixture','-c','user.email=fixture@example.test','commit','-qm','base');
   const base=git('rev-parse','HEAD');
-  const controls=['packages/plugin-sdk/tests/contracts.test.ts','packages/cli/tests/cli-package.test.ts',
+  const inventory='scripts/tests/release-inventory.test.mjs';
+  const controls=[inventory,'packages/plugin-sdk/tests/contracts.test.ts','packages/cli/tests/cli-package.test.ts',
     'packages/cli/tests/create-plugin.test.ts','packages/cli/tests/platform-artifact.test.ts','packages/cli/tests/main.test.ts'];
   for(const path of controls){mkdirSync(join(root,path,'..'),{recursive:true});writeFileSync(join(root,path),'');}
-  const check=(text=header+extra+tail,version='7.8.5',reviewedInfrastructure,fields={})=>{
+  const check=(text=header+extra+tail,version='7.8.5',reviewedInfrastructure,fields={},available=controls)=>{
     const json=JSON.stringify({...primary,dependencies:{semver:version},...fields});
     writeFileSync(join(root,manifest),json);writeFileSync(join(root,lock),text);
-    return plan({root,base,changes:[lock,manifest],files:[manifest,lock,...controls],allAffected:true,
+    return plan({root,base,changes:[lock,manifest],files:[manifest,lock,...available],allAffected:true,
       content:{[lock]:hash(text),[manifest]:hash(json)},reviewedInfrastructure});
   };
   const first=check();
@@ -252,6 +253,10 @@ test('review an existing pinned runtime package in a new SDK importer without tr
   assert.deepEqual([approved.gaps,approved.blocked],[[],[]]);
   assert.ok(commands(approved).some(line=>line.includes('cli-package.test.ts')));
   assert.ok(commands(approved).some(line=>line.includes('contracts.test.ts')));
+  assert.ok(commands(approved).some(line=>line.includes(inventory)));
+  // Reviewing a pinned importer does not waive the release checks on its manifest.
+  const incomplete=check(undefined,undefined,first.reviewDigest,{},controls.filter(file=>file!==inventory));
+  assert.ok(incomplete.gaps.some(gap=>gap.includes(inventory)));
   assert.ok(check(undefined,undefined,first.reviewDigest,{description:'changed'}).blocked.length);
   assert.ok(!check(header+extra+tail.replace('fixture','changed')).reviewDigest);
   assert.ok(!check(header+extra+tail,'^7.8.5').reviewDigest);
@@ -280,6 +285,53 @@ test('CI161: deployment review binds to the baseline, exact files and bytes and 
   for (const path of ['deploy/other', 'pnpm-lock.yaml', 'Dockerfile']) {
     assert.ok(analyze([...changes, path], approved).blocked.some(b => b.includes(path)));
   }
+});
+
+test('deployment review covers only the seven additional templates, with no automatic approval', () => {
+  const cluster=['configmap.yaml','ingress.yaml','network-policy.yaml','service.yaml'].map(f=>'deploy/k8s/'+f);
+  const agent=['agent.env.example','bootstrap.yml','compose.yml'].map(f=>'deploy/runner-agent/'+f);
+  const paths=[...cluster,...agent], changes=[...paths,'deploy/docker-compose.yml'];
+  const content=Object.fromEntries(changes.map(f=>[f,hash('candidate '+f)]));
+  const opts={allAffected:true,base:'1'.repeat(40),content};
+  const first=analyze(changes,opts);
+  assert.ok(!first.reviewed && first.blocked.length);
+  assert.equal(first.reviewDigest,hash(JSON.stringify([opts.base,[...changes].sort().map(f=>[f,content[f]])])));
+  const approved={...opts,reviewedInfrastructure:first.reviewDigest};
+  const full=analyze([...changes].reverse(),approved);
+  assert.ok(full.reviewed);assert.deepEqual([full.blocked,full.gaps],[[],[]]);
+  const checks=commands(full);
+  assert.ok(checks.includes('node scripts/lib/affected/deployment.mjs'));
+  assert.ok(checks.some(cmd=>cmd.startsWith('docker compose ') && cmd.endsWith('config --quiet')));
+  const render=['normal','bootstrap'].map(mode=>'node scripts/lib/affected/runner-compose.mjs '+mode);
+  assert.deepEqual(checks.filter(cmd=>cmd.includes('runner-compose.mjs')),render);
+  for(const path of paths) {
+    const pre=analyze([path],opts);
+    assert.ok(pre.reviewDigest && !pre.reviewed && pre.blocked.some(b=>b.includes(path)));
+    const single=analyze([path],{...opts,reviewedInfrastructure:pre.reviewDigest});
+    assert.ok(single.reviewed);assert.deepEqual([single.blocked,single.gaps],[[],[]]);
+    for(const test of ['scripts/tests/recovery-layout.test.mjs','scripts/tests/deployment-templates.test.mjs']) {
+      assert.ok(single.tests[test].some(reason=>reason.includes(path)));
+      assert.ok(jobs(single).some(step=>step.tool==='node' && step.args[0]==='--test' && step.args.includes(test)));
+    }
+    assert.deepEqual(commands(single).filter(cmd=>cmd.includes('runner-compose.mjs')),agent.includes(path)?render:[]);
+    for(const digest of [undefined,hash('other')]) {
+      const stale=analyze(changes,{...approved,content:{...content,[path]:digest}});
+      assert.ok(!stale.reviewed && stale.blocked.length);
+    }
+  }
+  for(const override of [{base:'2'.repeat(40)},{allAffected:false},{quick:true},
+    {files:files.filter(f=>f!==agent[0])}]) {
+    const stale=analyze(changes,{...approved,...override});
+    assert.ok(!stale.reviewed && stale.blocked.length);
+  }
+  assert.ok(!analyze(paths,approved).reviewed);
+  for(const path of ['deploy/k8s/deployment.yaml','deploy/k8s/service.yml','deploy/k8s/service.yaml.bak',
+    'deploy/runner-agent/.env','deploy/runner-agent/compose.override.yml','deploy/runner-agent/private/compose.yml']) {
+    const mixed=analyze([...changes,path],{...approved,files:[...files,path],content:{...content,[path]:hash(path)}});
+    assert.ok(!mixed.reviewDigest && !mixed.reviewed && mixed.blocked.some(b=>b.includes(path)));
+  }
+  const absent=analyze(changes,{...approved,files:files.filter(f=>f!=='scripts/tests/deployment-templates.test.mjs')});
+  assert.ok(absent.gaps.some(g=>g.includes('deployment-templates.test.mjs')));
 });
 
 test('CI161: conditional schedule and CLI files get dedicated real server and image batches', async t => {

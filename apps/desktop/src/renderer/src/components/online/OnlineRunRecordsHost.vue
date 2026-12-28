@@ -14,7 +14,7 @@ import type { NotificationPosition, OnlineRunPane } from "../../stores/onlineSch
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { RunRecord } from "../../stores/onlineExecution.js";
 import type { AiStore } from "../../stores/ai.js";
-import { recordTime, useRecordMessages } from "../../execution/recordMessages.js";
+import { recordTime, useHistoryReadMessage, useRecordMessages } from "../../execution/recordMessages.js";
 import { jobRecordFacts, shortRecordId } from "../../execution/recordFacts.js";
 import StressFleetStatus from "./StressFleetStatus.vue";
 import RunWorkbench from "../RunWorkbench.vue";
@@ -38,8 +38,8 @@ const e = computed(() => props.online.execution), schedules = computed(() => pro
 const scopesMatch = (a?: OnlineExecutionContext | null,b?: OnlineExecutionContext | null) => !!a && !!b && a.serverId === b.serverId && a.ownerId === b.ownerId && a.scope.workspaceId === b.scope.workspaceId && a.scope.groupId === b.scope.groupId && a.scope.projectId === b.scope.projectId;
 const sameMember = (a: OnlineExecutionContext,b?: OnlineExecutionContext | null) => !!b && a.serverId === b.serverId && a.ownerId === b.ownerId && a.scope.workspaceId === b.scope.workspaceId;
 const position = ref<"schedules" | null>(null), issue = ref(""), list = ref<HTMLElement>();
-const pending = ref(0);
-const loading = computed(() => pending.value > 0);
+const loading = computed(() => e.value.listLoading);
+let listRead = 0;
 let intent = 0;
 const workbench = useWorkbenchPosition(() => JSON.stringify(e.value.context));
 provide(workbenchPositionKey, workbench);
@@ -139,7 +139,23 @@ const rows = computed(() => {
 });
 const facet = (row:Row)=>({ kind:row.kind ? code(row.kind) : "", location:row.position, state:row.state, verdict:code(row.verdict), time:row.time });
 const visible = computed(()=>rows.value.filter(row=>matchesRecord(workbench.value,facet(row),[row.name,row.key,row.targetId])));
-async function earlier() { try {await e.value.loadEarlier();} catch(error) {props.reportError(error);} }
+const inspecting = computed(() => !!selected.value && !hideDetail.value);
+const errorOnly = computed(() => !selected.value && !!e.value.error);
+// A filtered-out report stays mounted. Only publish the list issue here if
+// the execution panel is hidden or already showing a different error.
+const listMessage = useHistoryReadMessage();
+const hiddenListError = computed(() => {
+  const error = e.value.listError;
+  if (!error || ((errorOnly.value || inspecting.value) && e.value.error === error)) return "";
+  return listMessage(error, e.value.historyReadKind);
+});
+const listOnly = computed(() => !inspecting.value && !errorOnly.value && (loading.value || !visible.value.length));
+const showEmpty = computed(() => !loading.value && !inspecting.value && !issue.value && !errorOnly.value && !hiddenListError.value &&
+  !e.value.busy && !visible.value.length);
+async function earlier() {
+  // The store retains any current failure with the list and clears it on retry.
+  try { await e.value.loadEarlier(); } catch { /* keep unrelated report errors intact */ }
+}
 watch(visible,items=>{
   if (props.pane==="records" && selectedKey.value && !hideDetail.value && rows.value.some(row=>row.key===selectedKey.value)
     && !items.some(row=>row.key===selectedKey.value)) { workbench.value.onlineRecord=null; hideDetail.value=true; }
@@ -163,15 +179,15 @@ watch(() => [selectedLocal.value?.runId, selectedLocal.value?.pending] as const,
   const run = selectedLocal.value;
   if (run && id === previous && wasPending && !pending && !run.localReport) void recoverLocal(run);
 });
-async function refreshRecords() {
-  const run = selectedLocal.value;
-  pending.value++;
-  try { await e.value.refresh(); if (run && selectedLocal.value === run) await recoverLocal(run); }
-  finally { pending.value--; }
+async function refreshRecords(recover = false) {
+  const run = recover && selectedLocal.value, read = ++listRead;
+  await e.value.refresh();
+  if (read === listRead && run && selectedLocal.value === run) await recoverLocal(run);
 }
-watch(() => [props.active && props.pane === "records" && e.value.visible && e.value.context ? JSON.stringify(e.value.context) : "", hideDetail.value] as const,
-  ([owner, listOnly], previous) => {
-    if (owner && (owner !== previous?.[0] || listOnly && !previous?.[1])) { pending.value++; void e.value.refresh().finally(() => { pending.value--; }); }
+watch(() => [props.active && props.pane === "records" && e.value.visible ? e.value.context : null, hideDetail.value] as const,
+  ([owner, returned], previous) => {
+    if (!owner) listRead++;
+    else if (owner !== previous?.[0] || returned && !previous?.[1]) void refreshRecords();
   }, { immediate: true, flush: "post" });
 async function cancelRow(row: Row) {
   const context = e.value.context;
@@ -418,24 +434,30 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
   <RunWorkbench online :pane="pane" data-testid="online-run-host" @navigate="changePane">
     <p v-if="issue" role="alert">{{ issue }}</p>
     <OnlineRunLaunch v-if="pane==='launch'" :execution="e" :adapter="adapter" :read-only="readOnly" :dirty-stress-plan-id="dirtyStressPlanId" :report-error="reportError" @records="inspectLaunch" />
-    <div v-show="pane==='records'" class="records-layout" :class="{inspecting:!!selected && !hideDetail}" data-testid="online-run-records"><aside ref="list" class="record-list" @scroll="!loading && (workbench.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop)">
+    <div v-show="pane==='records'" class="records-layout" :class="{ inspecting, 'list-only': listOnly, 'record-error-only': errorOnly }" data-testid="online-run-records"><aside ref="list" class="record-list" @scroll="!loading && (workbench.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop)">
       <header class="record-heading"><h2>{{ t('runImprovements.records') }}</h2><div class="record-tools">
-        <button :aria-label="t('onlineExecution.refreshNow')" @click="refreshRecords">{{ msg("refresh") }}</button>
+        <button :aria-label="t('onlineExecution.refreshNow')" @click="refreshRecords(true)">{{ msg("refresh") }}</button>
         <details class="list-settings"><summary>{{ t('runRecords.settings') }}</summary><div><p>{{ msg("recent") }}</p><p>{{ msg("session") }}</p>
           <label>{{ t("onlineExecution.refresh") }} <input type="number" min="1" max="2147483647" :value="e.statusRefreshMs" @change="event => { try {e.setRefreshMs(Number((event.target as HTMLInputElement).value))} catch(err){reportError(err)} }" /> ms</label></div></details>
       </div></header>
       <RecordFilters :position="workbench" :items="rows.map(facet)" online />
       <p v-if="loading" class="record-loading" role="status">{{ t('onlineExecution.loading') }}</p>
-      <div v-else-if="!rows.length" class="record-empty">
+      <p v-else-if="hiddenListError" class="record-issue" role="alert">{{ hiddenListError }}</p>
+      <div v-else-if="showEmpty && !rows.length" class="record-empty">
         <span class="empty-icon" aria-hidden="true"><InboxOutlined /></span>
         <p>{{ msg("noRecords") }}</p>
         <button class="record-primary" @click="changePane('launch')">{{ msg("launch") }}</button>
       </div>
-      <p v-else-if="!visible.length">{{ t("testPresentation.noMatches") }}</p>
-      <table v-else class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('stressReportUi.duration') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
+      <p v-else-if="showEmpty">{{ t("testPresentation.noMatches") }}</p>
+      <table v-if="!loading && visible.length" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('stressReportUi.duration') }}</th><th>{{ t('runRecords.status') }}</th><th>{{ t('runRecords.conclusion') }}</th><th>{{ t('onlineExecution.actions') }}</th></tr></thead>
         <tbody><tr v-for="row in visible" :key="row.key" class="record-row" :aria-current="row.key===selectedKey" :data-record="row.key" @click="choose(row)">
           <th scope="row"><button class="record-link" :title="[row.name,row.job?.jobId ?? row.run?.runId,row.targetId].filter(Boolean).join(' · ')" @click.stop="choose(row)"><strong v-if="row.trial">{{ t("stressTrust.trial") }} · </strong>{{ row.name }}</button><span class="record-location" :title="row.position">{{ row.position }}</span></th>
-          <td class="record-time"><time v-if="row.time !== undefined" :title="recordTime(row.time,locale)" :datetime="String(row.time)"><span v-if="row.timeKind" class="record-time-kind">{{ msg(row.timeKind) }}</span>{{ recordTime(row.time,locale,true) }}</time><template v-else>{{ msg('notRecorded') }}</template></td>
+          <td class="record-time">
+            <time v-if="row.time != null && Number.isFinite(new Date(row.time).getTime())" :title="recordTime(row.time,locale)" :datetime="String(row.time)">
+              <span v-if="row.timeKind" class="record-time-kind">{{ msg(row.timeKind) }}</span>{{ recordTime(row.time,locale,true) }}<span class="record-time-zone" aria-hidden="true">&nbsp;UTC</span>
+            </time>
+            <template v-else>{{ msg('notRecorded') }}</template>
+          </td>
           <td class="record-elapsed num">{{ row.elapsedMs === undefined ? '—' : formatElapsed(row.elapsedMs) }}</td>
           <td><span class="pill" :class="row.tone ? 'pill-' + row.tone : ''">{{ row.state }}</span></td>
           <td><span v-if="row.verdict" class="verdict" :data-verdict="row.verdict">{{ code(row.verdict) }}</span><template v-else>—</template></td>
@@ -444,8 +466,8 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
             <button v-else class="view-record" @click.stop="choose(row)">{{ t('runRecords.details') }}</button></td>
         </tr></tbody>
       </table>
-      <button v-if="e.olderCursor" data-testid="records-more" :disabled="e.loadingOlder" @click="earlier">{{ t("runImprovements.earlier") }}</button>
-    </aside><article class="record-detail">
+      <button v-if="e.olderCursor" data-testid="records-more" :disabled="loading || e.loadingOlder" @click="earlier">{{ t("runImprovements.earlier") }}</button>
+    </aside><article v-show="!listOnly" class="record-detail">
       <button v-if="selected && !selectedRow && !hideDetail" class="record-back" @click="returnList">{{msg("back")}}</button>
       <header v-if="selectedRow && !hideDetail" class="record-heading"><h2 :title="selectedRow.targetId">{{ selectedRow.name }}</h2>
         <span v-if="selectedRow.trial" class="pill pill-warn">{{ t("stressTrust.trial") }}</span>
@@ -457,7 +479,7 @@ const dirty = computed(() => props.adapter.editor.dirty || props.adapter.testing
         <span v-if="selectedRow.verdict" class="verdict" :data-verdict="selectedRow.verdict">{{ code(selectedRow.verdict) }}</span>
         <button class="record-back" @click="returnList">{{ msg("back") }}</button></header>
       <StressFleetStatus v-if="!hideDetail && selectedJob && pane==='records'" :execution="e" :job="selectedJob" />
-      <p v-if="hideDetail || !selected">{{ msg("pick") }}</p><OnlineExecutionPanel :suite-replay="readOnly ? undefined : replaySuiteRow" :report-visible="active && pane==='records' && !hideDetail && !!selected" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="!hideDetail && (selected || e.error)" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
+      <p v-if="!inspecting && !listOnly && !errorOnly">{{ msg("pick") }}</p><OnlineExecutionPanel :suite-replay="readOnly ? undefined : replaySuiteRow" :report-visible="active && pane==='records' && inspecting" :project-locator="e.project && e.context && !e.projectAccessLost ? adapter.locator() : undefined" @locate="emit('locate',$event)" v-show="inspecting || errorOnly" :execution="e" report-only :ai="ai" @collaboration="emit('collaboration',$event)" />
     </article></div>
     <OnlineSchedulesPanel v-if="pane==='schedules'" :execution="e" :schedules="schedules" :draft-dirty="dirty" @report="scheduleReport" />
     <OnlineNotificationsPanel v-if="pane==='notifications'" :schedules="schedules" :jobs="e.jobs" @navigate="notification" />

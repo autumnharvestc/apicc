@@ -152,6 +152,9 @@ export function createAiStore(deps: {
   let choiceInput: AiPrepareInput | null = null;
   let releaseBusinessProgress: (() => void) | null = null;
   let assistanceIsCurrent: (() => boolean) | null = null;
+  let reportSourceCurrent: (() => boolean) | undefined;
+  let analysisReturn: { evidenceId: string; current: () => boolean } | undefined;
+  let returnRequest = 0;
   let authorisedEvidence: readonly AiEvidence[] = [];
   let locateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[], index?: number) => void) | undefined;
   let canLocateReportEvidence: ((evidence: AiEvidence, authorised: readonly AiEvidence[], index?: number) => boolean) | undefined;
@@ -193,7 +196,10 @@ export function createAiStore(deps: {
       && current.sourceVersion === target.sourceVersion
       && sameLocator(current.locator, target.locator);
   };
-  const clearSuggestions = (state: { suggestions: AiSuggestedCase[] | null; selectedIds: string[]; drawerOpen: boolean; outboundPreview: unknown; businessResult: AiBusinessResultDto | null; contentChoices: AiChoicesDto | null; reviewedScripts: string[]; includedScripts: string[]; replacements: string[]; onlineScripts: boolean }): void => {
+  const clearSuggestions = (state: { suggestions: AiSuggestedCase[] | null; selectedIds: string[]; drawerOpen: boolean; outboundPreview: unknown; businessResult: AiBusinessResultDto | null; contentChoices: AiChoicesDto | null; reviewedScripts: string[]; includedScripts: string[]; replacements: string[]; onlineScripts: boolean; returnedEvidenceId: string }): void => {
+    reportSourceCurrent = undefined;
+    analysisReturn = undefined;
+    state.returnedEvidenceId = "";
     state.suggestions = null;
     state.selectedIds = [];
     state.reviewedScripts = []; state.includedScripts = []; state.replacements = []; state.onlineScripts = false;
@@ -206,6 +212,7 @@ export function createAiStore(deps: {
   };
   return defineStore("ai", {
     state: () => ({
+      returnedEvidenceId: "",
       // —— 配置（对话框）——
       configDialogOpen: false,
       settings: null as AiSettingsView | null,
@@ -527,13 +534,15 @@ export function createAiStore(deps: {
         const source: AiSourceRef = JSON.parse(JSON.stringify(input.source));
         const sourceVersion = deps.getSourceVersion?.() ?? null;
         const content = JSON.stringify(input.displayed);
-        const current = () => !!capturedRoot && getContext().root === capturedRoot && (source.kind === 'online' || !getContext().readOnly)
+        const sameSource = () => !!capturedRoot && getContext().root === capturedRoot && (source.kind === 'online' || !getContext().readOnly)
           && (source.kind !== 'online' || !deps.getSource || samePublicValue(deps.getSource(), source))
           && (deps.getSourceVersion?.() ?? null) === sourceVersion
-          && (this.settings?.revision ?? null) === revision && JSON.stringify(input.displayed) === content && (input.isCurrent?.() ?? true);
+          && (this.settings?.revision ?? null) === revision && JSON.stringify(input.displayed) === content;
+        const current = () => sameSource() && (input.isCurrent?.() ?? true);
         const requestGeneration = ++suggestionGeneration;
         clearSuggestions(this);
         if (!current()) { this.staleReport(); return; }
+        reportSourceCurrent = sameSource;
         locateReportEvidence = input.locateEvidence; canLocateReportEvidence = input.canLocateEvidence;
         this.suggestLoading = true; this.error = null; this.outboundPreview = null; this.businessResult = null; this.suggestions = null; this.selectedIds = []; this.drawerOpen = true;
         this.businessError = null; this.businessPurpose = 'report-analysis';
@@ -738,9 +747,44 @@ export function createAiStore(deps: {
         const evidence = authorisedEvidence.find(item => item.id === id);
         return !!evidence && !!canLocateReportEvidence?.(evidence, authorisedEvidence, index);
       },
-      returnToAnalysis() {
-        if (this.businessResult?.purpose !== "report-analysis") return;
-        if (!assistanceIsCurrent?.()) { this.staleReport(); return; }
+      // Capture while the evidence owner is still mounted. Only an actual
+      // navigation away from it may detach an already completed analysis.
+      rememberAnalysisReturn(id: string, captureAccess: (source: AiSourceRef, reports: AiReportRef[]) => () => boolean, index?: number) {
+        const result = this.businessResult, choicesId = this.contentChoices?.choicesId;
+        const selection = choiceInput?.selection, sourceCurrent = reportSourceCurrent, generation = suggestionGeneration;
+        if (!this.canLocateEvidence(id, index) || result?.purpose !== "report-analysis" || !choicesId || !sourceCurrent ||
+            selection?.business.purpose !== "report-analysis") return;
+        const { report, baseline } = selection.business;
+        const access = captureAccess(selection.source, baseline ? [report, baseline] : [report]);
+        const current = () => generation === suggestionGeneration && result === this.businessResult &&
+          choicesId === this.contentChoices?.choicesId && access() && sourceCurrent();
+        if (!current()) return;
+        return { access: current, depart: () => {
+          if (!current()) return false;
+          analysisReturn = { evidenceId: id, current };
+          return true;
+        } };
+      },
+      interruptAnalysisReturn() { returnRequest++; },
+      async returnToAnalysis(stillHere: () => boolean = () => true) {
+        const result = this.businessResult, visit = analysisReturn, generation = suggestionGeneration;
+        if (result?.purpose !== "report-analysis") return;
+        const choicesId = choiceInput?.choicesId;
+        const current = () => choicesId === this.contentChoices?.choicesId &&
+          (visit ? visit.current() : !!assistanceIsCurrent?.());
+        if (!choicesId || !current()) { this.staleReport(); return; }
+        const request = ++returnRequest;
+        let verified = false;
+        try {
+          // The original host catalog rechecks owner, project, permissions,
+          // settings and every report digest. It cannot start an AI operation.
+          const page = await api.aiReadChoicesPage({ choicesId, section: "evidence", limit: 1 });
+          verified = page.choicesId === choicesId && page.section === "evidence";
+        } catch { /* A removed report or revoked grant must stay inaccessible. */ }
+        if (request !== returnRequest || generation !== suggestionGeneration || analysisReturn !== visit ||
+            this.businessResult !== result || !stillHere()) return;
+        if (!verified || !current()) { this.staleReport(); return; }
+        this.returnedEvidenceId = visit && !assistanceIsCurrent?.() ? visit.evidenceId : "";
         this.drawerOpen = true;
       },
 

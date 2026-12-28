@@ -3,6 +3,7 @@ import { useReportGuard } from "../ai/reportGuard.js";
 import RunRevisionLink from "./RunRevisionLink.vue";
 import ModuleStopSummary from "./ModuleStopSummary.vue";
 import { observationLocator } from "../ai/observationLocator.js";
+import { archiveReadFailure, archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 import RecordFilters from "./RecordFilters.vue";
 import { matchesRecord, clearRecordFilters, timestamp } from "../execution/recordFilters.js";
@@ -57,6 +58,9 @@ const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false
 const root = ref<HTMLElement>();
 /** 列表筛选：即时过滤，不改 store 数据。 */
 const savedCases = shallowRef<CaseRunRecord[]>([]);
+const archiveIssue = ref(""), caseIssue = ref(false);
+const archiveMessage = computed(() => archiveReadFailure(archiveIssue.value, locale.value) ?? msg("readFailed"));
+const inspectingPending = ref(false);
 type CaseRow = {kind:"case"; file:string; startedAt:string; task:CaseRunRecord};
 type Item = RunSummary | CaseRow;
 function chooseRecord(row:Item) {
@@ -133,6 +137,14 @@ function label(code?: string) {
 }
 const launchLabel = useLaunchMessages();
 const pending = computed(() => position.value.pendingLocalLaunch);
+watch(() => pending.value?.token, () => { inspectingPending.value = false; }, { flush: "sync" });
+// A failed inventory cannot confirm an upload fingerprint. Keep a previously
+// opened detail intact without offering an unverified row or a stale count.
+const displayed = computed(() => uploadLookup.value && archiveIssue.value ? [] : visible.value);
+const listOnly = computed(() => !selected.value && !pending.value &&
+  !displayed.value.some(row => row.kind !== "case" || !!row.task.historyId));
+const showEmpty = computed(() => !loading.value && !issue.value && !archiveIssue.value && !caseIssue.value && !selected.value &&
+  !pending.value && !ownRerun.value && !visible.value.length);
 function selectObservation(index:number) {
   const row = runReport.value?.cases[index], file = selected.value?.file, key = context.value;
   const proof = row && observationLocator(row);
@@ -172,9 +184,10 @@ const facts = computed(() => {
       ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
     elapsed };
 });
-function closeDetail() { requestedFile = ""; detailGeneration++; selected.value = null; report.value = null; issue.value = ""; rerunTarget.value = null; }
+function closeDetail() { requestedFile = ""; inspectingPending.value = false; detailGeneration++; selected.value = null; report.value = null; issue.value = ""; rerunTarget.value = null; }
 async function open(row: RunSummary) {
   requestedFile = "";
+  inspectingPending.value = false;
   const token = ++detailGeneration;
   position.value.localRecord = { file: row.file, digest: row.archiveDigest, legacy: ownership(row) === "legacy" };
   selected.value = row; selectedFile.value = row.file; report.value = null; issue.value = ""; rerunTarget.value = null;
@@ -193,14 +206,19 @@ async function refresh(file?: string | null, background = false) {
     clearRecordFilters(position.value);
     requestedFile = file;
   }
-  const token = ++listGeneration, detail = detailGeneration;
+  const token = ++listGeneration, detail = detailGeneration, navigation = requestedFile;
   loading.value = true;
-  if (!background || requestedFile || !selected.value) issue.value = "";
+  caseIssue.value = false;
+  if (!selected.value) issue.value = "";
   try {
     const [values, cases] = await Promise.all([props.run.readArchiveList(),
-      props.run.readCaseRuns?.(props.workspace.root!,props.project).catch(error=>{if(token===listGeneration) props.reportError(error);return [];}) ?? []]);
+      props.run.readCaseRuns?.(props.workspace.root!,props.project).catch(() => {
+        if (token === listGeneration) caseIssue.value = true;
+        return [];
+      }) ?? []]);
     if(token===listGeneration) savedCases.value=cases;
     if (token !== listGeneration) return;
+    archiveIssue.value = "";
     // Keep the keyboard return marker only for the same verified archive.
     if (!selected.value && selectedFile.value) {
       const focused = rows.value.find(row => row.file === selectedFile.value);
@@ -226,12 +244,15 @@ async function refresh(file?: string | null, background = false) {
     await nextTick();
     if (token === listGeneration && list.value) list.value.scrollTop = position.value.recordScrollTop;
   } catch (e) {
-    if (token === listGeneration && detail === detailGeneration) issue.value = e instanceof Error ? e.message : String(e);
+    // A superseded one-shot lookup no longer owns the list. An ordinary list
+    // retry still does, even when the user has since opened another detail.
+    if (token === listGeneration && (!navigation || (requestedFile === navigation && detail === detailGeneration)))
+      archiveIssue.value = archiveReadFailureCode(e) ?? (e instanceof Error ? e.message : String(e));
   }
   finally { if (token === listGeneration) { requestedFile = ""; loading.value = false; } }
 }
 watch([context, () => props.file], ([key, file], previous) => {
-  if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; savedCases.value=[]; legacyOpen.value = false; baseline.value = ""; }
+  if (previous?.[0] !== key) { closeDetail(); archiveIssue.value = ""; selectedFile.value = ""; rows.value = []; savedCases.value=[]; legacyOpen.value = false; baseline.value = ""; }
   // Consume the one-shot navigation before any lookup can fail or be superseded.
   // Only the digest-bound selection may be restored on a later mount.
   if (file && file !== previous?.[1]) {
@@ -308,9 +329,11 @@ function locateCase(index: number) {
   });
 }
 function inspectPending() {
+  if (!pending.value) return;
   selectedFile.value = "";
   position.value.localRecord = null;
   closeDetail();
+  inspectingPending.value = true;
 }
 function returnList() {
   position.value.localRecord = null;
@@ -320,7 +343,7 @@ function returnList() {
 const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runReport.value.trace, null, 2) : '');
 </script>
 <template>
-  <section ref="root" class="records-layout" :class="{inspecting:!!selected}" data-testid="local-run-records">
+  <section ref="root" class="records-layout" :class="{ inspecting: !!selected || inspectingPending, 'list-only': listOnly }" data-testid="local-run-records">
     <aside ref="list" class="record-list" @scroll="position.recordScrollTop = ($event.currentTarget as HTMLElement).scrollTop">
       <header class="record-heading"><h2>{{ t("runImprovements.records") }}</h2><div class="record-tools">
         <button :aria-label="msg('refresh')" :title="msg('refresh')" @click="refresh()" :disabled="loading">{{ msg("refresh") }}</button>
@@ -331,29 +354,37 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
       </div>
       <button v-else-if="rerunArchive" data-testid="record-rerun-open" @click="refresh(rerunArchive)">{{ t('caseEvidence.openRerun') }}</button>
       <RecordFilters :position="position" :items="items.map(facet)" />
+      <p v-if="archiveIssue" role="alert" class="record-issue">{{ archiveMessage }}</p>
       <p v-if="issue && !selected" role="alert" class="record-issue">{{ issue }}</p>
-      <p v-if="uploadLookup && !loading" role="status">{{ t('collaboration.uploadOrigin.matches',{count:visible.length}) }}</p>
+      <p v-else-if="caseIssue" role="alert" class="record-issue">{{ msg("caseReadFailed") }}</p>
+      <p v-if="uploadLookup && !loading && !archiveIssue" role="status">{{ t('collaboration.uploadOrigin.matches',{count:visible.length}) }}</p>
       <p v-if="loading" class="record-loading" role="status">{{ t('runReports.loading') }}</p>
-      <template v-if="!loading && !items.length && !position.pendingLocalLaunch"><div class="record-empty">
+      <div v-if="showEmpty && !items.length" class="record-empty">
         <HistoryOutlined class="empty-icon" aria-hidden="true" />
         <p>{{ msg("noRecords") }}</p>
         <button class="record-primary" @click="emit('launch')">{{ msg("launch") }}</button>
-      </div></template>
-      <div v-else-if="!loading && !visible.length && !pending" class="record-empty"><FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ t('testPresentation.noMatches') }}</p></div>
-      <table v-if="visible.length || pending" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
+      </div>
+      <div v-else-if="showEmpty" class="record-empty"><FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ t('testPresentation.noMatches') }}</p></div>
+      <table v-if="displayed.length || pending" class="record-table"><thead><tr><th>{{ t('onlineExecution.task') }}</th><th>{{ t('reportPresentation.kind') }}</th><th>{{ t('runRecords.time') }} · UTC</th><th>{{ t('runRecords.conclusion') }}</th></tr></thead>
         <tbody>
         <tr v-if="pending" class="record-row" data-testid="pending-record" :key="pending.token" @click="inspectPending" :aria-current="!selected">
           <th scope="row"><button class="record-link" @click.stop="inspectPending">{{ pending.name }}</button></th>
           <td><span class="record-kind">{{ launchLabel(pending.kind) }}</span></td>
-          <td class="record-time">{{ recordTime(new Date(pending.started).toISOString(),locale,true) }}</td>
+          <td class="record-time" :title="recordTime(pending.started,locale)">
+            <template v-if="Number.isFinite(new Date(pending.started).getTime())">{{ recordTime(pending.started,locale,true) }}<span class="record-time-zone" aria-hidden="true">&nbsp;UTC</span></template>
+            <template v-else>{{ msg("notRecorded") }}</template>
+          </td>
           <td>{{ t(pending.stopping ? 'runImprovements.stopping' : 'runImprovements.active') }}</td>
         </tr>
-        <tr v-for="row in visible" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="chooseRecord(row)">
+        <tr v-for="row in displayed" :key="row.file" class="record-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="chooseRecord(row)">
           <th scope="row"><span v-if="row.kind==='case' && !row.task.historyId">{{ title(row) }} · {{ t(row.task.historyUncertain ? 'runImprovements.uncertain' : 'runImprovements.session') }}
             <small v-if="row.task.counts">{{ t('runImprovements.counts',row.task.counts) }}</small></span>
             <button v-else class="record-link" :data-testid="row.kind==='case' ? 'case-run-record' : undefined" :title="title(row)" @click.stop="chooseRecord(row)">{{ title(row) }}</button></th>
           <td><span class="record-kind">{{ kind(row) }}</span></td>
-          <td class="record-time" :title="recordTime(row.startedAt,locale)">{{ recordTime(row.startedAt,locale,true) ?? msg("notRecorded") }}</td>
+          <td class="record-time" :title="recordTime(row.startedAt,locale)">
+            <template v-if="Number.isFinite(Date.parse(row.startedAt))">{{ recordTime(row.startedAt,locale,true) }}<span class="record-time-zone" aria-hidden="true">&nbsp;UTC</span></template>
+            <template v-else>{{ msg("notRecorded") }}</template>
+          </td>
           <td><span class="verdict" :data-verdict="verdictCode(row)">{{ verdict(row) }}</span></td>
         </tr></tbody></table>
       <details v-if="legacy.length" :open="legacyOpen" @toggle="legacyOpen = ($event.target as HTMLDetailsElement).open">
@@ -361,17 +392,18 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
         <button v-for="row in legacy" :key="row.file" class="record-row legacy-row" :data-file="row.file" :aria-current="selectedFile === row.file" @click="open(row)"><strong>{{ title(row) }}</strong><small>{{ row.file }}</small><small>{{ recordTime(row.startedAt,locale) }}</small></button>
       </details>
     </aside>
-    <article ref="container" class="record-detail" @click.capture="rememberFocus">
+    <article v-show="!listOnly" ref="container" class="record-detail" @click.capture="rememberFocus">
       <p v-if="issue && selected" role="alert" class="record-issue">{{ issue }}</p>
       <template v-if="!selected && pending">
-        <header class="record-heading"><h2>{{ pending.name }}</h2></header>
+        <header class="record-heading"><h2>{{ pending.name }}</h2>
+          <button v-if="inspectingPending" class="record-back" @click="returnList">{{ msg("back") }}</button></header>
         <dl class="record-facts">
           <div><dt>{{ launchLabel("environment") }}</dt><dd>{{ pending.environment ?? t("editor.noEnv") }}</dd></div>
           <div><dt>{{ msg("position") }}</dt><dd>{{ t("onlineExecution.local") }}</dd></div>
           <div><dt>{{ t("onlineExecution.state") }}</dt><dd>{{ t(pending.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</dd></div>
         </dl>
       </template>
-      <div v-else-if="!selected" class="record-empty">
+      <div v-else-if="!selected && !listOnly" class="record-empty">
         <FileSearchOutlined class="empty-icon" aria-hidden="true" /><p>{{ msg("pick") }}</p></div>
       <template v-if="selected">
         <header class="record-heading"><h2>{{ title(selected) }}</h2><span class="verdict" :data-verdict="verdictCode(selected)">{{ verdict(selected) }}</span>

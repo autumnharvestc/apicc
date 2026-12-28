@@ -1,6 +1,6 @@
 {
   "name": "@apicc/plugin-sdk",
-  "version": "0.1.0",
+  "version": "0.1.1-alpha",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -8,7 +8,7 @@
     "./importer": { "types": "./dist/httpImport.d.ts", "default": "./dist/httpImport.js" },
     "./testing": { "types": "./dist/testing.d.ts", "default": "./dist/testing.js" }
   },
-  "files": ["dist", "README.md", "LICENSE"],
+  "files": ["dist", "README.md", "LICENSE", "NOTICE"],
   "engines": { "node": ">=22.19.0" },
   "dependencies": { "semver": "7.8.5" },
   "scripts": {

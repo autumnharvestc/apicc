@@ -36,7 +36,7 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const position = useWorkbenchPosition();
-const search = computed({ get: () => position.value.testSearch, set: text => { position.value.testSearch = text; } });
+const search = computed({ get: () => position.value.testSearch[props.pane], set: text => { position.value.testSearch[props.pane] = text; } });
 const list = ref<HTMLElement>();
 const revealed = ref<ApiLocator | null>(props.reveal ? props.activeApiLocator : null);
 watch(search, () => { revealed.value = null; });
@@ -53,7 +53,7 @@ function dirtyLabel(kind:"suite"|"dataset",id:string){
   return s && ((s.dirty && s[kind]?.id===id) || s.otherDrafts?.().some(d=>d.kind===kind && d.asset.id===id)) ? " · "+t("testing.unsaved") : "";
 }
 const assetRows = computed(() => props.pane === "datasets"
-  ? (props.testing?.view?.datasets ?? []).map(item => ({ id: item.id, name: item.name, summary: t("testAssets.rowCount", { rows: item.rows.length, columns: item.columns.length })+dirtyLabel("dataset",item.id) }))
+  ? (props.testing?.view?.datasets ?? []).map(item => ({ id: item.id, name: item.name, summary: t("testAssets.rowCount", { rows: t('quality.datasetRows', item.rows.length), columns: t('quality.datasetColumns', item.columns.length) })+dirtyLabel("dataset",item.id) }))
   : (props.testing?.view?.suites ?? []).map(item => ({ id: item.id, name: item.name, summary: (item.selection.kind==="explicit"?t("quality.entries",{n:item.selection.entries.length}):t("testing.query")) + (props.testing?.lastVerdict?.(item.id) ? " · "+t("executionLabels."+props.testing.lastVerdict(item.id)) : "") + dirtyLabel("suite",item.id) })));
 const filteredAssets = computed(() => assetRows.value.filter(item => matches(item.name)));
 /* 仅当前项目的资产可列出：切换项目后旧清单不残留 */
@@ -255,6 +255,9 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
 .method[data-method="DELETE"] { color: var(--workbench-method-delete); }
 .asset-icon { flex: none; display: inline-flex; font-size: 13px; color: var(--text-subtle); }
 .test-side .asset-entry.active .asset-icon { color: var(--accent); }
+.test-side .api-item.asset-entry { height:auto; min-height:38px; padding-block:4px; display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 6px; }
+.asset-entry .asset-icon { grid-row:span 2; }
+.asset-entry .asset-meta { grid-column:2; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .asset-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-meta { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
 .scenario-row { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 5px; border-inline-start: 3px solid transparent; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }

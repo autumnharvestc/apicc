@@ -284,6 +284,7 @@ describe("credential and device controls", () => {
     expect(page.text()).toMatch(/失效|Inactive/i);
     expect(page.text()).toMatch(/桌面|Desktop/i);
     expect(page.text()).not.toContain("tok-abc123");
+    expect(page.get("[data-testid=device-tag-two]").text()).toContain("two");
     expect(page.find("[data-testid=revoke-two]").exists()).toBe(false);
   });
 });

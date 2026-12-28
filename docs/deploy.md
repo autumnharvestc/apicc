@@ -7,7 +7,7 @@ apicc 服务端为单容器架构：API 与管理后台同进程（管理后台�
 
 ## 前置要求
 
-- Docker（含 compose v2）或单节点 k8s 集群（k3s / minikube / Docker Desktop 内置 k8s）。
+- Docker（含 Compose v2.24 以上）或单节点 k8s 集群（k3s / minikube / Docker Desktop 内置 k8s）。
 - 桌面端（Electron 应用）用于连接与验证远程模式。
 
 ## 快速开始（docker compose）
@@ -19,17 +19,17 @@ apicc 服务端为单容器架构：API 与管理后台同进程（管理后台�
 cp deploy/.env.example deploy/.env
 
 # 2. 构建并启动（首次构建含前端与 jar 编译，耗时数分钟）
-docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml up -d --build --wait --wait-timeout 180
 
 # 3. 就绪探测
-curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
+curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
+  --connect-timeout 3 --max-time 5 http://localhost:8080/api/v1/ping    # {"status":"ok"}
 
 # 4. 打开管理后台
 #    浏览器访问 http://localhost:8080/ ，用 deploy/.env 中的管理员账号登录
 ```
 
-数据持久化在命名卷 `apicc-data` 中，`docker compose down` 不会删除数据；
-需要彻底重置时执行 `docker compose -f deploy/docker-compose.yml down -v`。
+数据持久化在 Compose 项目的命名卷中，逻辑名为 `apicc-data`。请按[数据与备份](#数据与备份)查实际挂载。日常升级及备份保留原卷，不使用删除卷的选项。
 
 ## 首次登录与管理员账号
 
@@ -44,7 +44,18 @@ curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
 
 1. 桌面端顶栏「在线模式」按钮（或主页「管理服务器」）打开连接对话框；
 2. 添加服务器，远程地址填 `https://api.example.com`，本机回环验证可用 `http://localhost:8080`；
-3. 用管理员账号登录，选择团队工作区打开进入在线模式（浏览/编辑工作区内容）。
+3. 登录后选择工作区。回环 HTTP 可验证账号和目录连接，后续能力另受传输、权限和部署约束。
+
+| 入口 | 回环 HTTP | 受信 HTTPS |
+| --- | --- | --- |
+| 浏览器管理台 | 仅本机开发，使用 localhost 或回环地址 | 远程必须通过同源 HTTPS 入口 |
+| 桌面登录和工作区目录 | 可登录、打开工作区并核对目录 | 可在当前成员权限内访问 |
+| 在线项目定义、版本和修订 | 无法加载需要成员执行上下文的在线定义和修订 | 登录后按项目权限读取和保存 |
+| 在线本机、压测和代理执行 | 准备阶段拒绝，不能用于派发 | 另需固定输入、执行权限和可用的对应运行端 |
+| 计划、同步、协作 | 需要 HTTPS 的调用在进入服务前拒绝 | 还需相应服务启用、材料和业务授权 |
+| MCP 成员档案与代理控制 | 不支持 HTTP 建档或登记 | MCP 使用不含凭据的 HTTPS 地址，代理使用完整 HTTPS 控制地址及 `/api/v1` 路径 |
+
+远程连接请按部署配置有效证书、主机名和受信链。从桌面「管理连接」新增 HTTPS 地址，重新登录并核对项目。MCP 使用该地址重新建档，代理按[独立部署指引](../deploy/runner-agent/README.md)配置控制端。HTTP 和 HTTPS 属于不同来源，不迁移旧令牌，不关闭证书校验。
 
 ## 环境变量
 
@@ -82,7 +93,7 @@ curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
 ## k8s 部署
 
 见 [deploy/k8s/README.md](../deploy/k8s/README.md)（ConfigMap / Secret / PVC /
-单副本 Deployment + Recreate / NodePort Service，探针复用 `/api/v1/ping`）。
+单副本 Deployment + Recreate / ClusterIP / NetworkPolicy / TLS Ingress，探针复用 `/api/v1/ping`）。
 
 ## 在线项目凭据的独立主密钥
 
@@ -107,8 +118,63 @@ docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.materials.y
 一切状态都在 H2 元数据库（单文件，容器内 `/data/metadata.mv.db`）：
 用户 / 令牌 / 工作区 / 分组 / 项目 / ACL / 文件版本（含内容字节，`file_versions.content` 列）——
 工作区内容不再落盘为目录树。
-备份 = 停写状态下快照该文件 / 卷（compose 命名卷可用 `docker run --rm -v apicc-data:/data …`
-打包；k8s 按 StorageClass 快照能力操作）。
+Compose 常用实际卷名为 `<项目名>_apicc-data`。直接挂载猜测的卷名可能新建空卷。以下 Bash 示例适用于默认单机模板及数据库路径。沿用启动时的项目名、目录、所有 `-f` 和环境文件。代理配套模板的服务名为 `control`，还要单独备份停止后的 `agent` 数据卷。自定义数据源需先核对实际数据库位置，以下路径不适用于外置数据库。
+
+### 全局调度交接
+
+服务启动会核对部署模式和数据库里保存的全局模式。逐个暂停计划仍会保留原全局模式。冷备前先限制其他写入，使用已认证的平台管理员通过受信连接操作。
+
+1. 用 `GET /api/v1/scheduler/control` 读取并记录 `mode`、`version`、`generation`。如果原模式为 `embedded`，对同一路径执行 `PUT /api/v1/scheduler/control`，正文为 `{"mode":"disabled","expectedVersion":"读取到的版本字符串"}`。若已停用则跳过写入。版本冲突或响应丢失时先回读，核对操作人和实际状态再继续。
+2. 再次 GET 确认全局模式为 `disabled`，记录回读版本及代次。将原部署的控制服务环境文件和演练配置都设为 `APICC_SCHEDULER_MODE=disabled`，代理配套模板使用同名 Compose 变量。保留这份配置与冷备配对。过程意外中断时，先让启动配置与最近一次已确认的库状态一致。
+3. 恢复、重建和升级演练期间保持停用。正式接管前核对旧实例已停止、待决执行和补偿时段。仅在唯一正式实例上读当前版本，若原模式为 `embedded`，按新的 `expectedVersion` 交接回原模式。回读确认，再同步部署配置并重启核对。原本停用的库继续保持停用。
+
+### 冷备和恢复演练
+
+1. 完成上述全局交接，等待执行结束、报告归档及代理停止。记录镜像摘要、项目与修订编号、已删除对象、配置和独立密钥标识。使用私有且空间充足的备份目录。在原主机上执行冷备。
+
+```bash
+set -eu
+umask 077
+compose=(docker compose -f deploy/docker-compose.yml)
+cid=$("${compose[@]}" ps -q server)
+test -n "$cid"
+docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Type}} {{.Name}} {{.Source}}{{end}}{{end}}' "$cid"
+source_volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$cid")
+test -n "$source_volume"
+docker volume inspect "$source_volume" --format '{{.Name}}'
+image=$(docker inspect --format '{{.Image}}' "$cid")
+backup=$(mktemp -d /secure/backups/apicc.XXXXXXXX)
+"${compose[@]}" stop server
+test "$(docker inspect --format '{{.State.Running}}' "$cid")" = false
+docker cp "$cid:/data/." "$backup/"
+test -s "$backup/metadata.mv.db"
+docker run --rm --network none --volumes-from "$cid:ro" --entrypoint sh "$image" \
+  -c 'test -s /data/metadata.mv.db && cat /data/metadata.mv.db' | cmp - "$backup/metadata.mv.db"
+printf 'Backup verified at %s\n' "$backup"
+```
+
+2. 加密保存备份，在限制出网、没有生产代理和投递目标的隔离环境试恢复。将 `backup` 设为还原出的绝对目录，`image` 设为原镜像摘要或导入的相同镜像 ID。使用新建专用卷，确认目标是空卷。复制时保留文件权限并适配正式镜像的服务身份。
+
+```bash
+set -eu
+test -s "$backup/metadata.mv.db"
+restore="apicc-check-$(date +%s)-$$"
+if docker volume inspect "$restore" >/dev/null 2>&1; then exit 1; fi
+docker volume create "$restore"
+docker run --rm --network none --user 0:0 --entrypoint sh \
+  --mount "type=volume,source=$restore,target=/data,volume-nocopy" \
+  --mount "type=bind,source=$backup,target=/backup,readonly" "$image" \
+  -ec 'test -z "$(ls -A /data)" && test -s /backup/metadata.mv.db || exit 1
+       cp -a /backup/. /data/
+       chown -R 10001:10001 /data
+       cmp /backup/metadata.mv.db /data/metadata.mv.db'
+docker run -d --name "$restore" --mount "type=volume,source=$restore,target=/data" \
+  -e APICC_SCHEDULER_MODE=disabled -p 127.0.0.1:18080:8080 "$image"
+```
+
+3. 若原部署使用加密材料，在启动命令中加入[独立只读挂载和原标识](#在线项目凭据的独立主密钥)。等待 `http://127.0.0.1:18080/api/v1/ping` 返回就绪，再从该回环地址使用原管理员登录，按记录核对项目、修订和已删除对象。额外验证原凭据、历史报告和权限。仅健康检查通过不足以证明恢复成功。完成后停止试恢复实例，妥善保管并按保留策略处置副本。
+
+4. 在另一份已核实的副本演练目标版升级。失败时停下新实例，用原镜像、未写入新版本的原卷或冷备副本和配套密钥恢复。先核对数据再恢复流量。不要拿升级后的库直接降版。Kubernetes 另见[单副本与卷恢复](../deploy/k8s/README.md)。
 
 ## 升级
 

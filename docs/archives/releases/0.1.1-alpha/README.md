@@ -2,7 +2,7 @@
 
 **2026-12-27 功能范围已冻结。** [集中整改覆盖对账](freeze/README.md)将 122 个处置项和 31 条有问题的操作分别对齐到五个阶段。[修复后复验清单](freeze/requirements.md)另保留 A2 原生输入法条件。[整改实施与复验](implementation/README.md)自 `ec16d359` 开始。下列原包观察保留，原有阻断结论继续有效。
 
-**暂缓发布。** 截至 2026-12-27，CI169 对应提交 `5ca09483` 的打包应用、控制服务、代理与自动化链路中，共有 7 项 P0 得到直接观察。原包 260 条都已逐号核对入口和代码，尚未全部通过端到端验收。本轮只做审查、复现实验和整改准备，未改产品。
+**暂缓发布。** 截至 2026-12-27，CI169 对应提交 `5ca09483` 的打包应用、控制服务、代理与自动化链路中，共有 7 项 P0 得到直接观察。原包 260 条都已逐号核对入口和代码，尚未全部通过端到端验收。该审查快照仅记录复现及整改前的产品。后续修改和实测结果见[实施大纲](implementation/README.md)，原问题和反例继续保留。
 
 [161 项实机复核](field-audit/README.md) · [验证条件](field-audit/blocked.md) · [集中整改与复验顺序](continuation/README.md) · [补审实机证据](continuation/verification.md) · [原操作和进展](cases.md) · [未完成操作索引](continuation/remaining.md) · [逐项源码审查](continuation/coverage.md)
 

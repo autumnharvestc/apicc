@@ -1,6 +1,7 @@
 {
   "name": "@apicc/runner-agent",
-  "version": "0.1.0",
+  "license": "MIT",
+  "version": "0.1.1-alpha",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.19.0" },

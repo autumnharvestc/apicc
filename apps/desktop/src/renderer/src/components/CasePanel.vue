@@ -75,6 +75,8 @@ const emit = defineEmits<{ (e: "stress", caseId: string): void; (e: "show-result
 const { t,locale } = useI18n();
 const overrideJson = ref("");
 const overrideError = ref("");
+const overrideExpanded = ref(false);
+const bindingErrorCode = "case-binding-invalid";
 const assertionError = ref("");
 const assertionBasis = ref<'contract' | 'observation'>('contract');
 const overrideBuffers = props.cases.overrideDrafts;
@@ -95,7 +97,14 @@ const requestTabState = computed(() => requestTab.value && props.debug
 const environment = computed(() => props.projectEnvironment ?? (props.workbench && props.debug
   ? debugEnvironmentSelection(props.editor, props.debug, requestTab.value) : null));
 const session = computed(() => props.editor.activeKey ? props.editor.sessions[props.editor.activeKey] : undefined);
-const validationError = computed(() => overrideError.value || assertionError.value || extractionError.value
+const overrideMessage = computed(() => {
+  if (!overrideError.value) return "";
+  if (overrideError.value === bindingErrorCode) return t("testing.invalidBinding");
+  if (!overrideJson.value.trim()) return t("testWorkbench.emptyOverride");
+  try { JSON.parse(overrideJson.value); } catch { return t("quality.overrideInvalid"); }
+  return t("quality.overrideFields");
+});
+const validationError = computed(() => overrideMessage.value || assertionError.value || extractionError.value
   || (invalidJson.value ? t("testing.invalidField") : ""));
 const saving = ref(new Set<string>());
 const saveError = ref("");
@@ -273,6 +282,7 @@ watch(() => [contextKey.value, selected.value?.id, selected.value?.scope, sessio
   const buffer = selected.value ? overrideBuffers.get(overrideKey(identityOf(selected.value))) : undefined;
   overrideJson.value = buffer?.text ?? (selected.value?.requestOverride ? JSON.stringify(selected.value.requestOverride, null, 2) : "");
   overrideError.value = buffer?.error ?? "";
+  overrideExpanded.value = !!overrideError.value;
   assertionError.value = "";
   extractionError.value = "";
   saveError.value = "";
@@ -498,12 +508,13 @@ function updateRequestOverride(value: string) {
     if (!value.trim()) throw new Error(t("testWorkbench.emptyOverride"));
     const parsed = ApiRequestSchema.parse(JSON.parse(value));
     if (parsed.protocol !== props.editor.api?.contract.request.protocol) throw new Error("用例请求覆盖必须与接口协议一致");
-    if (!hasValidCaseBindings({ dataDriver: selected.value.dataDriver, requestOverride: parsed })) throw new Error(t("testing.invalidBinding"));
+    if (!hasValidCaseBindings({ dataDriver: selected.value.dataDriver, requestOverride: parsed })) throw new Error(bindingErrorCode);
     selected.value.requestOverride = parsed;
     overrideError.value = "";
     overrideBuffers.delete(key);
   } catch (error) {
     overrideError.value = error instanceof Error ? error.message : String(error);
+    overrideExpanded.value = true;
     overrideBuffers.set(key, { text: value, error: overrideError.value });
   }
 }
@@ -864,10 +875,13 @@ function removeOp(kind: "pre" | "post", index: number) {
             <button type="button" v-if="undoRequest" :disabled="readOnly || savingCurrent || !!bindings.length" data-testid="case-undo-request" @click="restoreRequest(undoRequest)">{{t('quality.undo')}}</button>
           </div>
           <CaseRequestFields :bindings="bindings" :online="!!externalRun" v-if="selected.requestOverride" :key="overrideKey(identityOf(selected))" :request="selected.requestOverride" :original="editor.api?.contract.request" :disabled="readOnly || !!overrideError" />
-          <details v-if="selected.requestOverride" :open="!!overrideError"><summary>{{t('quality.rawRequest')}}</summary>
+          <details v-if="selected.requestOverride" :open="overrideExpanded" @toggle="overrideExpanded = ($event.target as HTMLDetailsElement).open"><summary>{{t('quality.rawRequest')}}</summary>
           <a-textarea :value="overrideJson" :disabled="readOnly" :rows="8"
             :aria-label="t('debugLoop.caseRequest')" data-testid="case-request-override-json" @update:value="updateRequestOverride" /></details>
-          <span v-if="overrideError" class="override-error" role="alert" data-testid="case-request-override-error">{{ overrideError }}</span>
+          <span v-if="overrideError" class="override-error" role="alert" data-testid="case-request-override-error">{{ overrideMessage }}</span>
+          <details v-if="overrideError && overrideError !== bindingErrorCode && overrideJson.trim() && overrideMessage!==overrideError" data-testid="case-override-details">
+            <summary>{{ t('quality.parseReason') }}</summary><p class="override-error">{{ overrideError }}</p>
+          </details>
           </div>
         </details>
         <section class="case-card group-card assertion-group">

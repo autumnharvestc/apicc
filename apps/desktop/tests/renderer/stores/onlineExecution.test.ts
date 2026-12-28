@@ -9,6 +9,68 @@ import { defaultPolicyConfig } from '@apicc/execution/contract';
 import { OnlineExecutionInputSchema, OnlineLocalResultSchema, type OnlineExecutionInput } from '../../../src/shared/online/execution.js';
 import { stressV2Report } from '../../helpers/stressV2.js';
 const context: OnlineExecutionContext = { serverId: "https://control.test/api/v1", ownerId: "7", scope: { workspaceId: "11", groupId: "22", projectId: "33" } };
+it.each(["before", "same text", "during"])("does not erase a separate execution issue when the history recovers (%s)", async when => {
+  let fail = true;
+  const store = createOnlineExecutionStore({ onlineExecution: async () => {
+    if (fail) throw Error("history-offline");
+    return [];
+  }});
+  activateRun(store);
+  try {
+    const message = when === "same text" ? "history-offline" : "unrelated-report";
+    if (when === "before") store.error = message;
+    await store.refresh();
+    if (when !== "before") store.error = message;
+    fail = false;
+    await store.refresh();
+    expect(store.connection).toBe("connected");
+    expect(store.error).toBe(message);
+  } finally { store.setVisible(false); }
+});
+
+it.each(["same visit", "new visit", "late success", "HTTP 404", "job_not_found"])("does not publish an obsolete history read (%s)", async scenario => {
+  let release!: () => void;
+  let first = true;
+  const store = createOnlineExecutionStore({onlineExecution: async () => {
+    if (first) {
+      first = false;
+      await new Promise<void>(resolve => { release = resolve; });
+      if (scenario === "HTTP 404" || scenario === "job_not_found") throw Error(scenario);
+      if (scenario !== "late success") throw Error("obsolete list");
+    } else if (scenario === "late success") throw Error("current list");
+    return [];
+  }});
+  activateRun(store);
+  try {
+    const read = store.refresh();
+    if (scenario === "new visit") { store.setVisible(false); store.setVisible(true); }
+    await store.refresh();
+    release(); await read;
+    expect(store.error).toBe(scenario === "late success" ? "current list" : "");
+    expect(store.connection).toBe(scenario === "late success" ? "disconnected" : "connected");
+  } finally { store.setVisible(false); }
+});
+it.each(["HTTP 401", "HTTP 403", "HTTP 403 (job_not_found)"])("still revokes access on a late inventory denial (%s)", async message => {
+  let release!: () => void;
+  let first = true;
+  const store = createOnlineExecutionStore({onlineExecution: async () => {
+    if (!first) return [];
+    first = false;
+    await new Promise<void>(resolve => { release = resolve; });
+    throw Error(message);
+  }});
+  activateRun(store);
+  try {
+    const old = store.refresh();
+    await store.refresh();
+    expect(store.historyRestriction).toBeNull();
+    release(); await old;
+    expect(store.historyRestriction).not.toBeNull();
+    expect(store.error).toBe(message);
+    expect(store.listLoading).toBe(false);
+  } finally { store.setVisible(false); }
+});
+
 const workflowId = '00000000-0000-4000-8000-000000000091';
 it.each([false, true])("restores a verified agent receipt across windows while withholding unrelated jobs, trial=%s", async trial => {
   const db = new Map<string,string>(), storage = { getItem:(key:string)=>db.get(key) ?? null, setItem:(key:string,value:string)=>{db.set(key,value);} };
@@ -68,6 +130,137 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 function localResult(runId: string): OnlineLocalResult { return { location: { kind: 'local' }, runId, snapshotId: '66', manifestHash: 'a'.repeat(64), runtimeCompatibilityId: 'recorded-local-runtime', scriptTimeoutMs: 3000, output: { kind: 'failure', targetKind: 'workflow', error: 'Safe preparation failure', result: { collectionId: '', collectionName: 'workflow', startedAt: '2026-10-26T16:00:00.000Z', finishedAt: '2026-10-26T16:00:00.001Z', total: 0, passed: 0, failed: 1, cases: [] } } }; }
 function activateRun(store: ReturnType<typeof createOnlineExecutionStore>, selected = context) { store.activate(selected); store.setVisible(true); store.view = { project: null, problems: [], assets: { ...selected.scope, format: 'contract-files-v1', contractProjectId: '00000000-0000-4000-8000-000000000018', version: '1', manifestHash: 'a'.repeat(64), files: [] } }; }
 function job(jobId: string, executionId: string): FullOnlineJob { return { jobId, executionId, agentId: '5', state: 'ended', cancelState: 'none', executionReleased: true, reportState: 'archived', task: { protocolVersion: 1, jobId, executionId, scope: context.scope, submittedByUserId: '7', contractProjectId: '00000000-0000-4000-8000-000000000018', snapshotId: '66', manifestHash: 'a'.repeat(64), target: { kind: 'workflow', workflowId }, policyVersion: '0', requiredCoreBuildId: 'b'.repeat(64), scriptPlanDigest: 'c'.repeat(64), executionProfile: 'no-script', runtimeCompatibilityId: 'recorded-agent-runtime', dispatchKind: 'dedicated-task', requiredCapabilities: ['task:workflow'] } }; }
+it.each(["refresh", "revisit"] as const)("releases only the obsolete pagination request after %s", async via => {
+  const pages = [deferred<FullOnlineJob[]>(), deferred<FullOnlineJob[]>()];
+  let page = 0;
+  const head = Array.from({length:20},(_,i) => job(String(101-i), String(301-i)));
+  const store = createOnlineExecutionStore({onlineExecution: async input => {
+    if (input.operation!=="list") throw Error(input.operation);
+    return input.beforeJobId ? pages[page++]!.promise : head;
+  }});
+  activateRun(store);
+  try {
+    await store.refresh();
+    const stale = store.loadEarlier();
+    expect(store.loadingOlder).toBe(true);
+    if (via === "revisit") {store.setVisible(false);store.setVisible(true);}
+    else await store.refresh();
+    expect(store.loadingOlder).toBe(false);
+    const current = store.loadEarlier();
+    expect(page).toBe(2);
+    pages[0]!.resolve([job("66","266")]); await stale;
+    expect(store.loadingOlder).toBe(true);
+    pages[1]!.resolve([job("67","267")]); await current;
+    expect(store.loadingOlder).toBe(false);
+    expect(store.jobs.map(j=>j.jobId)).toEqual([...head.map(j=>j.jobId),"67"]);
+  } finally {store.setVisible(false);}
+});
+
+it.each(["success", "missing", "transport", "denied", "minimum", "newer poll"] as const)(
+  "protects a newer job snapshot from a late status lookup (%s)", async outcome => {
+    const pending:FullOnlineJob = {...job("70","71"),state:"running",executionReleased:false,reportState:"pending"};
+    const finished = job("70","71");
+    const wait=deferred<void>();
+    let calls = 0;
+    const store = createOnlineExecutionStore({onlineExecution:async input => {
+      if (input.operation === "list") return [finished];
+      if (input.operation !== "status") throw Error(input.operation);
+      if (++calls > 1) return finished;
+      await wait.promise;
+      if (outcome==="missing") throw Error("HTTP 404");
+      if (outcome==="transport") throw Error("fetch failed");
+      if (outcome==="denied") throw Error("HTTP 403");
+      if (outcome==="minimum") return {jobId:"70",executionId:"71",agentId:"5",scope:context.scope,
+        view:"active-status",state:"running",executionReleased:false,cancelState:"none",canCancel:true};
+      return pending;
+    }});
+    activateRun(store);
+    try {
+      store.jobs=[pending];
+      const late=store.refreshActive();
+      expect(calls).toBe(1);
+      if(outcome==="newer poll") await store.refreshActive();
+      else await store.refresh();
+      expect(store.jobs[0]?.state).toBe("ended");
+      store.resultSelection={kind:"agent",job:finished};
+      store.report={executionId:"71",verdict:"passed"};
+      wait.resolve(); await late;
+      if (outcome==="denied" || outcome==="minimum") {
+        expect(store.report).toBeNull();
+        expect(store.historyRestriction).not.toBeNull();
+        expect(store.jobs.some(j=>j.state==="running" || j.canCancel)).toBe(false);
+        expect(store.resultSelection).toBeNull();
+      } else {
+        expect(store.jobs).toEqual([finished]);
+        expect(store.report?.executionId).toBe("71");
+        expect(store.connection).toBe("connected");
+        expect(store.error).toBe("");
+      }
+    } finally { store.setVisible(false); }
+  });
+
+it("does not paginate from the previous cursor while the first page is being refreshed",async()=>{
+  const block=deferred<void>();
+  const calls: string[]=[];
+  const store=createOnlineExecutionStore({onlineExecution:async input=>{
+    if(input.operation!=="list") throw Error(input.operation);
+    calls.push(input.beforeJobId??"first"); await block.promise; return [];
+  }});
+  activateRun(store);
+  try {
+    store.olderCursor="35";
+    const head=store.refresh();
+    const stale=store.loadEarlier();
+    block.resolve();
+    await Promise.all([head,stale]);
+    expect(calls).toEqual(["first"]);
+    expect(store.loadingOlder).toBe(false);
+    expect(store.olderCursor).toBe("");
+  }finally{store.setVisible(false);}
+});
+
+it("keeps a confirmed cancellation request when an older list arrives", async () => {
+  const old:FullOnlineJob={...job("70","71"),state:"running",executionReleased:false,reportState:"pending",canCancel:true};
+  const wait=deferred<void>();
+  const store=createOnlineExecutionStore({onlineExecution:async input=>{
+    if (input.operation==="list"){await wait.promise;return [old];}
+    if (input.operation==="status")return {...old,cancelState:"requested",canCancel:false};
+    throw Error(input.operation);
+  }});
+  activateRun(store);
+  try {
+    store.jobs=[old];
+    const pending=store.refresh();
+    await store.refreshActive();
+    expect(store.jobs[0]?.cancelState).toBe("requested");
+    wait.resolve();await pending;
+    expect(store.jobs[0]?.cancelState).toBe("requested");
+    expect(store.jobs[0]?.canCancel).toBe(false);
+  }finally{store.setVisible(false);}
+});
+
+it("does not regress a just archived job when the previous list request eventually completes", async () => {
+  const old:FullOnlineJob = {...job("70","71"),state:"running",executionReleased:false,reportState:"pending"};
+  const wait = deferred<void>();
+  const store=createOnlineExecutionStore({onlineExecution:async input => {
+    if (input.operation === "list") {await wait.promise;return [old];}
+    if (input.operation === "status") return job("70","71");
+    throw Error(input.operation);
+  }});
+  activateRun(store);
+  try {
+    store.jobs=[old];
+    store.resultSelection={kind:"agent",job:old};
+    const pending=store.refresh();
+    await store.refreshActive();
+    expect(store.jobs[0]?.state).toBe("ended");
+    store.report={executionId:"71",verdict:"passed"};
+    wait.resolve(); await pending;
+    expect(store.jobs[0]?.state).toBe("ended");
+    expect(store.report?.executionId).toBe("71");
+  } finally { store.setVisible(false); }
+});
+
 describe("online local suite history", () => {
   const suiteId = "00000000-0000-4000-8000-000000000080", projectId = "00000000-0000-4000-8000-000000000018";
   const target = { kind: "suite", suiteId, allowDraft: false } as const;
@@ -917,6 +1110,18 @@ describe("online project update ownership", () => {
     expect(calls).toHaveLength(2);
     expect(await store.verifyAssetSave()).toMatchObject({ assets: { version: "2" } });
     expect(calls.map(row => [row.intentId, row.verifyOnly])).toEqual([[calls[0]?.intentId, undefined], [calls[0]?.intentId, true], [calls[0]?.intentId, true]]);
+    store.setVisible(false);
+  });
+  it("explains a missing HTTPS entry point and does not continue into execution preparation",async()=>{
+    const calls:string[]=[];
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      calls.push(input.operation);throw new Error("Error: execution-requires-https");
+    }},{storage:null});
+    store.activate({...context,serverId:"http://127.0.0.1:8080/api/v1"});store.setVisible(true);
+    await store.load();
+    expect(store.projectReadIssue).toBe("execution-requires-https");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(kind=>kind==="assets")).toBe(true);
     store.setVisible(false);
   });
   it("leaves the previous readable snapshot visible for a malformed version and parks it when access is withdrawn", async () => {

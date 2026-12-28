@@ -82,6 +82,16 @@ const WS2 = { workspaceId: "ws-2", name: "另一空间", myRole: "VIEWER" as con
 const treeCalls = (calls: CapturedRequest[]) => calls.filter((c) => c.url.endsWith("/tree")).length;
 
 describe("online session 工作区会话表（计划 C 任务 1）", () => {
+  it("does not treat loopback login and the workspace tree as permission to dispatch member requests over HTTP",async()=>{
+    const {session,calls}=setup();
+    await session.login({baseUrl:SERVER,username:"alice",password:"password8"});
+    session.openWorkspace(WS);
+    await session.getTreeView(WS.workspaceId);
+    const before=calls.length;
+    expect(()=>session.captureExecution({serverId:SERVER+"/api/v1",ownerId:USER.id,
+      scope:{workspaceId:WS.workspaceId,groupId:"1",projectId:PID}})).toThrow("execution-requires-https");
+    expect(calls).toHaveLength(before);
+  });
   it("rejects a different server reusing a resident workspace ID or cache", async () => {
     const { session, calls } = setup();
     await session.login({ baseUrl: SERVER, username: "alice", password: "password8" });

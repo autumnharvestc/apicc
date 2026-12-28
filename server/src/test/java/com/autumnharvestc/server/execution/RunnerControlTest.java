@@ -267,7 +267,14 @@ class RunnerControlTest extends StressJobsFixture {
         registration.put("protocolVersion",1);registration.put("sessionId","session-runtime");registration.put("coreBuildId",HASH);registration.put("scriptApiId",SCRIPT_API);
         registration.put("nodeVersion","22.19.0");registration.put("v8Version","12.4.254.21-node.29");registration.put("runtimeCompatibilityId",RUNTIME);registration.put("capabilities",List.of("task:suite","protocol:http"));
         registration.put("configuration",Map.of("configVersion","0","appliedConfigVersion","0","pendingFields",List.of(),"restartRequiredFields",List.of(),"status","applied"));
-        agent(f,post("/api/v1/runner/runtime"),registration).andExpect(status().isOk()).andExpect(jsonPath("$.registered").value(true));
+        var other=fixture();
+        registration.put("agentId",f.agent());
+        var prior=jdbc.queryForObject("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",String.class,other.agent());
+        agent(other,post("/api/v1/runner/runtime"),registration).andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("agent_identity_mismatch"));
+        assertThat(jdbc.queryForObject("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",String.class,other.agent())).isEqualTo(prior);
+        agent(f,post("/api/v1/runner/runtime"),registration).andExpect(status().isOk()).andExpect(jsonPath("$.registered").value(true))
+            .andExpect(jsonPath("$.agentId").value(f.agent()));
         String oldScript="4c7c797e04a8eb8769ea8d65e6248a40853e7cf1793d0e37d3e862146edac572";
         for(var changes:List.of(Map.of("scriptApiId",oldScript,"runtimeCompatibilityId","node-22.19.0-v8-12.4.254.21-node.29-script-"+oldScript),
                 Map.of("scriptApiId","b".repeat(64)),Map.of("nodeVersion","22.19.1"),Map.of("v8Version","12.4.254.21-node.30"),Map.of("runtimeCompatibilityId","unknown-runtime"))){

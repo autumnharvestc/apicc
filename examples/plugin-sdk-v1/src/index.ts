@@ -13,7 +13,7 @@ const manifest = {
   "version": "0.1.0",
   "apiVersion": 1,
   "engines": {
-    "apicc": ">=0.1.0 <0.2.0"
+    "apicc": ">=0.1.0 <0.2.0 || =0.1.1-alpha"
   },
   "entry": "./dist/index.js",
   "capabilities": [

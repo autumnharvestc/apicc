@@ -5,6 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
 import { computed } from "vue";
+import { useLaunchMessages } from "../../../src/renderer/src/execution/launchMessages.js";
 import { evidenceRowKey } from "../../../src/renderer/src/execution/evidenceRows.js";
 import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { useDebugStore } from "../../../src/renderer/src/stores/debug.js";
@@ -23,6 +24,40 @@ import { useRunStore } from "../../../src/renderer/src/stores/run.js";
 import TestSidebar from "../../../src/renderer/src/components/TestSidebar.vue";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 enableAutoUnmount(afterEach);
+
+it.each([0, 1, 2])("renders independent launch and suite count labels in both locales for %i", async count => {
+  const { i18n } = createI18nInstance();
+  const panel = mount({
+    setup() {
+      const launch = useLaunchMessages();
+      return () => [
+        ...(["cases", "apis", "entries", "nodes", "assertionCount"] as const).map(key => launch(key, { count })),
+        i18n.global.t("quality.entries", count),
+        i18n.global.t("quality.previewRounds", count),
+        i18n.global.t("quality.plannedCases", count),
+      ].join(" · ");
+    },
+  }, { global: { plugins: [i18n] } });
+  const labels = (units: string[]) => units.map(unit => count + " " + unit).join(" · ");
+  const limit = () => i18n.global.t("runImprovements.suiteSize", { n: count }, count);
+  const preview = () => i18n.global.t("testing.scale", {
+    entries: i18n.global.t("quality.entries", 1),
+    rows: i18n.global.t("quality.previewRounds", 2),
+    executions: i18n.global.t("quality.plannedCases", 2),
+  });
+  i18n.global.locale.value = "en";
+  await flushPromises();
+  expect(limit()).toBe(count === 1 ? "Up to 1 execution" : "Up to " + count + " executions");
+  expect(preview()).toBe("1 entry, 2 rounds, 2 planned case executions");
+  expect(panel.text()).toBe(labels(count === 1
+    ? ["case", "API", "suite entry", "workflow node", "assertion", "entry", "round", "planned case execution"]
+    : ["cases", "APIs", "suite entries", "workflow nodes", "assertions", "entries", "rounds", "planned case executions"]));
+  i18n.global.locale.value = "zh-CN";
+  await flushPromises();
+  expect(limit()).toBe("预计最多执行 " + count + " 次");
+  expect(preview()).toBe("1 个条目，2 轮，预计 2 次用例执行");
+  expect(panel.text()).toBe(labels(["个用例", "个接口", "个套件条目", "个工作流节点", "条断言", "个条目", "轮", "次用例执行"]));
+});
 
 /** testingCenter() 每次调用都在临时目录建真实工作区夹具：用例结束后删除（只删临时目录内的路径）。 */
 const testingCenterRoots: string[] = [];
@@ -50,6 +85,28 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe("current project testing center", () => {
+  it("RA-25 inflects row and column counts independently and restores focus after Escape", async () => {
+    const { store, i18n } = await testingCenter();
+    await store.newDataset('Long dataset name '.repeat(6));
+    i18n.global.locale.value = 'en';
+    const panel = mount(DatasetPanel, { attachTo:document.body,props:{ testing:store },global:{plugins:[i18n]} });
+    try {
+      for (const [n,m,expected] of [[0,0,'0 rows · 0 columns'],[1,2,'1 row · 2 columns'],[2,1,'2 rows · 1 column']] as const) {
+        store.dataset!.columns = Array.from({length:m},(_,i)=>'key'+i);
+        store.dataset!.rows = Array.from({length:n},()=>({}));
+        await flushPromises();
+        expect(panel.get('.region-count').text()).toBe(expected);
+      }
+      const trigger=panel.get('[data-testid=dataset-rename]');
+      await trigger.trigger('click');await flushPromises();
+      const input=panel.get('[data-testid=dataset-column-name]');
+      expect(document.activeElement).toBe(input.element);
+      await input.trigger('keydown',{key:'Escape'});await flushPromises();
+      expect(document.activeElement).toBe(trigger.element);
+      i18n.global.locale.value='zh-CN';await flushPromises();
+      expect(panel.get('.region-count').text()).toBe('2 行 · 1 列');
+    } finally { panel.unmount(); }
+  });
   it.each(['dataset', 'suite'] as const)('audit repair requires explicit deletion confirmation and preserves a cancelled %s draft', async kind => {
     const { store, api } = await testingCenter();
     if (kind === 'dataset') await store.newDataset('Delete candidate'); else await store.newSuite('Delete candidate');
@@ -486,7 +543,9 @@ describe("current project testing center", () => {
     const submit = vi.spyOn(api, "runSuite"), externalRun = vi.fn(async () => {});
     i18n.global.locale.value = "zh-CN";
     const panel = mount(SuitePanel, {
-      props: {testing: store, ...(online ? { externalRun, externalPreview: () => plan } : {})},
+      props: {testing: store, ...(online ? { externalRun, externalPreview: () => ({
+        ...plan, scale: { outerRows: 1, counts: plan.entries.map(() => 1), needsFile: false, needsFileRows: false, filePaths: [], plannedExecutions: plan.entries.length, sources: [] },
+      }) } : {})},
       global: {plugins: [i18n]},
     });
     const selector = online ? '[data-testid="suite-online-preview"]' : '[data-testid="suite-preview-result"]';
@@ -495,6 +554,13 @@ describe("current project testing center", () => {
     expect(panel.find(selector).exists()).toBe(true);
     const close = panel.get('[data-testid="suite-preview-cancel"]');
     expect(close.text()).toBe("取消预览");
+    i18n.global.locale.value = "en";
+    await flushPromises();
+    expect(panel.get(selector).text()).toContain("1 round,");
+    expect(panel.get(selector).text()).toContain(plan.entries.length === 1 ? "1 entry," : plan.entries.length+" entries,");
+    expect(panel.get(selector).text()).not.toMatch(/\b1 (?:entries|rounds|planned case executions)\b/);
+    i18n.global.locale.value = "zh-CN";
+    await flushPromises();
     await close.trigger("click");
     expect(panel.find(selector).exists()).toBe(false);
     expect(JSON.stringify(store.suite)).toBe(before);
@@ -672,11 +738,18 @@ describe("current project testing center", () => {
     expect(original.importPreview).toBeNull();
   });
   it("B3 changes a type on exactly one filtered row",async()=>{
-    const {store,mountDataset}=await testingCenter();await store.newDataset("typed");
+    const {store,mountDataset,i18n}=await testingCenter();await store.newDataset("typed");
+    i18n.global.locale.value="en";
     Object.assign(store.dataset!,{columns:["v"],rows:[{v:"12"},{v:"123"}]});
     const panel=mountDataset();
     await panel.get('[data-testid=dataset-filter]').setValue('12');
-    await panel.get('[data-testid=dataset-row] select').setValue('number');
+    const cell=panel.get('[data-testid=dataset-row] .typed-cell');
+    const type=cell.get("select");
+    expect(type.attributes("aria-label")).toBe("Type for row 1 · v");
+    expect(type.attributes("title")).toBe("Text");
+    await type.setValue('number');
+    expect(type.attributes("title")).toBe("Number");
+    expect(cell.get("input").element.value).toBe("12");
     expect(store.dataset!.rows).toEqual([{v:12},{v:"123"}]);
   });
   it("B3 pastes multiple rows and supports a single undo",async()=>{

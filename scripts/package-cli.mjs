@@ -1,0 +1,84 @@
+import { strict as assert } from 'node:assert';
+import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
+import { realpathSync, mkdirSync, readdirSync, readFileSync, writeFileSync, lstatSync, copyFileSync, existsSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+import { checkSourceSet, checkPaths } from './release-inventory.mjs';
+
+// Materialise a pnpm production deployment without retaining junctions to the
+// checkout or shipping dev dependencies. A broken optional binding is detected
+// by the real, external CLI smoke test before publication.
+const inside = (base,path) => {
+  const part=relative(base,path);
+  return !isAbsolute(part)&&part.split(/[\\/]/)[0]!=='..';
+};
+const digest=file=>createHash('sha256').update(readFileSync(file)).digest('hex');
+const root=fileURLToPath(new URL('../',import.meta.url));
+export function assembleCli(deployed, target, runtime, license) {
+  const input=realpathSync(deployed), output=resolve(target);
+  assert(!existsSync(output)&&!inside(input,output),'Use a new output directory outside the dependency tree');
+  assert.equal(process.platform,'win32');assert.equal(process.arch,'x64');assert.equal(process.versions.node,'22.19.0');
+  assert.equal(digest(runtime),digest(process.execPath),'Build with the same Node distribution as the runtime');
+  assert(readFileSync(license,'utf8').includes('Node.js is licensed for use'));
+  const {version}=checkSourceSet(), records=[];
+  const read=path=>JSON.parse(readFileSync(join(path,'package.json'),'utf8'));
+  assert.equal(read(input).name,'@apicc/cli');
+  mkdirSync(output,{recursive:true});
+  function locate(from,name) {
+    for(let dir=from;inside(input,dir);dir=dirname(dir)){
+      const p=join(dir,'node_modules',name);
+      if(existsSync(join(p,'package.json'))){
+        const resolved=realpathSync(p);
+        assert(inside(input,resolved),'Dependency outside production deployment: '+name);
+        return resolved;
+      }
+      if(dir===input) break;
+    }
+  }
+  function copyTree(from,to) {
+    checkPaths([relative(output,to).replaceAll('\\','/')]);
+    const info=lstatSync(from);
+    assert(!info.isSymbolicLink(),'Unexpected link: '+from);
+    if(info.isFile())return copyFileSync(from,to);
+    assert(info.isDirectory());
+    mkdirSync(to,{recursive:true});
+    for(const name of readdirSync(from)) {
+      if(name==='node_modules'||name==='.git') continue;
+      copyTree(join(from,name),join(to,name));
+    }
+  }
+  function visit(from,to,inherited) {
+    const pkg=read(from), own=pkg.name.startsWith('@apicc/'), dependencies={...pkg.dependencies,...pkg.optionalDependencies};
+    const available=new Map(inherited), children=[];
+    for(const name of Object.keys(dependencies)){
+      assert(/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name),'Unexpected dependency '+name);
+      const dir=locate(from,name);
+      if(!dir&&Object.hasOwn(pkg.optionalDependencies??{},name))continue;
+      assert(dir,'Missing dependency '+name);
+      if(available.get(name)===dir)continue;
+      available.set(name,dir);
+      children.push([dir,join(to,'node_modules',name)]);
+    }
+    if(own) {
+      assert.equal(pkg.version,version,pkg.name);
+      mkdirSync(to,{recursive:true});
+      copyTree(join(from,'dist'),join(to,'dist'));
+      for(const label of ['LICENSE','NOTICE'])copyFileSync(join(root,label),join(to,label));
+      for(const name of Object.keys(pkg.dependencies??{})) if(name.startsWith('@apicc/'))pkg.dependencies[name]=version;
+      writeFileSync(join(to,'package.json'),JSON.stringify(pkg,null,2)+'\n');
+    } else copyTree(from,to);
+    records.push({name:pkg.name,version:pkg.version,license:pkg.license,path:relative(output,to).replaceAll('\\','/')||'.'});
+    for(const [dir,path] of children)visit(dir,path,available);
+  }
+  visit(input,output,new Map());
+  copyFileSync(runtime,join(output,'node.exe'));
+  copyFileSync(license,join(output,'LICENSE.node.txt'));
+  writeFileSync(join(output,'apicc.cmd'),'@echo off\r\n"%~dp0node.exe" "%~dp0dist\\bin.js" %*\r\nexit /b %errorlevel%\r\n');
+  writeFileSync(join(output,'dependencies.json'),JSON.stringify({version,node:process.versions.node,platform:'win32-x64',packages:records},null,2)+'\n');
+  return {version,instances:records.length};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+  const [from,to,nodeLicense]=process.argv.slice(2);
+  if(!from||!to||!nodeLicense)throw Error('Usage: node scripts/package-cli.mjs <production-deployment> <new-dir> <node-license>');
+  console.log(assembleCli(from,to,process.execPath,nodeLicense));
+}

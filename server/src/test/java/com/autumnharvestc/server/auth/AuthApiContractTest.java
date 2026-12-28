@@ -186,6 +186,12 @@ class AuthApiContractTest {
                 .andExpect(jsonPath("$.user.password").doesNotExist())
                 .andReturn();
 
+        String deviceTag = JsonPath.read(result.getResponse().getContentAsString(),"$.deviceTag");
+        String bearer = JsonPath.read(result.getResponse().getContentAsString(),"$.token");
+        MvcResult devices=mockMvc.perform(get("/api/v1/auth/sessions").header("Authorization","Bearer "+bearer))
+                .andExpect(status().isOk()).andReturn();
+        String sessionId=JsonPath.read(devices.getResponse().getContentAsString(),"$[0].sessionId");
+        assertThat(deviceTag).isEqualTo(sessionId.replace("-","").substring(0,12));
         String expiresAt = JsonPath.read(result.getResponse().getContentAsString(), "$.expiresAt");
         Instant expires = Instant.parse(expiresAt);
         Instant now = Instant.now();

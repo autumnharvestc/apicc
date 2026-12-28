@@ -13,7 +13,7 @@
 
   <groupId>com.autumnharvestc</groupId>
   <artifactId>apicc-server</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.1-alpha</version>
   <name>apicc-server</name>
   <description>apicc 在线协作服务端（自托管：账号认证/团队工作区/项目 ACL/内容同步）</description>
 

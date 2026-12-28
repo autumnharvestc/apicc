@@ -14,6 +14,7 @@ abstract class StressJobsFixture extends JobsFixture {
         registration.put("nodeVersion","22.19.0");registration.put("v8Version","12.4.254.21-node.29");registration.put("runtimeCompatibilityId",RUNTIME);
         registration.put("capabilities",List.of("task:debug","task:suite","task:stress","stress:local-workers-v1","protocol:http"));
         registration.put("configuration",Map.of("configVersion",version,"appliedConfigVersion",version,"pendingFields",List.of(),"restartRequiredFields",List.of(),"status","applied"));
+        registration.put("agentId",f.agent());
         agent(f,post("/api/v1/runner/runtime"),registration).andExpect(status().isOk());
     }
     Map<String,Object> stress(F f,String intent){

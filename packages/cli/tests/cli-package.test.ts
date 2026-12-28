@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { localCaseExecutionFixture } from "./mcp-execution.fixture.js";
@@ -97,14 +98,27 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     for (const name of roots) {
       const source = fileURLToPath(new URL("../../" + name + "/", import.meta.url));
       const info = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
-      const output = pnpm(["-C", source, "pack", "--pack-destination", cwd]);
       const file = "apicc-" + name + "-" + info.version + ".tgz";
+      const candidate=name==="execution"?process.env.APICC_EXECUTION_CANDIDATE:undefined;
+      if(candidate){
+        expect(isAbsolute(candidate)).toBe(true);
+        cpSync(candidate,join(cwd,file));
+        const digest=createHash("sha256").update(readFileSync(join(cwd,file))).digest("hex");
+        expect(process.env.APICC_EXECUTION_CANDIDATE_SHA256?.toLowerCase()).toBe(digest);
+      }
+      const output=candidate?"prebuilt execution candidate":pnpm(["-C", source, "pack", "--pack-destination", cwd]);
       expect(existsSync(join(cwd, file)), output).toBe(true);
       const entries = run("tar", ["-tf", file]).split(/\r?\n/);
       expect(entries).toContain("package/dist/" + (name === "cli" ? "main.js" : name === "execution" ? "client/index.js" : "index.js"));
       if (name === "cli") expect(entries).toContain("package/dist/automation/stressRun.js");
       expect(entries.some(path => /^package\/(?:src|tests|node_modules)\//.test(path))).toBe(false);
       const packed = JSON.parse(run("tar", ["-xOf", file, "package/package.json"]));
+      expect(packed).toMatchObject({name:info.name,version:info.version});
+      if(name==="execution"){
+        const resources=["index.js","process.js","tools.js","owned-process.cs"];
+        if(process.platform==="win32" || candidate)resources.push("owned-process.exe","owned-process.resource.json");
+        for(const resource of resources)expect(entries).toContain("package/dist/source-host/"+resource);
+      }
       // The test's install overrides must not mask a broken published manifest.
       for (const [dep, { specifier, version }] of Object.entries(lock.importers["packages/" + name].dependencies)) {
         const expected = version.startsWith("link:")
@@ -144,8 +158,82 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     expect(standalone("--version").trim()).toBe(manifest.version);
     const diagnostic = JSON.parse(standalone("--output","json","doctor"));
     expect(diagnostic.data).toMatchObject({node:process.versions.node,v8:process.versions.v8});
+    const sync=join(cwd,"installed-source-sync.mjs");
+    cpSync(fileURLToPath(new URL("./fixtures/installed-source-sync.mjs",import.meta.url)),sync);
+    for(const file of ["synthetic-target-ca.pem","synthetic-target-server.pem","synthetic-target-server.key"])
+      cpSync(fileURLToPath(new URL("../../core/tests/http/fixtures/network/"+file,import.meta.url)),join(cwd,file));
+    const portable=!!process.env.APICC_EXECUTION_CANDIDATE;
+    const gitPath=process.env.APICC_TEST_GIT??(process.platform==="win32"
+      ? ["C:/Program Files/Git/cmd/git.exe","D:/env/Git/cmd/git.exe"].find(path=>existsSync(path)) : "/usr/bin/git");
+    const receipt=execFileSync(process.execPath,[sync,...(portable?["--portable"]:[])],{
+      cwd,windowsHide:true,encoding:"utf8",timeout:60000,env:{...process.env,APICC_TEST_GIT:gitPath,
+        NODE_PATH:"",HOME:cwd,USERPROFILE:cwd,APPDATA:cwd,LOCALAPPDATA:cwd}
+    });
+    expect(JSON.parse(receipt)).toMatchObject({platform:process.platform,windowsResource:portable||process.platform==="win32",status:"read",released:1});
+    const demo=join(cwd,"author-demo");
+    mkdirSync(demo);
+    for (const name of ["package.json","apicc-plugin.json","tsconfig.json","src"])
+      cpSync(fileURLToPath(new URL("../../../examples/plugin-sdk-v1/"+name,import.meta.url)),join(demo,name),{recursive:true});
+    const modules=fileURLToPath(new URL("../node_modules",import.meta.url));
+    run(process.execPath,[join(modules,"typescript/bin/tsc"),"-p",demo,"--typeRoots",join(modules,"@types")]);
+    run(process.execPath,["--input-type=module","--eval",`
+      import {readFileSync} from 'node:fs';
+      import assert from 'node:assert/strict';
+      import {plugin} from './author-demo/dist/index.js';
+      import {checkPluginContract} from '@apicc/plugin-sdk/testing';
+      const staticManifest=JSON.parse(readFileSync('author-demo/apicc-plugin.json','utf8'));
+      const checked=checkPluginContract(plugin,{staticManifest,config:{},hostVersion:${JSON.stringify(manifest.version)}});
+      assert.deepEqual(checked.problems,[]);
+      assert.equal(checked.contributions.some(item=>item.kind==='reporter'),true);
+    `]);
+    mkdirSync(join(cwd,".apicc"),{recursive:true});
+    const registry=join(cwd,".apicc","plugins.json");
+    const inspect=(plugins:unknown[])=>{
+      writeFileSync(registry,JSON.stringify({plugins}));
+      return JSON.parse(standalone("plugins","list","--json"));
+    };
+    expect(inspect([{source:demo}])).toMatchObject({hostVersion:manifest.version,
+      loaded:[{source:demo,pluginId:"local.apicc-plugin-demo",apiVersion:1}],problems:[]});
+    expect(inspect([{source:demo,enabled:false}])).toMatchObject({loaded:[],disabled:[{source:demo}]});
+    expect(inspect([])).toMatchObject({loaded:[],disabled:[],problems:[]});
     const example = join(cwd, "stdio-project.mjs");
     writeFileSync(example, readFileSync(new URL("../examples/stdio-project.mjs", import.meta.url)));
+    // Exercise the copied, installed example as a process with deterministic protocol receipts.
+    const receiptServer=join(cwd,"receipt-server.mjs");
+    writeFileSync(receiptServer,`
+      import {createInterface} from "node:readline";
+      import {appendFileSync} from "node:fs";
+      for await (const line of createInterface({input:process.stdin})) {
+        const {id,method,params}=JSON.parse(line);
+        if(id===undefined)continue;
+        let result;
+        if(method==="initialize")result={protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"fixture",version:"1"}};
+        else {
+          const name=params.name,mode=params.arguments.runId;
+          appendFileSync("operations.log",name+"\\n");
+          let data;
+          if(name==="list-assets")data={items:[{projectRef:"project:"+"a".repeat(43)}]};
+          else if(name==="get-run")data=mode==="timeout"?{code:"timeout",message:"Timed out"}:{
+            runId:mode,state:mode==="unknown"?"unknown":"ended",reportState:mode==="expired"?"expired":"archived",
+            ...(mode==="cancelled"?{verdict:"cancelled"}:{})};
+          else if(name==="get-report")data={state:mode==="missing"?"not-collected":"collected",
+            items:[mode==="missing"?{reasonCode:"cancelled"}:mode==="failed"?{total:1,passed:0,failed:1}:
+              mode==="incomplete"?{failed:0}:{total:1,passed:1,failed:0}]};
+          else throw Error("unexpected submission");
+          result={content:[],structuredContent:{schemaVersion:1,data},isError:mode==="timeout"};
+        }
+        console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+      }
+    `);
+    for (const [mode,exit] of Object.entries({passed:0,failed:1,cancelled:1,expired:2,missing:2,incomplete:2,unknown:2,timeout:2})) {
+      const result=spawnSync(process.execPath,[example,"--cli",receiptServer,"--workspace",cwd,
+        "--project","project:"+"a".repeat(43),"--run",mode],{cwd,encoding:"utf8",timeout:15000,windowsHide:true});
+      expect(result.status,result.stderr).toBe(exit);
+      expect(result.stdout+result.stderr).toContain(mode);
+    }
+    const operations=readFileSync(join(cwd,"operations.log"),"utf8").trim().split(/\r?\n/);
+    expect(operations.filter(item=>item==="get-run")).toHaveLength(8);
+    expect(operations).not.toContain("start-run");
     const fixture = await localCaseExecutionFixture();
     try {
       const invoke = (...args: string[]) => execFileSync(process.execPath,

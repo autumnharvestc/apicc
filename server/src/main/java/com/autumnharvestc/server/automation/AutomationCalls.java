@@ -42,7 +42,9 @@ class AutomationCalls {
                 SELECT g.* FROM automation_grants g JOIN automation_calls c ON c.grant_id=g.id
                 WHERE g.workspace_id=? AND g.project_id=? AND c.id=? FOR UPDATE
                 """,AutomationAccess::grant,ws,project,call).stream().findFirst().orElseThrow(AutomationAccess::forbidden);
-        auth.current(grant);
+        var current=auth.current(grant);
+        if(allow && !current.tools().contains(auth.db.queryForObject(
+                "SELECT tool FROM automation_calls WHERE id=? FOR UPDATE",String.class,call)))throw forbidden();
         String decision=allow?"approved":"denied";
         if (auth.db.update("""
                 UPDATE automation_calls SET state=? WHERE id=? AND state='pending' AND expires_at>CURRENT_TIMESTAMP

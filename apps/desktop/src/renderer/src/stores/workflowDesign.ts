@@ -10,6 +10,7 @@ import { localTestingDependencies } from "../../../shared/workspace-testing-depe
 import { assertWorkflowCases, type CaseDraftSource, type WorkflowRunChoice } from "../execution/savedCaseGuard.js";
 
 const RUN_HISTORY_LIMIT = 2;
+export const WORKFLOW_STOP_DECLINED = "workflow-stop-declined";
 
 function copyLocator(locator: WorkflowLocator): WorkflowLocator {
   return { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId, workflowId: locator.workflowId };
@@ -67,7 +68,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       running: false,
       progress: null as { nodeId?: string; completed: number } | null,
       stopping: false,
-      activeRun: null as { locator: WorkflowLocator; root: string; invocationId: string; epoch: number; name?:string } | null,
+      activeRun: null as { locator: WorkflowLocator; root: string; invocationId: string; epoch: number; name?:string; launchToken?: string } | null,
       runHistory: [] as Array<{ locator: WorkflowLocator; root: string; invocationId: string; result: WorkflowRunResult }>,
       loadEpoch: 0,
       diskEpoch: 0,
@@ -393,7 +394,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         this.stopping = true;
         try {
           const accepted = await api.wfCancel({ locator: copyLocator(active.locator), root: active.root, invocationId: active.invocationId });
-          if (!accepted) throw new Error("未接受该运行的停止请求");
+          if (!accepted) throw new Error(WORKFLOW_STOP_DECLINED);
           // Acceptance is not completion. Only wfRun settling releases the session.
         } catch (error) {
           if (this.activeRun?.invocationId === active.invocationId) this.stopping = false;
@@ -409,7 +410,7 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
       readRunCatalog(root: string, project: ProjectLocator) {
         return api.listTestingAssets({ root, project: { ...project } });
       },
-      async run(envName?: string, inputs?: Readonly<Record<string, JsonValue>>, saved?: WorkflowRunChoice & { workflow: Workflow }) {
+      async run(envName?: string, inputs?: Readonly<Record<string, JsonValue>>, saved?: WorkflowRunChoice & { workflow: Workflow; launchToken?: string }) {
         const workflow = saved?.workflow ?? this.workflow;
         const context = saved?.catalog.context;
         const target = context && workflow ? { ...context.project, workflowId: workflow.id } : this.locator;
@@ -437,7 +438,8 @@ export function useWorkflowDesignStore(api: ApiccApi, getContext: () => LocalWor
         const belongs=()=>this.loadEpoch===epoch && version===this.diskEpoch && invocationVersion===this.resultEpoch && !this.diskConflict &&
           this.root===root && sameLocator(this.locator, locator) && definition===JSON.stringify(this.workflow);
         const invocationId = crypto.randomUUID();
-        this.activeRun = { locator, root, invocationId, epoch, name:workflow.name };
+        // The launch token only associates controls in this renderer. Progress and stop use the fresh invocation ID.
+        this.activeRun = { locator, root, invocationId, epoch, name:workflow.name, launchToken:saved?.launchToken };
         this.running = true;
         this.stopping = false;
         this.progress = null;

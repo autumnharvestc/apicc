@@ -36,7 +36,7 @@ mvn -s server/.mvn/settings.xml -f server/pom.xml spring-boot:run
 cd server && ./mvnw -s .mvn/settings.xml spring-boot:run
 
 # 3. 打包后以 jar 运行
-java -jar server/target/apicc-server-0.1.0-SNAPSHOT.jar
+java -jar server/target/apicc-server-0.1.1-alpha.jar
 ```
 
 就绪自检：`GET /api/v1/ping` 返回 `{"status":"ok"}`。
@@ -59,7 +59,7 @@ java -jar server/target/apicc-server-0.1.0-SNAPSHOT.jar
 覆盖方式为命令行参数 `--配置键=值`（或改 `server/src/main/resources/application.yml`）。注意：`apicc.server.*` 三项经 `@Value` 按精确键名注入，Boot 的驼峰 relaxed binding 不适用，但下划线大写风格的环境变量可用（Spring 会做 `.`/`-` → `_` 的名称翻译，如 `APICC_SERVER_CONSOLE_DIR`、`APICC_SERVER_ALLOW_REGISTRATION`、`APICC_SERVER_TOKEN_TTL_DAYS`；`SERVER_PORT` 等标准变量仅对 `server.port` 生效）：
 
 ```bash
-java -jar server/target/apicc-server-0.1.0-SNAPSHOT.jar \
+java -jar server/target/apicc-server-0.1.1-alpha.jar \
   --server.port=9090 \
   --apicc.server.allow-registration=false
 ```
@@ -80,7 +80,7 @@ server-data/
 - 元数据库路径默认按 `jdbc:h2:file:./server-data/metadata;WRITE_DELAY=0`（相对运行目录）解析；需整体挪机时建议停服后连同运行目录一起处理，或同步改 `application.yml` 的 datasource url（或以 `SPRING_DATASOURCE_URL` 环境变量覆盖）。持久库在首次使用前及每条新物理连接初始化时归一为零延迟写入，增加提交 I/O；自定义非零值不保留。自定义初始化 SQL / INIT、自定义连接检测 SQL（含安全 SELECT，应改用 JDBC isValid）和不受支持的 datasource 会启动失败，详见[部署持久化边界](../docs/deploy.md#元数据持久化边界)。
 - 备份 = 停服快照 `server-data/metadata.mv.db`（H2 建议停服拷贝，避免写入中途取到不一致快照；或直接备份整个 `server-data/` 目录——里面只有这一个文件）。
 
-**未发布阶段（0.x）不做数据迁移**：schema / 数据目录结构变更均不做迁移与兼容——生产化前的破坏性变更都走「删库重开」口径。特别地，2026-09 起实体主键已由 UUID 字符串（VARCHAR(36)）改为数字（BIGINT IDENTITY，对外 JSON 字符串化）：幂等 DDL（`CREATE TABLE IF NOT EXISTS`）**不会重建已存在的旧表**，旧库直接起新版不一定在启动期报错，但运行期写入会因列型不兼容报错或产生混合形态脏数据——从旧版本升级，必须删除 `server-data/`（或换一个全新的运行目录）重开，不要沿用旧库。
+**旧库升级**。0.x 不承诺任意旧版自动迁移。UUID 字符串主键与数字主键等布局不兼容，幂等 DDL 不会重建旧表。先停写，备份原目录与独立密钥，记录版本和校验值，再按[独立恢复步骤](../docs/deploy.md#数据与备份)用副本核对登录、项目和一次受控写入。升级失败须停新版，用原程序、原库或未修改的备份和配套密钥回退。不兼容时保留旧库及旧版只读查阅手段，用新目录初始化并另行评估迁移，避免覆盖或清空用户数据库。
 
 ## 管理后台部署
 
@@ -89,7 +89,11 @@ server-data/
 1. **构建控制台**（仓库根目录执行）：
 
    ```bash
-   pnpm -C apps/admin-web install
+   pnpm install --frozen-lockfile
+   pnpm -C packages/plugin-sdk build
+   pnpm -C packages/core build
+   pnpm -C packages/execution build
+   pnpm -C apps/share-viewer build
    pnpm -C apps/admin-web build
    ```
 
@@ -100,7 +104,7 @@ server-data/
    cp -r apps/admin-web/dist/. console/
    ```
 
-3. **验证**：浏览器访问 `http://<主机>:<端口>/` 出现控制台页面；`/workspaces` 等 SPA 深链同样返回 `index.html`（html 响应带 `Cache-Control: no-cache`，替换产物后刷新即见新版本）。
+3. **验证**。本机访问 `http://localhost:8080/`，远程通过可信同源 HTTPS 入口访问。核对登录、`/workspaces` 深链、刷新续用和退出。反向代理需设置 `APICC_IDENTITY_PUBLIC_ORIGIN` 并阻止直连后端，详见[部署说明](../docs/deploy.md#首次登录与管理员账号)。
 
 注意：
 

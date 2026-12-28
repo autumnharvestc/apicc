@@ -1,0 +1,21 @@
+# Match the controller class, DNS name and TLS Secret in the target namespace.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: apicc-server
+spec:
+  ingressClassName: apicc-ingress
+  tls:
+    - hosts: [control.example.test]
+      secretName: apicc-ingress-tls
+  rules:
+    - host: control.example.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: apicc-server
+                port:
+                  number: 8080

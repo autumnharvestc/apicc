@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { validatePluginManifest, type PluginManifestV1 } from "@apicc/plugin-sdk";
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 const NAME_PREFIX = "apicc-plugin-";
+const hostVersion: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 export interface CreatePluginResult {
   dir: string;
@@ -22,7 +23,7 @@ export function generatePluginPackage(name: string, targetDir: string): CreatePl
   // One metadata object supplies the static admission manifest and the ESM definition.
   const manifest: PluginManifestV1 = {
     manifestVersion: 1, id, name, version: "0.1.0", apiVersion: 1,
-    engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./dist/index.js",
+    engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" }, entry: "./dist/index.js",
     capabilities: ["assert", "reporter"],
     contributions: [
       { kind: "assert", id: `${id}/assert.has-field` },
@@ -56,8 +57,8 @@ function renderPackageJson(name: string): string {
     exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" }, "./apicc-plugin.json": "./apicc-plugin.json" },
     files: ["dist", "apicc-plugin.json"],
     scripts: { build: "tsc -p tsconfig.json", test: "vitest run" },
-    peerDependencies: { "@apicc/plugin-sdk": "^0.1.0" },
-    devDependencies: { "@apicc/plugin-sdk": "^0.1.0", "@types/node": "^26.4.0", typescript: "^5.9.2", vitest: "^4.1.11" },
+    peerDependencies: { "@apicc/plugin-sdk": "^0.1.0 || =0.1.1-alpha" },
+    devDependencies: { "@apicc/plugin-sdk": hostVersion, "@types/node": "^26.4.0", typescript: "^5.9.2", vitest: "^4.1.11" },
     engines: { node: ">=22.19.0" },
   }, null, 2)}\n`;
 }
@@ -137,7 +138,7 @@ import { plugin } from "../src/index.js";
 describe("${name} 契约", () => {
   it("清单一致且断言贡献可执行", () => {
     const staticManifest = JSON.parse(readFileSync(new URL("../apicc-plugin.json", import.meta.url), "utf8"));
-    const checked = checkPluginContract(plugin, { config: {}, staticManifest, hostVersion: "0.1.0" });
+    const checked = checkPluginContract(plugin, { config: {}, staticManifest, hostVersion: ${JSON.stringify(hostVersion)} });
     expect(checked.problems).toEqual([]);
     const assertion = checked.contributions.find(item => item.kind === "assert");
     if (assertion?.kind !== "assert") throw new Error("示例断言未注册");
@@ -159,7 +160,7 @@ function renderReadme(name: string, id: string): string {
   return `# ${name}
 
 SDK V1 本地作者包：断言 \`${id}/assert.has-field\` 与文本报告器 \`${id}/reporter.text\`。
-API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范围由清单 engines.apicc 声明。
+配套 SDK 与宿主版本为 ${hostVersion}，API 主版本为 1。清单 engines.apicc 仅额外接纳明确列出的先行版本。
 
 ## 构建与测试
 
@@ -168,7 +169,7 @@ API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范�
 \`\`\`powershell
 pnpm -C packages/plugin-sdk build
 pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
-$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.0.tgz).Path
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-${hostVersion}.tgz).Path
 \`\`\`
 
 在同一 PowerShell 窗口切换到生成的插件目录。若使用已有压缩包，先将 $sdk 设为该文件的绝对路径。
@@ -197,6 +198,8 @@ source 也可为已安装包名或 apicc-plugin.json 文件；相对路径以用
 apicc plugins list
 apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters ${id}/reporter.text
 \`\`\`
+
+单独禁用时将该条目的 enabled 设为 false，重启后用 apicc plugins list --json 核对 disabled。卸载时仅移除本项及对应绑定，保留其他条目，重启后再核对已加载和禁用列表。
 
 本例报告器声明支持集合、工作流和套件。压测报告需另行声明支持的版本、证据范围和回调。
 文本分别展示执行行、可选逻辑结果及请求事实；逻辑恢复通过不会抹掉执行行失败。输入是宿主按本次运行策略投影的 ReportView，不是私密凭据访问入口。

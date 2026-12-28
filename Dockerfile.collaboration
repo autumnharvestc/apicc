@@ -4,8 +4,26 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 ENV npm_config_verify_deps_before_run=false
 COPY pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY packages/ packages/
-COPY apps/ apps/
+COPY packages/plugin-sdk/package.json packages/plugin-sdk/package.json
+COPY packages/core/package.json packages/core/package.json
+COPY packages/execution/package.json packages/execution/package.json
+COPY packages/cli/package.json packages/cli/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/admin-web/package.json apps/admin-web/package.json
+COPY apps/runner-agent/package.json apps/runner-agent/package.json
+COPY apps/collaboration-runtime/package.json apps/collaboration-runtime/package.json
+COPY apps/share-viewer/package.json apps/share-viewer/package.json
+COPY packages/plugin-sdk/tsconfig*.json packages/plugin-sdk/
+COPY packages/plugin-sdk/src/ packages/plugin-sdk/src/
+COPY packages/core/tsconfig*.json packages/core/
+COPY packages/core/src/ packages/core/src/
+COPY packages/execution/tsconfig*.json packages/execution/
+COPY packages/execution/src/ packages/execution/src/
+COPY apps/collaboration-runtime/tsconfig*.json apps/collaboration-runtime/
+COPY apps/collaboration-runtime/src/ apps/collaboration-runtime/src/
+COPY packages/execution/build-identity-sources.json packages/execution/
+COPY packages/execution/scripts/ packages/execution/scripts/
+COPY apps/collaboration-runtime/scripts/ apps/collaboration-runtime/scripts/
 COPY server/src/main/resources/collaboration-runtime-boundary.json server/src/main/resources/collaboration-runtime-boundary.json
 COPY server/src/main/resources/sync-input-boundary.json server/src/main/resources/sync-input-boundary.json
 RUN --mount=type=cache,id=apicc-pnpm11,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apicc/collaboration-runtime... install --frozen-lockfile \
@@ -27,6 +45,11 @@ COPY --from=build /app/packages/core ./packages/core
 COPY --from=build /app/packages/plugin-sdk ./packages/plugin-sdk
 COPY --from=build /app/packages/execution ./packages/execution
 COPY --from=build /app/apps/collaboration-runtime ./apps/collaboration-runtime
+ARG APICC_REVISION
+LABEL org.opencontainers.image.version="0.1.1-alpha" \
+      org.opencontainers.image.revision="${APICC_REVISION}" \
+      org.opencontainers.image.licenses="MIT"
+COPY LICENSE NOTICE /app/
 USER node
 ENV APICC_COLLABORATION_RUNTIME_ENABLED=true \
     APICC_COLLABORATION_RUNTIME_HOST=0.0.0.0 \

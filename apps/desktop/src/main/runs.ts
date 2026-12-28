@@ -7,6 +7,7 @@ import { parseStressReport as parseCoreStressReport, isStressReportV2, reporting
 import { StressReportFileSchema, type StressRunSummaryDTO, type RunSummaryDTO, type StressReportDTO, type ArchiveReadProof } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
 import { atomicStressWrite } from "./stressPlans.js";
+import { workspaceRunsDir } from "./executionContext.js";
 
 export type { RunSummaryDTO, StressRunSummaryDTO, StressReportDTO } from "../shared/types.js";
 export type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
@@ -101,11 +102,33 @@ function summarizeStressReport(s: ReadableStressReport, file: string): StressRun
     ...(isStressReportV2(s) ? { formatVersion: 2 as const, runId: s.runId, ...(s.targetLabel ? { targetLabel: s.targetLabel } : {}), ...(s.load.trial ? { trial: true as const } : {}), verdict: s.verdict.status, target: s.target, completeness: s.completeness, rpsMetric: s.rps } : {}) };
 }
 
+/** A detached workspace is a read failure even when its archive directory never existed. */
+function archiveRoot(root: string): string {
+  try {
+    return realpathSync(root);
+  } catch {
+    throw new Error("archive-list-unavailable");
+  }
+}
+
+function archiveFiles(dir: string) {
+  try {
+    return readdirSync(dir).filter(file => file.endsWith(".json"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return [];
+    throw new Error("archive-list-unavailable");
+  }
+}
+
+export function listWorkspaceRuns(root: string): RunSummary[] {
+  return listRuns(workspaceRunsDir(archiveRoot(root)));
+}
+
 /** Project workbench history is derived only from the same proof used by compare/export. */
 export function listScopedStressRuns(root: string, scope: ProjectLocator): StressRunSummaryDTO[] {
-  const actualRoot = realpathSync(root), parsedScope = ProjectLocatorSchema.parse(scope);
-  let files: string[]; try { files = readdirSync(join(actualRoot, '.apicc', 'runs')); } catch { return []; }
-  return files.filter(file => file.endsWith('.json')).flatMap(file => {
+  const parsedScope = ProjectLocatorSchema.parse(scope);
+  const actualRoot = archiveRoot(root);
+  return archiveFiles(workspaceRunsDir(actualRoot)).flatMap(file => {
     try {
       const { report, plan } = readScopedStressArchive(actualRoot, parsedScope, file);
       return [{ ...summarizeStressReport(report, file), ...plan }];
@@ -114,15 +137,10 @@ export function listScopedStressRuns(root: string, scope: ProjectLocator): Stres
 }
 
 export function listRuns(runsDir: string): RunSummary[] {
-  try {
-    return readdirSync(runsDir)
-      .filter((f) => f.endsWith(".json"))
-      .map((file) => summarize(runsDir, file))
-      .filter((x): x is RunSummary => x !== null)
-      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
-  } catch {
-    return [];
-  }
+  return archiveFiles(runsDir)
+    .map((file) => summarize(runsDir, file))
+    .filter((x): x is RunSummary => x !== null)
+    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
 }
 
 export function readRun(runsDir: string, file: string, proof?: ArchiveReadProof): RunResult | StressReportDTO | null {

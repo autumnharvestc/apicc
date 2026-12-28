@@ -186,6 +186,14 @@ describe("OnlineLoginDialog", () => {
     await expectBody('online-tab-register').trigger('click'); await flushPromises();
     for (const id of ['online-reg-username', 'online-reg-password', 'online-display-name']) expect((expectBody(id).element as HTMLInputElement).value).toBe('');
   });
+  it("keeps the HTTP capability limit visible after login and clears it for an HTTPS profile",async()=>{
+    const {online}=await mountDialog({logins:1});
+    expect(expectBody("online-http-limits").text()).toMatch(/HTTPS/);
+    expect(expectBody("online-http-limits").text()).toContain("修订");
+    online.addProfile("https://control.example.test","HTTPS");
+    await flushPromises();
+    expect(bodyHas("online-http-limits")).toBe(false);
+  });
   it.each(["reopen", "switch"] as const)("LOGIN-001 clears credentials and errors on %s", async (change) => {
     const { online } = await mountDialog();
     await expectBody("online-username").setValue("private-alice");

@@ -1,0 +1,5 @@
+# Add once for an empty control database. Omit after activation.
+services:
+  control:
+    environment:
+      APICC_SERVER_ADMIN_ACTIVATION_CODE: ${APICC_SERVER_ADMIN_ACTIVATION_CODE:?Set a fresh one-time activation code}

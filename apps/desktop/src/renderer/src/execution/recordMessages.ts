@@ -1,7 +1,12 @@
 import { useI18n } from "vue-i18n";
+import { onlineSessionErrorKey } from "../i18n/index.js";
 
 const messages = {
   en: {
+    olderFailed: "Could not load earlier records. Try loading more again.",
+    statusFailed: "Task status could not be updated. Try refreshing again.",
+    readFailed: "Could not load task records. Refresh to try again.", readForbidden: "You don’t have permission to view task records.", sessionExpired: "Your session expired. Sign in again.",
+    caseReadFailed: "Could not load case records. Refresh to try again.",
     refresh: "Refresh tasks", launch: "Launch task", records: "Task records", notifications: "Notifications", recent: "Agent tasks · 20 per page",
     session: "This computer’s results are available in this desktop session while cached.",
     pick: "Select a task to see its recorded execution.", settings: "List settings", noRecords: "No tasks recorded in this project.",
@@ -16,6 +21,10 @@ const messages = {
     trace: "Workflow trace", target: "Target", position: "Execution location", selection: "Selected task"
   },
   "zh-CN": {
+    olderFailed: "读取更早的记录失败，请重试加载更多。",
+    statusFailed: "任务状态更新失败，请稍后刷新。",
+    readFailed: "读取任务记录失败，请刷新重试。", readForbidden: "无权查看任务记录。", sessionExpired: "登录已失效，请重新登录。",
+    caseReadFailed: "读取用例记录失败，请刷新重试。",
     refresh: "刷新任务", launch: "发起任务", records: "任务记录", notifications: "通知", recent: "代理任务 · 每页 20 条",
     session: "本机结果仅在此次桌面会话的缓存保留期间可见。",
     pick: "选择一条任务，查看该次执行的记录。", settings: "列表设置", noRecords: "当前项目还没有任务记录。",
@@ -33,6 +42,23 @@ const messages = {
 export function useRecordMessages() {
   const { locale } = useI18n({ useScope: "global" });
   return (key: keyof typeof messages.en) => messages[locale.value === "zh-CN" ? "zh-CN" : "en"][key];
+}
+
+/** Only display known reasons. The transport message may include the IPC method, URL or filesystem path. */
+export function useHistoryReadMessage() {
+  const { t, te } = useI18n({ useScope: "global" });
+  const msg = useRecordMessages();
+  return (error: unknown, kind: "list" | "earlier" | "status" = "list"): string => {
+    const text = error instanceof Error ? error.message : String(error);
+    const session = onlineSessionErrorKey(text);
+    if (session) return t(session);
+    if (/\b(?:unauthorized|HTTP 401)\b/.test(text)) return msg("sessionExpired");
+    if (/\b(?:forbidden|HTTP 403)\b/.test(text)) return msg("readForbidden");
+    const code = text.match(/(?:^|Error: )([a-z][a-z_-]+)$/)?.[1];
+    const key = "onlineExecution.reasons." + code;
+    if (code && te(key)) return t(key);
+    return msg(kind === "earlier" ? "olderFailed" : kind === "status" ? "statusFailed" : "readFailed");
+  };
 }
 
 /** Match local date filters. Resolve the offset on the event date, including DST. */

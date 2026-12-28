@@ -65,9 +65,15 @@ const messages = {
 
 export type LaunchMessage = keyof typeof messages.en | `start.${keyof typeof messages.en.start}`;
 
+const singular: Partial<Record<LaunchMessage, string>> = {
+  cases: "1 case", apis: "1 API", entries: "1 suite entry", nodes: "1 workflow node", assertionCount: "1 assertion",
+};
+
 export function useLaunchMessages() {
   const { locale } = useI18n({ useScope: "global" });
   return (key: LaunchMessage, values: Record<string, string | number> = {}) => {
+    const one = locale.value !== "zh-CN" && Number(values.count) === 1 && singular[key];
+    if (one) return one;
     const labels = locale.value === "zh-CN" ? messages["zh-CN"] : messages.en;
     const message = key.startsWith("start.") ? labels.start[key.slice(6) as keyof typeof labels.start] : labels[key as keyof Omit<typeof labels, "start">];
     return message.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));

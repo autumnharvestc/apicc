@@ -20,6 +20,28 @@ export function resultStatus(verdict?:string):CliResult["status"] {
   if(verdict==="cancelled"||verdict==="aborted")return "cancelled";
   return verdict==="passed"?"succeeded":verdict==="failed"?"failed":"unknown";
 }
+// The payload can disappear between listing the receipt and fetching its report.
+// A missing payload alone does not prove eviction. Re-read the exact terminal
+// fact and its current owner. Never turn an integrity/permission error green.
+export async function expiredLocalReceipt(source:McpSource, project:McpProjectRead, prior:McpRun, error:unknown, signal:AbortSignal) {
+  signal.throwIfAborted();
+  if(!(error instanceof Error)||!/^MCP report-(?:expired|not-retained)(?:；|$)/.test(error.message)
+    ||prior.location?.kind!=="local"||prior.state!=="ended"||prior.projectId!==project.projectId
+    ||prior.reportId!=="result:"+prior.runId||resultStatus(prior.verdict)==="unknown")return;
+  try {
+    const fresh=await source.getRun(prior.runId,signal,project.projectId,project.groupId);
+    if(fresh.state!=="ended"||fresh.location?.kind!=="local"
+      ||(fresh.reportState!=="expired"&&fresh.reportState!=="not-retained")
+      ||fresh.projectId!==prior.projectId||fresh.runId!==prior.runId||fresh.reportId!==prior.reportId
+      ||fresh.actor!==prior.actor||fresh.kind!==prior.kind||fresh.targetKey!==prior.targetKey
+      ||fresh.definitionRevision!==prior.definitionRevision||fresh.startedAt!==prior.startedAt
+      ||fresh.finishedAt!==prior.finishedAt||fresh.verdict!==prior.verdict)return;
+    const owner=await source.readProject(project.projectId,signal,project.groupId);
+    signal.throwIfAborted();
+    if(owner.preferenceKey===project.preferenceKey&&owner.snapshot.project.id===project.snapshot.project.id
+      &&projectReference(source,owner)===projectReference(source,project))return fresh;
+  } catch {signal.throwIfAborted();}
+}
 export function conclusion(selected:McpReport,verdict?:string):CliResult["status"] {
   if(verdict==="cancelled"||verdict==="aborted")return "cancelled";
   if(selected.failure) return selected.failure.reasonCode.includes("cancel")?"cancelled":selected.failure.executionFact==="not-started"?"failed":"unknown";
@@ -98,9 +120,9 @@ export function registerRunCommands(runs:Command,groups:Map<string,Command>,para
       if(identity(selected.project)!==identity(p)) throw new Error("project-scope-mismatch");
       finish({...data,reportId:view.reportId??selected.reportId},conclusion(selected,view.verdict));
     } catch(error) {
-      probe.throwIfAborted();
-      const expired=error instanceof Error&&/^MCP report-(?:expired|not-retained)\b/.test(error.message);
-      finish(data,expired&&view.location?.kind==="local"?resultStatus(view.verdict):"unknown");
+      const fresh=await expiredLocalReceipt(source,p,view,error,probe);
+      if(fresh)return finish({...data,reportState:fresh.reportState},resultStatus(fresh.verdict));
+      finish(data,"unknown");
     }
   };
   const checkCapacity=(p:McpProjectRead,limits?:RetentionOptions)=>{

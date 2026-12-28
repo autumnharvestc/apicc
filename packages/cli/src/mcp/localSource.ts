@@ -1,16 +1,19 @@
 import {describeRuns,filterRuns} from "../automation/runQuery.js";
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { aiPersonalProjectKey, createDefaultRegistry, createProjectSnapshot, type PluginRegistry } from "@apicc/core";
-import { assertWorkspaceUsable, loadWorkspace } from "../workspace.js";
-import type { McpSource } from "./source.js";
+import { readdir, realpath } from "node:fs/promises";
+import { aiPersonalProjectKey, calculateWorkspaceRevision, createDefaultRegistry, createProjectSnapshot,
+  fileStorage, readStableContractWorkspace, withWorkspaceSnapshotLock, type PluginRegistry } from "@apicc/core";
+import { assertWorkspaceUsable, loadWorkspace, type LoadedWorkspace } from "../workspace.js";
+import type { McpProjectRead, McpSource } from "./source.js";
 import { archivedRun, archivePageSize, createLocalReportIndex, readLocalReport } from "./reports.js";
 import { createPager, pageLimit } from "./pagination.js";
-import { registerExecutionCapability } from "./executionCapabilities.js";
+import { executionCapabilityFor, registerExecutionCapability, type McpExecutionCapability } from "./executionCapabilities.js";
 import { bindPrivateRoot, localRun, localRunList } from "./retainedRuns.js";
 
+const rootKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
 export function localSourceIdentity(canonicalRoot: string) {
-  const rootIdentity = createHash("sha256").update(process.platform === "win32" ? canonicalRoot.toLowerCase() : canonicalRoot).digest("hex");
+  const rootIdentity = createHash("sha256").update(rootKey(canonicalRoot)).digest("hex");
   const bindingId = randomUUID();
   return Object.freeze({ kind: "local" as const, bindingId, rootIdentity });
 }
@@ -29,6 +32,18 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
     signal.throwIfAborted(); return state;
   };
   await load(new AbortController().signal);
+  function projectFrom(state: LoadedWorkspace, projectId: string, groupId?: string): McpProjectRead {
+    const owners = state.workspace.groups.filter(group => (groupId === undefined || group.id === groupId)
+      && group.projects.some(project => project.id === projectId));
+    if (owners.length > 1) throw new Error("project-ambiguous");
+    const group = owners[0], project = group?.projects.find(project => project.id === projectId);
+    if (!group || !project) throw new Error("MCP project unavailable");
+    const snapshot = createProjectSnapshot(project);
+    const scope = { projectId: project.id, workspaceId: state.workspace.id, groupId: group.id };
+    return { snapshot, revision: snapshot.definitionRevision, ...scope,
+      preferenceKey: aiPersonalProjectKey({ kind: "local", root: canonicalRoot, ...scope }),
+      binding: { kind: "local", bindingId, rootIdentity, projectId: project.id, definitionRevision: snapshot.definitionRevision, editRevision: 0 } };
+  }
   const owner = async (projectId: string | undefined, signal: AbortSignal,groupId?:string) => {
     const refs = projectId === undefined ? await source.projects(signal) : [{ projectId }];
     if (refs.length !== 1) throw new Error("MCP report unavailable；请明确选择项目");
@@ -43,18 +58,7 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
       return state.workspace.groups.flatMap(group => group.projects.map(project => ({ projectId: project.id, name: project.name, workspaceId: state.workspace.id, groupId: group.id })));
     },
     async readProject(projectId, signal, groupId) {
-      const state = await load(signal);
-      const owners = state.workspace.groups.filter(group => (groupId === undefined || group.id === groupId)
-        && group.projects.some(project => project.id === projectId));
-      if (owners.length > 1) throw new Error("project-ambiguous");
-      for (const group of owners) {
-        const project = group.projects.find(project => project.id === projectId);
-        if (!project) continue;
-        const snapshot = createProjectSnapshot(project);
-        return { snapshot, revision: snapshot.definitionRevision, preferenceKey: aiPersonalProjectKey({ kind: "local", root: canonicalRoot, workspaceId: state.workspace.id, groupId: group.id, projectId: project.id }), projectId: project.id, workspaceId: state.workspace.id, groupId: group.id,
-          binding: { kind: "local", bindingId, rootIdentity, projectId: project.id, definitionRevision: snapshot.definitionRevision, editRevision: 0 } };
-      }
-      throw new Error("MCP project unavailable");
+      return projectFrom(await load(signal), projectId, groupId);
     },
     async listRuns(projectId, page, signal,groupId) {
       const limit = pageLimit(page);
@@ -85,6 +89,50 @@ export async function createLocalSource(root: string, registry: PluginRegistry =
     async close() { closed = true; pager.clear(); },
   };
   bindPrivateRoot(source, privateRoot);
-  registerExecutionCapability(source, { kind: "local", root: canonicalRoot, async authenticate(signal) { await load(signal); }, isInvalid: () => closed });
+  const authenticate = async (signal: AbortSignal) => { await load(signal); };
+  const { readProject, getRun, getReport } = source;
+  const available = (): boolean => !closed && registry.getStorage() === fileStorage
+    && executionCapabilityFor(source) === capability && capability.authenticate === authenticate
+    && source.readProject === readProject && source.getRun === getRun && source.getReport === getReport;
+  const assertActive = (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (!available()) throw new Error("project-scope-mismatch");
+  };
+  // The journal directory is outside the definition digest. Match the regular loader's
+  // rejection of non-directory entries there, including alternate casing on Linux.
+  const assertDirectory = async () => {
+    if (rootKey(await realpath(canonicalRoot)) !== rootKey(canonicalRoot) || (await readdir(canonicalRoot, { withFileTypes: true }))
+      .some(entry => entry.name.toLowerCase() === ".apicc" && (!entry.isDirectory() || entry.isSymbolicLink())))
+      throw new Error("project-scope-mismatch");
+  };
+  const capability: McpExecutionCapability = { kind: "local", root: canonicalRoot, authenticate, isInvalid: () => closed,
+    collection: { available, async open(expected, signal) {
+      // Reuse the frozen model only when the complete file inventory and bytes still
+      // match a stable, validated read. Never trust a timestamp or a selection hash.
+      const capture = async (signal: AbortSignal) => {
+        assertActive(signal);
+        const state = await readStableContractWorkspace(canonicalRoot, assertDirectory);
+        assertActive(signal);
+        assertWorkspaceUsable(state);
+        const project = projectFrom(state, expected.projectId, expected.groupId);
+        if (project.preferenceKey !== expected.preferenceKey || project.workspaceId !== expected.workspaceId
+          || project.snapshot.project.id !== expected.snapshot.project.id) throw new Error("project-scope-mismatch");
+        if (project.revision !== expected.revision) throw new Error("collection-changed");
+        Object.freeze(project.snapshot);
+        return { project: Object.freeze(project), revision: state.revision };
+      };
+      const initial = await capture(signal);
+      let revision = initial.revision;
+      return { project: initial.project, assertActive, async verify(signal) {
+        assertActive(signal);
+        const current = await withWorkspaceSnapshotLock(canonicalRoot, () => calculateWorkspaceRevision(canonicalRoot), assertDirectory);
+        assertActive(signal);
+        // An unrelated project can change. Require a fresh stable parse, diagnostics
+        // and complete owner/revision match before accepting that new disk baseline.
+        if (current !== revision) revision = (await capture(signal)).revision;
+      } };
+    } },
+  };
+  registerExecutionCapability(source, capability);
   return source;
 }

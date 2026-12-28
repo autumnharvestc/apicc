@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerExecutionTools } from "../src/mcp/executionTools.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -32,7 +33,7 @@ it.each([true,false])("B08 CLI reports plugin loading as %s without a dispatch",
 it.each([true,false])("B08 online MCP reports plugin loading as %s independently of agent policy",async enabled=>{
   const f=await executionFixture("online");
   const registry=createDefaultRegistry();
-  const host=createUserPluginHost({registry,enabled,homeDir:f.privateRoot,hostVersion:"0.1.0"});
+  const host=createUserPluginHost({registry,enabled,homeDir:f.privateRoot,hostVersion:JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version});
   const server=createScopedMcpServer(f.source,{privateRoot:f.privateRoot,registry,pluginSnapshot:()=>host.snapshot()});
   const client=new Client({name:"capabilities",version:"1"});
   const [a,b]=InMemoryTransport.createLinkedPair();

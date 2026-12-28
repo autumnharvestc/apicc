@@ -1657,11 +1657,11 @@ function setContainerOperations(
         return target;
       });
       const deletedKeys = new Set(deletedCases.map((identity) => `${identity.caseId}\0${identity.scope}`));
-      const nextCases = located.api.cases.filter((item) =>
-        !deletedKeys.has(`${item.id}\0${item.scope}`)
-        && !(item.id === locator.caseId && item.scope === locator.scope),
-      );
-      nextCases.push(input);
+      // Module execution follows case order. Only newly created variants go at the end.
+      const nextCases = located.api.cases.filter((item) => !deletedKeys.has(`${item.id}\0${item.scope}`));
+      const existing = nextCases.findIndex((item) => item.id === locator.caseId && item.scope === locator.scope);
+      if (existing < 0) nextCases.push(input);
+      else nextCases[existing] = input;
       const removed = new Set(removalTargets.map(item => item.id).filter(id => !nextCases.some(item => item.id === id)));
       const assertDependencies = guardRemoval(current.root, located.project, locator, new Set([locator.apiId]), removed, locator);
       const updated = ApiAssetSchema.parse({

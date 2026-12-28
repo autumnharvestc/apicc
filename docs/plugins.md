@@ -1,6 +1,6 @@
 # apicc 本机插件 SDK V1 与作者指南
 
-SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 包版本是 0.1.0，API 主版本是 1，当前宿主产品版本为 0.1.0。插件自己的 version 与 `engines.apicc` 分别声明插件版本及宿主兼容范围；不要把 API 主版本、SDK 包版本和产品版本混为一个数字。
+SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 包版本是 0.1.1-alpha，API 主版本是 1，当前宿主产品版本为 0.1.1-alpha。插件自己的 version 与 `engines.apicc` 分别声明插件版本及宿主兼容范围；不要把 API 主版本、SDK 包版本和产品版本混为一个数字。
 
 既有内置脚本引擎、存储及其试验入口继续存在，但不属于外部 SDK V1。没有插件时本地核心功能照常工作。没有在线市场、自动安装或热重载。
 
@@ -32,19 +32,20 @@ apicc create-plugin apicc-plugin-demo --dir C:/your/author-projects
 
 ```powershell
 pnpm -C packages/plugin-sdk build
-pnpm -C packages/plugin-sdk pack --pack-destination ../../local/f7a-author-sdk-20261023
+pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.1-alpha.tgz).Path
 ```
 
 然后在作者目录安装该实际 tarball 的绝对路径：
 
 ```powershell
-pnpm add -D "C:/path/to/apicc/local/f7a-author-sdk-20261023/apicc-plugin-sdk-0.1.0.tgz"
+pnpm add -D "$sdk"
 pnpm install
 pnpm build
 pnpm test
 ```
 
-SDK 的 peer/dev 版本为 ^0.1.0；本地作者 dev 依赖指向上述 tarball。构建工具沿用 TypeScript 5.9.2、Vitest 4.1.11、@types/node 26.4.0，Node >=22.19.0。本流程不执行 npm 发布。完整作者例子位于 `examples/plugin-sdk-v1`；源码只从 SDK 导入公开类型，不依赖 Core。
+SDK 的 peer 版本为 `^0.1.0 || =0.1.1-alpha`，本地作者 dev 依赖指向上述配套 tarball。构建工具沿用 TypeScript 5.9.2、Vitest 4.1.11、@types/node 26.4.0，Node >=22.19.0。本流程不执行 npm 发布。完整作者例子位于 `examples/plugin-sdk-v1`；源码只从 SDK 导入公开类型，不依赖 Core。
 
 作者测试使用 `@apicc/plugin-sdk/testing` 的 checkPluginContract 实际执行 setup 并校验清单/注册对应，再实际调用断言。helper 不会代作者执行有副作用的 protocol/reporter；作者需自行验证回调行为。示例文本 reporter 读取 ReportView.rows，分别展示可选 logical/requestFacts；逻辑恢复通过不代表原执行行零失败。输入只来自本次运行已有 evidence 投影策略，V1 不提供新增凭据访问或输出净化算法。
 
@@ -59,7 +60,7 @@ SDK 的 peer/dev 版本为 ^0.1.0；本地作者 dev 依赖指向上述 tarball�
   "name": "apicc-plugin-demo",
   "version": "0.1.0",
   "apiVersion": 1,
-  "engines": { "apicc": ">=0.1.0 <0.2.0" },
+  "engines": { "apicc": ">=0.1.0 <0.2.0 || =0.1.1-alpha" },
   "entry": "./dist/index.js",
   "capabilities": ["assert", "reporter"],
   "contributions": [

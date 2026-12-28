@@ -15,6 +15,27 @@ function writeManifest(home: string, entries: string[]): void {
 }
 
 describe("plugins list 与启动接线", () => {
+  it.each(["missing", "removed", "loading-off"])("保留空插件列表的两种机器输出（%s）", async state => {
+    const home = mkdtempSync(join(tmpdir(), "apicc-plugins-empty-"));
+    try {
+      if (state !== "missing") writeManifest(home, state === "removed" ? [] : [join(fixturesDir, "sample-plugin")]);
+      for (const wrapped of [false, true]) {
+        const logs: string[] = [];
+        const args = wrapped ? ["--output", "json", "plugins", "list"] : ["plugins", "list", "--json"];
+        if (state === "loading-off") args.push("--no-plugins");
+        expect(await runCli(args, createDefaultRegistry(), line => logs.push(line), { pluginsHomeDir: home })).toBe(0);
+        const result = JSON.parse(logs.join("\n"));
+        if (wrapped) expect(result.status).toBe("succeeded");
+        expect(wrapped ? result.data : result).toMatchObject({
+          enabled: state !== "loading-off", loaded: [], disabled: [], problems: [], authDiagnostics: [],
+          bindings: { protocols: {}, auths: {} },
+        });
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("逐项说明未绑定和无效的认证贡献，机器结果不暴露配置或执行认证逻辑", async () => {
     const home = mkdtempSync(join(tmpdir(), "apicc-auth-list-"));
     try {
@@ -86,7 +107,7 @@ describe("plugins list 与启动接线", () => {
       const summary = JSON.parse(logs[0]!);
       const productVersion = JSON.parse(readFileSync(join(fixturesDir, "..", "..", "package.json"), "utf8")).version;
       expect(summary).toMatchObject({ enabled: true, hostVersion: productVersion,
-        loaded: [{ source, pluginId: "example.demo", version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0" } }],
+        loaded: [{ source, pluginId: "example.demo", version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" } }],
         disabled: [{ source: disabledSource }],
         bindings: { protocols: { http: "example.demo/protocol.http" }, auths: { bearer: "example.demo/auth.bearer" } },
       });

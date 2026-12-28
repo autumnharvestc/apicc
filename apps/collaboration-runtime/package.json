@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/collaboration-runtime", "version": "0.1.0", "private": true, "type": "module",
+  "name": "@apicc/collaboration-runtime", "license": "MIT", "version": "0.1.1-alpha", "private": true, "type": "module",
   "engines": { "node": ">=22.19.0" },
   "scripts": { "build": "tsc -p tsconfig.build.json", "typecheck": "tsc --noEmit", "test": "vitest run", "start": "node dist/main.js" },
   "dependencies": { "@apicc/core": "workspace:*", "@apicc/execution": "workspace:*", "zod": "^4.5.4" },

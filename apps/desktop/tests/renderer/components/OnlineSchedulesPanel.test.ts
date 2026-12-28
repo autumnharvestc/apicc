@@ -932,6 +932,23 @@ it('prepares refresh differences from the fixed saved revision and updates only 
   } finally { f.execution.setVisible(false); }
 });
 
+it('keeps the schedule actions separate from the search controls while locating a plan', async () => {
+  const f = projectFixture(true);
+  try {
+    await openSchedules(f);
+    const actions = f.view.get('.schedule-list .schedule-actions');
+    expect(actions.get('[data-testid="ops-toggle"]').attributes('aria-expanded')).toBe('false');
+    expect(actions.get('button.primary').text()).not.toBe('');
+    const search = f.view.get('.schedule-toolbar [data-testid="schedule-search"]');
+    await search.setValue('filter');
+    expect(f.view.get('.schedule-toolbar [data-testid="schedule-clear-search"]').isVisible()).toBe(true);
+    await actions.get('[data-testid="ops-toggle"]').trigger('click');
+    expect(actions.get('[data-testid="ops-location"]').isVisible()).toBe(true);
+    await actions.get('[data-testid="ops-toggle"]').trigger('click');
+    expect((search.element as HTMLInputElement).value).toBe('filter');
+  } finally { f.execution.setVisible(false); }
+});
+
 it('clears only search while preserving the selected status filter', async () => {
   const f = projectFixture(true);
   try {

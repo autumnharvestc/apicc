@@ -17,7 +17,7 @@ import { createBoundedMemberFetch, createMemberExecutionRequest } from "./member
 import { InvocationOutputSchema, onlineJobScope, isFullOnlineJob, MemberStressInputSchema, type MemberStressInput } from './memberTypes.js';
 import { createMemberLocalCredentialStore, memberLocalScope } from "./memberLocal.js";
 
-type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean; retainAbortedDebug?: boolean };
+type LocalRun = { context: MemberExecutionContext; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean; retainAbortedDebug?: boolean };
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (cause: unknown) => void; const promise = new Promise<T>((yes,no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function withCallSignal<T>(signal: AbortSignal, completion: Promise<T>):Promise<T> {
   signal.throwIfAborted();
@@ -48,15 +48,19 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
     if (localRuns.delete(id)) deps.localRunLifetime?.(id, false);
   };
   const trimHistory = () => { const terminal = [...localRuns].filter(([, run]) => run.settled); for (const [id] of terminal.slice(0, Math.max(0, terminal.length - 100))) forgetLocal(id); };
-  type LocalDebugSession = { key: string; session: ReturnType<typeof createHttpSession>; refs: number; idleSince: number };
+  type LocalDebugSession = { context: MemberExecutionContext; session: ReturnType<typeof createHttpSession>; refs: number; idleSince: number };
   const debugSessions = new Map<string, LocalDebugSession>();
-  const contextKey = (input: { context: MemberExecutionContext }) => JSON.stringify(input.context);
   let localStore: SecretStore | undefined;
   const getLocalStore = () => localStore ??= deps.localStore?.() ?? createSystemSecretStore({ privateRoot: defaultCredentialPrivateRoot() });
   const capture=(context:MemberExecutionContext)=>{const binding=deps.session.captureExecution(context);binding.assertCurrent();if(binding.userId!==context.ownerId||binding.serverId!==context.serverId)throw new Error('online-session-changed');return binding;};
   const requestFor = (context: MemberExecutionContext, signal: AbortSignal) => createMemberExecutionRequest(capture(context), deps.fetch, signal);
   const pathFor = (context: MemberExecutionContext) => `workspaces/${context.scope.workspaceId}/projects/${context.scope.projectId}`;
-  const localRun = (context: MemberExecutionContext, runId: string) => { capture(context); const run = localRuns.get(runId); if (!run || run.context !== contextKey({context})) throw new Error('local-run-unavailable-no-backend-handoff'); return run; };
+  const localRun = (context: MemberExecutionContext, runId: string) => {
+    capture(context);
+    const run = localRuns.get(runId);
+    if (!run || !isDeepStrictEqual(run.context, context)) throw new Error('local-run-unavailable-no-backend-handoff');
+    return run;
+  };
   const batches = new WeakMap<PreparedMemberRun, PreparedMemberRun[]>();
   const client: MemberExecutionClient = {
     async stopOwnedLocalRun(prepared) {
@@ -282,16 +286,16 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
           let runtimeCompatibilityId = agent?.runtime?.runtimeCompatibilityId ?? "";
           if (!agent) try { runtimeCompatibilityId = runtimeCompatibilityIdForRuntime(process.versions.node, process.versions.v8, identity.scriptApiId); } catch { throw new Error(`runtime-mismatch: Node ${process.versions.node}; V8 ${process.versions.v8}`); }
           if (!agent && input.target.kind === 'debug') {
-            const key = contextKey(input); const now = performance.now();
+            const now = performance.now();
             for (const [id, record] of debugSessions) if (record.refs === 0 && now - record.idleSince > defaultAgentConfig.debugSessionIdleMs) { debugSessions.delete(id); await record.session.close(); }
             if (input.debugSessionId) {
               const record = debugSessions.get(input.debugSessionId);
               if (!record) throw new Error('debug-session-expired');
-              if (record.key !== key) throw new Error('debug-session-scope-mismatch');
+              if (!isDeepStrictEqual(record.context, input.context)) throw new Error('debug-session-scope-mismatch');
               record.refs++; localSession = { id: input.debugSessionId, record, created:false };
             } else {
               if (debugSessions.size >= defaultAgentConfig.maxDebugSessions) throw new Error('debug-session-capacity-exceeded');
-              const id = randomUUID(); const record = { key, session: createHttpSession(), refs: 1, idleSince: now }; debugSessions.set(id, record); localSession = { id, record, created:true };
+              const id = randomUUID(); const record = { context: structuredClone(input.context), session: createHttpSession(), refs: 1, idleSince: now }; debugSessions.set(id, record); localSession = { id, record, created:true };
             }
           }
           const debugSessionScope = localSession ? { serverId: binding.serverId, scope: input.context.scope, submittedByUserId: binding.userId, debugSessionId: localSession.id } : undefined;
@@ -465,7 +469,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       pending.add(record);
       void completion.catch(() => {}).finally(() => { pending.delete(record); });
       if (input.location.kind === 'local') {
-        run = { context: contextKey(input), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false };
+        run = { context: structuredClone(input.context), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false };
         record.localRun=run;
         localRuns.set(input.runId, run);
         deps.localRunLifetime?.(input.runId, true);

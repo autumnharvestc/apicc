@@ -24,7 +24,7 @@ it("A04-5/6 only loads an enabled export reporter after verifying the original p
     const format = "local.apicc-plugin-output/reporter.error";
     const marker = join(f.privateRoot, "loaded.txt");
     const manifest = { manifestVersion: 1, id: "local.apicc-plugin-output", name: "apicc-plugin-output",
-      version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./dist/index.js",
+      version: "0.1.0", apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" }, entry: "./dist/index.js",
       capabilities: ["reporter"], contributions: [{ kind: "reporter", id: format }] };
     mkdirSync(join(plugin, "dist"), { recursive: true });
     mkdirSync(join(f.privateRoot, ".apicc"), { recursive: true });

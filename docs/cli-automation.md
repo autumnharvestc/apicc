@@ -162,9 +162,9 @@ if ((Get-FileHash $document).Hash -ne $receipt.digest) { throw '已存在的说�
 
 ### 预览集合与重跑失败项
 
-1. 将本次选择的项目 `projectRef` 作为 `collection-preview` 的 `scopeRef`，或使用该项目下模块、目录的 `assetRef`。传入 `location` 与 `recursive`。取 `true` 包含子目录，取 `false` 只取所选层的接口。需要固定环境和版本时加 `environmentId`、`expectedRevision`。收到 `collection-changed` 后重新查询、预览并确认。
+1. 将本次选择的项目 `projectRef` 作为 `collection-preview` 的 `scopeRef`，或使用该项目下模块、目录的 `assetRef`。传入 `location` 与 `recursive`。取 `true` 包含子目录，取 `false` 只取所选层的接口。需要固定环境和版本时加 `environmentId`、`expectedRevision`。预览时收到 `collection-changed` 后重新查询、预览并确认。
 2. 查看 `applicable`、`plannedRows`、`skipped` 和 `invalid`。前两项分别是适用用例数与数据驱动展开后的行数。未知行数保留为空。无效用例需要先修复，清单状态为 `invalid` 时不会签发部分执行票据。空清单也不会创建任务。
-3. 清单状态为 `prepared` 时，核对所选环境、清单项和目的地，将原 `ticketId`、`binding` 及新的 `intentId` 交给 `collection-execute`。CLI 要加 `--confirm`。用 `collection-status` 查看逐项状态，按各自的运行标识读取报告。需要停止时用 `collection-stop`。收到取消请求后继续查询，直到相关任务明确结束。远程 MCP 按项准备并单独审批，SDK 使用 `collection.prepareItem` 绑定预览版次。
+3. 清单状态为 `prepared` 时，核对所选环境、清单项和目的地，将原 `ticketId`、`binding` 及新的 `intentId` 交给 `collection-execute`。CLI 要加 `--confirm`。用 `collection-status` 查看逐项状态，按各自的运行标识读取报告。执行中遇到定义或凭据变化、分项票据过期，前面的请求可能已发送。请用原清单票据查询，保留原意图，不要整单重发。需要停止时用 `collection-stop`。收到取消请求后继续查询，直到相关任务明确结束。远程 MCP 按项准备并单独审批，SDK 使用 `collection.prepareItem` 绑定预览版次。
 4. 重跑时将原运行标识数组传给 `rerun-preview`，再指定本次环境与执行位置。已通过、失效或同名但标识不同的用例不会进入新清单。检查 `skipped` 和 `changed`，重新确认后才执行，原报告保持不变。
 
 ## 输出与退出状态

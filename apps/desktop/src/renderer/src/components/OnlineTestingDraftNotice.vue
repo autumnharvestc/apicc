@@ -35,7 +35,7 @@ function describe(field: string, value: unknown) {
   if (value === null) return t("onlineTesting.null");
   if (field === "table") {
     const { rows, columns } = value as DatasetAsset;
-    return t("testAssets.rowCount", { rows: rows.length, columns: columns.length }) + " · " + columns.join(", ");
+    return t("testAssets.rowCount", { rows: t('quality.datasetRows', rows.length), columns: t('quality.datasetColumns', columns.length) }) + " · " + columns.join(", ");
   }
   if (field === "selection") {
     const selection = value as SuiteAsset["selection"];

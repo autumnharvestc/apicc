@@ -14,8 +14,16 @@ COPY apps/runner-agent/package.json apps/runner-agent/package.json
 COPY apps/collaboration-runtime/package.json apps/collaboration-runtime/package.json
 COPY apps/share-viewer/package.json apps/share-viewer/package.json
 RUN --mount=type=cache,id=apicc-pnpm11-store,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apicc/runner-agent... install --frozen-lockfile
-COPY packages/ packages/
-COPY apps/ apps/
+COPY packages/plugin-sdk/tsconfig*.json packages/plugin-sdk/
+COPY packages/plugin-sdk/src/ packages/plugin-sdk/src/
+COPY packages/core/tsconfig*.json packages/core/
+COPY packages/core/src/ packages/core/src/
+COPY packages/execution/tsconfig*.json packages/execution/
+COPY packages/execution/src/ packages/execution/src/
+COPY apps/runner-agent/tsconfig*.json apps/runner-agent/
+COPY apps/runner-agent/src/ apps/runner-agent/src/
+COPY packages/execution/build-identity-sources.json packages/execution/
+COPY packages/execution/scripts/ packages/execution/scripts/
 RUN pnpm --config.verify-deps-before-run=false -C packages/plugin-sdk build \
  && pnpm --config.verify-deps-before-run=false -C packages/core build \
  && pnpm --config.verify-deps-before-run=false -C packages/execution build \
@@ -24,9 +32,16 @@ RUN pnpm --config.verify-deps-before-run=false -C packages/plugin-sdk build \
 FROM node:22.19.0-bookworm-slim@sha256:4a4884e8a44826194dff92ba316264f392056cbe243dcc9fd3551e71cea02b90
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/packages ./packages
+COPY --from=build /app/packages/core ./packages/core
+COPY --from=build /app/packages/plugin-sdk ./packages/plugin-sdk
+COPY --from=build /app/packages/execution ./packages/execution
 COPY --from=build /app/apps/runner-agent ./apps/runner-agent
 RUN mkdir -p /data && chown node:node /data
+ARG APICC_REVISION
+LABEL org.opencontainers.image.version="0.1.1-alpha" \
+      org.opencontainers.image.revision="${APICC_REVISION}" \
+      org.opencontainers.image.licenses="MIT"
+COPY LICENSE NOTICE /app/
 USER node
 VOLUME /data
 # compose supplies init:true; docker run users must pass --init for signal forwarding/reaping.

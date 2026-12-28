@@ -69,7 +69,7 @@ async function mountCasePanel(props: Record<string, unknown> = {}, withDebug = f
     global: { plugins: [i18n], provide: { [workbenchPositionKey]: computed(() => position) } },
   });
   await flushPromises();
-  return { wrapper, api, editor, cases, debug, workspace, position, apiLocator: apiNode.locator };
+  return { wrapper, api, editor, cases, debug, workspace, position, i18n, apiLocator: apiNode.locator };
 }
 
 function deferred<T>() {
@@ -79,6 +79,29 @@ function deferred<T>() {
 }
 
 describe("CasePanel", () => {
+  it("RA-25 localizes the main JSON error and keeps parser details folded across locale changes", async () => {
+    const {wrapper,editor,i18n}=await mountCasePanel({workbench:true});
+    editor.api!.cases[0]!.requestOverride=JSON.parse(JSON.stringify(editor.api!.contract.request));
+    await flushPromises();
+    const input=wrapper.get('[data-testid=case-request-override-json]');
+    await input.setValue('{');await flushPromises();
+    const error=()=>wrapper.get('[data-testid=case-request-override-error]');
+    expect(error().text()).toContain('请求覆盖的 JSON');
+    expect(error().text()).not.toMatch(/Unexpected|Expected|position/);
+    const details=wrapper.get('[data-testid=case-override-details]');
+    expect(details.attributes('open')).toBeUndefined();
+    expect(details.get('p').text().length).toBeGreaterThan(0);
+    i18n.global.locale.value='en';await flushPromises();
+    expect(error().text()).toContain('request override');
+    expect((input.element as HTMLTextAreaElement).value).toBe('{');
+    const disclosure = input.element.closest('details')!;
+    expect(disclosure.open).toBe(true);
+    await input.setValue(JSON.stringify(editor.api!.contract.request));
+    await flushPromises();
+    expect(wrapper.find('[data-testid=case-request-override-error]').exists()).toBe(false);
+    expect(disclosure.open).toBe(true);
+    expect(disclosure.contains(wrapper.get('[data-testid=case-request-override-json]').element)).toBe(true);
+  });
   it("U-04 protects bound values in the form, batch and raw editors while allowing independent fields", async () => {
     const { wrapper, api, apiLocator, editor } = await mountCasePanel({workbench: true});
     const item = editor.api!.cases[0]!;

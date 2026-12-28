@@ -209,8 +209,13 @@
     "cancel": "取消",
     "invalid": "导入失败，请检查格式",
     "limit": "超出 10,000 行或 256 列",
-    "changes": "{before} 行 → {after} 行 · {columns} 列",
-    "download": "{format} · {count} 行",
+    "datasetRows": "{count} 行",
+    "datasetColumns": "{count} 列",
+    "overrideInvalid": "请检查请求覆盖的 JSON 语法。",
+    "overrideFields": "请检查请求覆盖的字段和协议。",
+    "parseReason": "错误详情",
+    "changes": "{before} → {after} · {columns}",
+    "download": "{format} · {rows}",
     "refresh": "数据集版本已改变，请刷新后再导出",
     "unverified": "无法核对执行时的定义",
     "previous": "上次运行",
@@ -262,6 +267,8 @@
       "body": "请求体"
     },
     "entries": "{n} 个条目",
+    "previewRounds": "{n} 轮",
+    "plannedCases": "{n} 次用例执行",
     "up": "上移",
     "down": "下移",
     "remove": "移除",
@@ -610,7 +617,7 @@
   "desktopPresentation": {"draftSummary": "当前草稿概览", "advanced": "高级配置 · 原始 JSON", "enabled": "已启用", "disabled": "已关闭", "empty": "暂无配置条目", "status": {"draft": "草稿", "published": "已发布", "deprecated": "已废弃"}, "auth": {"none": "无鉴权", "bearer": "Bearer 令牌", "basic": "Basic 认证", "apikey": "API 密钥", "componentRef": "引用鉴权组件"}, "mockStatus": {"starting": "启动中", "running": "运行中", "reloading": "重新加载中", "invalid": "配置无效", "stopping": "停止中", "stopped": "已停止"}, "seed": "随机种子", "enabledContracts": "启用的契约", "rules": "规则（按匹配顺序）", "rule": "规则 / 契约", "condition": "匹配条件", "response": "响应", "source": "响应来源", "delay": "延迟（ms）", "inheritResponse": "继承响应", "allRequests": "无附加条件", "conditionSource": {"body": "请求正文", "path": "路径", "query": "查询参数", "header": "请求头"}, "exists": "存在", "equals": "等于", "responseSource": {"literal": "固定正文", "schema": "按 Schema 生成", "example": "引用示例"}, "payload": "查看响应正文", "bindings": "响应绑定", "duration": "耗时（ms）", "invalidProfiles": "配置草稿无效，请展开高级配置修正后再保存。", "tls": "TLS 校验", "tlsDetails": "证书与密钥引用", "defaultTls": "默认验证，无自定义目标 TLS", "proxyTls": "代理 TLS 校验", "targetTls": "目标 TLS", "noPaths": "未配置", "deleteVariable": "删除变量 {index}", "rawComponent": "组件契约（JSON）"},
   "runRecords": {"attempts":"尝试次数","httpStatus":"响应状态","channelVersion":"渠道版本","cancelledLocal":"本次本机运行已取消。","pendingArchive":"等待归档","currentName":"{name}（当前名称）","workflowAssertion":"工作流断言失败","environmentId":"环境 ID {id}","currentAgentName":"根据该次执行的代理 ID 显示当前可访问名称","localHistory":"运行历史","onlineHistory":"任务记录","recent":"代理任务 · 最近 20 条","details":"查看","actualEnvironment":"实际环境","caseResults":"用例结果","openReport":"查看报告","settings":"设置","scheduleConfig":"计划配置","scheduleMore":"计划管理","planHistory":"运行记录","noticeList":"通知列表","noticeResult":"执行结果","delivery":"通知投递","selectEvent":"选择左侧通知，查看执行结果与投递情况。","planPolicy":"调度策略与资源","enablePlan":"启用计划…","saveSettings":"保存","status":"状态","conclusion":"结论","time":"时间","refresh":"刷新","actualLocation":"执行位置","planList":"计划列表","recordedAt":"时间","technical":"技术详情"},
   "runWorkbench": {"search":{"case":"按名称查找用例","module":"按名称查找模块","suite":"按名称查找套件","workflow":"按名称查找工作流","stress":"按名称查找压测计划"},"pick":{"case":"选择左侧用例，查看执行范围。","module":"选择左侧模块，查看用例范围。","suite":"选择左侧套件，查看执行范围。","workflow":"选择左侧工作流，查看执行范围。","stress":"选择左侧计划，查看压测配置。"}},
-  "testAssets": {"readOnly":"当前项目只读，无法修改测试资产。","datasetSource":"数据集来源 {number}","fileSource":"文件来源 {number}","processes":"执行进程数","origins":"授权目标","confirmTarget":"确认目标与位置","startStress":"开始压测","targetMissing":"原压测目标已不可用。请选择当前项目中的用例或工作流并保存计划。","virtualUsers":"虚拟用户","durationSeconds":"持续时间（秒）","loadSettings":"更多负载设置","searchPlans":"搜索计划","pickPlan":"选择压测计划","choosePlan":"从左侧选择压测计划。","newPlanHint":"点击左侧「新建」创建压测计划。","planConfig":"计划配置","thisRun":"本次执行","followEnvironment":"跟随项目（{name}）","explicit":"指定条目","dataset":"数据集","sequence":"顺序","invalidCell":"第 {row} 行「{column}」需要{type}类型的值。","removeColumns":"从草稿中移除列「{names}」及其已有数据？","saved":"已保存","new":"新建","saveDataset":"保存","saveSuite":"保存","pickDataset":"选择数据集","pickSuite":"选择测试套件","chooseDataset":"从左侧选择数据集以查看和编辑。","chooseSuite":"从左侧选择测试套件以查看和编辑。","rowCount":"{rows} 行 · {columns} 列","searchDatasets":"搜索数据集","searchSuites":"搜索套件","row":"行号","order":"执行顺序","addCases":"添加用例","types":{"string":"文本","number":"数字","boolean":"布尔值","null":"空值","missing":"缺字段","json":"JSON","mixed":"混合类型"},"cellType":"第 {row} 行 · {column} 的类型","columns":"管理列","clear":"取消选择","editName":"编辑名称"},
+  "testAssets": {"readOnly":"当前项目只读，无法修改测试资产。","datasetSource":"数据集来源 {number}","fileSource":"文件来源 {number}","processes":"执行进程数","origins":"授权目标","confirmTarget":"确认目标与位置","startStress":"开始压测","targetMissing":"原压测目标已不可用。请选择当前项目中的用例或工作流并保存计划。","virtualUsers":"虚拟用户","durationSeconds":"持续时间（秒）","loadSettings":"更多负载设置","searchPlans":"搜索计划","pickPlan":"选择压测计划","choosePlan":"从左侧选择压测计划。","newPlanHint":"点击左侧「新建」创建压测计划。","planConfig":"计划配置","thisRun":"本次执行","followEnvironment":"跟随项目（{name}）","explicit":"指定条目","dataset":"数据集","sequence":"顺序","invalidCell":"第 {row} 行「{column}」需要{type}类型的值。","removeColumns":"从草稿中移除列「{names}」及其已有数据？","saved":"已保存","new":"新建","saveDataset":"保存","saveSuite":"保存","pickDataset":"选择数据集","pickSuite":"选择测试套件","chooseDataset":"从左侧选择数据集以查看和编辑。","chooseSuite":"从左侧选择测试套件以查看和编辑。","rowCount":"{rows} · {columns}","searchDatasets":"搜索数据集","searchSuites":"搜索套件","row":"行号","order":"执行顺序","addCases":"添加用例","types":{"string":"文本","number":"数字","boolean":"布尔值","null":"空值","missing":"缺字段","json":"JSON","mixed":"混合类型"},"cellType":"第 {row} 行 · {column} 的类型","columns":"管理列","clear":"取消选择","editName":"编辑名称"},
   "testWorkbench": {
     "baseCase": "基础用例",
     "caseList": "用例列表",
@@ -900,7 +907,7 @@
     "datasets": "数据集", "suites": "测试套件", "name": "名称", "description": "说明", "save": "保存", "remove": "删除", "unsaved": "未保存", "search": "搜索当前项目", "newDataset": "新建数据集", "newSuite": "新建套件", "pickDataset": "在侧栏选择或新建数据集", "pickSuite": "在侧栏选择或新建测试套件", "discardConfirm": "测试资产有未保存的修改，是否丢弃？",
     "extractions": "响应提取", "addExtraction": "添加提取", "variableName": "变量名", "cookieName": "Cookie 名", "match": "选择匹配", "method": "方法", "pattern": "正则模式", "flags": "标记 i/m/s", "group": "捕获组", "regexMatch": "正则匹配", "required": "必须存在", "sensitive": "敏感值", "defaultValue": "缺失默认值（JSON）", "options": "操作选项（JSON 对象）", "namespaces": "命名空间（JSON 对象）", "unknownOperator": "操作符 {op} 未注册，已保留配置；执行预检会失败。", "manualOperator": "已注册插件未提供描述，可手工配置 expected/options。", "targetUnsupported": "该操作不支持当前目标，执行前请修改。", "regexHint": "使用 RE2 兼容正则，仅支持 i/m/s；不支持环视和反向引用，不回退 JavaScript 正则。", "extractionHint": "提取只写入本次运行变量；敏感头和 Cookie 自动遮罩。可选缺失且无默认值时会清除本层旧值，低优先级变量仍可能生效。", "arrayRequired": "期望值必须是 JSON 数组", "integerRequired": "期望值必须是非负整数", "objectRequired": "必须是 JSON 对象", "schemaChoice": "schema 与 useContractResponse=true 必须二选一",
     "columns": "列（每行一个列名）", "applyColumns": "应用列", "columnInvalid": "列名不可重复，最多 256 列", "columnInUse": "待删除的列仍有值，请先清除对应单元", "typedCellHint": "单元使用 JSON：字符串请加双引号；空白表示缺字段，\"\" 表示空字符串，null 保留空值。", "cellInvalid": "单元必须是有效 JSON；字符串请加双引号", "missing": "缺字段", "rows": "行", "addRow": "添加行", "emptyDraft": "空数据集可保存为草稿；选择它运行时会拒绝执行。", "sourceLimit": "源文件不能超过 10 MiB", "importExport": "导入 / 导出", "importContent": "CSV 或 JSON 源内容", "importPreview": "预览导入", "importRows": "已解析 {count} 行，预览前 100 行；确认后替换草稿表格。", "applyImport": "应用导入", "exportPreview": "预览导出", "download": "下载", "csvHint": "JSON 保留类型和缺字段；CSV 将值转成文本，缺字段与空字符串均导出为空单元。",
-    "tags": "标签（逗号分隔）", "selection": "选择方式", "explicit": "显式有序条目", "query": "模块 / 标签筛选", "collections": "模块", "caseTags": "用例标签（逗号分隔）", "queryHint": "模块与标签条件取 AND；同组标签取 OR；空筛选代表当前项目所有适用用例。", "environment": "环境", "dataset": "外层数据集", "none": "无", "failFast": "失败后停止后续条目", "reporters": "报告格式偏好", "suiteIsolation": "套件条目和外层数据轮次隔离变量与 Cookie；有序共享状态请使用现有场景。外层数据与子用例数据驱动冲突会在发送前拒绝。", "allowDraft": "本次允许运行草稿场景", "preview": "预览范围", "run": "运行", "cancel": "取消运行", "scale": "{entries} 个条目，{rows} 轮，预计 {executions} 次用例执行", "legacyEmpty": "旧空文件按一次无数据执行（legacy-empty-fallback）", "entryCounts": "条目：{total} 总计 / {passed} 通过 / {failed} 失败 / {skipped} 跳过", "caseCounts": "实际用例行：{total} 总计 / {passed} 通过 / {failed} 失败"
+    "tags": "标签（逗号分隔）", "selection": "选择方式", "explicit": "显式有序条目", "query": "模块 / 标签筛选", "collections": "模块", "caseTags": "用例标签（逗号分隔）", "queryHint": "模块与标签条件取 AND；同组标签取 OR；空筛选代表当前项目所有适用用例。", "environment": "环境", "dataset": "外层数据集", "none": "无", "failFast": "失败后停止后续条目", "reporters": "报告格式偏好", "suiteIsolation": "套件条目和外层数据轮次隔离变量与 Cookie；有序共享状态请使用现有场景。外层数据与子用例数据驱动冲突会在发送前拒绝。", "allowDraft": "本次允许运行草稿场景", "preview": "预览范围", "run": "运行", "cancel": "取消运行", "scale": "{entries}，{rows}，预计 {executions}", "legacyEmpty": "旧空文件按一次无数据执行（legacy-empty-fallback）", "entryCounts": "条目：{total} 总计 / {passed} 通过 / {failed} 失败 / {skipped} 跳过", "caseCounts": "实际用例行：{total} 总计 / {passed} 通过 / {failed} 失败"
   },
   "app": {
     "openWorkspace": "打开工作区",
@@ -1008,6 +1015,7 @@
     "identityChanged": "服务端项目身份已变化，请重新打开项目。未保存的输入仍保留在当前会话。",
     "contentUnavailable": "暂时无法读取服务器的最新内容，正在显示上一份可读取的版本。",
     "initialContentUnavailable": "暂时无法读取项目内容，请刷新后重试。",
+    "httpLimits": "回环 HTTP 仅用于本机验证登录和工作区目录。在线项目定义、修订、执行、同步与协作需要受信 HTTPS。请在管理连接中添加 HTTPS 地址并重新登录。",
     "compare": "比较三方内容",
     "baseline": "编辑基线",
     "submitted": "我的提交",
@@ -2754,6 +2762,7 @@
   },
   "workbench": {
     "moduleNavigation": "工作台模块",
+    "rail": {"wf": "工作流", "envs": "环境", "directory": "目录"},
     "directory": "目录",
     "openDirectory": "打开接口目录",
     "closeDirectory": "收起接口目录",

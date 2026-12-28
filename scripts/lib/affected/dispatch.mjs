@@ -177,5 +177,9 @@ export async function dispatch(steps,plan,execute,lease,sample,pause=delay) {
   }
   info.pending=[...pending.keys()];
   if(errors.length)throw errors.length===1?errors[0]:new AggregateError(errors,'并行命令异常，已等待在途任务退出');
+  // Missing proof can stop dispatch after a zero exit. Block the final output
+  // sweep if producers never ran, while keeping failed for real command failures.
+  if(info.pending.length&&!failed&&!plan.blocked?.length&&!lease.cancelled())
+    (plan.blocked??=[]).push('派发提前停止，仍有 '+info.pending.length+' 条命令未执行');
   return failed;
 }

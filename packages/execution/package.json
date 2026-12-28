@@ -1,8 +1,9 @@
 {
   "name": "@apicc/execution",
-  "version": "0.1.0",
+  "license": "MIT",
+  "version": "0.1.1-alpha",
   "type": "module",
-  "files": ["dist"],
+  "files": ["dist", "LICENSE", "NOTICE"],
   "exports": {
     "./source-host": { "types": "./dist/source-host/index.d.ts", "default": "./dist/source-host/index.js" },
     "./host": { "types": "./dist/host/index.d.ts", "default": "./dist/host/index.js" },

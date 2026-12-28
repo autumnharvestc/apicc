@@ -57,14 +57,19 @@ const actualEnv = computed(() => catalog.value?.environments.find(env => env.id 
 const intent = computed(() => JSON.stringify([scope.value, kind.value, selected.value, props.environmentId, allowDraft.value, inputs.value]));
 const busy = computed(() => starting.value || props.run.running || props.run.caseRunning || props.testing.running || props.workflowDesign.running || props.stress.running);
 const ownCase = computed(() => props.run.caseOwner && projectSessionKey(props.run.caseOwner.root, props.run.caseOwner.project) === scope.value);
-const ownWorkflow = computed(() => props.workflowDesign.activeRun && projectSessionKey(props.workflowDesign.activeRun.root, props.workflowDesign.activeRun.locator) === scope.value);
+const ownWorkflow = computed(() => {
+  const pending = position.value.pendingLocalLaunch, active = props.workflowDesign.activeRun;
+  return pending?.kind === "workflow" && props.workflowDesign.running && !!active
+    && active.launchToken === pending.token && active.locator.workflowId === pending.id
+    && projectSessionKey(active.root, active.locator) === scope.value;
+});
 const canCancel = computed(() => {
   const pending = position.value.pendingLocalLaunch;
   if (!pending || pending.stopping) return false;
   if (pending.kind === "module") return props.run.running;
   return pending.kind === "case" ? ownCase.value && props.run.caseRunning
     : pending.kind === "suite" ? props.testing.running && props.testing.current
-    : pending.kind === "workflow" ? !!ownWorkflow.value
+    : pending.kind === "workflow" ? ownWorkflow.value && !props.workflowDesign.stopping
     : pending.kind === "stress" && props.stress.running && props.stress.planCurrent();
 });
 const archive = ref(""), debugHistoryId = ref("");
@@ -248,7 +253,7 @@ async function start(confirmOrigin = false) {
       if (result) feedback = verdictText(result.result.suite?.verdict);
     } else if (workflow.value) {
       const result = await props.workflowDesign.run(actualEnv.value?.name, inputs.value,
-        { catalog: current, workflow: workflow.value, environmentId: actualEnvId.value, savedOnly: useSaved });
+        { catalog: current, workflow: workflow.value, environmentId: actualEnvId.value, savedOnly: useSaved, launchToken: token });
       file = result?.archiveFile;
       if (result) feedback = verdictText(result.verdict);
     } else if (savedPlan.value) {
@@ -289,7 +294,7 @@ function verdictText(value?:string) {
   return value==="aborted" || value==="cancelled" ? t("runImprovements.cancelled") :
     value==="passed" || value==="failed" ? t("runImprovements."+value) : label("finished");
 }
-defineExpose({canCancel,cancel});
+defineExpose({canCancel,ownWorkflow,cancel});
 async function cancel() {
   const pending = position.value.pendingLocalLaunch;
   if (!canCancel.value || !pending) return;

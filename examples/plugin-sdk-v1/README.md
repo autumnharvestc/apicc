@@ -1,7 +1,7 @@
 # apicc-plugin-demo
 
 SDK V1 本地作者包包含受管传输、两种认证、断言、HTTP 导入和文本报告器。每项贡献以 `local.apicc-plugin-demo/` 开头。
-API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范围由清单 engines.apicc 声明。
+配套 SDK 与宿主版本为 0.1.1-alpha，API 主版本为 1。清单 engines.apicc 仅额外接纳明确列出的先行版本。
 
 ## 构建与测试
 
@@ -9,13 +9,14 @@ API 主版本为 1；SDK 包为 0.1.0；宿主产品当前为 0.1.0，兼容范�
 
 ```powershell
 pnpm -C packages/plugin-sdk build
-pnpm -C packages/plugin-sdk pack --pack-destination ../../local/f7a-author-sdk-20261023
+pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.1-alpha.tgz).Path
 ```
 
 在本作者目录安装该实际 tarball 的绝对路径；SDK 尚未发布时不要依赖 npm 下载：
 
 ```powershell
-pnpm add -D "C:/path/to/apicc/local/f7a-author-sdk-20261023/apicc-plugin-sdk-0.1.0.tgz"
+pnpm add -D "$sdk"
 pnpm install
 pnpm build
 pnpm test
@@ -39,6 +40,8 @@ source 也可为已安装包名或 apicc-plugin.json 文件；相对路径以用
 apicc plugins list
 apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apicc-plugin-demo/reporter.text
 ```
+
+单独禁用时将该条目的 `enabled` 设为 `false`，重启后用 `apicc plugins list --json` 核对 `disabled`。卸载时仅移除本项及对应绑定，保留其他条目，重启后再核对已加载和禁用列表。
 
 ## 验证各类贡献
 

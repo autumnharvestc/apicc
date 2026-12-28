@@ -94,7 +94,7 @@ export const scopeErrors = new Map([
   ["forbidden","当前授权不足，无法读取所选报告。"],
   ["execution-outcome-uncertain","原运行结果不确定，请按提交意图查询原运行，勿重复提交。"],
   ["mcp-result-storage-unavailable","无法访问本机结果目录，请核对目录权限与磁盘空间。"],
-  ["mcp-material-changed","选定的附件或凭据已变化，请核对材料版本并重新准备。本次未启动。"],
+  ["mcp-material-changed","选定的附件或凭据已变化，请核对材料版本和原运行状态。"],
   ["mcp-attachment-unavailable","当前项目缺少所需附件绑定，请在所选项目核对材料后重新准备。"],
   ["runtime-mismatch","执行组件版本或能力不匹配。请运行 apicc doctor 检查 Node 和 V8，并核对 CLI、网关与执行代理的内核和脚本版本。"],
   ["project-required","请从授权项目列表选择一个项目，传入 projectRef。"],

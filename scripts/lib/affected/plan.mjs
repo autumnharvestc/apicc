@@ -7,8 +7,9 @@ import { hash } from './git.mjs';
 import { posix } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { rules } from './rules.mjs';
+import { rules, deploymentTemplates, runnerTemplates } from './rules.mjs';
 import { sdkImporterReview } from './importer.mjs';
+import { imageFiles,releaseReviewFiles } from './release-images.mjs';
 export { rules };
 export const pendingGap = count => '快速核查未执行 ' + count + ' 个文件，详见 pending';
 const fileLimit = 40, javaLimit = 12;
@@ -69,7 +70,7 @@ function interactionPriorities(root, hosts, reserved) {
 
 const infrastructure = /^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/;
 const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/docker-compose.yml','deploy/docker-compose.materials.yml',
-  'deploy/k8s/secret.yaml', 'server/src/main/resources/application.yml']);
+  'deploy/k8s/secret.yaml', 'server/src/main/resources/application.yml', ...deploymentTemplates]);
 
 // Project documentation can be read by packaged examples. Keep it in the plan.
 export const documentation = f => /^(?:docs\/|LICENSE$|(?:[^/]+|deploy\/[^/]+\/README|server\/README)\.md$)/i.test(f);
@@ -193,7 +194,8 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
   }
   const infra = changes.filter(f => deployment.has(f) || (infrastructure.test(f) && !skipped.includes(f))).sort();
   const reviewSet = importer ? [...infra,importer.manifest] : infra;
-  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f) || f===importer?.lock) &&
+  const releaseInputs=allAffected&&!quick&&base ? releaseReviewFiles(root,base,changes,present,content) : new Set();
+  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f) || f===importer?.lock || releaseInputs.has(f)) &&
     reviewSet.every(f => present.has(f) && /^[a-f0-9]{64}$/.test(content[f]))
     ? hash(JSON.stringify([base, reviewSet.map(f => [f, content[f]])])) : undefined;
   const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
@@ -208,6 +210,8 @@ export function jobs(p,preparationOnly=false) {
   const result = [];
   const step = (tool, ...args) => result.push({ tool, args });
   const pnpm = (pkg, cmd) => step('pnpm', '-C', pkg, cmd);
+  const changedImages=imageFiles.filter(name=>p.changes.includes(name));
+  if(p.reviewed&&changedImages.length)step('node','scripts/lib/affected/release-images.mjs',...changedImages);
   if (p.reviewed && p.changes.some(f => deployment.has(f) && f !== 'server/pom.xml')) {
     step('node', 'scripts/lib/affected/deployment.mjs');
     if(p.changes.some(file=>['deploy/docker-compose.materials.yml','deploy/docker-compose.yml','deploy/.env.example'].includes(file))){
@@ -219,6 +223,9 @@ export function jobs(p,preparationOnly=false) {
     if (p.changes.some(f => f === 'deploy/.env.example' || f === 'deploy/docker-compose.yml')) {
       result.push({tool:'docker', args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml','config','--quiet'],
         env:{APICC_SERVER_ENV_FILE:'.env.example'}});
+    }
+    if (p.changes.some(f => runnerTemplates.includes(f))) {
+      for (const mode of ['normal', 'bootstrap']) step('node', 'scripts/lib/affected/runner-compose.mjs', mode);
     }
   }
   const selected = Object.keys(p.tests).sort();

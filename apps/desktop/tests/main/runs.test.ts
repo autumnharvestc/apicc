@@ -1,8 +1,8 @@
-import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { rmSync, mkdtempSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { listRuns, listScopedStressRuns, readRun, readScopedRun, writeRunScope, readScopedStressRun, writeStressRunScope } from "../../src/main/runs.js";
 import { stressV2Report } from "../helpers/stressV2.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
@@ -11,6 +11,19 @@ import { createSession } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
 import { IDS, uuid } from "./helpers/contract-assets.js";
 import { computeReport, StressPlanSchema } from "@apicc/core";
+
+const unreadable = vi.hoisted(() => ({ directory: "", code: "" }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    readdirSync(...args: Parameters<typeof fs.readdirSync>) {
+      if (unreadable.code && String(args[0]) === unreadable.directory)
+        throw Object.assign(new Error(unreadable.code + " scandir " + unreadable.directory), { code: unreadable.code });
+      return fs.readdirSync(...args);
+    },
+  };
+});
 
 const sample = {
   collectionId: "c", collectionName: "demo", startedAt: "2026-09-02T00:00:00.000Z",
@@ -230,6 +243,64 @@ async function createRunFixture(deps: ReturnType<typeof createIpcDeps>, dir: str
 }
 
 describe("IPC run 频道", () => {
+  it("distinguishes a disconnected workspace from an absent archive folder on both IPC lists", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "apicc-detached-runs-"));
+    const root = join(parent, "workspace"), moved = join(parent, "moved");
+    const deps = createIpcDeps({ session: createSession(), pickDirectory: async () => root, saveFile: async () => "" });
+    try {
+      mkdirSync(root);
+      const { project } = await createRunFixture(deps, root);
+      renameSync(root, moved);
+      await expect.soft(deps.handle("runs:list", {})).rejects.toThrow(/^archive-list-unavailable$/);
+      await expect.soft(deps.handle("stress-runs:list", {}, project.locator)).rejects.toThrow(/^archive-list-unavailable$/);
+      renameSync(moved, root);
+      await expect(deps.handle("runs:list", {})).resolves.toEqual([]);
+      await expect(deps.handle("stress-runs:list", {}, project.locator)).resolves.toEqual([]);
+    } finally { rmSync(parent, { recursive: true, force: true }); }
+  });
+  it("reports an unreadable archive directory on both IPC lists and recovers without treating corrupt entries as an outage", async () => {
+    const { deps, dir } = setup();
+    try {
+      const { project } = await createRunFixture(deps, dir), scope = project.locator;
+      const runs = join(dir, ".apicc", "runs");
+      await expect(deps.handle("runs:list", {})).resolves.toEqual([]);
+      await expect(deps.handle("stress-runs:list", {}, scope)).resolves.toEqual([]);
+      mkdirSync(join(dir, ".apicc"), { recursive: true });
+      writeFileSync(runs, "not a directory", { flag: "wx" });
+      await expect.soft(deps.handle("runs:list", {})).rejects.toThrow(/^archive-list-unavailable$/);
+      await expect.soft(deps.handle("stress-runs:list", {}, scope)).rejects.toThrow(/^archive-list-unavailable$/);
+      await expect(deps.handle("stress-runs:list", {}, { ...scope, groupId: IDS.groupTwo })).rejects.toThrow("未找到当前压测项目");
+      rmSync(runs);
+      mkdirSync(runs);
+      writeFileSync(join(runs, "broken.json"), "{");
+      writeFileSync(join(runs, "good.json"), JSON.stringify({ ...stressReport, projectId: scope.projectId }));
+      writeStressRunScope(dir, "good.json", scope);
+      expect((await deps.handle("runs:list", {})).map(row => row.file)).toEqual(["good.json"]);
+      expect((await deps.handle("stress-runs:list", {}, scope)).map(row => row.file)).toEqual(["good.json"]);
+      await expect(deps.handle("runs:get", {}, "broken.json")).resolves.toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it.each(["EACCES", "EIO"])("masks %s directory errors in ordinary and project stress archives", code => {
+    const root = mkdtempSync(join(tmpdir(), "apicc-archive-private-"));
+    const scope = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+    const dir = join(root, ".apicc", "runs");
+    try {
+      mkdirSync(dir, { recursive: true });
+      unreadable.directory = dir;
+      unreadable.code = code;
+      for (const read of [() => listRuns(dir), () => listScopedStressRuns(root, scope)]) {
+        expect.soft(read).toThrow(/^archive-list-unavailable$/);
+      }
+    } finally {
+      unreadable.code = "";
+      unreadable.directory = "";
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it("does not expose a path if the stress archive root cannot be resolved", () => {
+    const scope = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
+    expect(() => listScopedStressRuns("private-root\0", scope)).toThrow(/^archive-list-unavailable$/);
+  });
   it("saves scoped configuration and exports/compares only proven same-project saved files", async () => {
     const { deps, dir, session } = setup(); const { project } = await createRunFixture(deps, dir), scope = project.locator;
     const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind: "workflow", workflowId: "wf" }, load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 1 } });

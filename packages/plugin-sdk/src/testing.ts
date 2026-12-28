@@ -38,7 +38,7 @@ export function checkPluginContract(
   if(!semver.valid(version)) return fail("manifest_invalid","manifest.version","Expected a SemVer version");
   if(!semver.validRange(engines.apicc)) return fail("manifest_invalid","manifest.engines.apicc","Expected a SemVer range");
   if(!entry.startsWith("./")&&!entry.startsWith("../")) return fail("manifest_invalid","manifest.entry","Expected a relative entry");
-  const hostVersion=options.hostVersion??"0.1.0";
+  const hostVersion=options.hostVersion??(createRequire(import.meta.url)("../package.json") as {version:string}).version;
   if(!semver.valid(hostVersion)||!semver.satisfies(hostVersion,engines.apicc))
     return fail("host_incompatible","manifest.engines.apicc","Host "+hostVersion+" does not satisfy "+engines.apicc);
   // Keep declaration identity independent of author objects mutated during setup.

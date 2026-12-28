@@ -1,0 +1,12 @@
+apicc
+Copyright (c) 2026 autumnharvestc
+
+The apicc code in this distribution is provided under the MIT License.
+See LICENSE in this distribution for the full text.
+
+Third-party components retain their own copyrights and license terms.
+For Node packages consult the installed package manifests and license
+files. Desktop distributions also retain the Electron license and
+Chromium notices. Java dependencies retain their notices under
+BOOT-INF/lib in the application JAR. Operating system and runtime
+components in container images retain their upstream licensing files.

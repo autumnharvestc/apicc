@@ -70,7 +70,9 @@ abstract class JobsFixture {
     }
     void registerRuntime(F f,String session,String configVersion)throws Exception{
         var registration=new LinkedHashMap<String,Object>();registration.put("protocolVersion",1);registration.put("sessionId",session);registration.put("coreBuildId",HASH);registration.put("scriptApiId",SCRIPT_API);registration.put("nodeVersion","22.19.0");registration.put("v8Version","12.4.254.21-node.29");registration.put("runtimeCompatibilityId",RUNTIME);registration.put("capabilities",List.of("task:debug","task:suite","task:workflow","protocol:http","protocol:soap","protocol:websocket","script:trusted-core"));registration.put("configuration",Map.of("configVersion",configVersion,"appliedConfigVersion",configVersion,"pendingFields",List.of(),"restartRequiredFields",List.of(),"status","applied"));
-        agent(f,post("/api/v1/runner/runtime"),registration).andExpect(status().isOk()).andExpect(jsonPath("$.registered").value(true));
+        registration.put("agentId",f.agent());
+        agent(f,post("/api/v1/runner/runtime"),registration).andExpect(status().isOk()).andExpect(jsonPath("$.registered").value(true))
+            .andExpect(jsonPath("$.agentId").value(f.agent()));
     }
     Map<String,Object> submission(F f,String intent){
         var p=new LinkedHashMap<String,Object>();p.put("scope",Map.of("workspaceId",f.ws(),"groupId",f.group(),"projectId",f.project()));p.put("manifestHash",f.assets().get("manifestHash").asText());p.put("scriptPlanDigest",EMPTY);p.put("scriptRequirements",List.of());p.put("executionProfile","no-script");p.put("dispatchKind","dedicated-task");p.put("requiredCoreBuildId",HASH);p.put("requiredCapabilities",List.of("task:suite","protocol:http"));p.put("runtimeCompatibilityId",RUNTIME);

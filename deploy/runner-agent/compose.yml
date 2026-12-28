@@ -5,17 +5,22 @@ services:
     ports:
       - "127.0.0.1:${APICC_HTTPS_PORT:-8443}:8443"
     environment:
+      APICC_SCHEDULER_MODE: ${APICC_SCHEDULER_MODE:-embedded}
       SERVER_PORT: "8443"
       SERVER_SSL_ENABLED: "true"
       SERVER_SSL_KEY_STORE: file:/run/apicc/tls/control.p12
       SERVER_SSL_KEY_STORE_TYPE: PKCS12
       SERVER_SSL_KEY_STORE_PASSWORD: ${APICC_TLS_STORE_PASSWORD:?Set the PKCS12 password}
       APICC_SERVER_ADMIN_USERNAME: ${APICC_SERVER_ADMIN_USERNAME:-admin}
-      APICC_SERVER_ADMIN_PASSWORD: ${APICC_SERVER_ADMIN_PASSWORD:?Set a deployment password}
       APICC_EXECUTION_CONTROL_BASE_URL: ${APICC_CONTROL_BASE_URL:?Set canonical HTTPS API base}
       APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE: /run/apicc/materials-key
+      APICC_EXECUTION_MATERIALS_KEY_ID: ${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}
       APICC_HEALTHCHECK_URL: https://localhost:8443/api/v1/ping
       APICC_HEALTHCHECK_CA_FILE: /run/apicc/tls/control-ca.pem
+    networks:
+      default:
+        aliases:
+          - ${APICC_CONTROL_HOST:-control.example.test}
     volumes:
       - control-data:/data
       - ${APICC_TLS_DIRECTORY:?Set TLS directory}:/run/apicc/tls:ro

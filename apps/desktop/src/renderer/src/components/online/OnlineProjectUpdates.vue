@@ -94,6 +94,10 @@ const changeTone = (kind: string) => kind === "added" ? "pass" : kind === "remov
 
 <template>
   <div v-if="execution.hasProjectUpdates || feedback || execution.projectReadIssue" class="project-updates">
+    <div v-if="execution.projectReadIssue === 'execution-requires-https'" class="update-line" data-tone="warn" role="status">
+      <ExclamationCircleOutlined class="update-icon" aria-hidden="true" />
+      <span class="update-text">{{ t('onlineProjectUpdate.httpLimits') }}</span>
+    </div>
     <div v-if="execution.projectReadIssue === 'online-project-content-unavailable'" class="update-line" data-tone="warn" role="status" data-testid="online-update-unreadable">
       <ExclamationCircleOutlined class="update-icon" aria-hidden="true" />
       <span class="update-text">{{ t(execution.view?.project ? 'onlineProjectUpdate.contentUnavailable' : 'onlineProjectUpdate.initialContentUnavailable') }}</span>

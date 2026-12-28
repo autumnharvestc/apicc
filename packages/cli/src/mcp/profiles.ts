@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { ProfileAccessError } from "../automation/accessFailure.js";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -24,6 +24,7 @@ const profileSchema = z.object({
   scopes: z.array(ServerProjectScopeSchema).max(10000), discover: z.literal(true).optional(),
   generation: z.string().uuid(), credentialRef: z.string(), tokenEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   expiresAt: z.string().optional(),
+  deviceTag: z.string().regex(/^[0-9a-f]{12}$/).optional(),
   subjectId: z.string().regex(/^automation:[0-9a-f-]{36}$/).optional(),
 }).strict();
 export type McpProfile = z.infer<typeof profileSchema>;
@@ -53,6 +54,25 @@ function writeDocument(deps: McpProfileDeps, document: z.infer<typeof documentSc
   const temporary = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temporary, JSON.stringify(documentSchema.parse(document)), { flag: "wx", mode: 0o600 }); renameSync(temporary, path);
 }
+// Perform the final generation check and rename together. Network and keyring work
+// happen before taking this local lock, so a concurrent login cannot be overwritten.
+function replaceProfile(deps:McpProfileDeps, id:string, previous:McpProfile|undefined, next?:McpProfile) {
+  const path=profilePath(deps), lock=path+".lock";
+  mkdirSync(dirname(path),{recursive:true,mode:0o700});
+  try { writeFileSync(lock,String(process.pid),{flag:"wx",mode:0o600}); }
+  catch { throw new Error("本机配置正被更新或无法写入，请核对其他登录进程后再试"); }
+  try {
+    const document=readDocument(deps);
+    if(JSON.stringify(document.profiles.find(row=>row.id===id))!==JSON.stringify(previous))
+      throw new Error("登录已变更，未覆盖新的身份");
+    document.profiles=document.profiles.filter(row=>row.id!==id);
+    if(next)document.profiles.push(next);
+    writeDocument(deps,document);
+  }finally{
+    // A cleanup failure must not undo credentials for a profile already committed to disk.
+    try{unlinkSync(lock);}catch{ /* A retained lock blocks further writers. */ }
+  }
+}
 async function entryFor(deps: McpProfileDeps, account: string) {
   const service = `apicc.mcp.member.v1:${createHash("sha256").update(profilePath(deps)).digest("hex")}`;
   if (deps.mcpKeyringEntry) return deps.mcpKeyringEntry(service, account);
@@ -66,18 +86,42 @@ function canonicalServer(server: string): string {
 }
 type Project = McpProfile["scopes"][number] & { name: string; groupName?: string; workspaceName?: string };
 const named = z.object({ id: EntityIdSchema, name: z.string() });
-async function discoverProjects(request: ReturnType<typeof createMemberExecutionRequest>): Promise<Project[]> {
+const projectList = z.array(named.extend({ groupId: EntityIdSchema }));
+type MemberRequest = ReturnType<typeof createMemberExecutionRequest>;
+async function canReadProject(request: MemberRequest, base: string, projectId: string) {
+  const access = await request("GET", base + "/projects/" + projectId + "/access", undefined,
+    z.object({ member: z.boolean(), accountEnabled: z.boolean(), effectiveRole: z.string().nullish() }));
+  return access.accountEnabled && access.member && ["OWNER", "ADMIN", "EDITOR", "VIEWER"].includes(access.effectiveRole ?? "");
+}
+async function fixedProjects(request: MemberRequest, scopes: McpProfile["scopes"]): Promise<Project[]> {
+  const catalogs = new Map<string, z.infer<typeof projectList>>();
+  const result: Project[] = [];
+  const ids = new Set<string>();
+  for (const scope of profileSchema.shape.scopes.parse(scopes)) {
+    const base = "workspaces/" + scope.workspaceId;
+    const catalog = catalogs.get(base) ?? await request("GET", base + "/projects", undefined, projectList);
+    catalogs.set(base, catalog);
+    const matches = catalog.filter(project => project.id === scope.projectId);
+    const project = matches[0];
+    if (!project || matches.length !== 1 || ids.has(project.id) || project.groupId !== scope.groupId ||
+        !await canReadProject(request, base, scope.projectId)) {
+      throw new ProfileAccessError("session-changed", "固定项目归属或访问权限无法确认，请核对项目与分组后重新登录");
+    }
+    ids.add(project.id);
+    result.push({ ...scope, name: project.name });
+  }
+  return result;
+}
+async function discoverProjects(request: MemberRequest): Promise<Project[]> {
   const result: Project[] = [];
   const ids = new Set<string>();
   for (const ws of await request("GET", "workspaces", undefined, z.array(named))) {
     const base = `workspaces/${ws.id}`;
     const groups = await request("GET", base + "/groups", undefined, z.array(named));
     const names = new Map(groups.map(group => [group.id, group.name]));
-    for (const project of await request("GET", base + "/projects", undefined, z.array(named.extend({ groupId: EntityIdSchema })))) {
+    for (const project of await request("GET", base + "/projects", undefined, projectList)) {
       // A non-confidential workspace can list projects for which this account has no read role.
-      const access = await request("GET", base + "/projects/" + project.id + "/access", undefined,
-        z.object({ member: z.boolean(), accountEnabled: z.boolean(), effectiveRole: z.string().nullish() }));
-      if (!access.accountEnabled || !access.member || !["OWNER", "ADMIN", "EDITOR", "VIEWER"].includes(access.effectiveRole ?? "")) continue;
+      if (!await canReadProject(request, base, project.id)) continue;
       if (!names.has(project.groupId) || ids.has(project.id)) throw new Error("项目归属已变化，请重新查询");
       ids.add(project.id);
       result.push({ workspaceId: ws.id, workspaceName: ws.name, groupId: project.groupId, groupName: names.get(project.groupId),
@@ -105,9 +149,9 @@ async function loginAutomation(id: string, server: string, env: string, deps: Mc
   if (identity.mode !== "cli") throw new Error("请使用 CLI 专用的委托凭据");
   const profile = automationProfile(id, server, identity, env);
   const document = readDocument(deps);
-  if (document.profiles.some(item => item.id === id && !item.subjectId)) throw new Error("不能覆盖个人配置，请选择另一个委托配置名");
-  document.profiles = [...document.profiles.filter(p => p.id !== id), profile];
-  writeDocument(deps, document);
+  const previous=document.profiles.find(item=>item.id===id);
+  if (previous && !previous.subjectId) throw new Error("不能覆盖个人配置，请选择另一个委托配置名");
+  replaceProfile(deps,id,previous,profile);
   return profile;
 }
 
@@ -140,11 +184,38 @@ async function bootstrapLogin(server: string, body: LoginRequest, deps: McpProfi
         if (data?.code === "oidc_required") throw new Error("组织要求企业登录，请使用 --oidc");
         throw new Error(`MCP 成员登录失败：HTTP ${response.status}`);
       }
-      const result = z.object({ token: z.string().min(1), user: userSchema, expiresAt: z.string() }).safeParse(data);
+      const result = z.object({ token: z.string().min(1), user: userSchema, expiresAt: z.string(), deviceTag: profileSchema.shape.deviceTag }).safeParse(data);
       if (!result.success) throw new Error("MCP login-response-invalid：登录响应格式无效；请检查成员服务后重新登录");
       return result.data;
     } finally { signal.removeEventListener("abort", abort); reader.releaseLock(); }
   } finally { clearTimeout(deadline); }
+}
+async function managedToken(deps:McpProfileDeps,profile:McpProfile) {
+  let envelope;
+  try { envelope=JSON.parse((await (await entryFor(deps,profile.credentialRef)).getPassword())??"null"); }
+  catch { throw new ProfileAccessError("login-required","MCP 成员安全存储不可用，请检查系统凭据存储"); }
+  if (!envelope || envelope.server!==profile.server || envelope.memberId!==profile.memberId ||
+      envelope.generation!==profile.generation || typeof envelope.token!=="string" || !envelope.token)
+    throw new ProfileAccessError("login-required","MCP 成员安全存储 audience/受众不匹配；请重新登录");
+  return envelope.token as string;
+}
+function deviceHint(profile:McpProfile){
+  return profile.deviceTag?"，设备编号 "+profile.deviceTag:"";
+}
+async function retireManaged(profile:McpProfile,deps:McpProfileDeps,replacement?:{server:string;token:string}) {
+  if(profile.tokenEnv || profile.subjectId)return;
+  const token=await managedToken(deps,profile);
+  if(replacement?.server===profile.server && replacement.token===token)return;
+  const binding={serverId:canonicalServer(profile.server)+"/api/v1",token:()=>token,assertCurrent(){
+    if(readDocument(deps).profiles.find(row=>row.id===profile.id)?.generation!==profile.generation)
+      throw new Error("登录已变更");
+  }};
+  try {
+    await createMemberExecutionRequest(binding,deps.mcpFetch,AbortSignal.timeout(10000))("POST","auth/logout",undefined,z.undefined());
+  }catch(error){
+    if(error instanceof ExecutionHttpError && error.status===401 && ["unauthorized","token_expired"].includes(error.code??""))return;
+    throw new Error("服务端注销未确认");
+  }
 }
 export async function loginMcpProfile(input: McpLoginInput, deps: McpProfileDeps = {}, signal = new AbortController().signal): Promise<McpProfile> {
   const server = canonicalServer(input.server);
@@ -154,7 +225,6 @@ export async function loginMcpProfile(input: McpLoginInput, deps: McpProfileDeps
 async function saveLogin(input: LoginTarget, body: LoginRequest, deps: McpProfileDeps, signal: AbortSignal) {
   const { server } = input;
   const login = await bootstrapLogin(server, body, deps, signal);
-  if (!(Date.parse(login.expiresAt) > Date.now())) throw new Error("成员授权已过期，请重新登录");
   const injected = input.tokenEnv ? (deps.mcpEnv ?? process.env)[input.tokenEnv] : undefined;
   const bootstrap = { serverId: server + "/api/v1", token: () => login.token, assertCurrent() {} };
   let entry: McpOsEntry | undefined;
@@ -172,15 +242,16 @@ async function saveLogin(input: LoginTarget, body: LoginRequest, deps: McpProfil
     }
   };
   try {
+    if (!(Date.parse(login.expiresAt) > Date.now())) throw new Error("成员授权已过期，请重新登录");
     const user = await createMemberExecutionRequest(bootstrap,deps.mcpFetch,signal)("GET","me",undefined,userSchema);
     if (user.id !== login.user.id) throw new Error("MCP login member identity/身份不匹配");
     const request = createMemberExecutionRequest({ ...bootstrap, token: () => injected ?? login.token }, deps.mcpFetch, signal);
     if (injected !== undefined && injected !== login.token && (await request("GET","me",undefined,userSchema)).id !== user.id)
       throw new Error("注入的成员身份不匹配，请检查环境变量");
-    const scopes = input.scopes ?? scopesOf(await discoverProjects(request));
+    const scopes = scopesOf(input.scopes ? await fixedProjects(request, input.scopes) : await discoverProjects(request));
     if (input.tokenEnv && injected !== login.token) await release();
     profile = profileSchema.parse({ id: input.id, server, memberId: login.user.id, scopes,
-      ...(!input.tokenEnv || injected === login.token ? { expiresAt: login.expiresAt } : {}),
+      ...(!input.tokenEnv || injected === login.token ? { expiresAt: login.expiresAt, ...(login.deviceTag && {deviceTag:login.deviceTag}) } : {}),
       ...(input.scopes ? {} : { discover: true }), generation: randomUUID(), credentialRef: `member:${randomUUID()}`,
       ...(input.tokenEnv ? { tokenEnv: input.tokenEnv } : {}) });
     signal.throwIfAborted();
@@ -194,15 +265,21 @@ async function saveLogin(input: LoginTarget, body: LoginRequest, deps: McpProfil
     const document = readDocument(deps);
     previous = document.profiles.find(p => p.id === profile.id);
     if (previous?.subjectId) throw new Error("不能覆盖委托配置，请选择另一个个人配置名");
-    document.profiles = [...document.profiles.filter(p => p.id !== profile.id), profile];
-    writeDocument(deps, document);
+    if(previous){
+      try { await retireManaged(previous,deps,{server,token:injected??login.token}); }
+      catch { throw new Error("原设备注销未确认，已保留原配置。请在原账号安全页核对"+deviceHint(previous)); }
+    }
+    replaceProfile(deps,profile.id,previous,profile);
     uncommitted = false;
   } catch (error) {
     await entry?.deleteCredential().catch(() => false);
     if (uncommitted && injected !== login.token) await release();
     throw error;
   }
-  if (previous && !previous.tokenEnv) await (await entryFor(deps, previous.credentialRef)).deleteCredential();
+  if (previous && !previous.tokenEnv) {
+    try{await (await entryFor(deps,previous.credentialRef)).deleteCredential();}
+    catch{throw new Error("新配置已保存，旧设备已处理，但本机原凭据清理未确认。请核对系统凭据存储");}
+  }
   return profile;
 }
 export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, signal = new AbortController().signal) {
@@ -216,11 +293,7 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
   let token: unknown;
   if (remote) token = remote.token();
   else if (profile.tokenEnv) token = (deps.mcpEnv ?? process.env)[profile.tokenEnv];
-  else {
-    const envelope = JSON.parse((await (await entryFor(deps, profile.credentialRef)).getPassword()) ?? "null");
-    if (!envelope || envelope.server !== profile.server || envelope.memberId !== profile.memberId || envelope.generation !== profile.generation) throw new ProfileAccessError("login-required", "MCP 成员安全存储 audience/受众不匹配；请重新登录");
-    token = envelope.token;
-  }
+  else token = await managedToken(deps,profile);
   if (typeof token !== "string" || !token) throw new ProfileAccessError("login-required", "MCP 成员 token 不可用；请重新登录");
   canonicalServer(profile.server);
   const signature = JSON.stringify(profile);
@@ -275,8 +348,15 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
   };
   const refresh = async (requestSignal: AbortSignal): Promise<Project[]> => {
     if (delegated) return grantedProjects(delegated).map(project => ({ ...project }));
-    if (!profile.discover) return scopes.map(scope => ({ ...scope, name: scope.projectId }));
-    const list = await discoverProjects(createMemberExecutionRequest(binding, authenticatedFetch, requestSignal));
+    const request = createMemberExecutionRequest(binding, authenticatedFetch, requestSignal);
+    if (!profile.discover) {
+      try { return await fixedProjects(request, scopes); }
+      catch (error) {
+        if (error instanceof ProfileAccessError || (error instanceof ExecutionHttpError && [403, 404].includes(error.status))) invalid = true;
+        throw error;
+      }
+    }
+    const list = await discoverProjects(request);
     scopes = scopesOf(list);
     Object.freeze(scopes);
     return list;
@@ -291,23 +371,19 @@ export async function openMcpProfile(id: string, deps: McpProfileDeps = {}, sign
     get actions() { return delegated?.actions; },
     get tools() { return delegated?.tools; },
     get copySourceProjectId() { return delegated?.copySource?.projectId; },
-    logout: async () => { if (!profile.subjectId) await createMemberExecutionRequest(binding, authenticatedFetch)("POST", "auth/logout", undefined, z.undefined()); },
+    logout: async () => { if (!profile.subjectId && !profile.tokenEnv) await createMemberExecutionRequest(binding, authenticatedFetch)("POST", "auth/logout", undefined, z.undefined()); },
     isInvalid: () => invalid };
 }
 export async function logoutMcpProfile(id: string, deps: McpProfileDeps = {}): Promise<void> {
   const profile = readDocument(deps).profiles.find(profile => profile.id === id);
   if (!profile) throw new Error("MCP 成员 profile 不存在；请先登录");
   try {
-    const opened = await openMcpProfile(id, deps);
-    if (opened.profile.generation !== profile.generation) throw new Error("登录已变更，未注销新的身份");
-    await opened.logout();
-  } catch (error) {
-    if (!(error instanceof ExecutionHttpError && error.status === 401) &&
-      !(profile.expiresAt && Date.parse(profile.expiresAt) <= Date.now()))
-      throw new Error("本地配置已移除，服务端注销未确认，请在账号安全中核对");
-  } finally {
-    const document = readDocument(deps); document.profiles = document.profiles.filter(candidate => candidate.id !== id || candidate.generation !== profile.generation); writeDocument(deps, document);
-    if (!profile.tokenEnv) await (await entryFor(deps, profile.credentialRef)).deleteCredential();
+    await retireManaged(profile,deps);
+  }catch{
+    throw new Error("本地配置已移除，服务端注销未确认，请在账号安全中核对"+deviceHint(profile));
+  }finally{
+    replaceProfile(deps,id,profile);
+    if (!profile.tokenEnv && !profile.subjectId) await (await entryFor(deps,profile.credentialRef)).deleteCredential();
   }
 }
 
@@ -364,16 +440,19 @@ export function registerMcpProfileCommands(program: Command, deps: McpProfileDep
           (opts.otpStdin && !/^[0-9]{6}$/.test(otp!))) throw new Error("密码或动态验证码输入格式无效");
         profile = await loginMcpProfile({ ...target, username: opts.username, password, otp, tokenEnv: opts.tokenEnv }, deps, deps.mcpAuthSignal);
       }
-      log(`已登录 ${profile.id}，成员 ${profile.memberId}，${opts.project ? "固定项目 " + opts.project : "可访问 " + profile.scopes.length + " 个项目"}，密码未保存`);
+      log(`已登录 ${profile.id}，成员 ${profile.memberId}，${opts.project ? "固定项目 " + opts.project : "可访问 " + profile.scopes.length + " 个项目"}，密码未保存${deviceHint(profile)}`);
     });
   command.command("status").argument("<id>").action(async (id: string) => {
     try {
       const { profile, user, subjectId, actions } = await openMcpProfile(id, deps);
-      log(`${profile.id} 已授权，${user.displayName}（${user.username}），主体 ${subjectId}，${profile.scopes.length} 个项目，${profile.expiresAt ? "到期 " + profile.expiresAt : "到期时间未采集"}${actions ? "，委托动作 " + actions.join("、") : ""}`);
+      log(`${profile.id} 已授权，${user.displayName}（${user.username}），主体 ${subjectId}${deviceHint(profile)}，${profile.scopes.length} 个项目，${profile.expiresAt ? "到期 " + profile.expiresAt : "到期时间未采集"}${actions ? "，委托动作 " + actions.join("、") : ""}`);
     } catch (error) {
       if (error instanceof ExecutionHttpError && [401, 403].includes(error.status)) throw new Error("授权已失效或被撤销，请重新登录");
       throw error;
     }
   });
-  command.command("logout").argument("<id>").action(async (id: string) => { await logoutMcpProfile(id, deps); log("MCP 成员来源已注销；旧连接与游标已失效"); });
+  command.command("logout").argument("<id>").action(async (id: string) => { const profile=readDocument(deps).profiles.find(item=>item.id===id);
+    await logoutMcpProfile(id,deps);
+    log(profile?.tokenEnv || profile?.subjectId ? "本地配置已移除。外部凭据或委托请在签发端另行撤销" :
+      "MCP 成员来源已注销，旧连接与游标已失效"+(profile?deviceHint(profile):"")); });
 }

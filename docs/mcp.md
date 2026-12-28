@@ -10,7 +10,7 @@ apicc 内置 stdio MCP（Model Context Protocol）服务器，固定本地工作
 
 CLI 和 MCP 服务都可以在无桌面环境中运行。安装项目发布的 CLI 及配套依赖，或在仓库根目录安装锁定依赖，依次构建 plugin-sdk、core、execution 和 cli。用 `node "$APICC_CLI_JS" doctor` 核对实际 Node、V8 和构建版本。支持安装的 Node 版本未必允许执行受控脚本。检查时使用与执行命令相同的 Node。
 
-将[宿主示例](../packages/cli/examples/stdio-project.mjs)复制到独立 Node 工程，安装 `@modelcontextprotocol/sdk` 和[平台 SDK](../packages/cli/platform-sdk/README.md)。实测组合为 Node 22.19.0、MCP SDK 1.30.0 和本轮打包的 0.1.0 候选。以下命令使用 PowerShell。先把 `APICC_CLI_JS` 设为已安装 CLI 的 `dist/bin.js` 绝对路径，`APICC_WORKSPACE` 设为隔离测试工作区目录。
+将[宿主示例](../packages/cli/examples/stdio-project.mjs)复制到独立 Node 工程，安装 `@modelcontextprotocol/sdk` 和[平台 SDK](../packages/cli/platform-sdk/README.md)。配套版本为 Node 22.19.0 或以上、MCP SDK 1.30.0 和 0.1.1-alpha 版 CLI 与平台 SDK。以下命令使用 PowerShell。先把 `APICC_CLI_JS` 设为已安装 CLI 的 `dist/bin.js` 绝对路径，`APICC_WORKSPACE` 设为隔离测试工作区目录。
 
 ```powershell
 $scope = @('--cli', $env:APICC_CLI_JS, '--workspace', $env:APICC_WORKSPACE)
@@ -30,7 +30,11 @@ $run = Read-Host '复制运行编号'
 node ./stdio-project.mjs @scope --project $project --run $run
 ```
 
+执行与回查命令只在报告已归档、汇总完整且所有行明确通过时返回 0。确认失败、取消、中止或跳过时返回 1。超时、未知、未采集、缺少计数或已过期时返回 2，保留原项目与运行编号回查。若仅取得提交意图，可使用 `--run "intent:$intent"` 查原请求。回查不会自动重发，等待超时也不会取消原任务。
+
 在线模式把 `--workspace` 及其值换成 `--profile` 和已登录配置名。使用操作系统凭据存储时无需指定令牌。若登录配置引用环境变量，示例宿主还需传入 `--token-env APICC_MEMBER_TOKEN`，将示例中的名称换成该配置登记的变量名。只传变量名，不要把值放进参数、日志或工程文件。宿主按名称传给 CLI 子进程，其余业务变量不会自动继承。
+
+同名重新登录会先验证新身份，再退出原配置对应的本机托管设备。若旧设备注销未确认，新登录会尝试退出，原配置保留。用 `apicc mcp-profile status <名称>` 查看当前主体、设备编号和期限。需要单独处理时，在原账号的安全页核对同一设备编号和登录时间，再撤销对应设备。旧服务未提供设备编号时按登录时间核对。`apicc mcp-profile logout <名称>` 直接注销托管设备，不依赖工作区发现。若断连导致服务端结果未确认，本地配置仍会清除，请到安全页核对。外部令牌和委托配置仅移除本地引用，需要在签发端另行撤销。
 
 解除项目 OAuth 档案会停止自动获取与刷新，操作系统里已有的 Bearer 仍保留。若还要移除已绑定的凭据，先核对工作区、项目路径和环境，再通过凭据编辑器或 `credentials remove` 单独删除。
 
@@ -100,3 +104,9 @@ node ./stdio-project.mjs @scope --project $project --run $run
 | `run-case` | 按父接口查 `kind=case`，准备、启动、查运行与报告 | 旧入口仅用于本地 base，未选环境，需启用运行权限 |
 
 stdio 的标准输出仅承载协议帧。正常关闭由客户端关闭传输，排查进程问题时检查标准错误。客户端不应将协议日志、授权或业务报文写入共享目录。
+
+## 同一发行包在 Windows 和 Linux 读取 Git 来源
+
+发行时从已构建当前候选的 Windows 工作树运行 `pnpm -C packages/execution pack --pack-destination ../../local/release`。该版本压缩包包含 Windows 受控进程辅助程序及其清单，Linux 在同一包中使用原生进程组。仅在 Linux 构建的执行包缺少 Windows 辅助程序，可用于本机测试。Windows 若出现 `SYNC_PROCESS_HELPER_UNAVAILABLE` 或 `SYNC_PROCESS_HELPER_INVALID`，重新安装来源和摘要已核对的完整发行包。不要从其他版本拷贝单个可执行文件。两平台仍需安装受支持的本机 Git，SSH 来源另需 OpenSSH。
+
+发行验证在两个系统分别准备相同源码、已构建依赖和对应系统的离线依赖缓存。将上述同一个执行包复制到两端，使用发行端记录的 SHA-256。将 `APICC_EXECUTION_CANDIDATE` 指向本机候选压缩包绝对路径，`APICC_EXECUTION_CANDIDATE_SHA256` 设为该 64 位十六进制摘要，`APICC_TEST_GIT` 设为可信的 Git 可执行文件绝对路径。运行 `pnpm -C packages/cli exec vitest run tests/cli-package.test.ts`。测试从全新消费目录通过已安装的 `@apicc/execution/source-host` 读取本机回环 HTTPS 临时仓库，核对提交、文件内容和进程资源释放。未指定候选时只核对当前平台从源码打包的结果，不作为两平台使用同一发行包的凭证。测试环境变量不改变实际宿主的同步策略或工具设置。

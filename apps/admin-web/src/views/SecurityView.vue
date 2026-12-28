@@ -34,6 +34,7 @@ const panel=ref<"change"|"link"|"factor"|"unlink"|null>(null);
 const password=ref("");
 const current=computed(()=>devices.value.find(item=>item.current));
 const pending=ref<{action:"revoke"|"all"|"provider";id:string;target:string;owner:string|undefined}|null>(null);
+const deviceTag=(device:Devices[number])=>device.sessionId.replaceAll("-","").slice(0,12);
 const deviceName=(device:string)=>t(device==="web"?"identity.browser":"identity.desktop");
 const date=(value:string)=>identityTime(value,locale.value);
 const label=(prefix:string,value:string)=>te(prefix+"."+value)?t(prefix+"."+value):value;
@@ -64,7 +65,7 @@ function close() {
   void router.replace("/login");
 }
 function ask(action:"revoke"|"all"|"provider",device?:Devices[number]) {
-  pending.value={action,id:device?.sessionId??"",target:device?deviceName(device.device)+" · "+date(device.createdAt):"",owner:props.session.token};
+  pending.value={action,id:device?.sessionId??"",target:device?deviceName(device.device)+" · "+deviceTag(device)+" · "+date(device.createdAt):"",owner:props.session.token};
 }
 async function confirm() {
   const change=pending.value;
@@ -191,6 +192,7 @@ async function link() {
       <div><strong>{{deviceName(item.device)}}</strong> · {{label("identity",item.method)}}
         <b v-if="item.current">{{t("identity.current")}}</b>
         <b v-else-if="!item.active">{{t("identity.inactive")}}</b>
+        <p :data-testid="'device-tag-'+item.sessionId">{{locale.startsWith('zh')?'设备编号':'Device ID'}} {{deviceTag(item)}}</p>
         <p>{{t("identity.created")}} <time :title="item.createdAt">{{date(item.createdAt)}}</time></p>
         <p>{{t("identity.last")}} <time :title="item.lastUsedAt">{{date(item.lastUsedAt)}}</time></p>
         <p v-if="item.idleMinutes">{{locale.startsWith('zh') ? '闲置上限' : 'Idle limit'}} · {{item.idleMinutes}} {{locale.startsWith('zh') ? '分钟' : 'min'}}</p>

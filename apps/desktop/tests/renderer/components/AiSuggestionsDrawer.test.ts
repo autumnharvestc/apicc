@@ -106,7 +106,7 @@ async function mountDrawer({ suggestions = false, open = true }: { suggestions?:
   const { i18n } = createI18nInstance();
   const wrapper = mount(AiSuggestionsDrawer, { props: { ai }, global: { plugins: [i18n] } });
   await flushPromises();
-  return { wrapper, api, editor, ai, ws };
+  return { wrapper, api, editor, ai, ws, i18n };
 }
 
 describe("AiSuggestionsDrawer", () => {
@@ -276,14 +276,35 @@ describe("AiSuggestionsDrawer", () => {
 
   // Catches showing assertion totals while hiding the exact condition a user would adopt.
   it("T11 exposes the assertion target operator path and expected value", async () => {
-    const { ai } = await mountDrawer({ suggestions: true });
+    const { ai, i18n } = await mountDrawer({ suggestions: true });
     ai.suggestions![0]!.assertions = [{ id: "candidate-condition", target: "bodyJson", op: "eq", path: "$.customer.region", expected: "north" }];
     await flushPromises();
     for (const detail of document.body.querySelectorAll("details")) detail.open = true;
     expect(document.body.textContent).toContain("$.customer.region");
-    expect(document.body.textContent).toContain("bodyJson");
-    expect(document.body.textContent).toContain("eq");
+    const details = document.body.querySelector(".ai-assertion-details")!;
+    expect(details.querySelector('[title="bodyJson"]')?.textContent).toBe("JSON 正文");
+    expect(details.querySelector('[title="eq"]')?.textContent).toBe("等于");
+    expect(document.body.textContent).toContain("JSON 正文 $.customer.region 等于 north");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(document.body.textContent).toContain("JSON body $.customer.region Equals north");
+    expect(details.querySelector('[title="eq"]')?.textContent).toBe("Equals");
     expect(document.body.textContent).toContain("north");
+  });
+
+  it("keeps AI status comparisons readable across languages and preserves custom operators and keys", async () => {
+    const { ai, i18n } = await mountDrawer({ suggestions: true });
+    const conditions = [
+      { id:"old", target:"status" as const, op:"eq", expected:"201" },
+      { id:"new", target:"status" as const, op:"eq", expected:"200" },
+      { id:"plugin", target:"header" as const, op:"tenant-match", headerName:"X-Region", expected:"north" },
+    ];
+    ai.suggestions![0]!.assertions = structuredClone(conditions);
+    await flushPromises();
+    const lines = () => Array.from(bodyFindAll("ai-suggest-item")[0]!.element.querySelectorAll(".ai-assertion-line"), el => el.textContent);
+    expect(lines()).toEqual(["状态码 等于 201", "状态码 等于 200", "响应头 X-Region tenant-match north"]);
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(lines()).toEqual(["Status code Equals 201", "Status code Equals 200", "Response header X-Region tenant-match north"]);
+    expect(ai.suggestions![0]!.assertions).toEqual(conditions);
   });
 
   // Catches dropping script source or post operations under a metadata/JSON restriction.
@@ -310,12 +331,20 @@ describe("AiSuggestionsDrawer", () => {
   });
 
   it("只读预览：两条建议各显 name/scope/断言数（无编辑入口）", async () => {
-    await mountDrawer({ suggestions: true });
+    const { ai, i18n } = await mountDrawer({ suggestions: true });
+    ai.suggestions![1]!.scope = "team-qa";
+    await flushPromises();
     const items = bodyFindAll("ai-suggest-item");
     expect(items).toHaveLength(2);
     expect(document.body.textContent).toContain(AI_FIXTURE_SUGGESTIONS[0]!.name);
     expect(document.body.textContent).toContain(AI_FIXTURE_SUGGESTIONS[1]!.name);
-    expect(items[0]!.text()).toContain("base");
+    const scope = items[0]!.get('[data-testid="ai-suggest-scope"]');
+    expect(scope.attributes("title")).toBe("base");
+    expect(scope.text()).toBe("作用域: 基础用例");
+    expect(items[1]!.text()).toContain("team-qa");
+    i18n.global.locale.value = "en"; await flushPromises();
+    expect(scope.text()).toBe("Scope: Base case");
+    expect(items[1]!.text()).toContain("team-qa");
     expect(items[0]!.find('[data-testid="ai-suggest-assertions"]').text()).toContain(
       String(AI_FIXTURE_SUGGESTIONS[0]!.assertions.length),
     );

@@ -89,7 +89,7 @@ $env:APICC_COLLABORATION_PUBLIC_ENABLED = 'true'
 $env:APICC_COLLABORATION_PUBLIC_BIND_ADDRESS = '127.0.0.1'
 $env:APICC_COLLABORATION_PUBLIC_PORT = '9081'
 $env:APICC_COLLABORATION_PUBLIC_BASE_URL = 'http://127.0.0.1:9081'
-java -jar server/target/apicc-server-0.1.0-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=8080
+java -jar server/target/apicc-server-0.1.1-alpha.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 9081仅为示例端口，必须与管理8080不同且可绑定；0表示实际随机监听，但对外 base URL仍需与实际可达 origin一致。HTTP仅接受 loopback公开origin及loopback绑定，且端口不同。`host.docker.internal` 不是自动允许的 HTTP public origin。远程部署使用不同 HTTPS公开/管理origin并显式配置 `APICC_COLLABORATION_MANAGEMENT_BASE_URL`；反向代理转发到内部 listener。请求Host/Forwarded头不能提供授权 origin。保留证书/SAN校验，不修改系统CA或关闭TLS校验。

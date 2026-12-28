@@ -441,6 +441,9 @@ function onLogoutCancel() {
         <strong class="target-name">{{ online.activeName }}</strong>
         <span class="target-address mono">{{ online.activeBaseUrl }}</span>
       </div>
+      <p v-if="online.hasActiveProfile && online.activeBaseUrl?.startsWith('http://')" data-testid="online-http-limits" role="note">
+        {{ t('onlineProjectUpdate.httpLimits') }}
+      </p>
       <!-- 服务器档案区已收口至主页「管理连接」面板（轨三）：目标服务器 = 当前激活档案 -->
       <!-- 已登录：用户 + 退出登录 + 工作区列表（任务 3 打开在线工作区入口） -->
       <div v-if="online.loggedIn" class="section" data-testid="online-signed-in">

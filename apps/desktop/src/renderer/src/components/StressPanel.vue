@@ -13,6 +13,7 @@ import { FileTextOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from 
 import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apicc/core";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { StressRunSummaryDTO } from "../../../shared/types.js";
+import { archiveReadFailure } from "../execution/archiveReadFailure.js";
 import { createStressFormDefaults, type createStressStore } from "../stores/stress.js";
 import StressReportView from "./StressReportView.vue";
 import StressComparisonSources from "./StressComparisonSources.vue";
@@ -69,6 +70,10 @@ const launchLabel = useLaunchMessages();
 const { t,te,locale } = useI18n();
 const workbenchState=useWorkbenchPosition();
 const pane = ref<'configuration' | 'report' | 'settings'>(props.stress.planReport ? 'report' : 'configuration');
+function choosePane(section: 'configuration' | 'report' | 'settings') {
+  props.stress.cancelSelectionRead();
+  pane.value = section;
+}
 watch(()=>workbenchState.value.stressSection,section=>{pane.value=section;});
 watch(pane,section=>{workbenchState.value.stressSection=section;});
 const review=ref<'run'|'trial'>();
@@ -119,6 +124,7 @@ const record = computed<LocalRunRecordTarget | undefined>(() => {
     return {root: stress.activeRoot, project: props.apiLocator, kind: "archive", id: stress.file};
   }
 });
+const historyIssue = computed(() => archiveReadFailure(props.stress.historyFailure, locale.value));
 const history = computed(() => props.stress.history.filter(row => [row.file,row.startedAt,row.targetLabel,row.planName,row.runId,row.planId]
   .filter(Boolean).join(" ").toLowerCase().includes(filter.value.toLowerCase())));
 const latestSelectedRun = computed(() => props.stress.savedPlanId ? history.value.find(row =>
@@ -206,7 +212,7 @@ async function planAction(key:string, saved:SavedStressPlan) {
     props.stress.planName=saved.name.slice(0,188)+(en.value?" (copy)":" 副本");
     props.stress.rememberPlan();
   } else {
-    await props.stress.openPlan(saved.id);
+    if (!await props.stress.openPlan(saved.id)) return;
     if (!props.stress.planCurrent(owner) || props.stress.savedPlanId!==saved.id) return;
   }
   pane.value="configuration";
@@ -309,6 +315,10 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
       :blocked="unavailable" @close="review=undefined" @error="reportError" />
     <StressPolicyDialog v-if="policyOpen && savePolicy" :policy="policy" :save="savePolicy" :read-only="readOnly"
       @saved="stress.denyPlanTarget()" @close="policyOpen = false" />
+    <div v-if="historyIssue" class="history-warning">
+      <span class="error" role="alert" data-testid="stress-history-error">{{ historyIssue }}</span>
+      <button type="button" data-testid="stress-history-refresh" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())">{{ t('stress.workbench.refresh') }}</button>
+    </div>
     <div :class="{expanded:pane==='report' && stress.planReport}" class="workbench-body stress-layout">
       <aside v-show="pane!=='report'||!stress.planReport" class="workbench-nav plan-list">
         <header class="card-head">
@@ -335,7 +345,7 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
           </button>
           <div v-for="saved in visiblePlans" :key="saved.id" class="nav-row" :class="{selected:saved.id === stress.savedPlanId}">
             <button class="name-action" :title="saved.name" :data-plan-id="saved.id" :disabled="stress.running || stress.planDeleting"
-              @click="perform(async () => { await stress.openPlan(saved.id); pane = 'configuration'; })">{{ saved.name }}</button>
+              @click="perform(async () => { if (await stress.openPlan(saved.id)) pane = 'configuration'; })">{{ saved.name }}</button>
             <ActionMenu :label="t('requestWorkbench.more')+' · '+saved.name" :test-id="'stress-plan-more-'+saved.id"
               :disabled="readOnly || stress.running || stress.planSaving || stress.planDeleting"
               :items="[{key:'rename',label:t('quality.rename')},{key:'copy',label:t('quality.copy')},
@@ -343,14 +353,14 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
               @select="key=>perform(()=>planAction(key,saved))">•••</ActionMenu>
           </div>
         </div>
-        <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ en?'Recent runs':'最近运行' }}</span><button class="icon-action" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
+        <div class="nav-title"><span :title="t('stress.workbench.provenHistory')"><HistoryOutlined class="nav-icon" />{{ en?'Recent runs':'最近运行' }}</span><button v-if="!historyIssue" class="icon-action" data-testid="stress-history-refresh" :title="t('stress.workbench.refresh')" :aria-label="t('stress.workbench.refresh')" @click="perform(() => stress.loadStressHistory())"><ReloadOutlined class="nav-icon" /></button></div>
         <input v-model="filter" class="history-filter" :placeholder="t('stress.workbench.filter')" data-testid="stress-history-filter" />
         <button v-if="latestSelectedRun && !filter.trim()" class="history-action" data-testid="latest-plan-run"
           :title="historyDescription(latestSelectedRun)" @click="perform(() => stress.openStressReport(latestSelectedRun!.file))">
           <span>{{ t("stressHistory.latest") }} · {{ historyName(latestSelectedRun) }}</span>
           <small>{{ historyTime(latestSelectedRun.startedAt) }}</small>
         </button>
-        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="historyDescription(row)" @click="perform(async () => { await stress.openStressReport(row.file); pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ historyName(row) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
+        <button v-for="row in history" :key="row.file" class="history-action" :class="{selected:row.file === stress.planFile}" :title="historyDescription(row)" @click="perform(async () => { if (await stress.openStressReport(row.file)) pane = 'report'; })"><span><strong v-if="row.trial">{{ t('stressTrust.trial') }} · </strong>{{ historyName(row) }}</span><small>{{ historyTime(row.startedAt) }} · <span class="mini-pill" :class="'tone-' + verdictTone(row.verdict)">{{ row.verdict ? t('stress.workbench.verdict.' + row.verdict) : t('stress.workbench.notCollected') }}</span> · RPS {{ row.rps === null ? '—' : Math.round(row.rps * 100) / 100 }}</small></button>
       </aside>
       <div class="workbench-main asset-detail">
             <StressPlanHeading v-if="stress.plan && pane!=='report'" v-model="stress.planName" :dirty="!stress.savedPlanId || stress.planDirty || stress.planConflict"
@@ -358,8 +368,10 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
               :can-save="!stress.planConflict && targetAvailable && valid"
               @save="perform(() => stress.savePlan())" @cancel="stress.discardPlan()" />
         <nav class="pane-tabs">
-          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button><button :class="{selected:pane === 'configuration'}" @click="pane = 'configuration'">{{pane==='report'?(en?'← Back to plan':'← 返回计划'):t('stress.workbench.configuration')}}</button><button :class="{selected:pane === 'report'}" @click="pane = 'report'">{{ t('stress.workbench.report') }}</button>
-          <button v-if="stress.plan" data-testid="stress-plan-advanced" :class="{selected:pane==='settings'}" @click="pane='settings'">{{ en?'Run settings':'运行设置' }}</button>
+          <button v-if="backPane" type="button" data-testid="test-back-to-cases" @click="stress.cancelSelectionRead(); emit('back')">‹ {{ t(backPane === 'scenario' ? 'test.scenarios' : backPane === 'datasets' ? 'testing.datasets' : backPane === 'suites' ? 'testing.suites' : 'test.apiCases') }}</button>
+          <button :class="{selected:pane === 'configuration'}" @click="choosePane('configuration')">{{pane==='report'?(en?'← Back to plan':'← 返回计划'):t('stress.workbench.configuration')}}</button>
+          <button :class="{selected:pane === 'report'}" @click="choosePane('report')">{{ t('stress.workbench.report') }}</button>
+          <button v-if="stress.plan" data-testid="stress-plan-advanced" :class="{selected:pane==='settings'}" @click="choosePane('settings')">{{ en?'Run settings':'运行设置' }}</button>
           <button v-if="savePolicy" style="margin-inline-start:auto" data-testid="stress-policy-open" @click="policyOpen = true">{{ t('stress.targetPolicy') }}</button>
         </nav>
         <div class="workbench-scroll">
@@ -606,6 +618,8 @@ function setThreshold(key: keyof typeof props.stress.form.thresholds, value: num
 .mini-pill.tone-fail { background:var(--fail-weak);border-color:var(--fail-border);color:var(--fail); }
 .mini-pill.tone-warn { background:var(--warn-weak);border-color:var(--warn-border);color:var(--warn); }
 .history-filter { width:100%;box-sizing:border-box;margin-bottom:6px; }
+.history-warning { display:flex;align-items:center;gap:8px;padding:8px 12px;flex:none; }
+.history-warning button { flex:none; }
 .workbench-main { display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden; }
 .pane-tabs { display:flex;gap:4px;flex:none;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--bg); }
 .pane-tabs button { background:transparent;border:1px solid transparent;box-shadow:none;border-radius:var(--radius-full,999px);padding:4px 14px;font-size:12px;font-weight:500;color:var(--text-muted);min-height:28px; }

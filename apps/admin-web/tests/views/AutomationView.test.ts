@@ -1,16 +1,17 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createAdminClient } from "../../src/api/client.js";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import { projectRights } from "../../src/composables/projectRights.js";
 import { createAppRoutes } from "../../src/router/index.js";
 
-async function page(locale:"zh-CN"|"en"="zh-CN") {
+async function page(locale:"zh-CN"|"en"="zh-CN",short=false) {
   const writes: Array<{url:string;body:unknown}>=[];
-  const expiresAt="2099-01-01T08:00:00.123Z";
+  const expiresAt=short?"2099-01-01T07:00:01.000Z":"2099-01-01T08:00:00.123Z";
   const first={ id:"grant-1",name:"夜间回归",memberId:"7",delegatorId:"8",mode:"remote-machine",tools:["list-assets"],
     actions:["read"],concurrency:3,expiresAt,revoked:false };
   const grants=[first];
+  let narrowed=false;
   const approvals=[{id:"call-1",grantId:"grant-1",tool:"start-run",objectId:"targetRef:target:order-7",agentId:"4",expiresAt}];
   const events=[{id:"1",grantId:"grant-1",actorId:"8",memberId:"7",delegatorId:"8",tool:"start-run",
     objectId:"targetRef:target:order-7",callId:"call-1",jobId:"100",outcome:"unknown",createdAt:"2026-12-20T14:15:16.900Z"}];
@@ -28,7 +29,11 @@ async function page(locale:"zh-CN"|"en"="zh-CN") {
       grants.push({...body,id:"grant-2",delegatorId:"8",revoked:false});
       return Response.json({id:"grant-2",token:"SECRET_PRIVATE",expiresAt});
     }
-    return Response.json({grants,approvals,events,tools:{"list-assets":"read","start-run":"run","prepare-run":"run",
+    return Response.json({checkedAt:short?"2099-01-01T07:00:00.000Z":new Date().toISOString(),
+      grants:grants.map(item=>item.id==="grant-1"?{...item,tools:["list-assets","start-run"],actions:["read","run"],
+        effective:narrowed?{status:"limited",actions:["read"],tools:["list-assets"]}:
+          {status:"active",actions:["read","run"],tools:["list-assets","start-run"]}}:item),
+      approvals,events,tools:{"list-assets":"read","start-run":"run","prepare-run":"run",
       "changes-preview":"write","discard-run":"run"}});
   }});
   const {i18n}=createAdminI18n(); i18n.global.locale.value=locale;
@@ -38,7 +43,7 @@ async function page(locale:"zh-CN"|"en"="zh-CN") {
   const wrapper=mount(route!.component as any,{props:{workspaceId:"1",projectId:"3",client},global:{plugins:[i18n]}});
   await flushPromises();
   const find=(id:string)=>wrapper.get('[data-testid="'+id+'"]');
-  return {wrapper,writes,find};
+  return {wrapper,writes,find,narrow:()=>{narrowed=true;}};
 }
 
 it("R02-5 limits the project governance route to an effective project admin",()=>{
@@ -120,4 +125,22 @@ it("R02-5 binds revocation and approvals to their original project and hides sta
   expect(wrapper.text()).toContain("permission");
   expect(wrapper.text()).not.toMatch(/夜间回归|unsafe-response/);
   wrapper.unmount();
+});
+
+it("ZQ-02 shows issued and effective tools separately after refresh and expires without a server round trip",async()=>{
+  vi.useFakeTimers({toFake:["Date","setTimeout","clearTimeout"]});
+  const {wrapper,find,narrow,writes}=await page("en",true);
+  try{
+    expect(find("grant-state-grant-1").text()).toBe("Active");
+    narrow();await find("refresh-grants").trigger("click");await flushPromises();
+    expect(find("grant-state-grant-1").text()).toBe("Limited");
+    expect(find("issued-grant-1").text()).toContain("Start run");
+    expect(find("effective-grant-1").text()).not.toContain("Start run");
+    expect(find("effective-grant-1").text()).toContain("List assets");
+    expect(find("approve-call-1").attributes("disabled")).toBeDefined();
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(find("grant-state-grant-1").text()).toBe("Expired");
+    expect(find("effective-grant-1").text()).not.toContain("List assets");
+    expect(writes).toEqual([]);
+  }finally{wrapper.unmount();vi.useRealTimers();}
 });

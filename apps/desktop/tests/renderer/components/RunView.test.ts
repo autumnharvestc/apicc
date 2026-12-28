@@ -89,6 +89,51 @@ async function mountArchiveNavigation() {
 }
 
 describe("RunView", () => {
+  it("does not appropriate a designer run of the same workflow during launch preparation", async () => {
+    const {wrapper, api, project, workspace} = await mountRunView();
+    const flow = await api.wfCreate({locator:project.locator, name:"Same"});
+    if (flow.executionVersion !== 2) throw new Error("Expected workflow v2");
+    const where = {...project.locator, workflowId:flow.id};
+    await api.wfSave(where, {...flow, nodes:[{id:"visit", kind:"noop"}]});
+    await api.wfSetStatus(where,"published"); await api.wfSetStatus(where,"enabled");
+    const design = wrapper.props("workflowDesign");
+    await design.load(workspace.root,where);
+    await workspace.refresh(); await flushPromises();
+    await wrapper.get('[data-testid="launch-kind"]').setValue("workflow");
+    await chooseModule(wrapper,flow.id); await flushPromises();
+    let release!: () => void, finish!: () => void;
+    const preparation = new Promise<void>(resolve => { release = resolve; });
+    const running = new Promise<void>(resolve => { finish = resolve; });
+    const list = api.listTestingAssets.bind(api), execute = api.wfRun.bind(api);
+    vi.spyOn(api,"listTestingAssets").mockImplementationOnce(async input => { await preparation; return list(input); });
+    const submit = vi.spyOn(api,"wfRun").mockImplementation(async input => { await running; return execute(input); });
+    await wrapper.get('[data-testid="run-btn"]').trigger("click");
+    expect(wrapper.get('[data-testid="active-run"]').text()).toContain("Same");
+    const direct = design.run();
+    try {
+      await flushPromises();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(wrapper.find('[data-testid="launch-cancel"]').exists()).toBe(false);
+      release(); await flushPromises();
+      expect(submit).toHaveBeenCalledOnce();
+    } finally {
+      release(); finish(); await direct; await flushPromises();
+    }
+  });
+
+  it("marks UTC for narrow dated records and leaves missing times unlabelled", async () => {
+    const {wrapper, original, other, list, records} = await mountArchiveNavigation();
+    list.mockResolvedValue([original, {...other, startedAt:""}]);
+    await records();
+    const recorded = wrapper.get('[data-file="a.json"] .record-time');
+    expect(recorded.text()).toContain("08:11");
+    expect(recorded.attributes("title")).toContain("08:11:22.345 UTC");
+    expect(recorded.get(".record-time-zone").text()).toBe("UTC");
+    const unknown = wrapper.get('[data-file="b.json"] .record-time');
+    expect(unknown.text()).toBe("未记录");
+    expect(unknown.find(".record-time-zone").exists()).toBe(false);
+  });
+
   it("CO-06 consumes a refused same-name request before remounting local records", async () => {
     const { wrapper, original, replacement, list, read, records, revisit, request, select } = await mountArchiveNavigation();
     await records(); await select(original.file);
@@ -124,7 +169,8 @@ describe("RunView", () => {
     const { wrapper, list, read, request, revisit } = await mountArchiveNavigation();
     list.mockRejectedValueOnce(new Error("List unavailable"));
     await request();
-    expect(wrapper.get('.record-list [role="alert"]').text()).toBe("List unavailable");
+    expect(wrapper.get('.record-list [role="alert"]').text()).toBe("读取任务记录失败，请刷新重试。");
+    expect(wrapper.text()).not.toContain("List unavailable");
     await revisit();
     expect(read).not.toHaveBeenCalled();
     expect(wrapper.find(".record-detail h2").exists()).toBe(false);

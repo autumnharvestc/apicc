@@ -57,6 +57,16 @@ const undo = ref<Checkpoint>();
 const snapshot=():Checkpoint=>JSON.parse(JSON.stringify({rows:dataset.value?.rows,columns:dataset.value?.columns,errors:props.testing.invalidCells}));
 const defaults=ref(new Map<string,ValueKind>());
 function setDefault(name:string,kind:string){ if(kind)defaults.value.set(name,kind as ValueKind);else defaults.value.delete(name); }
+const renameInput=ref<HTMLInputElement>();
+let renameOrigin:HTMLElement|null=null;
+async function startRename(event:MouseEvent,column:string){
+  renameOrigin=event.currentTarget as HTMLElement;
+  renaming.value=newName.value=column;
+  showUsage.value=true;
+  await nextTick();
+  renameInput.value?.select();
+  renameInput.value?.focus();
+}
 function rename(){
   const from=renaming.value,to=newName.value.trim(),d=dataset.value;
   if(!d||props.testing.readOnly||from===undefined||!d.columns.includes(from))return;
@@ -69,7 +79,12 @@ function rename(){
   props.testing.pendingDatasetColumns=null;
   undo.value=prev;cancelRename();
 }
-function cancelRename(){renaming.value=undefined;error.value="";}
+function cancelRename(){
+  renaming.value=undefined;error.value="";
+  const origin=renameOrigin;
+  renameOrigin=null;
+  void nextTick(()=>{ if(origin?.isConnected)origin.focus(); });
+}
 function dropColumn(name:string){
   const d=dataset.value;
   if(!d||props.testing.readOnly||!d.columns.includes(name))return;
@@ -283,7 +298,7 @@ function download() {
     <header v-if="dataset" class="asset-heading">
       <h2>{{ dataset.name }}</h2>
       <span class="saved-state" :data-tone="testing.dirty ? 'dirty' : 'saved'">{{ t(testing.dirty ? 'testing.unsaved' : 'testAssets.saved') }}</span>
-      <span class="region-count">{{ t('testAssets.rowCount', { rows: dataset.rows.length, columns: dataset.columns.length }) }}</span>
+      <span class="region-count">{{ t('testAssets.rowCount', { rows: t('quality.datasetRows', dataset.rows.length), columns: t('quality.datasetColumns', dataset.columns.length) }) }}</span>
       <div class="asset-actions"><RevisionLink kind="dataset" :asset-id="dataset.id" />
 <button v-if="undo" data-testid="dataset-undo" :disabled="testing.readOnly || testing.busy || testing.pendingDatasetColumns !== null" @click="restore">{{ t('quality.undo') }}</button><button class="primary" data-testid="dataset-save" :disabled="!testing.assetDirty || testing.readOnly || refreshingDisk || testing.busy || !!testing.diskConflict || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0 || (!!error && !errorIsTyped)"
         @click="attempt(() => testing.save())">{{ t(testing.detached ? 'onlineTesting.saveDataset' : 'testAssets.saveDataset') }}</button>
@@ -307,11 +322,11 @@ function download() {
       <div class="form-card"><label>{{ t('testing.name') }}<input :value="dataset.name" :disabled="testing.readOnly" data-testid="dataset-name" @input="field('name', ($event.target as HTMLInputElement).value)" /></label>
       <label>{{ t('testing.description') }}<input :value="dataset.description" :disabled="testing.readOnly" @input="field('description', ($event.target as HTMLInputElement).value)" /></label>
       </div><div class="form-card data-table">
-      <div class="section-heading"><div class="section-title"><h3>{{ t('testingUi.dataTable') }}</h3><span class="section-count">{{ dataset.rows.length }} {{ t('testing.rows') }}</span></div><button :disabled="testing.readOnly || dataset.rows.length >= 10000" @click="addRow"><PlusOutlined /> {{ t('testing.addRow') }}</button></div>
+      <div class="section-heading"><div class="section-title"><h3>{{ t('testingUi.dataTable') }}</h3><span class="section-count">{{ t('quality.datasetRows',dataset.rows.length) }}</span></div><button :disabled="testing.readOnly || dataset.rows.length >= 10000" @click="addRow"><PlusOutlined /> {{ t('testing.addRow') }}</button></div>
       <div class="tools"><input type="search" data-testid="dataset-filter" :aria-label="t('quality.findRow')" :placeholder="t('quality.findRow')" v-model="filter">
         <button v-if="Object.keys(testing.invalidCells).length" @click="firstError">{{t("quality.locate")}}</button>
         <button :disabled="testing.readOnly || testing.pendingDatasetColumns!==null || !!Object.keys(testing.invalidCells).length" @click="manageColumns=true">{{t('quality.columns')}}</button></div>
-      <div v-if="renaming!==undefined" class="tools"><input data-testid="dataset-column-name" :aria-label="t('quality.renameColumn')" v-model="newName" @keydown.enter="rename" @keydown.esc="cancelRename"/>
+      <div v-if="renaming!==undefined" class="tools" @keydown.esc.stop.prevent="cancelRename"><input ref="renameInput" data-testid="dataset-column-name" :aria-label="t('quality.renameColumn')" v-model="newName" @keydown.enter.prevent="rename"/>
         <button data-testid="dataset-column-apply" @click="rename">{{t('quality.renameColumn')}}</button><button @click="cancelRename">{{t('quality.cancel')}}</button>
         <small>{{ t("quality.scripts") }}</small></div>
       <div v-if="manageColumns || !dataset.columns.length" class="column-editor"><label>{{ t('quality.columns') }}<textarea :aria-label="t('testing.columns')" v-model="columns" :disabled="testing.readOnly" rows="2" /></label><button :disabled="testing.readOnly" @click="applyColumns">{{t("quality.add")}}</button><button @click="columns='';manageColumns=false;error=''">{{t("quality.cancel")}}</button></div>
@@ -320,8 +335,8 @@ function download() {
           <option value="">{{ t('testAssets.types.' + (columnKinds.get(column) ?? 'missing')) }}</option><option v-for="k in kinds.filter(k=>k!=='missing')" :value="k" :key="k">{{t('testAssets.types.'+k)}}</option>
         </select>
         <span v-if="!testing.readOnly && testing.pendingDatasetColumns===null && !Object.keys(testing.invalidCells).length">
-          <button data-testid="dataset-rename" :title="t('quality.renameColumn')" @click="renaming=column;newName=column;showUsage=true">✎</button>
-          <button data-testid="dataset-drop" :title="t('quality.remove')" @click="dropColumn(column)">×</button>
+          <button data-testid="dataset-rename" :aria-label="t('quality.renameColumn')+' '+column" :title="t('quality.renameColumn')" @click="startRename($event,column)">✎</button>
+          <button data-testid="dataset-drop" :aria-label="t('quality.remove')+' '+column" :title="t('quality.remove')" @click="dropColumn(column)">×</button>
         </span></th><th>{{ t('testingUi.actions') }}</th></tr></thead><tbody>
         <tr v-for="{row,index} in rows" :key="index" data-testid="dataset-row"><th>{{ index + 1 }}</th><td v-for="column in dataset.columns" :key="column"><div class="typed-cell">
         <input :aria-label="t('testingUi.cell', {row:index + 1, column})" :value="testing.invalidCells[cellKey(index,column)] ?? cellText(row,column)" :aria-invalid="Object.hasOwn(testing.invalidCells,cellKey(index,column)) || undefined" :placeholder="kindOf(row,column) === 'missing' ? t('testing.missing') : ''" :disabled="testing.readOnly" @paste="paste($event,index,column)" @input="cell(index,column,($event.target as HTMLInputElement).value)" @change="cell(index,column,($event.target as HTMLInputElement).value)" />
@@ -330,7 +345,7 @@ function download() {
           <option v-for="type in kinds" :key="type" :value="type">{{ t('testAssets.types.' + type) }}</option>
         </select></div><p class="error" v-if="Object.hasOwn(testing.invalidCells,cellKey(index,column))" role="alert">{{ t('testAssets.invalidCell', {row: index + 1, column, type:t('testAssets.types.' + (kindOf(row,column) === 'missing' ? columnKinds.get(column) : kindOf(row,column)))}) }}</p></td><td><button class="icon-button" :aria-label="t('testingUi.deleteRow', {row:index + 1})" :title="t('testingUi.deleteRow', {row:index + 1})" :disabled="testing.readOnly" @click="removeRow(index)">×</button></td></tr>
       </tbody></table></div>
-      <div v-if="pages > 1" class="pagination"><button :aria-label="t('testingUi.previousPage')" :title="t('testingUi.previousPage')" :disabled="page === 0" @click="page--">‹</button><span>{{ page + 1 }} / {{ pages }} · {{ dataset.rows.length }} {{ t('testing.rows') }}</span><button :aria-label="t('testingUi.nextPage')" :title="t('testingUi.nextPage')" data-testid="dataset-page-next" :disabled="page + 1 >= pages" @click="page++">›</button></div>
+      <div v-if="pages > 1" class="pagination"><button :aria-label="t('testingUi.previousPage')" :title="t('testingUi.previousPage')" :disabled="page === 0" @click="page--">‹</button><span>{{ page + 1 }} / {{ pages }} · {{ t('quality.datasetRows',dataset.rows.length) }}</span><button :aria-label="t('testingUi.nextPage')" :title="t('testingUi.nextPage')" data-testid="dataset-page-next" :disabled="page + 1 >= pages" @click="page++">›</button></div>
       <p v-if="!dataset.rows.length" class="hint">{{ t('testing.emptyDraft') }}</p>
       </div><details class="exchange form-card fold"><summary>{{ t('testing.importExport') }}</summary>
         <div class="exchange-controls"><label>{{ t('testingUi.format') }}<select v-model="format"><option>json</option><option>csv</option></select></label>
@@ -338,11 +353,13 @@ function download() {
         <textarea v-model="content" :disabled="testing.readOnly" rows="4" data-testid="dataset-import-content" :aria-label="t('testing.importContent')" />
         <button data-testid="dataset-import-preview" :disabled="testing.readOnly" @click="loadSource(() => testing.previewImport(format, content))">{{ t('testing.importPreview') }}</button>
         <button v-if="content || sourceError || testing.importPreview" data-testid="dataset-import-cancel" @click="cancelImport">{{ t('quality.cancel') }}</button>
-        <p v-if="sourceError" role="alert" class="error">{{ sourceError }}</p>
+        <div v-if="sourceError" role="alert" class="error">{{ t('quality.invalid') }}
+          <details v-if="sourceError!==t('quality.invalid')"><summary>{{ t('quality.parseReason') }}</summary><p>{{ sourceError }}</p></details>
+        </div>
         <template v-if="testing.importPreview && projection">
           <div class="exchange-controls"><select data-testid="dataset-import-mode" :aria-label="t('testing.applyImport')" v-model="importMode">
             <option value="replace">{{ t('quality.replace') }}</option><option value="append">{{ t('quality.append') }}</option>
-          </select><span>{{ t('quality.changes',projection) }}</span>
+          </select><span>{{ t('quality.changes',{before:t('quality.datasetRows',projection.before),after:t('quality.datasetRows',projection.after),columns:t('quality.datasetColumns',projection.columns)}) }}</span>
           <span v-if="projection.oversized" class="error" role="alert">{{ t('quality.limit') }}</span></div>
           <p v-if="testing.importPreview.rows.length > importPreviewLimit" role="status" data-testid="dataset-import-limit">
             {{ t(importMode === 'append' ? 'testing.importAppendLimit' : 'testing.importReplaceLimit', { count: testing.importPreview.rows.length, limit: importPreviewLimit }) }}
@@ -354,7 +371,7 @@ function download() {
           </td></tr></tbody></table></div><button data-testid="dataset-import-apply" :disabled="testing.readOnly || projection.oversized || testing.pendingDatasetColumns !== null || Object.keys(testing.invalidCells).length > 0" @click="applyImport">{{ t('testing.applyImport') }}</button></template>
         <button :title="t('testing.exportSaved')" :disabled="testing.dirty" @click="attempt(exportData)">{{ t('testing.exportPreview') }}</button>
         <p class="hint">{{ t('testing.csvHint') }}</p>
-        <template v-if="exported"><p>{{ t('quality.download',{format:exported.format.toUpperCase(),count:dataset.rows.length}) }}</p><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>
+        <template v-if="exported"><p>{{ t('quality.download',{format:exported.format.toUpperCase(),rows:t('quality.datasetRows',dataset.rows.length)}) }}</p><textarea :aria-label="t('testingUi.exportContent')" :value="exported.text" readonly rows="4" /><button @click="download">{{ t('testing.download') }}</button></template>
       </details>
     </div>
   </section>
@@ -371,13 +388,16 @@ function download() {
 .dataset-panel { height:auto; min-height:100%; background:var(--bg); overflow:visible; }
 .editor-scroll { flex:none; min-height:0; overflow:visible; }
 .data-table { padding-top:12px; }
+.asset-heading h2,.error { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.asset-actions,.exchange-controls,.column-editor { flex-wrap:wrap; min-width:0; max-width:100%; }
+.asset-actions button,.exchange-controls input,.column-editor textarea { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 th small { display:block; color:var(--text-muted); font-weight:400; }
-.typed-cell { display:flex; align-items:center; min-width:122px; position:relative; }
-.typed-cell input { width:100%; min-width:122px; }
-.typed-cell select { position:absolute; inset-inline-end:0; width:22px; opacity:.8; padding-inline:0; }
+.typed-cell { display:grid; grid-template-columns:minmax(0,1fr) 22px; align-items:center; gap:4px; min-width:122px; }
+.typed-cell input, .typed-cell select { width:100%; min-width:0; height:24px; }
+.typed-cell input { padding:2px 7px; line-height:18px; }
+.typed-cell select { opacity:.8; padding:0; transition:opacity var(--dur-fast) var(--ease-std); }
 .typed-cell:hover select, .typed-cell:focus-within select { opacity:1; }
 .table-scroll table { width:100%; }
-.typed-cell input { padding:2px 7px; height:24px; line-height:18px; }
 .data-table .icon-button { min-height:0; height:24px; padding:0 6px; color:var(--text-muted); background:transparent; border-color:transparent; box-shadow:none; }
 .data-table .icon-button:hover:not(:disabled) { background:var(--hover); border-color:var(--border); color:var(--fail); }
 .column-editor { margin:6px 0; }
@@ -386,8 +406,6 @@ th small { display:block; color:var(--text-muted); font-weight:400; }
 .section-title { display:flex; align-items:center; gap:8px; min-width:0; }
 .section-count { font-size:var(--font-size-xs); font-weight:500; font-variant-numeric:tabular-nums; color:var(--text-muted); background:var(--subtle); border:1px solid var(--border); border-radius:var(--radius-full); padding:0 7px; line-height:1.7; }
 .asset-detail .section-heading button { display:inline-flex; align-items:center; gap:4px; }
-/* 单元格类型选择：悬停 / 聚焦才显形，保持表格可扫读 */
-.typed-cell select { transition:opacity var(--dur-fast) var(--ease-std); }
 /* 导入 / 导出为次级折叠区，原始内容保持原样可查 */
 .import-table code { font-family:var(--font-mono); font-size:var(--font-size-xs); color:var(--text-secondary); background:var(--subtle); border-radius:var(--radius-xs); padding:1px 4px; }
 .empty-action { display:inline-flex; align-items:center; gap:4px; margin-top:14px; }

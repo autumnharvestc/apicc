@@ -7,7 +7,7 @@ import { plugin } from "../src/index.js";
 describe("apicc-plugin-demo 契约", () => {
   it("清单一致且断言贡献可执行", () => {
     const staticManifest = JSON.parse(readFileSync(new URL("../apicc-plugin.json", import.meta.url), "utf8"));
-    const checked = checkPluginContract(plugin, { config: {}, hostVersion: "0.1.0", staticManifest });
+    const checked = checkPluginContract(plugin, { config: {}, hostVersion: "0.1.1-alpha", staticManifest });
     expect(checked.problems).toEqual([]);
     const assertion = checked.contributions.find(item => item.kind === "assert");
     if (assertion?.kind !== "assert") throw new Error("示例断言未注册");
@@ -16,7 +16,12 @@ describe("apicc-plugin-demo 契约", () => {
     expect(assertion.evaluate(42,"id",{found:true,getModel:()=>undefined}).code).toBe("EXPECTED_OBJECT");
     expect(assertion.evaluate(undefined,"id",{found:false,getModel:()=>undefined}).code).toBe("TARGET_MISSING");
   });
-  const contributions=checkPluginContract(plugin).contributions;
+  it("matches only the named prerelease and stable range",()=>{
+    for(const hostVersion of ["0.1.0","0.1.1-alpha","0.1.1"])expect(checkPluginContract(plugin,{hostVersion}).ok).toBe(true);
+    for(const hostVersion of ["0.1.1-beta","0.1.1-alpha.1","0.2.0"])
+      expect(checkPluginContract(plugin,{hostVersion}).problems[0]?.code).toBe("host_incompatible");
+  });
+  const contributions=checkPluginContract(plugin,{hostVersion:"0.1.1-alpha"}).contributions;
   const view={url:"https://example.test/orders",headers:{},query:[]};
   const request={...view,protocol:"http",method:"GET"} as const;
   it.each<RequestViewV1>([request,{...view,protocol:"websocket",url:"wss://example.test/ws",message:"hello"},

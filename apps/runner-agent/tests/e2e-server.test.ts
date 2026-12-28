@@ -23,6 +23,7 @@ const name = `apicc-f7b-t11-agent-${process.pid}`, volume = `apicc-f7b-t11-data-
 let containerCreated = false, volumeCreated = false;
 let uiReady = false;
 const image = process.env.APICC_RUNNER_E2E_IMAGE ?? "apicc-f7b-t11-agent:candidate";
+const linuxProbes = "/app/apps/runner-agent/probes/linux";
 const ledgerProbeSource = readFileSync(new URL("./helpers/ledgerProbe.mjs", import.meta.url), "utf8");
 async function api(method: string, path: string, body?: unknown, auth = token): Promise<any> {
   const response = await server.trustedFetch(`${server.baseUrl}/api/v1/${path}`, { method, headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${auth}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000) });
@@ -107,11 +108,63 @@ beforeAll(async () => {
   writeFileSync(join(server.root, "agent-token"), enrolled.agentToken);
   writeFileSync(join(server.root, "deployment.json"), JSON.stringify({ baseUrl: `${server.baseUrl}/api/v1`, agentId, tokenFile: "/run/apicc/agent-token", dataDirectory: "/data", trustedCaFile: "/run/apicc/control-ca.pem", bootstrapConfig: { ...defaultAgentConfig, minFreeDiskBytes: 1 } }));
   command("docker", ["volume", "create", volume]); volumeCreated = true;
-  command("docker", ["run", "--detach", "--init", "--name", name, "--mount", `type=volume,source=${volume},target=/data`, ...["deployment.json", "agent-token", "control-ca.pem"].flatMap(file => ["--mount", `type=bind,source=${join(server.root, file)},target=/run/apicc/${file},readonly`]), image]); containerCreated = true;
+  // Production images exclude test data. Bind only the public negative CA and
+  // the three process probes, keeping their imports pointed at the shipped dist.
+  const inputs = [
+    ...["deployment.json", "agent-token", "control-ca.pem"].map(file =>
+      [join(server.root, file), `/run/apicc/${file}`] as const),
+    [join(repo, "packages/core/tests/http/fixtures/network/synthetic-target-ca.pem"), "/run/apicc/wrong-ca.pem"] as const,
+    ...["linux-process-evidence.mjs", "stress-orphan-parent.mjs", "stress-orphan-worker.mjs"].map(file =>
+      [join(repo, "apps/runner-agent/tests/fixtures", file), `${linuxProbes}/${file}`] as const),
+  ];
+  command("docker", ["run", "--detach", "--init", "--name", name,
+    "--mount", `type=volume,source=${volume},target=/data`,
+    ...inputs.flatMap(([source, path]) => ["--mount", `type=bind,source=${source},target=${path},readonly`]), image]);
+  containerCreated = true;
+  const mounts = command("docker", ["inspect", "--format", "{{range .Mounts}}{{println .Destination .RW}}{{end}}", name]).trim().split(/\r?\n/);
+  for (const [, path] of inputs) expect(mounts).toContain(`${path} false`);
   const registered = await until(() => api("GET", `agents/${agentId}`), value => value.runtime && value.status === "applied" && value.runtime.configuration.appliedConfigVersion === value.configVersion);
   const identity = await readBuildIdentity(); expect(registered.runtime.coreBuildId).toBe(identity.coreBuildId);
   expect(registered.runtime.runtimeCompatibilityId).toBe(runtimeCompatibilityIdForRuntime("22.19.0", "12.4.254.21-node.29", identity.scriptApiId));
-  const wrongCa = await networkProbe("wrong-ca-bootstrap", "docker", ["exec", name, "node", "--input-type=module", "-e", `import assert from 'node:assert/strict';import {bootstrapAgent} from './apps/runner-agent/dist/bootstrap.js';const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),3000);let rejected;try{await bootstrapAgent({baseUrl:${JSON.stringify(`${server.baseUrl}/api/v1`)},agentId:${JSON.stringify(agentId)},tokenFile:'/run/apicc/agent-token',trustedCaFile:'/app/packages/core/tests/http/fixtures/network/synthetic-target-ca.pem',dataDirectory:'/tmp/t8-wrong-ca'},controller.signal);}catch(error){rejected=error;}finally{clearTimeout(timer);}const codes=[];for(let error=rejected;error;error=error.cause)if(error.code)codes.push(error.code);assert.ok(codes.some(code=>['UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(code)),String(rejected));console.log(JSON.stringify({wrongCaRejected:true,codes,runtime:process.versions}));`]);
+  // RegistrationFailure intentionally removes raw transport causes. Observe only
+  // the TLS failure code in this isolated process, then verify both layers.
+  const wrongCa = await networkProbe("wrong-ca-bootstrap", "docker", ["exec", name, "node", "--input-type=module", "-e", `
+    import assert from 'node:assert/strict';
+    import { channel } from 'node:diagnostics_channel';
+    import { bootstrapAgent } from './apps/runner-agent/dist/bootstrap.js';
+    import { RegistrationFailure } from './apps/runner-agent/dist/registration.js';
+    const baseUrl = ${JSON.stringify(`${server.baseUrl}/api/v1`)};
+    const endpoint = new URL(baseUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const codes = [];
+    const errors = channel('undici:client:connectError');
+    const record = ({ connectParams, error }) => {
+      if (connectParams.protocol === endpoint.protocol && connectParams.hostname === endpoint.hostname &&
+          String(connectParams.port) === endpoint.port) codes.push(error.code);
+    };
+    let retries = 0, rejected;
+    errors.subscribe(record);
+    try {
+      await bootstrapAgent({
+        baseUrl, agentId: ${JSON.stringify(agentId)}, tokenFile: '/run/apicc/agent-token',
+        trustedCaFile: '/run/apicc/wrong-ca.pem', dataDirectory: '/tmp/t8-wrong-ca',
+      }, controller.signal, { onRegistrationRetry: () => retries++ });
+    } catch (error) {
+      rejected = error;
+    } finally {
+      errors.unsubscribe(record);
+      clearTimeout(timer);
+    }
+    assert.ok(rejected instanceof RegistrationFailure);
+    assert.equal(rejected.category, 'TLS trust or certificate error');
+    assert.equal(rejected.attempts, 1);
+    assert.equal(retries, 0);
+    assert.equal(rejected.cause, undefined);
+    assert.equal(codes.length, 1);
+    assert.ok(['UNABLE_TO_VERIFY_LEAF_SIGNATURE','SELF_SIGNED_CERT_IN_CHAIN','UNABLE_TO_GET_ISSUER_CERT_LOCALLY'].includes(codes[0]));
+    console.log(JSON.stringify({wrongCaRejected:true,codes,attempts:rejected.attempts,retries,runtime:process.versions}));
+  `]);
   writeFileSync(join(server.root, "linux-wrong-ca.json"), wrongCa + "\n");
   await api("PUT", `${projectPath()}/credentials/synthetic-credential`, { expectedVersion: "0", value: "t11-synthetic-secret" });
   writeFileSync(join(server.root, "context.json"), JSON.stringify({ baseUrl: server.baseUrl, origin, ws, group, projectId, agentId, ownerId, image, name, volume, identity, javaPid: server.serverPid(), javaVersion: server.javaVersion }, null, 2));
@@ -292,7 +345,7 @@ it("runs bounded case and recovered lifecycle workflow stress on the same actual
     expect(JSON.stringify({ local, remote })).not.toContain("t11-synthetic-secret");
     appendFileSync(join(server.root, "stress-semantic-results.jsonl"), JSON.stringify({ workflow, workerCount, local, submitted, remote, targetRequests: facts.map(({ authorization: _auth, ...row }) => row) }) + "\n");
   }
-  const linux = command("docker", ["exec", name, "node", "apps/runner-agent/tests/fixtures/linux-process-evidence.mjs"]);
+  const linux = command("docker", ["exec", name, "node", `${linuxProbes}/linux-process-evidence.mjs`]);
   writeFileSync(join(server.root, "linux-process-evidence.json"), linux + "\n");
 }, 120000);
 

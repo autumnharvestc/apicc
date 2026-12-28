@@ -2337,7 +2337,7 @@ describe("DebugHistory filters", () => {
     const v2Id = "00000000-0000-4000-8000-000000000028";
     const item = {
       historyId: v1Id, createdAt: new Date("2026-10-15T10:00:00.000Z").toISOString(), mode: "case", sourceKind: "asset",
-      result: "passed", failed: 0, exchangeTotal: 1,
+      runId: "case-run", result: "passed", failed: 0, exchangeTotal: 1, searchText: "case /case",
       projectId: locator.projectId, apiId: locator.apiId, method: "GET", passed: 1, total: 1,
     };
     const v1Record = {

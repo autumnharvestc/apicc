@@ -86,6 +86,7 @@
   --pass-weak: var(--green-50);
   --pass-border: var(--green-100);
   --fail: var(--red-600);
+  --danger: var(--fail);
   --fail-weak: var(--red-50);
   --fail-border: var(--red-100);
   --warn: var(--amber-700);

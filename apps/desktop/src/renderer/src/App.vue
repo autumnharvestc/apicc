@@ -137,7 +137,7 @@ import { useRunStore } from "./stores/run.js";
 import { useImportWizardStore } from "./stores/importW.js";
 import { invalidRequestDraft, useDesignStore } from "./stores/design.js";
 import { useWfListStore } from "./stores/wfList.js";
-import { useWorkflowDesignStore } from "./stores/workflowDesign.js";
+import { useWorkflowDesignStore, WORKFLOW_STOP_DECLINED } from "./stores/workflowDesign.js";
 import { createStressStore } from "./stores/stress.js";
 import { createOnlineStore, locateOnlineApi, movedApiPath, type OnlineSession } from "./stores/online.js";
 import { rebaseDraftFields } from "./stores/onlineAssetBaseline.js";
@@ -928,8 +928,26 @@ watch(activeLocalProjectTab, tab => {
 }, { immediate: true, flush: "sync" });
 const retainedLocalProjectTab = computed(() => isLocalProjectTab(tabs.contextTab) ? tabs.contextTab : null);
 const isHome = computed(() => tabs.selectedPage.kind === "home");
-const backgroundTasks = computed(() => [...localTasks.values()].filter(task =>
-  task.launch.kind !== "stress" && (isHome.value || view.value !== "run" || task.launch.token !== position.value.pendingLocalLaunch?.token)));
+const activeWorkflowTask = computed(() => {
+  const active = workflowDesign.activeRun;
+  if (!workflowDesign.running || !active?.launchToken) return;
+  const task = localTasks.get(projectSessionKey(active.root, active.locator));
+  if (task?.launch.kind === "workflow" && task.launch.token === active.launchToken && task.launch.id === active.locator.workflowId) return task;
+});
+watch([activeWorkflowTask, () => workflowDesign.stopping], ([task, stopping]) => {
+  if (task) task.launch.stopping = stopping;
+}, { flush: "sync" });
+// The local designer has its own stop both in the editor and in its background run strip.
+const designerShowsStop = computed(() => !isHome.value && !onlineMode.value && view.value === "wf");
+const backgroundTasks = computed(() => [...localTasks.values()].filter(task => {
+  if (task.launch.kind === "stress") return false;
+  if (isHome.value || view.value !== "run" || task.launch.token !== position.value.pendingLocalLaunch?.token) return true;
+  return task === activeWorkflowTask.value && (!workspace.tree || !selectedProjectLocator.value ||
+    workspace.root !== task.root || !sameProjectLocator(selectedProjectLocator.value, task.project));
+}));
+function cancelBackgroundWorkflow(task: LocalTask) {
+  if (task === activeWorkflowTask.value) void workflowDesign.cancel().catch(reportError);
+}
 async function showBackgroundTask(task: LocalTask) {
   await tabs.openProjectTab({ kind: "local", dir: task.root }, { locator: task.project, name: task.name });
   if (position.value.pendingLocalLaunch?.token !== task.launch.token) return;
@@ -1792,6 +1810,7 @@ const presentedError = computed(() => {
   const known = LocalWorkspaceFailureSchema.shape.reason.safeParse(errorMessage.value);
   if (known.success) return t(`diskRefresh.error.${known.data}`);
   if (errorMessage.value === "design-invalid-json") return t("design.fixInvalidJson");
+  if (errorMessage.value === WORKFLOW_STOP_DECLINED) return launchLabel("stopDeclined");
   if (errorMessage.value === "disk-draft-blocked") return t("diskRefresh.blocked");
   if (errorMessage.value === "online-workspace-session-missing") return t("online.sessionErrors.online-workspace-session-missing");
   const removal = removalErrorMessage(errorMessage.value, t);
@@ -3827,7 +3846,7 @@ function casePlace(locator: ApiLocator, item?: { caseId: string; scope: string }
   const api = currentEditor.value.sessions[apiSessionKey(ctx.root,locator)]?.api;
   const name = item && api?.cases.find(c => c.id === item.caseId && c.scope === item.scope)?.name;
   return { view: "test", pane: "api-cases", title: [api?.contract.metadata.name || t("nav.cases"), name].filter(Boolean).join(" · "),
-    locator, item, evidenceRow: item && position.value.evidenceRows[evidenceRowKey(locator, item)], search: position.value.testSearch };
+    locator, item, evidenceRow: item && position.value.evidenceRows[evidenceRowKey(locator, item)], search: position.value.testSearch["api-cases"] };
 }
 const currentPlace = computed<Place | null>(() => {
   const p = position.value, ctx = navContext.value, onlineHere = onlineMode.value;
@@ -3874,7 +3893,7 @@ const currentPlace = computed<Place | null>(() => {
       }
       const asset = pane === "datasets" ? tests.dataset : pane === "suites" ? tests.suite : null;
       const id = pane === "stress" ? onlineHere ? p.onlineStressPlanId : p.localStressDraft : asset?.id;
-      return { view, pane, title: asset?.name || t("nav." + pane), id: id || undefined, search:p.testSearch };
+      return { view, pane, title: asset?.name || t("nav." + pane), id: id || undefined, search: pane === "stress" ? undefined : p.testSearch[pane] };
     }
     case "envs": return { view, title: p.environmentTitle || t("nav.gvars"), id: p.environmentPane || "gvars" };
     case "run": {
@@ -4103,7 +4122,9 @@ async function restorePlace(target: Place, valid: () => boolean) {
       }
       view.value = dest;
     }
-    p.testSearch = target.search ?? "";
+    if (pane === "api-cases" || pane === "scenario" || pane === "datasets" || pane === "suites") {
+      p.testSearch[pane] = target.search ?? "";
+    }
   } else if (dest === "run" && target.run) {
     if (onlineMode.value && pane === "notifications" && onlineAssetsView.value?.canReturn &&
         target.run.notification?.eventId === online.schedules.returnTo?.position.eventId) {
@@ -4146,29 +4167,55 @@ async function restorePlace(target: Place, valid: () => boolean) {
 }
 const navigation = useNavigation(position, currentPlace, restorePlace, place => reportError(t(place?.report ? "wf.report.unavailableVisit" : "workbenchPosition.unavailable")));
 const travel = navigation.active;
-// Retain only a reference to the current suggestion. Never create an analysis or replay a request when navigating.
-let analysisOrigin:{owner:object;key:string;result:typeof ai.businessResult;pending:boolean}|undefined;
-function rememberAnalysis(id:string) {
-  const here=currentPlace.value;
-  if (!here || !ai.canLocateEvidence(id)) return;
-  analysisOrigin={owner:position.value,key:placeKey(here),result:ai.businessResult,pending:true};
+// Retain the approved navigation only, never the report or a new request.
+const analysisOrigin = shallowRef<{
+  key: string; result: typeof ai.businessResult; mode: "locating" | "embedded" | "departed";
+  anchor: () => number;
+  access: () => boolean; depart: () => boolean;
+}>();
+function rememberAnalysis(id: string, index?: number) {
+  const here = currentPlace.value, owner = position.value;
+  if (!here) return;
+  const visit = ai.rememberAnalysisReturn(id, (source, reports) => {
+    const access = source.kind === "online" ? reports.map(report =>
+      online.execution.captureHistoryAccess(report.kind === "online" ? report.runId : undefined)) : [];
+    return () => position.value === owner && !isHome.value && (source.kind === "online"
+      ? onlineMode.value && access.every(check => check())
+      : !!selectedProjectLocator.value && sameProjectLocator(selectedProjectLocator.value, source.project) && !localContext().readOnly);
+  }, index);
+  if (visit) analysisOrigin.value = { ...visit, key: placeKey(here), anchor: travel.value.anchor(), result: ai.businessResult, mode: "locating" };
 }
-watch([currentPlace,position,()=>ai.businessResult,()=>ai.drawerOpen],([here,owner,result,open])=>{
-  const source=analysisOrigin;
+watch(() => currentPlace.value && placeKey(currentPlace.value), () => ai.interruptAnalysisReturn(), { flush: "sync" });
+watch(() => analysisOrigin.value?.access(), allowed => {
+  const source = analysisOrigin.value;
+  if (allowed !== false || !source) return;
+  analysisOrigin.value = undefined;
+  if (ai.businessResult === source.result) ai.dismissSuggestions();
+}, { flush: "sync" });
+watch([currentPlace, () => ai.businessResult, () => ai.drawerOpen], ([here, result, open]) => {
+  const source = analysisOrigin.value;
   if (!source) return;
-  if (source.owner!==owner || result!==source.result || !result || source.pending && !open) {
-    analysisOrigin=undefined;
+  if (result !== source.result || !result) {
+    analysisOrigin.value = undefined;
     return;
   }
-  if (!here) return;
-  if (source.pending && placeKey(here)!==source.key) {
-    source.pending=false;
-    ai.drawerOpen=false;
-  } else if (!source.pending && placeKey(here)===source.key && navigation.busy.value) {
-    analysisOrigin=undefined;
-    ai.drawerOpen=true;
+  if (source.mode !== "locating") return;
+  // An embedded control closes the drawer itself. Retain both the report
+  // guard and the permission watcher on this same-page visit.
+  if (!open) source.mode = "embedded";
+  else if (here && placeKey(here) !== source.key) {
+    if (!source.depart()) { ai.staleReport(); return; }
+    source.mode = "departed";
+    ai.drawerOpen = false;
   }
-},{flush:"post"});
+}, { flush: "post" });
+watch(navigation.busy, busy => {
+  const source = analysisOrigin.value;
+  if (busy || !source || source.mode !== "departed" || ai.drawerOpen || source.result !== ai.businessResult) return;
+  const atOrigin = () => analysisOrigin.value === source && source.anchor() >= 0 &&
+    source.anchor() === travel.value.index.value && !!currentPlace.value && placeKey(currentPlace.value) === source.key;
+  if (atOrigin()) void ai.returnToAnalysis(atOrigin);
+}, { flush: "post" });
 
 const backProject=computed(()=>{
   const ref=stressSource.value;
@@ -4463,8 +4510,10 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
         <strong>{{ t(task.launch.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>
         <button type="button" data-testid="background-run-open" @click="showBackgroundTask(task).catch(reportError)">{{ launchLabel("inspect") }}</button>
         <button v-if="task.launch.kind === 'module'" type="button" data-testid="background-run-cancel" :disabled="task.launch.stopping || !run.running" @click="cancelBackgroundModule(task)">{{ launchLabel("cancel") }}</button>
+        <button v-else-if="task === activeWorkflowTask && !designerShowsStop" type="button" data-testid="background-run-cancel"
+          :disabled="workflowDesign.stopping" @click="cancelBackgroundWorkflow(task)">{{ t("wf.control.stop") }}</button>
       </div>
-      <div v-if="workflowDesign.running && workflowDesign.activeRun && (onlineMode || view !== 'wf' || workflowDesign.activeRun.epoch !== workflowDesign.loadEpoch)"
+      <div v-if="workflowDesign.running && workflowDesign.activeRun && !activeWorkflowTask && !designerShowsStop"
         class="background-task" role="status" data-testid="background-workflow">
         <span>{{ workflowDesign.activeRun.name }} · {{ t('onlineExecution.local') }}</span>
         <strong>{{ t(workflowDesign.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>

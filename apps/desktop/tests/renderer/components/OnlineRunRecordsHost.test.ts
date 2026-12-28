@@ -20,7 +20,7 @@ enableAutoUnmount(afterEach);
 afterEach(() => vi.unstubAllGlobals());
 const context:OnlineExecutionContext={serverId:'https://control.test/api/v1',ownerId:'7',scope:{workspaceId:'11',groupId:'22',projectId:'33'}};
 function job(id:string,owner=context):FullOnlineJob{return {jobId:id,executionId:String(Number(id)+1),agentId:'5',state:'ended',cancelState:'none',executionReleased:true,reportState:'archived',task:{protocolVersion:1,jobId:id,executionId:String(Number(id)+1),scope:owner.scope,submittedByUserId:owner.ownerId,contractProjectId:'00000000-0000-4000-8000-000000000018',snapshotId:'66',manifestHash:'a'.repeat(64),target:{kind:'workflow',workflowId:'00000000-0000-4000-8000-000000000091'},policyVersion:'0',requiredCoreBuildId:'b'.repeat(64),scriptPlanDigest:'c'.repeat(64),executionProfile:'no-script',runtimeCompatibilityId:'recorded-agent-runtime',dispatchKind:'dedicated-task',requiredCapabilities:['task:workflow']}};}
-function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>Promise<FullOnlineJob[]>, stubPanel=true){
+function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>Promise<FullOnlineJob[]>, stubPanel=true, attachTo?: HTMLElement){
   const api=createMemoryApi(),calls:OnlineExecutionInput[]=[];
   api.onlineExecution=async input=>{calls.push(input);if(input.operation==='list')return list(input);throw Error(`unexpected ${input.operation}`);};
   const online=createOnlineStore({api,storage:sessionStorage}),execution=online.execution;
@@ -30,9 +30,213 @@ function fixture(list:(input:Extract<OnlineExecutionInput,{operation:'list'}>)=>
   execution.view={project,problems:[],assets:{...context.scope,format:'contract-files-v1',contractProjectId:project.id,version:'1',manifestHash:'a'.repeat(64),files:[]}};
   const adapter=createOnlineProjectAdapter(execution,api,()=>false,()=>false);
   const {i18n}=createI18nInstance();i18n.global.locale.value='zh-CN';
-  const view=mount(OnlineRunRecordsHost,{props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:stubPanel,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
+  const view=mount(OnlineRunRecordsHost,{attachTo,props:{online,adapter,pane:'launch',reportError:vi.fn()},global:{plugins:[i18n],stubs:{OnlineRunLaunch:true,OnlineExecutionPanel:stubPanel,OnlineSchedulesPanel:true,OnlineNotificationsPanel:true}}});
   return {view,online,execution,adapter,calls,i18n,api,stop(){execution.setVisible(false);adapter.stop();}};
 }
+it("uses the whole online list after loading or filtering and keeps the report panel mounted", async () => {
+  let finish!: (items: FullOnlineJob[]) => void;
+  const f = fixture(() => new Promise(resolve => { finish = resolve; }), false, document.body);
+  try {
+    const panel = f.view.getComponent(OnlineExecutionPanel).element;
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    expect(f.view.find(".record-loading").exists()).toBe(true);
+    expect(f.view.find(".record-primary").exists()).toBe(false);
+    expect(f.view.text()).not.toContain("选择一条任务");
+    finish([]); await flushPromises();
+    expect(f.view.get(".record-list").text()).toContain("当前项目还没有任务记录");
+    expect(f.view.get(".records-layout").classes()).toContain("list-only");
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+    expect(f.view.text()).not.toContain("选择一条任务");
+    await f.view.get(".record-primary").trigger("click");
+    expect(f.view.emitted("update:pane")).toEqual([["launch"]]);
+    await f.view.get(".record-tools button").trigger("click"); await flushPromises();
+    finish([job("101")]); await flushPromises();
+    expect(f.view.get(".record-detail").text()).toContain("选择一条任务");
+    await f.view.get('[data-testid="record-search"]').setValue("not present");
+    expect(f.view.text()).toContain("没有匹配项");
+    expect(f.view.text()).not.toContain("选择一条任务");
+    expect(f.view.get(".records-layout").classes()).toContain("list-only");
+    await f.view.get(".filters button:last-of-type").trigger("click");
+    expect(f.view.get(".records-layout").classes()).not.toContain("list-only");
+    expect(f.view.get(".record-detail").isVisible()).toBe(true);
+    expect(f.view.get('[data-record="5/101/102"]').isVisible()).toBe(true);
+    expect(f.view.getComponent(OnlineExecutionPanel).element).toBe(panel);
+  } finally { f.stop(); }
+});
+
+it.each([
+  ["private-id (fetch failed)", "读取任务记录失败，请刷新重试。", "Could not load task records. Refresh to try again."],
+  ["HTTP 403 (forbidden)", "无权查看任务记录。", "You don’t have permission to view task records."],
+  ["HTTP 401", "登录已失效，请重新登录。", "Your session expired. Sign in again."],
+] as const)("never displays internal list IPC details (%s)", async (detail, chinese, english) => {
+  const f = fixture(async () => { throw Error("Error invoking remote method 'online:execution': OnlineApiError: " + detail); }, false, document.body);
+  try {
+    await f.view.setProps({pane:"records"}); await flushPromises();
+    const alert = () => f.view.get('[data-testid="online-execution-error"]').text();
+    expect(alert()).toBe(chinese);
+    f.i18n.global.locale.value="en"; await flushPromises();
+    expect(alert()).toBe(english);
+    expect(f.view.text()).not.toMatch(/invoking|private-id|OnlineApiError|HTTP 40/);
+    expect(f.calls).toHaveLength(1);
+  } finally { f.stop(); }
+});
+
+it.each(["earlier", "status"] as const)("can recover %s without leaking IPC or leaving an unrelated error", async operation => {
+  const raw = "Error invoking remote method 'online:execution': Error: private-id";
+  const active: FullOnlineJob = { ...job("203"), state:"running", executionReleased:false, reportState:"pending" };
+  const first = operation === "earlier" ? Array.from({length:20},(_,i) => job(String(110-i))) : [active];
+  let failed = true;
+  const f = fixture(async input => {
+    if (!input.beforeJobId) return first;
+    if (failed) throw Error(raw);
+    return [job("88")];
+  },false,document.body);
+  const previous = f.api.onlineExecution;
+  f.api.onlineExecution = async input => {
+    if (input.operation !== "status") return previous(input);
+    if (failed) throw Error(raw);
+    return job("203");
+  };
+  try {
+    await f.view.setProps({pane:"records"}); await flushPromises();
+    async function request() {
+      if (operation === "earlier") await f.view.get('[data-testid="records-more"]').trigger("click");
+      else await f.execution.refreshActive();
+      await flushPromises();
+    }
+    await request();
+    expect(f.view.props("reportError")).not.toHaveBeenCalled();
+    expect(f.view.text()).toContain(operation === "earlier" ? "读取更早的记录失败，请重试加载更多。" : "任务状态更新失败，请稍后刷新。");
+    expect(f.view.text()).not.toMatch(/invoking|private-id/);
+    f.i18n.global.locale.value = "en"; await flushPromises();
+    const message = operation === "earlier" ? "Could not load earlier records. Try loading more again." : "Task status could not be updated. Try refreshing again.";
+    expect(f.view.text()).toContain(message);
+    // A successful head is not a successful retry of the same failed page or pending status.
+    await f.execution.refresh(); await flushPromises();
+    expect(f.view.text()).not.toMatch(/invoking|private-id/);
+    expect(f.view.text()).toContain(message);
+    failed=false; await request();
+    expect(f.execution.error).toBe("");
+    expect(f.view.text()).not.toMatch(/invoking|private-id|Could not load task records/);
+    expect(f.view.text()).not.toContain(message);
+    expect(f.execution.jobs.find(j=>j.jobId===(operation==="status" ? "203" : "88"))?.state).toBe("ended");
+  } finally { f.stop(); }
+});
+
+it("shows online history failure without a false empty state and allows a successful retry", async () => {
+  let failed = true;
+  const f = fixture(async () => { if (failed) throw new Error("读取任务失败"); return []; }, false, document.body);
+  try {
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    expect(f.view.get('[data-testid="online-execution-error"]').isVisible()).toBe(true);
+    expect(f.view.text()).toContain("读取任务记录失败，请刷新重试。");
+    expect(f.view.text()).not.toContain("还没有任务记录");
+    expect(f.view.text()).not.toContain("选择一条任务");
+    failed = false;
+    await f.view.get(".record-tools button").trigger("click"); await flushPromises();
+    expect(f.view.text()).not.toContain("读取任务记录失败，请刷新重试。");
+    expect(f.view.get(".record-primary").text()).toBe("发起任务");
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+    expect(f.calls.map(row => row.operation)).toEqual(["list", "list"]);
+  } finally { f.stop(); }
+});
+
+it.each([1, 2])("retires a list failure first encountered on launch after a records retry (%i failures)", async failures => {
+  let remaining = failures;
+  const f = fixture(async () => { if (remaining-- > 0) throw Error("同一列表错误"); return []; }, false, document.body);
+  try {
+    await f.execution.refresh();
+    expect(f.execution.error).toBe("同一列表错误");
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    if (failures === 2) {
+      expect(f.view.text()).toContain("读取任务记录失败，请刷新重试。");
+      expect(f.view.find(".record-primary").exists()).toBe(false);
+      await f.view.get(".record-tools button").trigger("click"); await flushPromises();
+    }
+    expect(f.execution.error).toBe("");
+    expect(f.view.text()).not.toContain("读取任务记录失败，请刷新重试。");
+    expect(f.view.get(".record-primary").text()).toBe("发起任务");
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+    expect(f.calls.map(x => x.operation)).toEqual(Array(failures + 1).fill("list"));
+  } finally { f.stop(); }
+});
+
+it.each(["retry", "same project revisit", "external refresh"])("renders a fresh records response while an obsolete list is pending (%s)", async scenario => {
+  let fail!: () => void, first = true;
+  const f = fixture(async () => {
+    if (!first) return scenario === "external refresh" ? [job("101")] : [];
+    first = false;
+    return new Promise<FullOnlineJob[]>((_, reject) => { fail = () => reject(Error("旧窗口的错误")); });
+  }, false, document.body);
+  try {
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    expect(f.view.find(".record-loading").exists()).toBe(true);
+    if (scenario === "external refresh") await f.execution.refresh();
+    else if (scenario === "retry") await f.view.get(".record-tools button").trigger("click");
+    else {
+      f.execution.setVisible(false); await flushPromises();
+      f.execution.setVisible(true);
+    }
+    await flushPromises();
+    expect(f.calls.map(x => x.operation)).toEqual(["list", "list"]);
+    expect(f.view.find(".record-loading").exists()).toBe(false);
+    const checkFresh = () => {
+      if (scenario === "external refresh") expect(f.view.get(".record-table tbody tr").isVisible()).toBe(true);
+      else expect(f.view.get(".record-primary").text()).toBe("发起任务");
+    };
+    checkFresh();
+    fail(); await flushPromises();
+    expect(f.view.text()).not.toContain("旧窗口的错误");
+    checkFresh();
+  } finally { f.stop(); }
+});
+
+it.each([false, true])("separates a hidden report issue from a filtered list failure (%s)", async failList => {
+  let fail = false;
+  const f = fixture(async () => { if (fail) throw new Error("Error invoking remote method 'online:execution': Error: private-detail"); return [job("101")]; }, false, document.body);
+  try {
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    f.execution.resultSelection = { kind: "agent", job: job("101") };
+    f.execution.error = "旧报告读取失败";
+    await flushPromises();
+    expect(f.view.get(".record-detail").isVisible()).toBe(true);
+    fail = failList;
+    await f.view.get('[data-testid="record-search"]').setValue("not present");
+    await flushPromises();
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+    const list = f.view.get(".record-list");
+    expect(list.text()).not.toContain("旧报告读取失败");
+    if (failList) {
+      expect(list.get('[role="alert"]').text()).toBe("读取任务记录失败，请刷新重试。");
+      expect(list.text()).not.toContain("private-detail");
+      expect(list.text()).not.toContain("没有匹配项");
+      fail = false;
+      await list.get(".record-tools button").trigger("click"); await flushPromises();
+    }
+    expect(f.execution.error).toBe("旧报告读取失败");
+    expect(list.text()).toContain("没有匹配项");
+    expect(list.find('[role="alert"]').exists()).toBe(false);
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+    expect(f.view.text()).not.toContain("选择一条任务");
+  } finally { f.stop(); }
+});
+
+it("keeps an online selection outside the current page visible while refreshing a blank list", async () => {
+  const f = fixture(async () => [], true, document.body);
+  try {
+    await f.view.setProps({ pane: "records" }); await flushPromises();
+    f.execution.resultSelection = { kind: "local", runId: "pending" };
+    await flushPromises();
+    expect(f.view.get(".record-detail").isVisible()).toBe(true);
+    expect(f.view.get(".record-back").text()).toBe("返回列表");
+    expect(f.view.text()).not.toContain("还没有任务记录");
+    expect(f.view.text()).not.toContain("选择一条任务");
+    await f.view.get(".record-back").trigger("click"); await flushPromises();
+    expect(f.view.get(".record-primary").text()).toBe("发起任务");
+    expect(f.view.get(".record-detail").isVisible()).toBe(false);
+  } finally { f.stop(); }
+});
+
 async function startReplay(location: "local" | "agent") {
   vi.stubGlobal("crypto",webcrypto);
   const source = job("201"), replay = job("301");
@@ -294,6 +498,17 @@ it("withholds a returning record when its status read predates a downgrade",asyn
     expect(f.calls.every(call=>call.operation==="list")).toBe(true);
   } finally {release();f.stop();}
 });
+it("omits UTC when an in-flight receipt has no usable submission time", async () => {
+  const f = fixture(async () => []);
+  try {
+    f.execution.submissions = [{ context, runId:"missing-time", submittedAt:"",
+      target:{kind:"workflow"}, targetName:"Local workflow", location:{kind:"local"}, pending:true, error:"" }];
+    await f.view.setProps({pane:"records"}); await flushPromises();
+    const cell = f.view.get('[data-record="missing-time"] .record-time');
+    expect(cell.text()).toBe("未记录");
+    expect(cell.find(".record-time-zone").exists()).toBe(false);
+  } finally { f.stop(); }
+});
 it("links a stress receipt to its exact saved plan and run, keeping the version after a remote deletion", async () => {
   const f = fixture(async () => []);
   try {
@@ -307,6 +522,7 @@ it("links a stress receipt to its exact saved plan and run, keeping the version 
     await f.view.setProps({pane:"records"}); await flushPromises();
     const detail = f.view.get(".record-detail");
     expect(f.view.get('[data-record="receipt"]').text()).toContain("单次试跑");
+    expect(f.view.get('[data-record="receipt"] .record-time-zone').text()).toBe("UTC");
     expect(detail.text()).toContain("单次试跑");
     expect(detail.text()).toContain("已保存版本 7");
     await detail.get('[data-testid="online-record-back-plan"]').trigger("click");
@@ -410,6 +626,7 @@ it('shows the real completed-message timestamp without fetching each archived re
     expect(row.get('time').attributes('datetime')).toBe(finishedAt);
     expect(row.get('time').attributes('title')).toContain('19:04:10.913');
     expect(row.get('time').attributes('title')).toContain('UTC');
+    expect(row.get('time .record-time-zone').text()).toBe('UTC');
     expect(row.get('.record-time-kind').text()).toBe('结束时间');
     f.i18n.global.locale.value='en';await flushPromises();
     expect(row.get('.record-time-kind').text()).toBe('Finished at');
@@ -423,6 +640,7 @@ it.each(['not-a-time',null,123,'2026-11-23T19:04:10.913'])('keeps an unavailable
     await f.view.setProps({pane:'records'});await flushPromises();
     const row=f.view.get('[data-record="5/40/41"]');
     expect(row.find('time').exists()).toBe(false);expect(row.text()).toContain('未记录');
+    expect(row.find('.record-time-zone').exists()).toBe(false);
   }finally{f.stop();}
 });
 

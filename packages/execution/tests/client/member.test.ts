@@ -34,9 +34,10 @@ function fixture(configure?: (project: ContractProject) => void, options?: { pro
     if (path.endsWith('/local-materials')) return Response.json({ snapshotId: '66', scope: context.scope, credentials: [], attachments: [] });
     return Response.json({ code: 'job_not_found' }, { status: 404 });
   };
-  const client = createMemberExecutionClient({ protocolHomeDir:options?.protocolHomeDir,session: { captureExecution: () => ({ serverId: context.serverId, userId: '7', token: options?.token??(async () => 'member-token'), assertCurrent: options?.assertCurrent??(()=>{}) }) }, fetch: fetcher, localStore: options?.localStore });
+  const identity = { serverId: context.serverId, userId: context.ownerId };
+  const client = createMemberExecutionClient({ protocolHomeDir:options?.protocolHomeDir,session: { captureExecution: () => ({ ...identity, token: options?.token??(async () => 'member-token'), assertCurrent: options?.assertCurrent??(()=>{}) }) }, fetch: fetcher, localStore: options?.localStore });
   const input: MemberRunInput = { context, runId: randomUUID(), location: { kind: 'local' as const }, target: { kind: 'workflow' as const, workflowId: project.workflows[0]!.id }, expectedVersion: '1', runConfig: {}, materials: { projectId: '33', credentials: [], attachments: [] }, localOnlyRefIds: [] };
-  return { client, input, project, assets, requests };
+  return { client, input, project, assets, requests, identity };
 }
 async function agentFixture(uncertain=false, policy=defaultPolicyConfig, configure?: (project:ContractProject)=>void, minimum=false) {
   const identity=await readBuildIdentity(),configuration={configVersion:'0',appliedConfigVersion:'0',pendingFields:[],restartRequiredFields:[],status:'applied'};
@@ -301,6 +302,57 @@ describe('member execution client', () => {
       target.release();expect(await f.client.report(context,activeInput.location,activeInput.runId,signal())).toMatchObject({output:{kind:'debug'}});
     }finally{target.release();await f.client.close();await foreign.client.close();await target.close();}
   });
+  it.each([
+    ['context', { ownerId: context.ownerId, serverId: context.serverId, scope: context.scope }],
+    ['scope', { ...context, scope: { projectId: '33', groupId: '22', workspaceId: '11' } }],
+  ] as const)('reads a local result independent of %s field order without a backend handoff', async (_, reordered) => {
+    const f = fixture();
+    const { location, runId } = f.input;
+    try {
+      const prepared = await f.client.prepare({ ...f.input, context: reordered }, signal());
+      await f.client.start(prepared, 'local-context-order', signal());
+      const report = await f.client.report(reordered, location, runId, signal());
+      expect(report).toMatchObject({ runId, output: { kind: 'workflow' } });
+      expect(await f.client.report(context, location, runId, signal())).toEqual(report);
+      expect(await f.client.status(reordered, location, runId, signal())).toMatchObject({ runId, state: 'ended' });
+      await f.client.releaseLocalResult(prepared);
+      await expect(f.client.report(reordered, location, runId, signal())).rejects.toThrow('local-run-unavailable-no-backend-handoff');
+      expect(f.requests.filter(row => row.url.includes('/jobs/'))).toEqual([]);
+    } finally { await f.client.close(); }
+  });
+  it('binds all local context fields before status, report or cancellation and permits reordered cancellation', async () => {
+    const target = await ownedCleanupTarget(), f = fixture(project => setCleanupTarget(project, target.baseUrl));
+    const input = savedCaseInput(f), { location, runId } = input;
+    try {
+      const ticket = await f.client.prepare(input, signal());
+      await f.client.start(ticket, 'local-context-cancel', signal());
+      await vi.waitFor(() => expect(target.hits).toHaveLength(1));
+      const requests = f.requests.length;
+      for (const other of [
+        { ...context, serverId: 'https://other.test/api/v1' },
+        { ...context, ownerId: '8' },
+        { ...context, scope: { ...context.scope, workspaceId: '12' } },
+        { ...context, scope: { ...context.scope, groupId: '23' } },
+        { ...context, scope: { ...context.scope, projectId: '34' } },
+      ]) {
+        // The other identity is current, so the stored run itself must still reject it.
+        f.identity.serverId = other.serverId;
+        f.identity.userId = other.ownerId;
+        for (const method of ['status', 'report', 'cancel'] as const) {
+          await expect(f.client[method](other, location, runId, signal())).rejects.toThrow('local-run-unavailable-no-backend-handoff');
+        }
+      }
+      f.identity.serverId = context.serverId;
+      f.identity.userId = context.ownerId;
+      expect(await f.client.status(context, location, runId, signal())).toMatchObject({ state: 'running' });
+      const reordered = { scope: { projectId: '33', workspaceId: '11', groupId: '22' }, ownerId: '7', serverId: context.serverId };
+      const cancelled = await f.client.cancel(reordered, location, runId, signal());
+      expect(cancelled).toMatchObject({ executionId: runId, verdict: 'cancelled' });
+      expect(await f.client.report(context, location, runId, signal())).toEqual(cancelled);
+      expect(target.hits).toHaveLength(1);
+      expect(f.requests).toHaveLength(requests);
+    } finally { target.release(); await f.client.close(); await target.close(); }
+  });
   it('releases a known settled local result and its prepared ticket without issuing control requests',async()=>{
     const f=fixture();try{
       const prepared=await f.client.prepare(f.input,signal());await f.client.start(prepared,'release-known-terminal',signal());
@@ -338,7 +390,15 @@ describe('member execution client', () => {
       expect(await f.client.status(context,input.location,input.runId,signal())).toMatchObject({state:'running'});expect(traffic).toBe(1);
       release();const result=await f.client.report(context,input.location,input.runId,signal());if(!('debugSessionId' in result)||!result.debugSessionId)throw new Error('expected reusable debug session');
       await f.client.releaseLocalResult(running);
-      const reused=await f.client.prepare({...input,runId:randomUUID(),debugSessionId:result.debugSessionId},signal());await f.client.discardPrepared(reused);expect(traffic).toBe(1);
+      const resume = { ...input, runId: randomUUID(), debugSessionId: result.debugSessionId };
+      f.identity.serverId = 'https://other.test/api/v1';
+      await expect(f.client.prepare({ ...resume, context: { ...context, serverId: f.identity.serverId } }, signal()))
+        .rejects.toThrow('debug-session-scope-mismatch');
+      f.identity.serverId = context.serverId;
+      const reordered = { ownerId: context.ownerId, scope: { projectId: '33', groupId: '22', workspaceId: '11' }, serverId: context.serverId };
+      const reused = await f.client.prepare({ ...resume, context: reordered, runId: randomUUID() }, signal());
+      await f.client.discardPrepared(reused);
+      expect(traffic).toBe(1);
     }finally{release?.();await f.client.close();target.closeAllConnections();await new Promise<void>(resolve=>target.close(()=>resolve()));}
   });
   it("leaves local cancellation evidence opt-in and retains the caller's uncertain receipt",async()=>{

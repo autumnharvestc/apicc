@@ -9,6 +9,7 @@ import { createDefaultRegistry } from "@apicc/core";
 import { runCli } from "../src/main.js";
 
 const require = createRequire(import.meta.url);
+const hostVersion:string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 /** CLI 的显式 SDK 依赖；生成物只链接公开 SDK，不借 Core 的传递依赖。 */
 const sdkDir = dirname(dirname(require.resolve("@apicc/plugin-sdk")));
 /** @types/node 包目录（resolve 命中 package.json 文件，一层 dirname 即包根）。 */
@@ -59,21 +60,21 @@ describe("create-plugin 脚手架", () => {
     expect(pkg.name).toBe("apicc-plugin-demo");
     expect(pkg.type).toBe("module");
     expect(pkg.keywords).toContain("apicc-plugin");
-    expect(pkg.peerDependencies).toEqual({ "@apicc/plugin-sdk": "^0.1.0" });
-    expect(pkg.devDependencies["@apicc/plugin-sdk"]).toBe("^0.1.0");
+    expect(pkg.peerDependencies).toEqual({ "@apicc/plugin-sdk": "^0.1.0 || =0.1.1-alpha" });
+    expect(pkg.devDependencies["@apicc/plugin-sdk"]).toBe(hostVersion);
     expect(pkg.exports["./apicc-plugin.json"]).toBe("./apicc-plugin.json");
     expect(pkg.files).toEqual(expect.arrayContaining(["dist", "apicc-plugin.json"]));
     const manifest = JSON.parse(readFileSync(join(genDir, "apicc-plugin.json"), "utf8"));
     expect(manifest).toEqual({
       manifestVersion: 1, id: "local.apicc-plugin-demo", name: "apicc-plugin-demo", version: "0.1.0",
-      apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./dist/index.js",
+      apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" }, entry: "./dist/index.js",
       capabilities: ["assert", "reporter"],
       contributions: [
         { kind: "assert", id: "local.apicc-plugin-demo/assert.has-field" },
         { kind: "reporter", id: "local.apicc-plugin-demo/reporter.text" },
       ],
     });
-    expect(existsSync(join(genDir, "test", "contract.test.ts"))).toBe(true);
+    expect(readFileSync(join(genDir, "test", "contract.test.ts"), "utf8")).toContain('hostVersion: "' + hostVersion + '"');
     expect(existsSync(join(genDir, "tsconfig.json"))).toBe(true);
 
     const readme = readFileSync(join(genDir, "README.md"), "utf8");
@@ -90,7 +91,7 @@ describe("create-plugin 脚手架", () => {
     expect(code).toBe(0);
     const genDir = join(target, "apicc-plugin-demo");
     const pkg = JSON.parse(readFileSync(join(genDir, "package.json"), "utf8"));
-    expect(pkg.peerDependencies).toEqual({ "@apicc/plugin-sdk": "^0.1.0" });
+    expect(pkg.peerDependencies).toEqual({ "@apicc/plugin-sdk": "^0.1.0 || =0.1.1-alpha" });
     linkWorkspaceDeps(genDir);
     buildGenerated(genDir);
     expect(existsSync(join(genDir, "dist", "index.js"))).toBe(true);
@@ -101,7 +102,7 @@ describe("create-plugin 脚手架", () => {
       const { checkPluginContract } = await import(${JSON.stringify(pathToFileURL(join(sdkDir, "dist", "testing.js")).href)});
       const manifest = JSON.parse(readFileSync(${JSON.stringify(join(genDir, "apicc-plugin.json"))}, 'utf8'));
       assert.deepEqual(plugin.manifest, manifest);
-      const checked = checkPluginContract(plugin, { config: {} });
+      const checked = checkPluginContract(plugin, { config: {}, staticManifest: manifest, hostVersion: ${JSON.stringify(hostVersion)} });
       assert.deepEqual(checked.problems, []);
       const assertion = checked.contributions.find(item => item.kind === 'assert');
       assert.equal(assertion.evaluate({ id: 1 }, 'id', { found: true, getModel: () => undefined }).pass, true);

@@ -38,6 +38,8 @@ apicc 是一个开源（MIT）的、**本地优先**的 API 全生命周期平�
 
 ## 快速开始
 
+0.1.1-alpha 的桌面目录、便携 CLI、两个 SDK 和部署镜像分别交付。使用前请核对[分包说明和回退步骤](docs/archives/releases/0.1.1-alpha/distribution/README.md)及[当前验收状态](docs/archives/releases/0.1.1-alpha/README.md)。
+
 环境要求：Node.js ≥ 22.19、pnpm ≥ 9。
 
 ```bash
@@ -67,12 +69,18 @@ node packages/cli/dist/bin.js --output json doctor
 报告中的 generator 指标描述施压端资源。若 `generator.saturated` 为 `true`，CLI 与桌面端会单独提示施压端已饱和；此时结果不能单独用于判断服务端上限。阈值违反、业务失败和分片失败都会使命令退出码为 `1`。
 generator 或安全元数据不可采集时，报告会明确标记“未采集/不可用”，不会以零值伪造指标；全 shard 失败仍会落盘严格失败报告并以退出码 `1` 返回。RPS、延迟与阈值分母只包含已开始、已完成且非 aborted 的请求尝试。
 
-桌面端：
+### 从源码构建桌面目录版
+
+在仓库根目录执行。首次构建需要访问依赖仓库和 Electron 发行镜像，目录版入口会准备当前 Node.js 平台和架构的 Electron，核对实际版本并构建依赖。无需先启动开发版。
 
 ```bash
-pnpm -C apps/desktop dev        # 开发模式（内部先构建再启动 Electron）
-pnpm -C apps/desktop dist:dir   # 打包为本地目录（免安装运行）
+pnpm install --frozen-lockfile
+pnpm -C apps/desktop dist:dir
 ```
+
+Windows 在 `apps/desktop/release/win-unpacked/` 中运行 `apicc.exe`，保留同目录资源。需要开发模式时使用 `pnpm -C apps/desktop dev`。
+
+遇到运行时下载失败时，先检查网络和仓库 `.npmrc` 的镜像设置，执行 `pnpm -C apps/desktop prepare:electron` 确认版本、平台和架构，再重试打包。如果切换了架构，使用目标机器对应的 Node.js 重新安装依赖。离线构建前在同平台、同架构的环境准备锁文件所需依赖、已安装的 Electron 运行时和打包工具缓存。仅有 pnpm 缓存不能保证离线打包成功。
 
 ## MCP 服务器（agent 接入）
 

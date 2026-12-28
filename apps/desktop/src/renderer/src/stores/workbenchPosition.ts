@@ -33,7 +33,7 @@ export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch 
     environmentHeader: null as { index: number; key: string } | null,
     environmentTitle: "",
     testReveal: 0,
-    testSearch: "",
+    testSearch: { "api-cases": "", scenario: "", datasets: "", suites: "" },
     evidenceRows: {} as Record<string, import("../execution/evidenceRows.js").CaseRowSelection>,
     onlineCaseApi: "",
     onlineCase: null as { api: string; caseId: string; scope: string } | null,

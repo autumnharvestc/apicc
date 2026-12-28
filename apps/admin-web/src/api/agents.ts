@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   AgentConfigSchema, AgentConfigPatchSchema, ConfigApplicationStateSchema, ConfigVersionSchema,
   DeploymentConfigSchema, EntityIdSchema, PolicyConfigSchema, PolicyConfigPatchSchema,
-  ProjectExecutionAgentsSchema, RuntimeRegistrationSchema,StressCapacitySchema, defaultAgentConfig, defaultPolicyConfig, resolveEffectiveConfig,
+  ProjectExecutionAgentsSchema, StoredRuntimeSchema,StressCapacitySchema, defaultAgentConfig, defaultPolicyConfig, resolveEffectiveConfig,
 } from "@apicc/execution/contract";
 import type { AdminClient } from "./client.js";
 
@@ -16,7 +16,7 @@ export const AgentDetailSchema = ConfigApplicationStateSchema.safeExtend({
   deployment: DeploymentConfigSchema,
   agentPolicy: z.object({ version: ConfigVersionSchema, explicit: z.object({ maxQueuedJobs: z.number().optional() }).strict(), maxQueuedJobs: z.number() }).strict(),
   availability: ProjectExecutionAgentsSchema.shape.agents.element.shape.availability,
-  lastSeenAt: z.string().datetime().nullable(), runtime: RuntimeRegistrationSchema.optional(),stressCapacity:StressCapacitySchema.optional(),
+  lastSeenAt: z.string().datetime().nullable(), runtime: StoredRuntimeSchema.optional(),stressCapacity:StressCapacitySchema.optional(),
 });
 const PolicyStateSchema = z.object({ configVersion: ConfigVersionSchema, policyVersion: ConfigVersionSchema,
   policy: PolicyConfigSchema, sources: z.record(z.string(), z.string()), restrictions: RestrictionsSchema });

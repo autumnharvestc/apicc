@@ -470,8 +470,17 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 <template>
 <section class="schedules online-surface">
   <div class="schedule-columns">
-    <nav ref="planList" class="schedule-list" @scroll="position.scheduleListScroll = ($event.currentTarget as HTMLElement).scrollTop" :aria-label="t('scheduling.title')"><OperationsLocator v-if="schedules.context" :scope="JSON.stringify(schedules.context)" :locate="locatePlan" :disabled="schedules.busy||editorDirty||draftConflict||!!schedules.refreshCandidate"/>
-      <header class="schedule-toolbar"><input ref="searchInput" v-model="search" data-testid="schedule-search" :aria-label="t('scheduleEditor.search')" :placeholder="t('scheduleEditor.search')" /><button v-if="search" data-testid="schedule-clear-search" @click="clearSearch">{{ t('scheduleEditor.clearSearch') }}</button><select v-model="filter" data-testid="schedule-filter" :aria-label="t('scheduleEditor.filter')"><option value="all">{{ t('scheduleEditor.all') }}</option><option value="enabled">{{ t('scheduling.enabled') }}</option><option value="paused">{{ t('scheduling.paused') }}</option><option value="ended">{{ t('runImprovements.ended') }}</option></select><button class="primary" :disabled="!canManage || schedules.busy" @click="newSchedule">{{ t('scheduleEditor.new') }}</button></header><p v-if="!items.length" class="empty-state">{{ t(search || filter !== 'all' ? 'scheduleEditor.noMatches' : 'scheduleEditor.empty') }}</p><ul><li v-for="item in items" :key="item.id"><button class="plan-row" data-testid="schedule-open" :aria-current="schedules.selected?.id === item.id ? 'true' : undefined" @click="inspectSchedule(item.id)"><strong :title="item.name">{{ item.name }}</strong><span>{{ scheduleState(item) }}</span></button></li></ul><button v-if="schedules.nextBeforeId" data-testid="schedule-list-more" @click="schedules.loadMore()">{{ t('scheduleRun.more') }}</button></nav>
+    <nav ref="planList" class="schedule-list" @scroll="position.scheduleListScroll = ($event.currentTarget as HTMLElement).scrollTop" :aria-label="t('scheduling.title')">
+      <header class="schedule-actions">
+        <OperationsLocator v-if="schedules.context" :scope="JSON.stringify(schedules.context)" :locate="locatePlan" :disabled="schedules.busy||editorDirty||draftConflict||!!schedules.refreshCandidate"/>
+        <button class="primary" :disabled="!canManage || schedules.busy" @click="newSchedule">{{ t('scheduleEditor.new') }}</button>
+      </header>
+      <div class="schedule-toolbar">
+        <input ref="searchInput" v-model="search" data-testid="schedule-search" :aria-label="t('scheduleEditor.search')" :placeholder="t('scheduleEditor.search')" />
+        <button v-if="search" data-testid="schedule-clear-search" @click="clearSearch">{{ t('scheduleEditor.clearSearch') }}</button>
+        <select v-model="filter" data-testid="schedule-filter" :aria-label="t('scheduleEditor.filter')"><option value="all">{{ t('scheduleEditor.all') }}</option><option value="enabled">{{ t('scheduling.enabled') }}</option><option value="paused">{{ t('scheduling.paused') }}</option><option value="ended">{{ t('runImprovements.ended') }}</option></select>
+      </div>
+      <p v-if="!items.length" class="empty-state">{{ t(search || filter !== 'all' ? 'scheduleEditor.noMatches' : 'scheduleEditor.empty') }}</p><ul><li v-for="item in items" :key="item.id"><button class="plan-row" data-testid="schedule-open" :aria-current="schedules.selected?.id === item.id ? 'true' : undefined" @click="inspectSchedule(item.id)"><strong :title="item.name">{{ item.name }}</strong><span>{{ scheduleState(item) }}</span></button></li></ul><button v-if="schedules.nextBeforeId" data-testid="schedule-list-more" @click="schedules.loadMore()">{{ t('scheduleRun.more') }}</button></nav>
     <main class="schedule-detail">
       <header class="plan-heading"><h2>{{ schedules.selected?.name || t(canManage ? 'scheduleEditor.new' : 'scheduling.title') }}</h2><span v-if="schedules.selected" class="plan-state">{{ scheduleState(schedules.selected) }}</span><button v-if="schedules.selected" data-testid="schedule-history-open" @click="openHistory">{{ t('runRecords.planHistory') }}</button></header>
 
@@ -619,10 +628,21 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 .schedules, .schedule-columns { min-width:0; min-height:0; flex:1; display:flex; }
 .schedule-columns { display:grid; grid-template-columns:minmax(215px,33%) minmax(0,1fr); gap:8px; padding:9px; }
 .linked-recovery{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0}
-.schedule-list .ops-locator{margin-bottom:8px}
+.schedule-actions {
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  gap:7px;
+  align-items:center;
+  margin-bottom:8px;
+}
+.schedule-actions .ops-locator { display:contents; }
+.schedule-actions .primary { grid-row:1; grid-column:2 / -1; justify-self:end; }
+.schedule-actions :deep(.ops-locator input) { grid-column:1 / 3; min-width:0; }
+.schedule-actions :deep(.ops-locator span) { grid-column:1 / -1; }
 .schedule-list,.schedule-detail { min-width:0; min-height:0; overflow:auto; padding:12px; border:1px solid var(--border); border-radius:7px; background:var(--bg); }
 .schedule-toolbar,.plan-heading,.plan-actions { display:flex;align-items:center; gap:7px; flex-wrap:wrap; }
-.schedule-toolbar input { flex:1; min-width:65px; width:45%; }.schedule-toolbar select { max-width:36%; }
+.schedule-toolbar input { flex:1 1 208px; min-width:0; width:100%; }
+.schedule-toolbar select { flex:1 0 auto; max-width:100%; }
 .schedule-list ul { list-style:none; margin:12px 0; padding:0; }
 .schedule-list .plan-row { width:100%; min-height:38px; display:flex; justify-content:space-between; align-items:center; border:0; border-bottom:1px solid var(--border); border-radius:0; padding:5px 9px; text-align:start; }
 .plan-row strong { overflow-wrap:anywhere; }.plan-row span,.plan-state { padding:1px 5px; background:var(--subtle); border-radius:4px; white-space:nowrap; }
@@ -636,7 +656,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
 .trigger-rule legend { font-weight:600; }.trigger-rule label { display:flex; align-items:center; gap:4px; }.trigger-rule input[type=number] { width:48px; }
 .plan-options { border-top:1px solid var(--border); padding:7px 0; }.plan-options summary { cursor:pointer; font-weight:500; }
 .plan-options label { display:flex; gap:7px; align-items:center; margin:5px 0; flex-wrap:wrap; }.plan-actions { justify-content:flex-end; padding:10px 0; border-top:1px solid var(--border); }
-.primary { color:white; background:var(--accent); border-color:var(--accent); }
+.primary { color:var(--on-accent); background:var(--accent); border-color:var(--accent); }
 .schedule-detail > button { margin:8px 6px 10px 0; }.history-scroll { overflow:auto; max-height:440px; }.history-scroll table { min-width:1280px; } .table-scroll { overflow:auto; max-height:360px; }
 dl { display:grid; grid-template-columns:minmax(90px,28%) minmax(0,1fr); gap:5px 12px; } dd { margin:0; overflow-wrap:anywhere; }
 @container(max-width:650px){.schedule-columns{grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(100px,30%) minmax(0,1fr);} }

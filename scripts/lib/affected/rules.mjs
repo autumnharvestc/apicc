@@ -11,6 +11,15 @@ const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
 const startup = /^server\/src\/main\/java\/com\/autumnharvestc\/server\/(?:core\/PingController|auth\/AdminBootstrap|workspace\/DefaultWorkspaceSeeder)\.java$/;
 const rule = (name, pattern, ...tests) => ({ name, pattern, tests });
+// These exact paths are also the manual review boundary in plan.mjs.
+export const runnerTemplates = Object.freeze([
+  'deploy/runner-agent/agent.env.example', 'deploy/runner-agent/bootstrap.yml', 'deploy/runner-agent/compose.yml',
+]);
+export const deploymentTemplates = Object.freeze([
+  'deploy/k8s/configmap.yaml', 'deploy/k8s/ingress.yaml', 'deploy/k8s/network-policy.yaml', 'deploy/k8s/service.yaml',
+  ...runnerTemplates,
+]);
+const templatePattern = new RegExp('^(?:' + deploymentTemplates.map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
 export const rules = [
   { ...rule('执行代理子进程和宿主消息边界', /^apps\/runner-agent\/src\/(?:taskChild|debugWorker)\.ts$/,
     agent('stress'), agent('supervisor'), agent('recovery'), agent('e2e-server')), quickPriority: true },
@@ -24,6 +33,11 @@ export const rules = [
       'ScheduledRecovery','NotificationProbe','ExecutionRetention'].map(name=>java('execution/'+name))),
   rule('调度接口的工作区与项目管理元数据', /^server\/src\/main\/java\/com\/autumnharvestc\/server\/execution\/scheduling\/Schedule\w+\.java$/,
     java('execution/ScheduleAdminMetadata')),
+  rule('验收包指定项目与操作断言', /^scripts\/acceptance\/cli-portable\//, 'scripts/tests/acceptance-selection.test.mjs','scripts/tests/acceptance-guards.test.mjs'),
+  rule('验收包环境与镜像核对', /^scripts\/acceptance\/(?!cli-portable\/)/, 'scripts/tests/acceptance-cleanup.test.mjs','scripts/tests/acceptance-identity.test.mjs'),
+  rule('控制端冷备与恢复', /^(?:docs\/deploy\.md|deploy\/(?:runner-agent|k8s)\/|deploy\/docker-compose(?:\.[^.]+)?\.yml)/,'scripts/tests/recovery-layout.test.mjs'),
+  rule('集群入口与执行代理部署模板', templatePattern, 'scripts/tests/deployment-templates.test.mjs'),
+  rule('桌面运行时首次安装', /^(?:apps\/desktop\/(?:scripts\/prepare-electron\.mjs|package\.json)|scripts\/assemble-release\.ps1)$/, 'scripts/tests/desktop-runtime.test.mjs'),
   rule('发布包说明', /^(?:packages\/(?:cli\/platform-sdk|plugin-sdk)\/README\.md|examples\/plugin-sdk-v1\/.*\.md)$/, 'packages/cli/tests/cli-package.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),
   rule('代理部署说明', /^apps\/runner-agent\/README\.md$/, 'apps/runner-agent/tests/e2e-server.test.ts'),
   rule('夹具前提', /^packages\/execution\/tests\/sourceHost\/git-fixture-prerequisites\.md$/, 'packages/execution/tests/sourceHost/process.test.ts'),
@@ -217,9 +231,17 @@ export const rules = [
     admin('App'), admin('views/formContinuity')),
   { ...rule('桌面私有变量与压测进程', /^(?:apps\/desktop\/src\/main\/(?:privateVariables|online\/(?:stressProcess|stressChild))|packages\/core\/src\/credentials\/privateVariables)\.ts$/,
     desktop('main/online/execution'),desktop('main/privateVariables'),panel('EnvPanel'),core('privateVariables')),quickPriority:true },
+  rule('交付版本、许可与制品清单', /^(?:NOTICE|packages\/(?:cli|core|execution|plugin-sdk)\/(?:LICENSE|NOTICE)|server\/src\/main\/resources\/META-INF\/apicc\/(?:LICENSE|NOTICE)|(?:apps|packages)\/[^/]+\/package\.json|packages\/cli\/platform-sdk\/package\.json|packages\/core\/src\/version\.ts|apps\/desktop\/electron-builder\.yml|server\/pom\.xml|Dockerfile(?:\.agent|\.collaboration)?|scripts\/(?:package-cli|release-inventory)\.mjs|scripts\/assemble-release\.ps1)$/, 'scripts/tests/release-inventory.test.mjs'),
   rule('需求追踪', /^scripts\/check-requirements\.mjs$/, 'scripts/tests/requirements.test.mjs'),
   rule('验证入口', /^scripts\/(?:lib\/affected\/|test-affected\.|affected-(?:metrics|delivery|baseline)\.mjs$)/, 'scripts/tests/affected.test.mjs',
     'scripts/tests/affected-delivery.test.mjs','scripts/tests/affected-receipts.test.mjs','scripts/tests/affected-scheduling.test.mjs','scripts/tests/affected-proofs.test.mjs','scripts/tests/affected-metrics.test.mjs'),
+  rule('代理启动与登记重试', /^apps\/runner-agent\/src\/main\.ts$/,
+    'apps/runner-agent/tests/registration.test.ts','apps/runner-agent/tests/bootstrap-tls.test.ts','apps/runner-agent/tests/e2e-server.test.ts'),
+  rule('独立包实际来源同步', /^packages\/cli\/tests\/fixtures\/installed-source-sync\.mjs$/, 'packages/cli/tests/cli-package.test.ts'),
+  rule('插件样例载入、命令和版本约束', /^packages\/cli\/tests\/fixtures\/sample-plugin\/(?:apicc-plugin\.json|index\.js)$/,
+    'packages/cli/tests/automation-history.test.ts','packages/cli/tests/plugins-cmd.test.ts','packages/cli/tests/stress-worker.test.ts'),
+  rule('候选镜像与工作区说明', /^(?:Dockerfile(?:\.agent|\.collaboration)?|pnpm-workspace\.yaml|scripts\/lib\/affected\/(?:release-images|plan)\.mjs)$/,
+    'scripts/tests/release-review.test.mjs','scripts/tests/release-inventory.test.mjs','scripts/tests/desktop-runtime.test.mjs'),
   rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs'),
   { ...rule('Windows 来源进程打包探针', /^(?:apps\/desktop\/scripts\/(?:smoke-dir\.mjs|source-host-package-probe\.(?:mjs|d\.mts))|packages\/execution\/(?:scripts\/build-source-host-resources\.mjs|src\/source-host\/(?:owned-process\.cs|(?:process|tools)\.ts)))$/,
     desktop('source-host-package-probe')), quickPriority: true },

@@ -95,7 +95,30 @@ class AutomationGrantTest {
         var dashboard = read(get(control), owner);
         assertThat(dashboard.toString()).doesNotContain(created.get("token").asText(), "tokenHash").contains("denied", "revoked");
         assertThat(dashboard.at("/grants/0/revoked").asBoolean()).isTrue();
+        assertThat(dashboard.at("/grants/0/effective/status").asText()).isEqualTo("revoked");
+        assertThat(dashboard.at("/grants/0/effective/tools").isEmpty()).isTrue();
     }
+    @Test void dashboardRechecksTheSameToolsAsTheLiveCredentialAfterMemberChanges() throws Exception {
+        var config=config("cli",List.of("read","write"),List.of("list-assets","changes-preview"));
+        var created=read(send(control,config),owner);
+        var token="Bearer "+created.get("token").asText();
+        var initial=read(get(control),owner);
+        assertThat(initial.path("checkedAt").asText()).isNotEmpty();
+        assertThat(initial.at("/grants/0/effective/status").asText()).isEqualTo("active");
+        members.updateRole(Long.parseLong(ws),Long.parseLong(memberId),Role.VIEWER);
+        var scope=read(get(control),owner).at("/grants/0");
+        var identity=read(get(api+"automation/identity"),token);
+        assertThat(scope.at("/tools").toString()).contains("changes-preview");
+        assertThat(scope.at("/effective/status").asText()).isEqualTo("limited");
+        assertThat(scope.at("/effective/tools")).isEqualTo(identity.get("tools"));
+        assertThat(scope.at("/effective/tools").toString()).doesNotContain("changes-preview");
+        assertThat(scope.at("/effective/actions")).isEqualTo(identity.get("actions"));
+        db.update("UPDATE automation_grants SET membership_epoch=membership_epoch+1 WHERE id=?",created.get("id").asText());
+        var stale=read(get(control),owner).at("/grants/0/effective");
+        assertThat(stale.path("status").asText()).isEqualTo("blocked");
+        assertThat(stale.path("tools").isEmpty()).isTrue();
+    }
+
     @Test void enforcesRoleExpirationExplicitConsentAndKnownTools() throws Exception {
         var accepted = config("cli", List.of("read"), List.of("list-assets"));
         mvc.perform(send(control, accepted).header("Authorization", member)).andExpect(status().isForbidden());
@@ -110,6 +133,7 @@ class AutomationGrantTest {
         String credential = "Bearer "+created.get("token").asText();
         db.update("UPDATE automation_grants SET expires_at=TIMESTAMP '2000-01-01 00:00:00' WHERE id=?", created.get("id").asText());
         mvc.perform(get(api+"automation/identity").header("Authorization", credential)).andExpect(status().isUnauthorized());
+        assertThat(read(get(control),owner).at("/grants/0/effective/status").asText()).isEqualTo("expired");
         members.updateRole(Long.parseLong(ws), Long.parseLong(memberId), Role.VIEWER);
         var privileged = config("cli", List.of("read", "run"), List.of("list-assets", "prepare-run", "start-run"));
         mvc.perform(send(control, privileged).header("Authorization", owner)).andExpect(status().isForbidden());
@@ -129,6 +153,17 @@ class AutomationGrantTest {
 
     Map<String,Object> call(String tool, String digest) {
         return Map.of("tool",tool, "digest", digest, "objectId", "ticket:synthetic", "agentId", "5");
+    }
+
+    @Test void pendingApprovalCannotRestoreRemovedWriteAccess() throws Exception {
+        var created=read(send(control,config("remote-machine",List.of("read","write"),
+                List.of("list-assets","changes-apply"))),owner);
+        var pending=read(send(api+"automation/calls",call("changes-apply","a".repeat(64)))
+                .header("X-Apicc-Gateway",gateway),"Bearer "+created.get("token").asText());
+        assertThat(pending.path("state").asText()).isEqualTo("pending");
+        members.updateRole(Long.parseLong(ws),Long.parseLong(memberId),Role.VIEWER);
+        mvc.perform(send(control+"/approvals/"+pending.path("id").asText(),Map.of("allow",true))
+                .header("Authorization",owner)).andExpect(status().isForbidden());
     }
 
     @Test void unknownWriteDoesNotBlockAuthorizedProposalChecksOrOpenAdditionalWrites() throws Exception {

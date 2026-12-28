@@ -3,7 +3,7 @@ import * as Core from "../src/index.js";
 
 describe("smoke", () => {
   it("exports version", () => {
-    expect(Core.version).toBe("0.1.0");
+    expect(Core.version).toBe("0.1.1-alpha");
   });
 
   it("默认注册中心已装配全部内置插件", () => {

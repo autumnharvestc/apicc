@@ -95,6 +95,7 @@ watch(fields, value => {
 onBeforeUnmount(()=>{closed=true;cache.clear()});
 function message(error:unknown){
   const text=String(error);
+  if(text.endsWith("execution-requires-https"))return label("在线修订需要受信 HTTPS 连接。请在管理连接中切换服务器地址并重新登录。","Online revisions require trusted HTTPS. Switch the server address in Manage connections and sign in again.");
   if(/project_scope_conflict|online-project-scope-mismatch/.test(text))return label("项目分组已变化。请重新进入项目并核对版本。","Project group changed. Reopen the project and review revisions again.");
   if(/version_conflict|revision-conflict|checkpoint.conflict/.test(text))return label("项目已变化，请刷新后重新比较。","Project changed. Refresh and compare again.");
   if(/revision-parent|identity-conflict/.test(text))return label("目标位置或依赖已不存在，请先恢复其上级或选择整个项目。","Restore the missing parent first, or choose the full project.");

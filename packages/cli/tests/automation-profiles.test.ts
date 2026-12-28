@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Command } from "commander";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { openMcpProfile, registerMcpProfileCommands, type McpProfileDeps } from "../src/mcp/profiles.js";
 import { createMcpSource } from "../src/mcp/source.js";
 import { createDefaultRegistry } from "@apicc/core";
@@ -354,4 +354,131 @@ it("B07 a response arriving after a profile replacement cannot update the active
   release();
   await expect(active).rejects.toThrow(/changed/);
   expect(await current.projects(new AbortController().signal)).toHaveLength(2);
+});
+
+it("ZQ-01 retires the previous managed device and logs out without project discovery",async()=>{
+  const f=service();
+  const original=f.deps.mcpFetch!;
+  const logouts:string[]=[];
+  let generation=0,offline=false;
+  f.deps.mcpFetch=async(url,init)=>{
+    if(String(url).endsWith("/auth/login"))return Response.json({...f.session,
+      deviceTag:(++generation).toString().padStart(12,"0"),token:"MANAGED_PRIVATE_"+generation});
+    const headers=new Headers(init?.headers);
+    if(String(url).endsWith("/auth/logout")) {
+      logouts.push(headers.get("authorization")!);
+      return new Response(null,{status:204});
+    }
+    if(offline)throw Error("discovery offline");
+    headers.set("authorization","Bearer SESSION_PRIVATE");
+    return original(url,{...init,headers});
+  };
+  await f.login();await f.login();
+  expect(logouts).toEqual(["Bearer MANAGED_PRIVATE_1"]);
+  expect(f.vault.size).toBe(1);
+  expect(f.logs.join("\n")).toContain("000000000002");
+  expect(f.logs.join("\n")).not.toContain("_PRIVATE");
+  offline=true;
+  await f.run("logout","team");
+  expect(logouts).toEqual(["Bearer MANAGED_PRIVATE_1","Bearer MANAGED_PRIVATE_2"]);
+  expect(f.vault.size).toBe(0);
+});
+
+it("ZQ-01 keeps the managed profile if the old logout cannot be verified and releases only the new login",async()=>{
+  const f=service();await f.login();
+  const before=(await openMcpProfile("team",f.deps)).profile.generation;
+  const original=f.deps.mcpFetch!;
+  const logouts:string[]=[];
+  f.deps.mcpFetch=async(url,init)=>{
+    if(String(url).endsWith("/auth/login"))return Response.json({...f.session,token:"NEW_PRIVATE"});
+    const headers=new Headers(init?.headers);
+    if(String(url).endsWith("/auth/logout")){
+      logouts.push(headers.get("authorization")!);
+      if(headers.get("authorization")==="Bearer SESSION_PRIVATE")throw Error("NETWORK_PRIVATE");
+      return new Response(null,{status:204});
+    }
+    headers.set("authorization","Bearer SESSION_PRIVATE");
+    return original(url,{...init,headers});
+  };
+  await expect(f.login()).rejects.toThrow(/未确认.*保留/);
+  expect(logouts).toEqual(["Bearer SESSION_PRIVATE","Bearer NEW_PRIVATE"]);
+  expect((await openMcpProfile("team",f.deps)).profile.generation).toBe(before);
+  expect(f.vault.size).toBe(1);
+});
+
+it("ZQ-01 never revokes an externally injected token on replacement or local removal",async()=>{
+  const f=service();
+  f.deps.mcpEnv={EXTERNAL:"EXTERNAL_PRIVATE"};
+  const original=f.deps.mcpFetch!;
+  const logouts:string[]=[];
+  f.deps.mcpFetch=async(url,init)=>{
+    const headers=new Headers(init?.headers);
+    if(String(url).endsWith("/auth/logout"))logouts.push(headers.get("authorization")!);
+    if(headers.get("authorization")==="Bearer EXTERNAL_PRIVATE")headers.set("authorization","Bearer SESSION_PRIVATE");
+    return original(url,{...init,headers});
+  };
+  await f.login("team","--token-env","EXTERNAL");
+  await f.login("team","--token-env","EXTERNAL");
+  await f.run("logout","team");
+  expect(logouts).toEqual(["Bearer SESSION_PRIVATE","Bearer SESSION_PRIVATE"]);
+  expect(f.vault.size).toBe(0);
+});
+
+it("ZQ-01 attempts actual server logout even if the local clock says both sessions expired",async()=>{
+  const f=service();
+  await f.login();
+  const original=f.deps.mcpFetch!;
+  const logouts:string[]=[];
+  f.deps.mcpFetch=async(url,init)=>{
+    if(String(url).endsWith("/auth/login"))return Response.json({...f.session,token:"NEW_PRIVATE"});
+    if(String(url).endsWith("/auth/logout")){
+      logouts.push(new Headers(init?.headers).get("authorization")!);
+      return new Response(null,{status:204});
+    }
+    throw Error("unexpected discovery");
+  };
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2100-01-01T00:00:00Z"));
+  try{
+    await expect(f.login()).rejects.toThrow(/已过期/);
+    expect(logouts).toEqual(["Bearer NEW_PRIVATE"]);
+    expect(f.vault.size).toBe(1);
+    await f.run("logout","team");
+    expect(logouts).toEqual(["Bearer NEW_PRIVATE","Bearer SESSION_PRIVATE"]);
+    expect(f.vault.size).toBe(0);
+  }finally{clock.mockRestore();f.deps.mcpFetch=original;}
+});
+
+it.each(["moved","no-role","missing"])("ZQ-01 verifies fixed project membership before replacement and status (%s)",async mode=>{
+  const f=service();
+  const fixed=["--workspace","1","--group","2","--project","4"];
+  await f.login("team",...fixed);
+  await f.run("status","team");
+  expect(f.logs.at(-1)).toContain("1 个项目");
+  const path=join(f.home,".apicc","mcp","profiles.json");
+  const before=readFileSync(path,"utf8");
+  const original=f.deps.mcpFetch!;
+  const logouts:string[]=[];
+  f.state.moved=mode==="moved";
+  f.deps.mcpFetch=async(url,init)=>{
+    if(String(url).endsWith("/auth/login"))return Response.json({...f.session,token:"NEW_PRIVATE"});
+    const headers=new Headers(init?.headers);
+    if(String(url).endsWith("/auth/logout")){
+      logouts.push(headers.get("authorization")!);
+      return new Response(null,{status:204});
+    }
+    if(String(url).endsWith("/projects") && mode==="missing")return Response.json([]);
+    if(String(url).endsWith("/projects/4/access") && mode==="no-role")
+      return Response.json({member:true,accountEnabled:true,effectiveRole:null});
+    headers.set("authorization","Bearer SESSION_PRIVATE");
+    return original(url,{...init,headers});
+  };
+  const count=f.logs.length;
+  await expect(f.login("team",...fixed)).rejects.toThrow(/项目/);
+  await expect(f.run("status","team")).rejects.toThrow(/项目/);
+  expect(f.logs).toHaveLength(count);
+  expect(readFileSync(path,"utf8")).toBe(before);
+  expect(f.vault.size).toBe(1);
+  expect(logouts).toEqual(["Bearer NEW_PRIVATE"]);
+  await f.run("logout","team");
+  expect(logouts).toEqual(["Bearer NEW_PRIVATE","Bearer SESSION_PRIVATE"]);
 });

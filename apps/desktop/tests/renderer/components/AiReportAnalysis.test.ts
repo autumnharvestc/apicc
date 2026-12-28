@@ -11,7 +11,7 @@ import RunView from '../../../src/renderer/src/components/RunView.vue';
 import { useRunStore } from '../../../src/renderer/src/stores/run.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { fixtureBusinessResult, seedAiBusinessFixture } from '../fixtures/aiBusiness.js';
-import type { AiSourceRef } from '../../../src/shared/ai/contract.js';
+import type { AiReportRef, AiSourceRef } from '../../../src/shared/ai/contract.js';
 import { createProjectSnapshot, inspectAiContextChoices, prepareAiContext } from '@apicc/core';
 import type { AiEvidence, WorkflowRunResult, DebugResult, RunResult } from '@apicc/core';
 import { contractExecutionIds, createContractExecutionProject } from '../../../../../packages/core/tests/helpers/contractExecutionFixtures.js';
@@ -450,6 +450,155 @@ it('T11 refuses confirming a RunView report after the displayed public result is
   const started: unknown[] = [], start = api.aiStart; api.aiStart = async input => { started.push(input); return start(input); };
   run.result = { ...run.result, collectionName: 'B' }; await ai.confirmAssistance();
   expect(started).toEqual([]);
+});
+
+type ReportEntry = 'suite' | 'archive' | 'workflow' | 'online' | 'agent';
+async function completedAnalysis(entry: ReportEntry) {
+  const fixture = await seedAiBusinessFixture(), { ai, editor, api } = fixture;
+  const { workspaceId, groupId, projectId } = editor.locator!;
+  const online = entry === 'online' || entry === 'agent';
+  const source: AiSourceRef = online
+    ? { kind: 'online', context: { serverId: 'https://member.example.test/api/v1', ownerId: '7',
+      scope: { workspaceId: '11', groupId: '22', projectId: '33' } } }
+    : { kind: 'local', project: { workspaceId, groupId, projectId } };
+  const report: AiReportRef = online
+    ? { kind: 'online', location: entry === 'agent' ? { kind: 'agent', agentId: '42' } : { kind: 'local' }, runId: '101' }
+    : entry === 'suite' ? { kind: 'current', expectedReportDigest: 'a'.repeat(64) }
+    : { kind: 'run', file: 'selected.json', archiveDigest: 'b'.repeat(64),
+      ...(entry === 'workflow' ? { workflowId: 'wf', invocationId: 'original' } : {}) };
+  const displayed = { verdict: 'failed', selection: 'A' };
+  const navigation = { mounted: true, active: true, projectId: online ? '33' : projectId };
+  const located: string[] = [], reads: string[] = [];
+  const read = api.aiReadChoicesPage;
+  api.aiReadChoicesPage = async input => { reads.push(input.choicesId); return read(input); };
+  await ai.prepareReportAnalysis({ source, report, displayed, isCurrent: () => navigation.mounted,
+    canLocateEvidence: evidence => evidence.id === 'debug:e1', locateEvidence: evidence => { located.push(evidence.id); } });
+  await ai.confirmAssistance();
+  expect(ai.businessResult?.purpose).toBe('report-analysis');
+  const completed = ai.businessResult, choicesId = ai.contentChoices!.choicesId;
+  function depart() {
+    const visit = ai.rememberAnalysisReturn('debug:e1', (captured, reports) => {
+      expect(reports).toEqual([report]);
+      const project = captured.kind === 'online' ? captured.context.scope : captured.project;
+      return () => navigation.active && navigation.projectId === project.projectId;
+    });
+    expect(visit).toBeDefined();
+    ai.locateEvidence('debug:e1');
+    expect(located).toEqual(['debug:e1']);
+    navigation.mounted = false;
+    expect(visit!.depart()).toBe(true);
+    ai.drawerOpen = false;
+  }
+  return { ...fixture, navigation, completed, choicesId, depart, displayed, reads, located };
+}
+
+it.each(['suite', 'archive', 'workflow', 'online', 'agent'] as const)(
+  'returns to the completed %s analysis after following its evidence with no second model invocation', async entry => {
+    const { ai, reads, started, prepared, choicesId, completed, depart, located } = await completedAnalysis(entry);
+    depart();
+    const drawer = mount(AiSuggestionsDrawer, { props: { ai }, global: { plugins: [createI18nInstance().i18n] } });
+    await drawer.get('[data-testid="ai-return-analysis"]').trigger('click');
+    await flushPromises();
+    expect(ai.businessResult).toBe(completed);
+    expect(ai.businessError).toBeNull();
+    expect(document.body.querySelector('[data-testid="ai-report-analysis"]')?.textContent).toContain('Review the transport failure');
+    const unavailable = document.body.querySelector<HTMLButtonElement>('[data-testid="ai-report-analysis"] .ai-fact-head button:disabled');
+    expect(unavailable?.title).toMatch(/原报告视图已关闭|original report view is closed/i);
+    expect(reads).toEqual([choicesId]);
+    expect(started).toHaveLength(1);
+    expect(prepared).toHaveLength(1);
+    expect(ai.canLocateEvidence('debug:e1')).toBe(false);
+    ai.locateEvidence('debug:e1');
+    expect(located).toEqual(['debug:e1']);
+  });
+
+it.each(['unchanged', 'revoked', 'changed while reading', 'cancelled'] as const)(
+  'rechecks an embedded report on return with the source %s', async state => {
+    const { ai, api, navigation, completed, choicesId, reads, started, located } = await completedAnalysis('online');
+    ai.locateEvidence('debug:e1');
+    ai.drawerOpen = false;
+    const read = api.aiReadChoicesPage;
+    api.aiReadChoicesPage = async input => {
+      const page = await read(input);
+      if (state === 'revoked') throw Error('HTTP 403');
+      if (state === 'changed while reading') navigation.mounted = false;
+      if (state === 'cancelled') ai.dismissSuggestions();
+      return page;
+    };
+    await ai.returnToAnalysis();
+    expect(reads).toEqual([choicesId]);
+    expect(started).toHaveLength(1);
+    if (state === 'unchanged') {
+      expect(ai.businessResult).toBe(completed);
+      expect(ai.drawerOpen).toBe(true);
+      ai.locateEvidence('debug:e1');
+      expect(located).toEqual(['debug:e1', 'debug:e1']);
+    } else {
+      expect(ai.businessResult).toBeNull();
+      if (state === 'cancelled') expect(ai.drawerOpen).toBe(false);
+      else expect(ai.businessError).toBe('ai-source-changed');
+    }
+  });
+
+it('only restores the analysis on back while the original page remains selected', async () => {
+  const { ai, completed, choicesId, reads, started, depart } = await completedAnalysis('workflow');
+  expect(ai.rememberAnalysisReturn('../report.json', () => () => true)).toBeUndefined();
+  depart();
+  let here = true;
+  const pending = ai.returnToAnalysis(() => here);
+  here = false;
+  await pending;
+  expect(ai.drawerOpen).toBe(false);
+  here = true;
+  await ai.returnToAnalysis(() => here);
+  expect(ai.drawerOpen).toBe(true);
+  expect(ai.businessResult).toBe(completed);
+  expect(reads).toEqual([choicesId, choicesId]);
+  expect(started).toHaveLength(1);
+});
+
+it.each(['source unavailable', 'catalog replaced', 'lost access', 'different project', 'configuration changed', 'changed report', 'unrelated close'] as const)(
+  'does not redisplay a completed report following %s', async failure => {
+    const { ai, api, navigation, displayed, reads, started, depart } = await completedAnalysis('agent');
+    if (failure !== 'unrelated close') depart();
+    else { navigation.mounted = false; ai.drawerOpen = false; }
+    if (failure === 'lost access') navigation.active = false;
+    if (failure === 'different project') navigation.projectId = 'changed';
+    if (failure === 'configuration changed') ai.settings = null;
+    if (failure === 'changed report') displayed.selection = 'B';
+    const read = api.aiReadChoicesPage;
+    api.aiReadChoicesPage = async input => {
+      const page = await read(input);
+      if (failure === 'source unavailable') throw Error('ai-report-changed');
+      return failure === 'catalog replaced' ? { ...page, choicesId: crypto.randomUUID() } : page;
+    };
+    await ai.returnToAnalysis();
+    expect(ai.businessResult).toBeNull();
+    expect(ai.businessError).toBe('ai-source-changed');
+    expect(reads).toHaveLength(['source unavailable', 'catalog replaced'].includes(failure) ? 1 : 0);
+    expect(started).toHaveLength(1);
+  });
+
+it.each(['cancel', 'replace', 'revoke'] as const)('fences a pending analysis return after %s', async action => {
+  const { ai, api, navigation, started, depart, reads } = await completedAnalysis('archive');
+  depart();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const read = api.aiReadChoicesPage;
+  api.aiReadChoicesPage = async input => { const result = read(input); await gate; return result; };
+  const returning = ai.returnToAnalysis();
+  expect(reads).toHaveLength(1);
+  expect(ai.drawerOpen).toBe(false);
+  if (action === 'cancel') ai.dismissSuggestions();
+  if (action === 'replace') await ai.fetchSuggestions();
+  if (action === 'revoke') navigation.active = false;
+  release();
+  await returning;
+  expect(ai.businessResult).toBeNull();
+  if (action === 'replace') expect(ai.outboundPreview?.preview.purpose).toBe('case-suggestion');
+  else if (action === 'cancel') expect(ai.drawerOpen).toBe(false);
+  else expect(ai.businessError).toBe('ai-source-changed');
+  expect(started).toHaveLength(1);
 });
 
 // Catches untrusted text being treated as a file/path/URL navigation instruction.

@@ -29,7 +29,7 @@ it("F02-7 exports a selected verified archive once, refusing stale, missing, inc
     const id="example.reports/reporter.";
     const names=["text","suite","outside","broken","stress"];
     const manifest={manifestVersion:1,id:"example.reports",name:"demo-reports",version:"0.1.0",apiVersion:1,
-      engines:{apicc:"^0.1.0"},entry:"./index.js",capabilities:["reporter"],contributions:names.map(name=>({kind:"reporter",id:id+name}))};
+      engines:{apicc:"^0.1.0 || 0.1.1-alpha"},entry:"./index.js",capabilities:["reporter"],contributions:names.map(name=>({kind:"reporter",id:id+name}))};
     writeFileSync(join(pkg,"package.json"),JSON.stringify({name:manifest.name,version:manifest.version,type:"module"}));
     writeFileSync(join(pkg,"apicc-plugin.json"),JSON.stringify(manifest));
     writeFileSync(join(pkg,"index.js"),"import {join} from 'node:path';import {writeFileSync} from 'node:fs';"+

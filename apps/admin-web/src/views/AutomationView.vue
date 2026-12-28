@@ -66,6 +66,7 @@ const labels:Record<string,[string,string]>={
   approved:["已批准","Approved"],allowed:["已放行","Admitted"],pending:["待审批","Awaiting approval"],
   ok:["已完成","Completed"],issued:["已签发","Issued"],unknown:["结果未知","Outcome unknown"],
   denied:["已拒绝","Denied"],recovered:["已核实原结果","Outcome recovered"],revoked:["已撤销","Revoked"],
+  limited:["部分生效","Limited"],blocked:["当前不可用","Unavailable"],unverified:["尚未核对","Unverified"],
   active:["有效","Active"],expired:["已到期","Expired"],unavailable:["不可用工具","Unavailable tool"],
   submit:["提交任务","Submit job"],submitted:["已接纳任务","Job accepted"],
 };
@@ -89,9 +90,11 @@ const concurrency=(n:number)=>n+tr(" 个并发",n===1?" concurrent call":" concu
 const modes=["remote-member","remote-machine","cli"] as const;
 const stamp=z.string().datetime({offset:true});
 const schema=z.object({
+  checkedAt:stamp.optional(),
   tools:z.record(z.string(),z.string()),
   grants:z.array(z.object({
     id:z.string(),name:z.string(),mode:z.enum(modes),memberId:z.string(),delegatorId:z.string(),tools:z.array(z.string()),
+    effective:z.object({status:z.enum(["active","limited","blocked","revoked","expired"]),actions:z.array(z.string()),tools:z.array(z.string())}).optional(),
     actions:z.array(z.string()),concurrency:z.number(),expiresAt:stamp,revoked:z.boolean(),copySourceProjectId:z.string().nullish(),
   })),
   approvals:z.array(z.object({
@@ -104,7 +107,7 @@ const schema=z.object({
 });
 const issued=z.object({id:z.string(),token:z.string().min(1),expiresAt:stamp});
 type View=z.infer<typeof schema>;
-type Plan={path:string;body:Record<string,unknown>;verb:string;details:string;issue?:boolean;tools?:string[]};
+type Plan={approveFor?:string;path:string;body:Record<string,unknown>;verb:string;details:string;issue?:boolean;tools?:string[]};
 const view=shallowRef<View>();
 const members=shallowRef<AdminMember[]>([]),projects=shallowRef<AdminProject[]>([]);
 const path=computed(()=>"/workspaces/"+encodeURIComponent(props.workspaceId)+"/projects/"+encodeURIComponent(props.projectId)+"/automation");
@@ -122,7 +125,37 @@ function groupedTools(tools:string[]){
   }
   return Array.from(groups,([action,names])=>({action:label(action),names:names.join(" / ")}));
 }
-const displayedGrants=computed(()=>view.value?.grants.map(grant=>({...grant,groups:groupedTools(grant.tools)})));
+const clock=ref(Date.now());
+let offset=0, expiryTimer:ReturnType<typeof setTimeout>|undefined;
+function updateClock(){
+  clearTimeout(expiryTimer);
+  const data=view.value;
+  if(!data)return;
+  clock.value=Math.max(clock.value,Date.now()+offset);
+  let wait=Infinity;
+  for(const row of [...data.grants,...data.approvals]){
+    const delta=Date.parse(row.expiresAt)-clock.value;
+    if(delta>0)wait=Math.min(wait,delta);
+  }
+  if(Number.isFinite(wait))expiryTimer=setTimeout(updateClock,Math.min(wait,2147483647));
+}
+watch(view,data=>{
+  clock.value=data?.checkedAt?Date.parse(data.checkedAt):Date.now();
+  offset=clock.value-Date.now();
+  updateClock();
+},{flush:"sync"});
+document.addEventListener("visibilitychange",updateClock);
+const displayedGrants=computed(()=>view.value?.grants.map(grant=>{
+  const status=grant.revoked?"revoked":Date.parse(grant.expiresAt)<=clock.value?"expired":grant.effective?.status??"unverified";
+  const allowed=status==="active"||status==="limited";
+  return {...grant,status,groups:groupedTools(grant.tools),
+    effectiveActions:allowed?grant.effective?.actions??[]:[],effectiveTools:allowed?grant.effective?.tools??[]:[]};
+}));
+function canApprove(callId:string){
+  const call=view.value?.approvals.find(item=>item.id===callId);
+  return !!call && Date.parse(call.expiresAt)>clock.value &&
+    !!displayedGrants.value?.find(grant=>grant.id===call.grantId)?.effectiveTools.includes(call.tool);
+}
 const sections=computed(()=>{
   const groups=new Map<string,string[]>();
   for(const [key,action] of Object.entries(view.value?.tools??{}).sort()){
@@ -146,8 +179,14 @@ watch(plan,value=>{
   }else returnFocus?.focus();
 },{flush:"post"});
 const busy=ref(false),error=ref(""),notice=ref(""),canCopy=ref(false);
-let generation=0,credential="";
+let generation=0,credential="",credentialId="";
+watch(displayedGrants,grants=>{
+  if(!credentialId || !grants)return;
+  const current=grants.find(grant=>grant.id===credentialId);
+  if(!current || ["revoked","expired","blocked"].includes(current.status))forget();
+});
 function forget(){
+  credentialId="";
   credential="";
   canCopy.value=false;
 }
@@ -164,6 +203,9 @@ function clear(){
   forget();
 }
 async function copy(){
+  updateClock();
+  const currentGrant=displayedGrants.value?.find(grant=>grant.id===credentialId);
+  if(currentGrant && ["revoked","expired","blocked"].includes(currentGrant.status)){forget();return;}
   if(!credential||busy.value)return;
   const current=generation;
   busy.value=true;
@@ -196,12 +238,18 @@ function revoke(grant:View["grants"][number]){
       tr("立即停止后续访问。已接纳的运行需单独取消。","Blocks further access immediately. Cancel accepted jobs separately.")};
 }
 function decision(call:View["approvals"][number],allow:boolean){
-  plan.value={path:path.value+"/approvals/"+encodeURIComponent(call.id),body:{allow},verb:allow?tr("批准一次","Approve once"):tr("拒绝请求","Deny"),
+  plan.value={approveFor:allow?call.id:undefined,path:path.value+"/approvals/"+encodeURIComponent(call.id),body:{allow},verb:allow?tr("批准一次","Approve once"):tr("拒绝请求","Deny"),
     details:[grantName(call.grantId),label(call.tool),objectTitle(call.objectId),call.agentId?tr("代理 #","Agent #")+call.agentId:"",
       tr("确认编号 ","Request ")+call.id,tr("到期 ","Expires ")+time(call.expiresAt)].filter(Boolean).join(" · ")};
 }
 async function refresh(action?:Plan){
   if(busy.value)return;
+  updateClock();
+  if(action?.approveFor && !canApprove(action.approveFor)){
+    plan.value=undefined;
+    error.value=tr("当前授权或审批已失效，请刷新。","The grant or approval is no longer valid. Refresh to check.");
+    return;
+  }
   const current=++generation;
   busy.value=true;
   error.value=notice.value="";
@@ -211,7 +259,9 @@ async function refresh(action?:Plan){
       const result=await props.client.request({method:"POST",path:action.path,body:action.body,schema:action.issue?issued:undefined});
       if(current!==generation)return;
       if(action.issue){
-        credential=issued.parse(result).token;
+        const receipt=issued.parse(result);
+        credential=receipt.token;
+        credentialId=receipt.id;
         canCopy.value=true;
         name.value="";
       }else{
@@ -245,14 +295,14 @@ watch(()=>[props.client,props.client.token,path.value],()=>{
   clear();
   void refresh();
 },{immediate:true,flush:"sync"});
-onUnmounted(()=>{++generation;forget();});
+onUnmounted(()=>{++generation;clearTimeout(expiryTimer);document.removeEventListener("visibilitychange",updateClock);forget();});
 </script>
 
 <template>
   <section class="admin-page automation" :aria-busy="busy">
     <header class="row">
       <h1>{{ tr("自动化接入","Automation access") }} · {{project(projectId)}} <small>#{{projectId}}</small></h1>
-      <button type="button" :disabled="busy||!!plan" @click="refresh()">{{tr("刷新","Refresh")}}</button>
+      <button type="button" data-testid="refresh-grants" :disabled="busy||!!plan" @click="refresh()">{{tr("刷新","Refresh")}}</button>
     </header>
     <p v-if="error" role="alert">{{error}}</p>
     <p v-if="notice" role="status">{{notice}}</p>
@@ -275,7 +325,7 @@ onUnmounted(()=>{++generation;forget();});
         </div>
         <div class="buttons">
           <button ref="cancelButton" type="button" data-testid="action-cancel" @click="plan=undefined">{{tr("取消","Cancel")}}</button>
-          <button type="button" class="primary" data-testid="action-confirm" @click="refresh(plan)">{{plan.verb}}</button>
+          <button type="button" class="primary" data-testid="action-confirm" :disabled="!!plan.approveFor && !canApprove(plan.approveFor)" @click="refresh(plan)">{{plan.verb}}</button>
         </div>
       </aside>
       <section class="card">
@@ -289,18 +339,38 @@ onUnmounted(()=>{++generation;forget();});
           </div>
           <div class="buttons">
             <button :disabled="busy||!!plan" @click="decision(call,false)">{{tr("拒绝","Deny")}}</button>
-            <button :data-testid="'approve-'+call.id" :disabled="busy||!!plan" @click="decision(call,true)">{{tr("批准一次","Approve once")}}</button>
+            <button :data-testid="'approve-'+call.id" :disabled="busy||!!plan||!canApprove(call.id)" @click="decision(call,true)">{{tr("批准一次","Approve once")}}</button>
           </div>
         </article>
       </section>
       <section class="card">
         <h2>{{tr("项目授权","Project grants")}} ({{view.grants.length}})</h2>
         <p>{{tr("有效权限受成员和委托方当前权限限制。调整授权时请撤销原授权并重新签发。","Both parties’ current permissions apply. To change a grant, revoke it and issue a new one.")}}</p>
+        <p>{{tr("成员、委托方或项目权限变化后请刷新。到期状态自动更新。","Refresh after membership, delegator or project changes. Expiration updates automatically.")}}
+          <span v-if="view.checkedAt">{{tr("上次核对","Last checked")}} {{time(view.checkedAt)}}</span>
+        </p>
         <article v-for="g in displayedGrants" :key="g.id" class="row">
           <div>
-            <strong>{{g.name}} · {{label(g.mode)}}</strong> · {{label(g.revoked?"revoked":Date.parse(g.expiresAt)<=Date.now()?"expired":"active")}}
+            <strong>{{g.name}} · {{label(g.mode)}}</strong> · <b :data-testid="'grant-state-'+g.id">{{label(g.status)}}</b>
             <p>{{tr("成员","Member")}} {{member(g.memberId)}} #{{g.memberId}} · {{tr("委托方","Delegator")}} {{member(g.delegatorId)}} #{{g.delegatorId}}</p>
             <p>{{concurrency(g.concurrency)}} · {{tr("到期","Expires")}} {{time(g.expiresAt)}}</p>
+            <div :data-testid="'effective-'+g.id">
+              <b>{{tr("当前生效","Effective now")}}</b>
+              <span v-if="g.status==='unverified'">{{tr("服务未返回生效范围，请刷新或核对服务版本。","Effective access was not returned. Refresh or check the server version.")}}</span>
+              <span v-else-if="!g.effectiveTools.length">{{tr("无可用工具","No tools available")}}</span>
+              <template v-else>
+                <span> · {{g.effectiveActions.map(label).join(" / ")}}</span>
+                <details v-if="g.effectiveTools.length>3">
+                  <summary>{{g.effectiveTools.length}}{{tr(" 项工具"," tools")}}</summary>
+                  <dl><template v-for="group in groupedTools(g.effectiveTools)" :key="group.action">
+                    <dt>{{group.action}}</dt><dd>{{group.names}}</dd>
+                  </template></dl>
+                </details>
+                <p v-else>{{g.effectiveTools.map(label).join(" / ")}}</p>
+              </template>
+            </div>
+            <div :data-testid="'issued-'+g.id">
+            <b>{{tr("签发范围","Issued scope")}}</b> · {{g.actions.map(label).join(" / ")}}
             <details v-if="g.tools.length>3">
               <summary>{{g.tools.length}}{{tr(" 项工具"," tools")}} · {{g.groups.map(group=>group.action).join(tr("、",", "))}}</summary>
               <dl>
@@ -311,6 +381,7 @@ onUnmounted(()=>{++generation;forget();});
             </details>
             <p v-else>{{g.tools.map(label).join(" / ")}}</p>
             <p v-if="g.copySourceProjectId">{{tr("只读复制来源","Read-only copy source")}} {{project(g.copySourceProjectId)}} #{{g.copySourceProjectId}}</p>
+            </div>
             <small>{{tr("授权编号","Grant")}} {{g.id}}</small>
           </div>
           <button v-if="!g.revoked" :disabled="busy||!!plan" :data-testid="'revoke-'+g.id" @click="revoke(g)">{{tr("撤销","Revoke")}}</button>

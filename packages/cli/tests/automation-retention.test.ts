@@ -27,6 +27,7 @@ it("applies CLI retention to direct and ticketed local runs across separate host
     const disabled=await run("--local-retention-ms","0");
     expect(disabled).toMatchObject({code:0,data:{state:"ended",reportState:"not-retained"}});
     expect(await lookup(disabled.data.runId)).toMatchObject({state:"ended",reportState:"not-retained"});
+    expect(await call("runs","wait",disabled.data.runId)).toMatchObject({code:0,status:"succeeded",data:{reportState:"not-retained"}});
     expect(await call("reports","get",disabled.data.reportId)).toMatchObject({code:2,error:{code:"report-not-retained"}});
     const original=await run();
     expect((await lookup(original.data.runId)).reportState).toBe("archived");
@@ -36,6 +37,7 @@ it("applies CLI retention to direct and ticketed local runs across separate host
     const next=await start("--terminal-local-runs","1","--terminal-local-bytes","1048576","--local-retention-ms","31536000000");
     expect(next.code).toBe(0);
     expect(await lookup(original.data.runId)).toMatchObject({state:"ended",reportState:"expired"});
+    expect(await call("runs","wait",original.data.runId)).toMatchObject({code:0,status:"succeeded",data:{reportState:"expired"}});
     expect((await lookup(next.data.runId)).reportState).toBe("archived");
     expect((await call("reports","get",next.data.reportId)).data.items[0].passed).toBe(1);
     expect((await start()).data.runId).toBe(next.data.runId);

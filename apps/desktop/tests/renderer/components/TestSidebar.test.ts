@@ -31,7 +31,15 @@ it.each(['zh-CN', 'en'] as const)('P3g clears only navigation search and restore
   expect(pick.attributes('title')).toContain(target.label);
   expect(pick.attributes('aria-current')).toBe('true');
   await pick.trigger('click'); expect(wrapper.emitted('pick-api')!.at(-1)).toEqual([target.locator]);
-  await wrapper.setProps({ pane: 'scenario' }); await search.setValue('not-present');
+  await search.setValue(target.label);
+  await wrapper.setProps({ pane: 'scenario' });
+  expect(search.element.value).toBe('');
+  expect(wrapper.get('.scenario-name').attributes('title')).toBe('Scenario long name');
+  await search.setValue('not-present');
+  await wrapper.setProps({ pane: 'api-cases' });
+  expect(search.element.value).toBe(target.label);
+  await wrapper.setProps({ pane: 'scenario' });
+  expect(search.element.value).toBe('not-present');
   expect(wrapper.text()).toContain(locale === 'en' ? 'No matching items' : '没有匹配项');
   await wrapper.get('button[data-testid="test-search-clear"]').trigger('click');
   await flushPromises();

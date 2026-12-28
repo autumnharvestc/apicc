@@ -8,7 +8,7 @@ import { stressV2Report } from "../../helpers/stressV2.js";
 import LocalRunRecords from "../../../src/renderer/src/components/LocalRunRecords.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 
-function localRefreshProbe() {
+function localRefreshProbe(attachTo?: HTMLElement, lang: "zh-CN" | "en" = "zh-CN") {
   const project = { workspaceId: "w", groupId: "g", projectId: "p" };
   const original = { kind: "collection", file: "saved.json", collectionName: "Original",
     startedAt: "2030-01-01T08:11:22.345Z", total: 1, passed: 1, failed: 0, archiveProject: project,
@@ -17,16 +17,208 @@ function localRefreshProbe() {
   const readArchiveList = vi.fn(async () => [original]);
   const readArchive = vi.fn(async () => ({ ...original, cases: [] as never[] }));
   const { i18n } = createI18nInstance();
-  i18n.global.locale.value = "zh-CN";
+  i18n.global.locale.value = lang;
   const position = newWorkbenchPosition();
-  const view = mount(LocalRunRecords, { props: { project, workspace: { root: "/fixture" } as never,
+  const view = mount(LocalRunRecords, { attachTo, props: { project, workspace: { root: "/fixture" } as never,
     run: { readArchiveList, readArchive } as never, reportError: vi.fn() },
     global: { plugins: [i18n], provide: { [workbenchPositionKey as symbol]: computed(() => position) } } });
   const search = (value: string) => view.get('[data-testid="record-search"]').setValue(value);
   const pick = () => view.get('[data-file="saved.json"] .record-link').trigger("click");
   const refresh = () => view.get('.record-list .record-tools button').trigger("click");
-  return { view, readArchiveList, readArchive, original, replacement, search, pick, refresh, position };
+  return { view, readArchiveList, readArchive, original, replacement, search, pick, refresh, position, i18n };
 }
+
+it("uses the whole local list for empty results and keeps launch, refresh and reset usable", async () => {
+  const { view, readArchiveList, search, refresh, readArchive } = localRefreshProbe(document.body);
+  try {
+    await flushPromises();
+    await search("no such task");
+    expect(view.text()).toContain("没有匹配项");
+    expect(view.text()).not.toContain("选择一条任务");
+    expect(view.get(".records-layout").classes()).toContain("list-only");
+    expect(view.get(".record-detail").isVisible()).toBe(false);
+    await view.get(".filters button:last-of-type").trigger("click");
+    expect(view.get(".record-link").text()).toBe("Original");
+    expect(view.get(".record-detail").text()).toContain("选择一条任务");
+    expect(view.get(".records-layout").classes()).not.toContain("list-only");
+    readArchiveList.mockResolvedValueOnce([]);
+    await refresh(); await flushPromises();
+    expect(view.get(".record-list").text()).toContain("当前项目还没有任务记录");
+    expect(view.text()).not.toContain("选择一条任务");
+    expect(view.get(".records-layout").classes()).toContain("list-only");
+    await view.get(".record-primary").trigger("click");
+    expect(view.emitted("launch")).toEqual([[]]);
+    await refresh(); await flushPromises();
+    expect(view.get(".record-detail").isVisible()).toBe(true);
+    expect(readArchive).not.toHaveBeenCalled();
+  } finally { view.unmount(); }
+});
+
+it.each([
+  ["zh-CN", "无法读取运行记录目录。请检查目录及读取权限后刷新。"],
+  ["en", "Cannot read the run history folder. Check the folder and its permissions, then refresh."],
+] as const)("shows a localized archive directory error and allows recovery (%s)", async (locale, hint) => {
+  const { view, readArchiveList, refresh, i18n } = localRefreshProbe(document.body, locale);
+  try {
+    await flushPromises();
+    readArchiveList.mockRejectedValueOnce(new Error("Error invoking remote method 'runs:list': Error: archive-list-unavailable"));
+    await refresh(); await flushPromises();
+    expect(view.get('.record-list [role="alert"]').text()).toBe(hint);
+    const calls = readArchiveList.mock.calls.length;
+    i18n.global.locale.value = locale === "en" ? "zh-CN" : "en";
+    await flushPromises();
+    expect(view.get('.record-list [role="alert"]').text()).toBe(locale === "en"
+      ? "无法读取运行记录目录。请检查目录及读取权限后刷新。"
+      : "Cannot read the run history folder. Check the folder and its permissions, then refresh.");
+    expect(readArchiveList).toHaveBeenCalledTimes(calls);
+    expect(view.find(".record-primary").exists()).toBe(false);
+    readArchiveList.mockResolvedValueOnce([]);
+    await refresh(); await flushPromises();
+    expect(view.find('.record-list [role="alert"]').exists()).toBe(false);
+    expect(view.get(".record-primary").isVisible()).toBe(true);
+  } finally { view.unmount(); }
+});
+
+it("shows local list errors instead of an empty project and keeps the pending task visible", async () => {
+  const { view, readArchiveList, refresh, position } = localRefreshProbe(document.body);
+  try {
+    await flushPromises();
+    readArchiveList.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("Error invoking remote method 'runs:list': Error: private-detail"));
+    await refresh(); await flushPromises();
+    await refresh(); await flushPromises();
+    expect(view.get('.record-list [role="alert"]').text()).toBe("读取任务记录失败，请刷新重试。");
+    expect(view.text()).not.toContain("private-detail");
+    expect(view.text()).not.toContain("还没有任务记录");
+    expect(view.text()).not.toContain("选择一条任务");
+    expect(view.find(".record-primary").exists()).toBe(false);
+    readArchiveList.mockResolvedValueOnce([]);
+    await refresh(); await flushPromises();
+    expect(view.find('[role="alert"]').exists()).toBe(false);
+    position.pendingLocalLaunch = { kind: "module", id: "job", name: "Current task", token: "id", started: Date.now(), stopping: false };
+    await flushPromises();
+    expect(view.get(".record-detail h2").text()).toBe("Current task");
+    expect(view.get(".record-detail").isVisible()).toBe(true);
+    expect(view.get(".records-layout").classes()).not.toContain("list-only");
+    expect(view.find(".record-empty").exists()).toBe(false);
+  } finally { view.unmount(); }
+});
+
+it.each(["matching", "empty"])("withholds an unverified upload count when the archive inventory fails (%s)", async prior => {
+  const { view, readArchiveList, refresh, search, original } = localRefreshProbe();
+  try {
+    await flushPromises();
+    if (prior === "empty") { readArchiveList.mockResolvedValueOnce([]); await refresh(); await flushPromises(); }
+    await search("apicc-run:" + original.claimDigest);
+    expect(view.text()).toContain(prior === "empty" ? "0 条匹配记录" : "1 条匹配记录");
+    readArchiveList.mockRejectedValueOnce(new Error("无法核对归档"));
+    await refresh(); await flushPromises();
+    expect(view.get('.record-list [role="alert"]').text()).toBe("读取任务记录失败，请刷新重试。");
+    expect(view.text()).not.toContain("无法核对归档");
+    expect(view.text()).not.toContain("条匹配记录");
+    expect(view.text()).not.toContain("还没有任务记录");
+    expect(view.find('[data-file="saved.json"]').exists()).toBe(false);
+    await refresh(); await flushPromises();
+    expect(view.find(".record-issue").exists()).toBe(false);
+    expect(view.text()).toContain("1 条匹配记录");
+    expect(view.get('[data-file="saved.json"]').text()).toContain("Original");
+  } finally { view.unmount(); }
+});
+
+it("keeps a failed archive inventory separate from a late detail failure and closing the detail", async () => {
+  const { view, readArchiveList, readArchive, refresh, pick } = localRefreshProbe();
+  try {
+    await flushPromises();
+    let fail!: () => void;
+    readArchiveList.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error("归档目录不可用")); }));
+    await refresh();
+    readArchive.mockRejectedValueOnce(new Error("单条归档不可读"));
+    await pick(); await flushPromises();
+    fail(); await flushPromises();
+    expect(view.get(".record-detail .record-issue").text()).toBe("单条归档不可读");
+    expect(view.get(".record-list .record-issue").text()).toBe("读取任务记录失败，请刷新重试。");
+    await view.get(".record-back").trigger("click");
+    expect(view.text()).not.toContain("单条归档不可读");
+    expect(view.get(".record-list .record-issue").text()).toBe("读取任务记录失败，请刷新重试。");
+    await pick(); await flushPromises();
+    expect(view.get(".record-list .record-issue").text()).toBe("读取任务记录失败，请刷新重试。");
+    await refresh(); await flushPromises();
+    expect(view.find(".record-issue").exists()).toBe(false);
+  } finally { view.unmount(); }
+});
+
+it("opens and returns from pending details in narrow layouts and drops the inspection on completion or replacement", async () => {
+  const { view, position, pick, readArchive } = localRefreshProbe(document.body);
+  try {
+    await flushPromises();
+    const pending = { kind: "module" as const, id: "job", name: "Pending", token: "t1", started: Date.now(), stopping: false };
+    position.pendingLocalLaunch = pending;
+    await flushPromises();
+    const layout = view.get(".records-layout");
+    const inspect = () => view.get('[data-testid="pending-record"] .record-link').trigger("click");
+    expect(layout.classes()).not.toContain("inspecting");
+    await inspect();
+    expect(layout.classes()).toContain("inspecting");
+    expect(view.get(".record-detail h2").text()).toBe("Pending");
+    expect(view.get(".record-back").text()).toBe("返回列表");
+    await view.get(".record-back").trigger("click"); await flushPromises();
+    expect(layout.classes()).not.toContain("inspecting");
+    expect(document.activeElement).toBe(view.get('[data-testid="pending-record"] .record-link').element);
+    await pick(); await flushPromises();
+    await inspect();
+    expect(position.localRecord).toBeNull();
+    expect(view.get(".record-detail h2").text()).toBe("Pending");
+    position.pendingLocalLaunch = { ...pending, stopping: true };
+    await flushPromises();
+    expect(layout.classes()).toContain("inspecting");
+    position.pendingLocalLaunch = { ...pending, token: "t2", name: "New task" };
+    await flushPromises();
+    expect(layout.classes()).not.toContain("inspecting");
+    await inspect();
+    position.pendingLocalLaunch = null; await flushPromises();
+    expect(layout.classes()).not.toContain("inspecting");
+    expect(view.find(".record-back").exists()).toBe(false);
+    expect(readArchive).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); }
+});
+
+it("does not call a failed local case index empty and retries alongside the archives", async () => {
+  const project = { workspaceId: "w", groupId: "g", projectId: "p" };
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const reportError = vi.fn();
+  const run = { readArchiveList: async () => [], readCaseRuns: vi.fn(async () => []).mockRejectedValueOnce(new Error("用例索引失败")) };
+  const view = mount(LocalRunRecords, { props: { project, workspace: { root: "/fixture" } as never,
+    run: run as never, reportError }, global: { plugins: [i18n] } });
+  try {
+    await flushPromises();
+    expect(reportError).not.toHaveBeenCalled();
+    expect(view.get(".record-list [role=alert]").text()).toBe("读取用例记录失败，请刷新重试。");
+    i18n.global.locale.value = "en";
+    await flushPromises();
+    expect(view.get(".record-list [role=alert]").text()).toBe("Could not load case records. Refresh to try again.");
+    i18n.global.locale.value = "zh-CN";
+    await flushPromises();
+    expect(view.text()).not.toContain("还没有任务记录");
+    expect(view.text()).not.toContain("选择一条任务");
+    await view.get(".record-tools button").trigger("click"); await flushPromises();
+    expect(view.get(".record-primary").text()).toBe("发起任务");
+  } finally { view.unmount(); }
+});
+
+it("keeps a selected legacy detail when the current project has no listed tasks", async () => {
+  const { view, readArchiveList, refresh, original } = localRefreshProbe(document.body);
+  try {
+    await flushPromises();
+    const { archiveProject, ...legacy } = original;
+    readArchiveList.mockResolvedValueOnce([legacy] as typeof original[]);
+    await refresh(); await flushPromises();
+    await view.get(".legacy-row").trigger("click"); await flushPromises();
+    expect(view.get(".record-detail").isVisible()).toBe(true);
+    expect(view.get(".record-detail h2").text()).toBe("Original");
+    expect(view.text()).not.toContain("还没有任务记录");
+    expect(view.get(".records-layout").classes()).not.toContain("list-only");
+  } finally { view.unmount(); }
+});
 
 it.each(["missing", "same path", "other project", "same path without a filter"])(
   "CO-06 reports a lost local selection on refresh without reopening it (%s)", async reason => {

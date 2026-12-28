@@ -98,6 +98,21 @@ public class AutomationController {
         return Map.of("revoked",true);
     }
 
+    private record Scope(String status,Set<String> actions,Set<String> tools) {}
+    private Scope effective(Grant grant) {
+        if(grant.revoked())return new Scope("revoked",Set.of(),Set.of());
+        if(!grant.active())return new Scope("expired",Set.of(),Set.of());
+        try{
+            var live=auth.current(grant);
+            boolean unchanged=live.actions().equals(grant.actions()) && live.tools().equals(grant.tools());
+            String status=live.tools().isEmpty()?"blocked":unchanged?"active":"limited";
+            return new Scope(status,new TreeSet<>(live.actions()),new TreeSet<>(live.tools()));
+        }catch(ApiException denial){
+            if(!"automation_expired".equals(denial.getCode()))throw denial;
+            return new Scope(grant.active()?"blocked":"expired",Set.of(),Set.of());
+        }
+    }
+
     @GetMapping(BASE)
     public Map<String,Object> dashboard(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,
             @PathVariable long ws,@PathVariable long project) {
@@ -109,7 +124,7 @@ public class AutomationController {
                 Map.entry("copySourceProjectId",Objects.toString(g.sourceProject(),"")),
                 Map.entry("memberId",String.valueOf(g.member())),Map.entry("delegatorId",String.valueOf(g.delegator())),
                 Map.entry("actions",g.actions()),Map.entry("tools",g.tools()),Map.entry("concurrency",g.concurrency()),
-                Map.entry("expiresAt",g.expiresAt()),Map.entry("revoked",g.revoked()))).toList();
+                Map.entry("expiresAt",g.expiresAt()),Map.entry("revoked",g.revoked()),Map.entry("effective",effective(g)))).toList();
         var events=auth.db.query("""
                 SELECT e.id,e.grant_id,e.actor_id,e.call_id,e.tool,e.object_id,e.outcome,e.created_at,g.member_id,g.delegator_id,c.job_id
                 FROM automation_events e JOIN automation_grants g ON e.grant_id=g.id
@@ -119,7 +134,7 @@ public class AutomationController {
                 Map.entry("callId",Objects.toString(r.getString(4),"")),Map.entry("tool",r.getString(5)),Map.entry("objectId",r.getString(6)),
                 Map.entry("outcome",r.getString(7)),Map.entry("createdAt",r.getObject(8,OffsetDateTime.class).toInstant()),
                 Map.entry("memberId",r.getString(9)),Map.entry("delegatorId",r.getString(10)),Map.entry("jobId",Objects.toString(r.getString(11),""))),ws,project);
-        return Map.of("grants",grants,"events",events,"approvals",calls.pending(ws,project),"tools",TOOLS);
+        return Map.of("grants",grants,"events",events,"approvals",calls.pending(ws,project),"tools",TOOLS,"checkedAt",Instant.now());
     }
 
     @PostMapping(BASE+"/approvals/{call}")

@@ -495,7 +495,7 @@ describe("createStressController with formal session assets", () => {
     const source = fileURLToPath(new URL("../../../../packages/cli/tests/fixtures/sample-plugin", import.meta.url));
     const protocolDir = join(home.path, "protocol"); mkdirSync(protocolDir);
     const manifest = { manifestVersion: 1, id: "example.transport", name: "transport", version: "0.1.0", apiVersion: 1,
-      engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./index.mjs", capabilities: ["protocol"], contributions: [{ kind: "protocol", id: "example.transport/protocol.http" }] };
+      engines: { apicc: ">=0.1.0 <0.2.0 || 0.1.1-alpha" }, entry: "./index.mjs", capabilities: ["protocol"], contributions: [{ kind: "protocol", id: "example.transport/protocol.http" }] };
     writeFileSync(join(protocolDir, "apicc-plugin.json"), JSON.stringify(manifest));
     writeFileSync(join(protocolDir, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, type: "module" }));
     writeFileSync(join(protocolDir, "index.mjs"), `export default {manifest:${JSON.stringify(manifest)},setup(ctx){ctx.register({kind:'protocol',id:'example.transport/protocol.http',supports:['http'],execute(request,context){return context.transport.execute({...request,headers:{...request.headers,'x-plugin':'delegated'}})}})}}`);

@@ -5,6 +5,7 @@ import { Button as AButton, Drawer as ADrawer } from "ant-design-vue";
 import { HistoryOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import type { useRunStore } from "../stores/run.js";
 import type { RunSummaryDTO, StressRunSummaryDTO } from "../../../shared/types.js";
+import { archiveReadFailure } from "../execution/archiveReadFailure.js";
 import StressReportView from "./StressReportView.vue";
 
 /**
@@ -24,7 +25,8 @@ const props = defineProps<{
   project?: import('../../../shared/locations.js').ProjectLocator;
 }>();
 const emit = defineEmits<{ collaboration: [source: import('zod').z.infer<typeof import('../../../shared/online/collaboration.js').CollaborationLocalSourceSchema>] }>();
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
+const historyIssue = computed(() => archiveReadFailure(props.run.historyFailure, locale.value));
 function label(code: string | undefined) { if (!code) return '—'; const key = `executionLabels.${code}`; return te(key) ? t(key) : code; }
 
 type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
@@ -81,16 +83,17 @@ async function loadHistory() {
   }
 }
 watch(
-  () => props.run.historyOpen,
-  (open) => {
+  [() => props.run.historyOpen, () => props.run.generation],
+  ([open]) => {
     if (open) {
       // 重开抽屉复位上次的内嵌报告视图（store 报告一并清掉，避免陈旧残留）
       viewingStress.value = false;
       query.value = "";
       props.run.stressReport = null;
       void loadHistory();
-    }
+    } else props.run.historyRequest++;
   },
+  { immediate: true },
 );
 
 async function onOpen(s: RunSummary) {
@@ -128,6 +131,10 @@ function onBack() {
     @close="run.historyOpen = false"
   >
     <template v-if="!viewingStress">
+      <div v-if="historyIssue" class="history-warning">
+        <span role="alert" data-testid="runs-history-error">{{ historyIssue }}</span>
+        <a-button size="small" data-testid="runs-history-refresh" @click="loadHistory">{{ t("runRecords.refresh") }}</a-button>
+      </div>
       <label class="history-search">
         <SearchOutlined aria-hidden="true" />
         <input v-model="query" type="search" :placeholder="t('runReports.search')" :aria-label="t('runReports.search')" data-testid="history-search" />
@@ -153,7 +160,7 @@ function onBack() {
           <a-button v-if="s.kind === 'stress' && project" size="small" data-testid="collaboration-publish-stress" @click.stop="emit('collaboration', {kind:'stress',file:s.file,project})">{{ t('collaboration.publishToProject') }}</a-button>
         </div>
       </div>
-      <div v-if="!visible.length" class="history-empty">
+      <div v-if="!historyIssue && !visible.length" class="history-empty">
         <HistoryOutlined class="empty-icon" aria-hidden="true" />
         <p>{{ run.summaries.length ? t('testPresentation.noMatches') : t('run.historyEmpty') }}</p>
       </div>
@@ -168,6 +175,7 @@ function onBack() {
 </template>
 
 <style scoped>
+.history-warning { display:flex; align-items:center; gap:8px; margin-bottom:10px; color:var(--fail); overflow-wrap:anywhere; }
 .history-search {
   display: flex;
   align-items: center;

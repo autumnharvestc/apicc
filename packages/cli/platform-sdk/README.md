@@ -2,6 +2,8 @@
 
 Node.js 22.19 或以上。使用已安装的 apicc CLI 或已连接、已授权的 MCP 客户端。包含客户端、可执行示例、声明和许可证，运行时不依赖桌面程序。CLI 和控制服务需支持版本 1 的自动化操作。插件作者另装 `@apicc/plugin-sdk`。
 
+示例中的接口为“健康检查”，请求为 `GET /health`，用例名可以是“正常响应”。先用 `client.projects()` 选定 `PROJECT_REF`，再在该项目的 `project.list({kind:"case"})` 各页核对模块、接口和用例，取所需 `targetRef` 作为 `CASE_REF`。用例查询的 `name` 匹配用例名，接口名在 `apiName`。下例用小页演示跨页查找，首次运行不设 `APPROVED`，只预览并释放票据。
+
 ```ts
 import { createPlatform, cliTransport, PlatformError } from "@apicc/platform-sdk";
 
@@ -26,9 +28,10 @@ async function select<T>(
 const owner = await select(cursor => client.projects({cursor}), p => p.projectRef === process.env.PROJECT_REF);
 const project = client.project(owner.item.projectRef);
 const selected = await select(
-  cursor => project.list({ kind:"case", method:"GET", name:"健康检查", cursor }),
-  c => Boolean(c.targetRef) && c.targetRef === process.env.CASE_REF
+  cursor => project.list({ kind:"case", method:"GET", path:"/health", limit:1, cursor }),
+  c => c.apiName === "健康检查" && c.path === "/health" && Boolean(c.targetRef) && c.targetRef === process.env.CASE_REF
 );
+console.log(owner.item.name, selected.item.directory, selected.item.apiName, selected.item.name);
 const ticket = await project.prepare({
   targetRef:selected.item.targetRef!, expectedRevision:selected.revision, location:{kind:"local"}
 });
@@ -52,19 +55,21 @@ if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
 
 ## 在独立项目安装
 
-从已安装依赖的源码根目录运行 `node packages/cli/scripts/pack-platform.mjs <输出目录>`，把生成的 tgz 交给调用方。调用方在自己的 Node 工程运行 `npm install ./apicc-platform-sdk-0.1.0.tgz`。SDK 不会自动安装 CLI。cliTransport 需要另行安装配套 CLI，mcpTransport 只需调用方提供已经建立连接的 MCP 客户端。两者的项目和运行方法相同。
+从已安装依赖的源码根目录运行 `node packages/cli/scripts/pack-platform.mjs <输出目录>`，把生成的 tgz 交给调用方。调用方在自己的 Node 工程运行 `npm install --offline ./apicc-platform-sdk-0.1.1-alpha.tgz`。SDK 不会自动安装 CLI。cliTransport 需要另行安装配套 CLI，mcpTransport 只需调用方提供已经建立连接的 MCP 客户端。两者的项目和运行方法相同。
 
 ## 版本、授权与恢复
 
 | 边界 | 支持条件 | 不匹配时 |
 | --- | --- | --- |
-| 平台 SDK 0.1.0 | Node.js 22.19.0 起，CLI JSON 或 MCP 结构化回执 schemaVersion 1 | 旧版缺少结构化回执会得到 `invalid_receipt` 或 `protocol_version`。升级配套 CLI 或 MCP 宿主，重新列出项目。 |
+| 平台 SDK 0.1.1-alpha | Node.js 22.19.0 起，CLI JSON 或 MCP 结构化回执 schemaVersion 1 | 旧版缺少结构化回执会得到 `invalid_receipt` 或 `protocol_version`。升级配套 CLI 或 MCP 宿主，重新列出项目。 |
 | 服务与执行 | 在线通过已连接宿主访问服务，先查询 `capabilities`，再按项目检查代理与运行时 | CLI、服务与代理应使用同一交付版本。旧版只读命令能列资产不代表能执行。切换匹配的运行时并重新预览。 |
-| 插件 | 插件作者另装 `@apicc/plugin-sdk` 0.1.0，插件 API 主版本 1 | 不匹配时停用插件，回到上一份兼容制品并复查绑定。插件包不能代替平台包。 |
+| 插件 | 插件作者另装 `@apicc/plugin-sdk` 0.1.1-alpha，插件 API 主版本 1 | 不匹配时停用插件，回到上一份兼容制品并复查绑定。插件包不能代替平台包。 |
 
 CLI 传输在创建时固定工作区绝对路径。默认只读，`allowRun` 同时控制准备、发起、取消和丢弃票据。只开 AI、写入或压测权限不会授予普通运行权限。远程 MCP 的能力以服务的项目授权和逐次审批为准。
 
-`PlatformError.code` 优先采用工具回执的稳定错误码，MCP 版本 1 的错误回执若只有文字且无有效错误码，返回 `tool_error`。缺少结构化回执、版本缺失或不匹配时返回 `invalid_receipt`。原工具回执的安全字段保留在 `error.receipt?.data`。收到 `collection-changed` 或 `revision_conflict` 应重新预览。遇到 `report-budget` 可读回执里的首条失败，按 `section="failures"`、`limit=1` 和 `nextCursor` 继续读。超时或通信中断可能没有回执，只用原意图对账。
+`PlatformError.code` 优先采用工具回执的稳定错误码，MCP 版本 1 的错误回执若只有文字且无有效错误码，返回 `tool_error`。缺少结构化回执、版本缺失或不匹配时返回 `invalid_receipt`。原工具回执的安全字段保留在 `error.receipt?.data`。预览阶段收到 `collection-changed` 或 `revision_conflict` 应重新查询并核对版本。遇到 `report-budget` 可读回执里的首条失败，按 `section="failures"`、`limit=1` 和 `nextCursor` 继续读。超时或通信中断可能没有回执，只用原意图对账。
+
+整单提交后，`collection-changed`、`mcp-ticket-expired` 和 `mcp-material-changed` 都可能发生在前面几项已经执行之后。保留原 `ticketId` 和 `intentId`，调用 `project.collection.status(ticketId)` 核对整单。若状态为 `unknown`，从 `error.receipt?.data` 查看已登记的分项及剩余数量，不要换意图重发。收到 `receipt_too_large` 时，先提高宿主的输出预算再查询同一清单。
 
 工作流带输入时，先调用 `project.previewPlan("workflow", target)`，再把同一份输入和所需的草稿批准值交给 `prepare`。CLI 每个调用都是独立进程，要用 `startWithInputs(ticketId, intentId, inputs)` 重新提供原输入。MCP 由原宿主保有输入，使用 `start(ticketId, intentId)`。
 

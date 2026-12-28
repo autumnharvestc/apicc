@@ -74,6 +74,14 @@ type DirectoryFiles = OnlineProjectView["assets"]["files"];
 type ProjectViewCache = { view: OnlineProjectView; latest: OnlineProjectView; project: ContractProject | null; saved: string; directoryFiles: DirectoryFiles; directoryDeletes: string[] };
 export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pick<ApiccApi, "stressPreflight">> & { pluginsList?(): Promise<PluginsListResult> }, options: OnlineExecutionCacheOptions = {}) {
   let generation = 0; let timer: ReturnType<typeof setTimeout> | undefined;
+  let listRead = 0, statusRead = 0, pageRead = 0;
+  const listing = ref(false);
+  // List reads also start from load() outside the records pane. A retry owns
+  // only its own failure, even when a report has the very same error text.
+  const listIssue = ref(""), executionIssue = ref("");
+  const pageIssue = ref(""), statusIssue = ref("");
+  const historyIssue = () => listIssue.value || pageIssue.value || statusIssue.value;
+  const clearHistoryIssue = () => { listIssue.value = pageIssue.value = statusIssue.value = ""; };
   let materialRead = 0;
   const stressConfirmation = ref<{ intent: string; token: number; inherited: boolean }>();
   let confirmationSequence = 0;
@@ -321,13 +329,18 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
 
   const store = shallowReactive({
     context: null as OnlineExecutionContext | null, location: { kind: "local" } as ExecutionLocation,
-    environmentId: undefined as string | undefined, visible: false, jobs: [] as OnlineJob[], olderCursor:"", loadingOlder:false, hasOlderPage:false, error: "", statusRefreshMs: 2000,
+    environmentId: undefined as string | undefined, visible: false, jobs: [] as OnlineJob[], olderCursor:"", loadingOlder:false, hasOlderPage:false, statusRefreshMs: 2000,
+    get listLoading(): boolean { return listing.value; },
+    get listError(): string { return historyIssue(); },
+    get historyReadKind() { return listIssue.value ? "list" as const : pageIssue.value ? "earlier" as const : "status" as const; },
+    get error(): string { return executionIssue.value || historyIssue(); },
+    set error(message: string) { executionIssue.value = message; },
     connection: "unknown" as "unknown" | "connected" | "disconnected", view: null as OnlineProjectView | null,
     latestView: null as OnlineProjectView | null, appliedUpdate: 0,
     projectedDirectoryFiles: [] as DirectoryFiles,
     projectedDirectoryDeletes: [] as string[],
     projectAccessLost: false,
-    projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-gone" | "online-project-identity-changed",
+    projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-gone" | "online-project-identity-changed" | "execution-requires-https",
     updatePreview: null as { version: string; changes: OnlineProjectChange[] } | null,
     saveFeedback: null as OnlineAssetSaveFeedback | null,
     agents: null as ProjectExecutionAgents | null, project: null as ContractProject | null, saved: "", directoryDraftConflict: false, busy: false, running: false,
@@ -403,7 +416,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const previous = retain(store.context); previous.lastUsed = now(); previous.payloadBytes = undefined;
       }
       bindingEdits.clear();
-      generation++; stop(); store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
+      clearHistoryIssue();
+      generation++; stop(); listing.value = false; store.context = context ? plain(context) : null; store.jobs = []; store.olderCursor=""; store.loadingOlder=false; store.hasOlderPage=false; store.view = null; store.project = null; store.agents = null; store.saved = ""; store.directoryDraftConflict = false; store.error = ""; store.localResult = null; store.report = null; store.busy = false; store.running = false; store.connection = "unknown"; store.localOnlyRefIds = []; store.materials = { credentials: [], attachments: [], attachmentPaths: {} };
       store.temporaryBindings = false;
       store.latestView = null; store.projectedDirectoryFiles = []; store.projectedDirectoryDeletes = []; store.updatePreview = null; store.saveFeedback = null;
       store.projectAccessLost = false; store.projectReadIssue = ""; preview = null;
@@ -547,7 +561,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
               loseProjectAccess();
               store.projectReadIssue = message.endsWith("online-project-gone") ? "online-project-gone" : "online-project-access-lost";
             } else if (!store.projectAccessLost) {
-              store.projectReadIssue = "online-project-content-unavailable";
+              store.projectReadIssue = message.endsWith("execution-requires-https") ? "execution-requires-https" : "online-project-content-unavailable";
             }
           }
           return false;
@@ -663,14 +677,16 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     },
     async loadEarlier() {
       const context = store.context && plain(store.context), token = generation, beforeJobId = store.olderCursor;
-      if (!context || !store.visible || store.loadingOlder || !beforeJobId) return;
+      if (!context || !store.visible || listing.value || store.loadingOlder || !beforeJobId) return;
+      const pageToken = ++pageRead, read = listRead;
       store.loadingOlder = true;
       // A single missing archive invalidates the old page, but cannot mask a
       // project-wide refusal from that same page request.
       const restriction = store.historyRestriction, authorized = captureHistoryAccess();
       try {
         const page = OnlineJobSchema.array().parse(await readHistory({ operation:"list", context, limit:statusPageSize, beforeJobId }));
-        if (!current(token,context) || restriction !== store.historyRestriction || beforeJobId !== store.olderCursor) return;
+        if (!current(token,context) || read !== listRead || restriction !== store.historyRestriction || beforeJobId !== store.olderCursor) return;
+        pageIssue.value = "";
         const seen = new Set(store.jobs.map(row=>row.jobId));
         const appended:OnlineJob[]=[];
         for (const job of page) {
@@ -686,18 +702,34 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         schedule();
       } catch (error) {
         if (current(token,context) && authorized() && (restriction === store.historyRestriction || denied(error))) {
+          if (read !== listRead && (!denied(error) || missingJob(error))) return;
           clearDeniedHistory(error);
+          pageIssue.value = error instanceof Error ? error.message : String(error);
           throw error;
         }
-      } finally { if (token === generation) store.loadingOlder = false; }
+      } finally { if (token === generation && pageToken === pageRead) store.loadingOlder = false; }
     },
     async refresh() {
       const context = store.context && plain(store.context); if (!context || !store.visible) return;
-      const token = generation, restriction = store.historyRestriction, authorized = captureHistoryAccess();
+      const token = generation, read = ++listRead, restriction = store.historyRestriction, authorized = captureHistoryAccess();
+      listing.value = true;
+      statusRead++; pageRead++; store.loadingOlder = false;
+      const cursorAtStart = store.olderCursor;
+      const beforeRead = new Map(store.jobs.map(job => [job.jobId, job]));
       try {
         const jobs = await readHistory({ operation: "list", context, limit: statusPageSize });
-        if (!current(token, context) || restriction !== store.historyRestriction || store.projectAccessLost) return;
-        const head = OnlineJobSchema.array().parse(jobs);
+        if (!current(token, context) || read !== listRead || restriction !== store.historyRestriction || store.projectAccessLost) return;
+        // A poll or cancellation may already have replaced an item while we
+        // awaited this page. Never undo a newer transition for the same task.
+        const byId = new Map(store.jobs.map(job => [job.jobId, job]));
+        const head = OnlineJobSchema.array().parse(jobs).map(job => {
+          const newer = byId.get(job.jobId);
+          if (!newer || !isFullOnlineJob(job) || !isFullOnlineJob(newer)
+            || !sameProjectSaveValue(job.task, newer.task)) return job;
+          if (job.state === "ended" && job.reportState !== "pending") return job;
+          if (newer.state === "ended" && newer.reportState !== "pending") return newer;
+          return job.state !== "ended" && newer !== beforeRead.get(job.jobId) ? newer : job;
+        });
         const last = head.at(-1)?.jobId;
         const overlap = store.hasOlderPage && head.length === statusPageSize ? store.jobs.findIndex(job=>job.jobId===last) : -1;
         if (overlap < 0) {
@@ -708,17 +740,27 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         store.connection = "connected";
         for (const job of head) updateJob(job, false);
         prune();
+        listIssue.value = "";
+        if (store.olderCursor !== cursorAtStart) pageIssue.value = "";
+        if (!contexts.get(key(context))?.jobs.size && !store.jobs.some(job => job.state !== "ended" || !job.executionReleased
+          || isFullOnlineJob(job) && job.reportState === "pending")) statusIssue.value = "";
       } catch (error) {
         if (current(token, context) && authorized() && (restriction === store.historyRestriction || denied(error))) {
+          // An older reply can revoke access, but cannot report a missing
+          // record or transport failure for a newer successful inventory.
+          if (read !== listRead && (!denied(error) || missingJob(error))) return;
           clearDeniedHistory(error);
-          store.error = error instanceof Error ? error.message : String(error);
+          listIssue.value = error instanceof Error ? error.message : String(error);
           store.connection = "disconnected";
         }
-      } finally { if (current(token, context)) schedule(); }
+      } finally {
+        if (token === generation && read === listRead) listing.value = false;
+        if (current(token, context)) schedule();
+      }
     },
     async refreshActive() {
       const context = store.context && plain(store.context); if (!context || !store.visible) return;
-      const token = generation;
+      const token = generation, read = ++statusRead;
       try {
         const cached = retain(context);
         const known = new Map([...cached.jobs]);
@@ -731,21 +773,37 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           try {
             const raw = await readHistory({ operation: "status", context, runId: existing.jobId, location: { kind: "agent", agentId: existing.agentId } }, existing);
             if (!current(token, context) || !authorized()) return;
+            if (read !== statusRead) {
+              // Stale payloads cannot resurrect jobs. A downgraded projection still revokes detail access.
+              applyLateStatus(raw, context, existing, token, authorized);
+              return;
+            }
             updateJob(OnlineJobSchema.parse(raw));
           } catch (error) {
             if (!current(token, context) || !authorized()) return;
+            if (read !== statusRead) {
+              if (denied(error) && !missingJob(error)) clearDeniedHistory(error, existing);
+              return;
+            }
             clearDeniedHistory(error, existing);
             statusError ||= error instanceof Error ? error.message : String(error);
           } finally {
-            if (current(token, context)) cached.jobCursor = (cursor + offset + 1) % pendingJobs.length;
+            if (read === statusRead && current(token, context)) cached.jobCursor = (cursor + offset + 1) % pendingJobs.length;
           }
         }
         if (!pendingJobs.length) cached.jobCursor = 0;
-        store.connection = statusError ? 'disconnected' : 'connected'; store.error = statusError;
-      } catch (error) { if (current(token, context)) { store.error = error instanceof Error ? error.message : String(error); store.connection = "disconnected"; } }
+        // Polling owns only its own warning. It must never mask a failed launch or report.
+        statusIssue.value = statusError;
+        store.connection = statusError ? 'disconnected' : 'connected';
+      } catch (error) { if (read === statusRead && current(token, context)) { statusIssue.value = error instanceof Error ? error.message : String(error); store.connection = "disconnected"; } }
       finally { if (current(token, context)) schedule(); }
     },
-    setVisible(visible: boolean) { if (visible === store.visible) return; store.visible = visible; generation++; stop(); if (visible) { const run = runs.get(key(store.context)); if (run) publishRun(run); schedule(); } },
+    setVisible(visible: boolean) {
+      if (visible === store.visible) return;
+      store.visible = visible; generation++; stop(); listing.value = false; store.loadingOlder = false;
+      if (!visible) clearHistoryIssue();
+      else { const run = runs.get(key(store.context)); if (run) publishRun(run); schedule(); }
+    },
     async jobAttachmentPaths(jobId:string) {
       const context = store.context && plain(store.context), token = generation;
       if (!context || !store.materialMetadata?.capabilities?.includes('material.read')) return {};
@@ -1341,8 +1399,13 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (!status.success || isFullOnlineJob(status.data) || !sameProjectSaveValue(status.data.scope, context.scope)
       || status.data.agentId !== expected.agentId) return;
     if ("jobId" in expected && (status.data.jobId !== expected.jobId || status.data.executionId !== expected.executionId)) return;
-    if (active) updateJob(status.data);
-    else restrictHistory(context, status.data, undefined, true);
+    if (active) {
+      // Revocation is authoritative, an obsolete "running" state is not.
+      const finished = store.jobs.some(job => job.jobId === status.data.jobId && job.executionId === status.data.executionId
+        && job.agentId === status.data.agentId && job.state === "ended");
+      if (finished && (status.data.state !== "ended" || status.data.canCancel)) restrictHistory(context, status.data);
+      else updateJob(status.data);
+    } else restrictHistory(context, status.data, undefined, true);
   }
   async function readHistory(input: OnlineExecutionInput, expected?: JobRef) {
     const { context } = input, token = generation;
@@ -1359,9 +1422,14 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       throw error;
     }
   }
+  function missingJob(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return !/\b(?:forbidden|unauthorized)\b|HTTP (?:401|403)\b/.test(message)
+      && /\bjob_not_found\b|HTTP 404\b/.test(message);
+  }
   function clearDeniedHistory(error: unknown, ref?: JobRef, runId = ref?.jobId, context = store.context) {
     if (!denied(error)) return;
-    const missing = /\bjob_not_found\b|HTTP 404\b/.test(error instanceof Error ? error.message : String(error));
+    const missing = missingJob(error);
     if (missing && !runId) return;
     restrictHistory(context, ref, missing ? runId : undefined);
   }

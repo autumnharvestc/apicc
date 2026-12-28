@@ -7,9 +7,9 @@ import { ExecutionHttpError, isFullOnlineJob } from "@apicc/execution/client";
 import type { PreparedExecution, InvocationOutput } from "@apicc/execution/host";
 import type { ExecutionProfile } from "@apicc/execution/contract";
 import { resolveEffectiveConfig } from "@apicc/execution/contract";
-import type { McpSource } from "./source.js";
+import type { McpProjectRead, McpSource } from "./source.js";
 import { randomUUID } from "node:crypto";
-import { executionCapabilityFor } from "./executionCapabilities.js";
+import { executionCapabilityFor, type LocalCollectionSnapshot } from "./executionCapabilities.js";
 import { createMcpIntentJournal, assertMcpIntentId, type McpIntentReceipt } from "./intents.js";
 import { createMcpTickets } from "./tickets.js";
 import { createMcpLocalExecutionHost } from "./localExecution.js";
@@ -118,6 +118,28 @@ type McpExecutionTicket = McpTicketBase & ({ kind: "online"; prepared: PreparedM
 type McpOwnedRun = { projectId: string; location: ExecutionLocation } & ({ kind: "local"; operation: McpOwnedLocalOperation } | { kind: "online" });
 
 export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExecutionHost {
+  return executionHost(options);
+}
+
+/** Only a trusted local source may supply a stable disk snapshot. The host still
+ * prepares and discards every binding, and acquires new handles for dispatch. */
+export async function createMcpCollectionHost(options: McpExecutionHostOptions, expected: McpProjectRead, signal: AbortSignal) {
+  const capability = executionCapabilityFor(options.source);
+  const collection = capability.kind === "local" && capability.collection?.available() ? capability.collection : undefined;
+  const phase = collection ? { snapshot: await collection.open(expected, signal), checked: false } : undefined;
+  return {
+    host: executionHost(options, phase),
+    async finishChecks() {
+      if (phase) {
+        await phase.snapshot.verify(signal);
+        phase.checked = true;
+      }
+      signal.throwIfAborted();
+    },
+  };
+}
+
+function executionHost(options: McpExecutionHostOptions, phase?: { snapshot: LocalCollectionSnapshot; checked: boolean }): McpExecutionHost {
   const defaultLocalHost = createMcpLocalExecutionHost({ secretStore: options.secretStore, credentialPrivateRoot: options.credentialPrivateRoot, networkPrivateRoot: options.networkPrivateRoot });
   const localHost = options.localHost ?? defaultLocalHost;
   const tickets = createMcpTickets<McpExecutionTicket>(options.limits);
@@ -129,11 +151,36 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
   let closing: Promise<void> | undefined;
   const preparationLifetime = new AbortController();
   const assertOpen = () => { if (closed) throw new Error("mcp-execution-host-closed"); };
-  const authenticate = async (signal: AbortSignal) => {
+  const authenticate = async (signal: AbortSignal, step?: "prepare" | "start") => {
     const capability = executionCapabilityFor(options.source);
-    try { await capability.authenticate(signal); }
+    try {
+      if (phase && step) {
+        if (capability.kind !== "local" || step === "start" && !phase.checked) throw new Error("project-scope-mismatch");
+        // Recheck disk when preparing a real child. Consumption has its own
+        // final disk check after asynchronous file and credential verification.
+        if (phase.checked && step === "prepare") await phase.snapshot.verify(signal);
+        else phase.snapshot.assertActive(signal);
+      } else await capability.authenticate(signal);
+    }
     catch (error) { if (capability.isInvalid()) await tickets.discardUnused(); throw error; }
     return capability;
+  };
+  const localProject = (projectId: string, signal: AbortSignal, groupId?: string) => {
+    if (!phase) return options.source.readProject(projectId, signal, groupId);
+    phase.snapshot.assertActive(signal);
+    const { project } = phase.snapshot;
+    if (projectId !== project.projectId || groupId !== project.groupId) throw new Error("project-scope-mismatch");
+    return project;
+  };
+  const recheckProject = async (prior: McpProjectRead, signal: AbortSignal) => {
+    assertOpen(); signal.throwIfAborted();
+    if (phase) await phase.snapshot.verify(signal);
+    else {
+      const current = await options.source.readProject(prior.projectId, signal, prior.groupId);
+      if (current.preferenceKey !== prior.preferenceKey || current.snapshot.definitionRevision !== prior.snapshot.definitionRevision)
+        throw new Error("mcp-ticket-definition-changed");
+    }
+    assertOpen(); signal.throwIfAborted();
   };
   const unimplemented = async (): Promise<never> => {
     const error = new Error("MCP execution feature is not implemented");
@@ -190,11 +237,11 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
           deadlineAt: new Date(Date.now() + localConfig.jobTimeoutMs).toISOString(), clear: () => clearTimeout(timer) };
         signal = AbortSignal.any([signal, controller.signal]);
       }
-      const capability = await authenticate(signal);
+      const capability = await authenticate(signal, "prepare");
       signal.throwIfAborted();
       if (capability.kind === "local") {
         if (input.location.kind === "agent") throw new Error("local-source-agent-not-supported");
-        const project = await options.source.readProject(input.projectId, signal,input.groupId);
+        const project = await localProject(input.projectId, signal, input.groupId);
         assertOpen(); signal.throwIfAborted();
         const original=input;
         input = checkedInput(project, input);
@@ -205,6 +252,10 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
             requestSettings: localConfig!.requestSettings }, profile: options.localProfile ?? "no-script",
         });
         try {
+        // Collection preflight checks the entire set before publishing or
+        // claiming. A standalone preparation needs the equivalent check here.
+        if (!phase) await recheckProject(project, signal);
+        else phase.snapshot.assertActive(signal);
         assertOpen(); signal.throwIfAborted();
         const ticketId = randomUUID();
         const summary: McpPreparedSummary = Object.freeze({ ticketId, runId: randomUUID(), location: Object.freeze({ kind: "local" }),
@@ -262,21 +313,23 @@ export function createMcpExecutionHost(options: McpExecutionHostOptions): McpExe
       if (ticket?.pendingIntent !== undefined && ticket.pendingIntent !== input.intentId) throw new Error("intent_conflict");
       if (ticket?.pending) return ticket.pending;
       const operation = (async (): Promise<McpRunHandle> => {
-      const capability = await authenticate(signal);
+      const capability = await authenticate(signal, "start");
       assertOpen(); signal.throwIfAborted();
       if (capability.kind === "online" && ticket?.kind === "online" && ticket.localHandle) return ticket.localHandle;
       if (capability.kind === "online" && ticket?.kind === "online" && ticket.summary.location.kind === "local") owned.assertUnconsumed(ticket.preferenceKey, input.intentId);
       if (capability.kind === "local" && ticket?.kind === "local") {
         if (ticket.run) return ticket.run.handle;
-        const project = await options.source.readProject(ticket.projectId, signal,ticket.groupId);
+        const project = await localProject(ticket.projectId, signal, ticket.groupId);
         assertOpen(); signal.throwIfAborted();
         if (project.preferenceKey !== ticket.preferenceKey || project.snapshot.definitionRevision !== ticket.summary.definitionRevision) throw new Error("mcp-ticket-definition-changed");
         if (localHost.verify) {
           try { await localHost.verify(ticket.prepared); }
           catch (error) { await tickets.expire(input.ticketId,"mcp-material-changed"); throw error; }
-          await tickets.assertUnusedFresh(input.ticketId);
-          assertOpen(); signal.throwIfAborted();
         }
+        if (phase || localHost.verify) await recheckProject(project, signal);
+        await tickets.assertUnusedFresh(input.ticketId);
+        assertOpen(); signal.throwIfAborted();
+        if (tickets.get(input.ticketId) !== ticket || ticket.attempted) throw new Error("mcp-ticket-unavailable");
         const controller = ticket.deadline.controller;
         const handle: McpRunHandle = { runId: ticket.summary.runId, location: ticket.summary.location, state: "running" };
         onAdmit?.();

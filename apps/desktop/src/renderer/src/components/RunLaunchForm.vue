@@ -287,7 +287,18 @@ h3 {
 .selected-path { color:var(--text-muted); overflow-wrap:anywhere; }
 .hidden-choice, .module-heading, .endpoint { display:flex; align-items:center; gap:8px; padding:6px 10px; min-width:0; }
 .hidden-choice { color:var(--text-muted); justify-content:space-between; }
-.hidden-choice button { color:var(--accent); }
+.hidden-choice button {
+  flex:none;
+  padding:4px 8px;
+  border:1px solid var(--border);
+  border-radius:6px;
+  color:var(--text);
+  background:var(--bg);
+  font:inherit;
+  cursor:pointer;
+}
+.hidden-choice button:hover { background:var(--hover); }
+.hidden-choice button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .target-list.grouped { max-height:none; flex:1; }
 .module-heading { position:sticky; top:0; z-index:1; width:100%; border:none; border-bottom:1px solid var(--divider); text-align:start; color:inherit; font:inherit; background:var(--subtle); cursor:pointer; min-height:34px; }
 .module-heading small { margin-inline-start:auto; color:var(--text-muted); flex:none; }

@@ -13,7 +13,7 @@ import type { PluginsListResult } from "../../../src/shared/plugins/contract.js"
 
 let pluginSeq = 0;
 const MANIFEST = { manifestVersion: 1, id: "example.desktop", name: "apicc-plugin-example", version: "2.0.0", apiVersion: 1,
-  engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./index.js", capabilities: ["reporter", "importer", "assert"],
+  engines: { apicc: ">=0.1.0 <0.2.0 || 0.1.1-alpha" }, entry: "./index.js", capabilities: ["reporter", "importer", "assert"],
   contributions: [{ kind: "reporter", id: "example.desktop/reporter.md" }, { kind: "importer", id: "example.desktop/importer.csv" }, { kind: "assert", id: "example.desktop/assert.eq" }] };
 
 /** 本地插件目录夹具（对齐 core fixtures 形态：type:module + 免构建直写 ESM JS）。 */

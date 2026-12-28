@@ -41,6 +41,10 @@ function disabled(v: SwitchView): boolean {
   return isViewDisabled(v, props.gate);
 }
 
+function railCaption(view: SwitchView): string {
+  return view === "wf" || view === "envs" ? t(`workbench.rail.${view}`) : t(`nav.${view}`);
+}
+
 </script>
 
 <template>
@@ -50,13 +54,14 @@ function disabled(v: SwitchView): boolean {
         type="button"
         class="rail-item"
         :class="{ active: view === v }"
+        :aria-label="t(`nav.${v}`)"
         :aria-current="view === v ? 'page' : undefined"
         :data-testid="`rail-${v}`"
         :disabled="disabled(v)"
         @click="emit('update:view', v)"
       >
         <component :is="ICONS[v]" class="rail-icon" />
-        <span class="rail-label">{{ t(`nav.${v}`) }}</span>
+        <span class="rail-label">{{ railCaption(v) }}</span>
       </button>
     </a-tooltip>
     <button v-if="directoryOverlay" type="button" class="rail-item rail-directory" data-testid="rail-directory"
@@ -64,7 +69,7 @@ function disabled(v: SwitchView): boolean {
       @click="emit('toggle-directory')">
       <MenuFoldOutlined v-if="directoryOpen" class="rail-icon" />
       <MenuUnfoldOutlined v-else class="rail-icon" />
-      <span class="rail-label">{{ t("workbench.directory") }}</span>
+      <span class="rail-label">{{ t("workbench.rail.directory") }}</span>
     </button>
     <div v-if="$slots.tools" class="rail-tools"><slot name="tools" /></div>
   </nav>

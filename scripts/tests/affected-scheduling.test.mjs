@@ -370,6 +370,23 @@ test('parallel collection drains children before abort and distinguishes failed 
   }
 });
 
+test('a zero-exit proof gap blocks final verification of an unstarted build without claiming a failed command',async()=>{
+  const {dispatch}=await import('../lib/affected/dispatch.mjs');
+  const checks=[{tool:'node',args:['--test','repair.test.mjs']},{tool:'pnpm',args:['-C','apps/runner-agent','build']}];
+  for(const [result,failed,blocked,pending] of [
+    [{status:0,stop:true},false,1,[1]],
+    [{status:1,stop:true},true,0,[1]],
+    [{status:0},false,0,[]],
+  ]){
+    const plan={checks,forcedChecks:[0],blocked:[],proofPlan:[{dependencies:[]},{dependencies:[],output:'apps/runner-agent/dist'}]};
+    const actual=await dispatch(checks,plan,async step=>step===checks[0]?result:{status:0},
+      {cancelled:()=>false,child:()=>({})},()=>({cpu:6,free:12*2**30,disk:30*2**30,busy:0.2}));
+    assert.equal(actual,failed);
+    assert.deepEqual(plan.scheduling.pending,pending);
+    assert.equal(plan.blocked.length,blocked);
+  }
+});
+
 test('one exited command cannot clear another registered child in the same machine ticket',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'apicc-members-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));

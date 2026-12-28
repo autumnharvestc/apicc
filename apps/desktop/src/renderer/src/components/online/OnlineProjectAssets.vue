@@ -4,7 +4,7 @@ import { suiteExportSource } from "./suiteExportSource.js";
 import { useReportGuard } from "../../ai/reportGuard.js";
 import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
-import { useRecordMessages } from "../../execution/recordMessages.js";
+import { useHistoryReadMessage, useRecordMessages } from "../../execution/recordMessages.js";
 import { debugEvidence } from "../../ai/evidenceNavigation.js";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { computed, watchEffect, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
@@ -135,6 +135,7 @@ watch([contextKey, () => JSON.stringify(execution.value.location), () => executi
   () => { workflowScope.value++; }, { flush: "sync" });
 // A successful background poll says nothing about the user's attempt to open a restored report.
 const recordMessage = useRecordMessages();
+const listMessage = useHistoryReadMessage();
 const stressRecordUnavailable = ref(false);
 let recordVisit = 0;
 watch([contextKey, moduleView, testPage, () => position.value.onlineStressPlanId], () => {
@@ -1370,7 +1371,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           <OnlineStressPanel ref="stressPanel" :ai="ai" v-if="stressVisited" v-show="testPage === 'stress'" class="asset-scroll" :execution="execution" :read-only="readOnly" :shortcut="stressShortcut" @cases="pane='cases'" @workflow="emit('new-workflow')" @records="openRecordList" @record="id => action(() => showBusinessRecord(id))" />
         </TestWorkbench>
         <p v-if="stressRecordUnavailable" class="feedback" role="alert">{{ recordMessage("unavailable") }}</p>
-        <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ issueText(execution.error) }}</p>
+        <p v-if="['wf','test'].includes(moduleView) && execution.error && !(moduleView === 'test' && testPage === 'stress' && stressPanel?.displayedError === execution.error)" class="feedback" role="alert">{{ execution.listError === execution.error ? listMessage(execution.error, execution.historyReadKind) : issueText(execution.error) }}</p>
 
         <OnlineMaterials v-if="materialsOpen" :key="contextKey" :execution="execution" :adapter="adapter" :read-only="readOnly" @close="emit('close-materials')" />
       </template>

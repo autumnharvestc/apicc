@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createDefaultRegistry, fileStorage, type Workspace } from "@apicc/core";
 import { runCli } from "../src/main.js";
 import { localReportDirectory, readLocalReport } from "../src/mcp/reports.js";
-import { CliMachineOutput } from "../src/machineOutput.js";
+import { CliInputError, CliMachineOutput } from "../src/machineOutput.js";
 import { exportStoredReport } from "../src/reporting.js";
 import { spawnOwnedCliProcess } from "./helpers/ownedCliProcess.js";
 
@@ -315,6 +315,17 @@ describe("B03 CLI machine output", () => {
       expect(output.finish(1, line => lines.push(line))).toBe(code);
       expect(JSON.parse(lines[0]!)).toMatchObject({ status, exitCode: code, safeToRetry: false, data: { runId: "original" } });
     });
+  it.each([true, false])("RA-05 distinguishes a verified permission error after dispatch (%s) without implying retry", typed => {
+    const output = new CliMachineOutput(), lines: string[] = [];
+    output.started({ projectRef: "original" });
+    output.fail(typed ? new CliInputError("forbidden", "private-diagnostic") : Object.assign(new Error("private-diagnostic"), { code: "forbidden" }));
+    expect(output.finish(2, line => lines.push(line))).toBe(6);
+    const receipt = JSON.parse(lines[0]!);
+    expect(receipt).toMatchObject({ status: "unknown", safeToRetry: false, data: { projectRef: "original" }, error: { code: "outcome_unknown" } });
+    expect(receipt.error.message.includes("权限不足")).toBe(typed);
+    expect(receipt.error.message).toContain("勿重复提交");
+    expect(lines[0]).not.toContain("private-diagnostic");
+  });
   it("B03-2 keeps the submitted reference if acknowledgement is lost", () => {
     const output = new CliMachineOutput(), lines: string[] = [];
     output.started({ intentId: "known-intent" });

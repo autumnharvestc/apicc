@@ -124,16 +124,19 @@ export function* targetCatalog(source: McpSource, project: McpProjectRead) {
 }
 
 export function resolveTarget(source: McpSource, project: McpProjectRead, ref:string): McpSavedTarget {
-  for(const row of targetCatalog(source,project)) {
-    if(row.targetRef!==ref) continue;
-    if(row.kind==="suites") return {kind:"suite",suiteId:row.id,allowDraft:false};
-    if(row.kind==="workflows") return {kind:"workflow",workflowId:row.id};
-    if(row.locator) {
-      const {caseId,scope,collectionId,apiId,folderIds} = row.locator;
-      const locator={workspaceId:project.workspaceId,groupId:project.groupId,projectId:project.snapshot.project.id,
-        collectionId,apiId,folderIds:[...folderIds]};
-      return {kind:"debug",invocation:{mode:"case",locator,case:{...locator,caseId,scope}}};
-    }
+  for(const row of targetCatalog(source,project)) if(row.targetRef===ref) return catalogTarget(project,row);
+  throw new Error("target-unavailable");
+}
+
+/** Use only with rows resolved from this operation's project catalog. */
+export function catalogTarget(project: McpProjectRead, row: CatalogItem): McpSavedTarget {
+  if(row.kind==="suites") return {kind:"suite",suiteId:row.id,allowDraft:false};
+  if(row.kind==="workflows") return {kind:"workflow",workflowId:row.id};
+  if(row.locator) {
+    const {caseId,scope,collectionId,apiId,folderIds} = row.locator;
+    const locator={workspaceId:project.workspaceId,groupId:project.groupId,projectId:project.snapshot.project.id,
+      collectionId,apiId,folderIds:[...folderIds]};
+    return {kind:"debug",invocation:{mode:"case",locator,case:{...locator,caseId,scope}}};
   }
   throw new Error("target-unavailable");
 }

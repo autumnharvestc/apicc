@@ -561,17 +561,28 @@ describe("WfDesigner 装配", () => {
     expect(wrapper.emitted("locate")?.at(-1)?.[0]).toMatchObject({ projectId: "p", invocationId: "child-call", nodeVisitId: "visit-1", attempt: 1, workflowId: "child", nodeId: "same-node", locator: { collectionId: "collection", folderIds: ["folder"], caseId: "c" } });
     await new DOMWrapper(document.querySelector(".aw-advanced button")!).trigger("click");
     expect(document.body.textContent).toContain("跳过清理");
-    const history = useRunStore(createMemoryApi());
-    history.summaries = [{ kind: "workflow", file: "new.json", collectionName: "logical pass", startedAt: "now", total: 2, passed: 1, failed: 1, reportingMode: "workflow-invocation-v2", logicalVerdict: "passed", reportingUnits: { total: 1, passed: 1, failed: 0, skipped: 0, entryDiagnostics: 0 } },
-      { kind: "collection", file: "old.json", collectionName: "legacy", startedAt: "then", total: 1, passed: 0, failed: 1 }];
+    const historyApi = createMemoryApi();
+    const listHistory = vi.spyOn(historyApi, "runsList").mockResolvedValue([
+      { kind: "workflow", projectId: "p", file: "new.json", collectionName: "logical pass", startedAt: "now", total: 2, passed: 1, failed: 1, reportingMode: "workflow-invocation-v2", logicalVerdict: "passed", reportingUnits: { total: 1, passed: 1, failed: 0, skipped: 0, entryDiagnostics: 0 } },
+      { kind: "collection", file: "old.json", collectionName: "legacy", startedAt: "then", total: 1, passed: 0, failed: 1 },
+      { kind: "workflow", projectId: "other", file: "other.json", collectionName: "unrelated", startedAt: "now", total: 1, passed: 1, failed: 0 },
+    ]);
+    const history = useRunStore(historyApi);
+    await history.setTarget(root, { workspaceId: "ws", groupId: "g", projectId: "p", collectionId: "collection" });
     history.historyOpen = true;
-    mount(RunsHistory, { props: { run: history, reportError: () => {} }, global: { plugins: [i18n] } });
+    const reportError = vi.fn();
+    const drawer = mount(RunsHistory, { props: { run: history, reportError }, global: { plugins: [i18n] } });
     await flushPromises();
+    expect(listHistory).toHaveBeenCalledTimes(1);
+    expect(reportError).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[data-file="other.json"]')).toBeNull();
     const newHistory = document.body.querySelector('[data-file="new.json"]')!;
+    expect(newHistory).not.toBeNull();
     expect(newHistory.textContent).toContain("最终逻辑结论: 通过");
     expect(newHistory.textContent).toContain("原始失败行: 1");
     expect(newHistory.querySelector('.fail')).toBeNull();
     expect(document.body.querySelector('[data-file="old.json"] .fail')).not.toBeNull();
+    drawer.unmount();
     const api = createMemoryApi(); api.seedWorkspace();
     const workspace = useWorkspaceStore(api); await workspace.open(root);
     const run = useRunStore(api);

@@ -4,11 +4,13 @@ import { ConfigApplicationStateSchema, ConfigVersionSchema, AgentConfigSchema, P
 import { EntityIdSchema } from "./task.js";
 import { ExecutionLocationSchema } from "./task.js";
 import { StressReservationSchema,StressProcessObservationSchema,StressContentionHintSchema,StressCapacitySchema,processObservationFitsBudget } from "./stress.js";
-export const RuntimeRegistrationSchema = z.object({ protocolVersion: z.literal(1), sessionId: OpaqueIdSchema,
+export const RuntimeRegistrationSchema = z.object({ protocolVersion: z.literal(1), agentId: EntityIdSchema, sessionId: OpaqueIdSchema,
   coreBuildId: HashSchema, scriptApiId: HashSchema, nodeVersion: OpaqueIdSchema, v8Version: OpaqueIdSchema,
   runtimeCompatibilityId: OpaqueIdSchema, capabilities: z.array(OpaqueIdSchema), configuration: ConfigApplicationStateSchema,
 }).strict();
-export const RuntimeRegistrationResultSchema = z.object({ registered: z.boolean(), sessionId: OpaqueIdSchema, serverId: OpaqueIdSchema,
+/** Existing offline nodes can still show their previous runtime until a successful new handshake. */
+export const StoredRuntimeSchema = RuntimeRegistrationSchema.partial({ agentId: true });
+export const RuntimeRegistrationResultSchema = z.object({ registered: z.boolean(), agentId: EntityIdSchema, sessionId: OpaqueIdSchema, serverId: OpaqueIdSchema,
   configuration: z.object({ configVersion: ConfigVersionSchema, config: AgentConfigSchema }).strict(),
 }).strict();
 export type RuntimeRegistration = z.infer<typeof RuntimeRegistrationSchema>;
@@ -47,7 +49,7 @@ export const ProjectExecutionAgentsSchema = z.object({
   defaultAgentId: EntityIdSchema.nullable(), canManageScripts: z.boolean(), policy: PolicyConfigSchema, policyVersion: ConfigVersionSchema,
   agents: z.array(z.object({ id: EntityIdSchema, name: z.string(), acceptingJobs: z.boolean(),
     availability: z.enum(["available", "runtime-missing", "disconnected", "stale", "not-accepting", "revoked"]),
-    lastSeenAt: z.string().datetime().nullable(), runtime: RuntimeRegistrationSchema.optional(), configuration: ConfigApplicationStateSchema,
+    lastSeenAt: z.string().datetime().nullable(), runtime: StoredRuntimeSchema.optional(), configuration: ConfigApplicationStateSchema,
     policy: PolicyConfigSchema, policyVersion: ConfigVersionSchema, scriptsAllowed: z.boolean(),
     stressConfiguration: ProjectStressConfigurationSchema,stressCapacity:StressCapacitySchema.optional(),
     scriptGrant: z.object({ version: ConfigVersionSchema, scope: z.enum(["script-version", "project"]), scripts: z.array(z.object({ scriptId: OpaqueIdSchema, contentHash: HashSchema }).strict()) }).strict(),

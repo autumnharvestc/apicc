@@ -3,12 +3,14 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {z} from "zod";
 import {prepareTestData,resolveExecutionEnvironment,selectEffectiveCases,TestDataError} from "@apicc/core";
 import {ExecutionLocationSchema} from "@apicc/execution/contract";
-import {createMcpExecutionHost,type McpExecutionHost} from "../mcp/execution.js";
+import {createMcpCollectionHost,createMcpExecutionHost,type McpExecutionHost} from "../mcp/execution.js";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
-import {catalog,resolveTarget,apis,caseId,selectionFacts,type CatalogItem} from "./catalog.js";
+import {localRun,localRunList} from "../mcp/retainedRuns.js";
+import type {McpRun} from "../mcp/source.js";
+import {catalog,catalogTarget,targetCatalog,apis,caseId,selectionFacts,type CatalogItem} from "./catalog.js";
 import {projectReference} from "./scope.js";
 import {fixedBinding,reservations} from "./reservations.js";
-import {conclusion,resultStatus} from "./runCommands.js";
+import {conclusion,expiredLocalReceipt,resultStatus} from "./runCommands.js";
 import {runTargetKey} from "./runQuery.js";
 import type {Operation,OperationContext as Ctx} from "./operations.js";
 
@@ -21,9 +23,9 @@ const cliBatch=(ctx:Ctx)=>{
   return reservations(ctx.privateRoot,JSON.stringify(["collection-1",projectReference(ctx.source,ctx.project),
     ctx.project.snapshot.project.id,cap.kind==="online"?cap.generation:null]));
 };
-function hostFor(c:Ctx){
-  return createMcpExecutionHost({source:c.source,privateRoot:c.privateRoot,secretStore:c.secretStore,
-    credentialPrivateRoot:c.credentialPrivateRoot,networkPrivateRoot:c.networkPrivateRoot});
+function hostOptions(c:Ctx){
+  return {source:c.source,privateRoot:c.privateRoot,secretStore:c.secretStore,
+    credentialPrivateRoot:c.credentialPrivateRoot,networkPrivateRoot:c.networkPrivateRoot};
 }
 type Selection={environmentId?:string;location:z.infer<typeof ExecutionLocationSchema>};
 function targets(c:Ctx,options:Selection & {scopeRef:string;recursive:boolean}){
@@ -55,18 +57,31 @@ function targets(c:Ctx,options:Selection & {scopeRef:string;recursive:boolean}){
   }
   return {result,skipped};
 }
-const prepare=(host:McpExecutionHost,c:Ctx,args:Selection,targetRef:string)=>host.prepare({
-  projectId:c.project.projectId,groupId:c.project.groupId,expectedRevision:c.project.revision,target:resolveTarget(c.source,c.project,targetRef),
+function targetIndex(rows:Iterable<CatalogItem>) {
+  const entries=new Map<string,CatalogItem>();
+  for(const row of rows){
+    if(!row.targetRef||entries.has(row.targetRef))throw Error("target-unavailable");
+    entries.set(row.targetRef,row);
+  }
+  return (ref:string)=>{
+    const row=entries.get(ref);
+    if(!row)throw Error("target-unavailable");
+    return row;
+  };
+}
+const prepare=(host:McpExecutionHost,c:Ctx,args:Selection,row:CatalogItem)=>host.prepare({
+  projectId:c.project.projectId,groupId:c.project.groupId,expectedRevision:c.project.revision,target:catalogTarget(c.project,row),
   location:args.location,environmentId:args.environmentId},c.signal);
 async function plan(c:Ctx,input:Selection,rows:CatalogItem[],scopeRef:string){
   if(rows.length>500||!rows.length)throw Error(rows.length?"collection-too-large":"collection-empty");
   const {source,project,signal}=c,projectRef=projectReference(source,project);
+  const entry=targetIndex(rows);
   const info={projectRef,revision:project.revision,scopeRef,location:input.location,environmentId:input.environmentId??null};
   type Item={targetRef:string;name:string;apiName?:string;scope?:string}&ReturnType<typeof selectionFacts>;
   const display:Item[]=[],invalid:(Item&{reason:string})[]=[];
   for(const r of rows){
     signal.throwIfAborted();
-    const target=resolveTarget(source,project,r.targetRef!);
+    const target=catalogTarget(project,r);
     const facts=selectionFacts(project,{projectId:project.projectId,groupId:project.groupId,target,...input});
     const row={targetRef:r.targetRef!,name:r.name,apiName:r.apiName,scope:r.locator?.scope,...facts};
     if(facts.dataDriver==="dataset"&&target.kind==="debug"){
@@ -93,12 +108,12 @@ async function plan(c:Ctx,input:Selection,rows:CatalogItem[],scopeRef:string){
     // Each remotely submitted job requires its own gateway approval. Never substitute a bulk authority.
     return {...info,items:display,status:"preview",binding:digest([info,display]),next:"prepare-run",approval:"per-target",invalid,invalidCount:0};
   }
-  const host=hostFor(c),items=[];
   let expires=Date.now()+300000;
+  const {host,finishChecks}=await createMcpCollectionHost(hostOptions(c),project,signal),items=[];
   try{
     for(const row of display){
       let summary;
-      try{summary=await prepare(host,c,input,row.targetRef);}
+      try{summary=await prepare(host,c,input,entry(row.targetRef));}
       catch(error){
         signal.throwIfAborted();
         const reason=error instanceof Error?error.message:"";
@@ -113,6 +128,7 @@ async function plan(c:Ctx,input:Selection,rows:CatalogItem[],scopeRef:string){
         environmentId:summary.environmentId,policyVersion:summary.policyVersion,executionProfile:summary.executionProfile});
       await host.discard?.(summary.ticketId,project.projectId,signal,project.groupId);
     }
+    await finishChecks();
     if(invalid.length)return rejected();
     const fixed=items.map(({targetRef,binding})=>({targetRef,binding}));
     const binding=digest([info,fixed]);
@@ -122,26 +138,66 @@ async function plan(c:Ctx,input:Selection,rows:CatalogItem[],scopeRef:string){
     return {...info,items,ticketId,binding,expiresAt:new Date(expires).toISOString(),status:"prepared",invalid,invalidCount:0};
   }finally{await host.close();}
 }
-async function readResult(c:Ctx,runId:string) {
-  const run=await c.source.getRun(runId,c.signal,c.project.projectId,c.project.groupId);
+// Read only the authorized project's private partition. A missing entry may be a
+// legacy directory archive, which still needs the source's separate owner check.
+async function localReceipts(c:Ctx) {
+  if(c.remote||c.source.identity.kind!=="local")return;
+  const {source,signal}=c,capability=executionCapabilityFor(source);
+  if(capability.kind!=="local"||!capability.collection?.available())return;
+  const collection=capability.collection;
+  const read=async()=>{
+    const current=await source.readProject(c.project.projectId,signal,c.project.groupId);
+    if(!collection.available()||current.preferenceKey!==c.project.preferenceKey
+      ||projectReference(source,current)!==projectReference(source,c.project)
+      ||current.snapshot.project.id!==c.project.snapshot.project.id)throw Error("project-scope-mismatch");
+    return current;
+  };
+  const project=await read();
+  const rows=new Map<string,McpRun>();
+  try{for(const run of localRunList(source,project))rows.set(run.runId,run);}
+  catch{signal.throwIfAborted();} // A malformed unrelated row must not prevent exact lookup.
+  return {
+    lookup(id:string) {
+      signal.throwIfAborted();
+      const run=rows.get(id);
+      if(!run)return localRun(source,project,id,signal);
+      return {run,async report(){
+        const current=localRun(source,project,run.runId,signal);
+        if(!current)throw Error("report-unavailable");
+        return current.report();
+      }};
+    },
+    async verify(){if((await read()).revision!==project.revision)throw Error("collection-changed");},
+  };
+}
+async function readResult(c:Ctx,runId:string,local?:ReturnType<typeof localRun>) {
+  const run=local?.run??await c.source.getRun(runId,c.signal,c.project.projectId,c.project.groupId);
   if(run.projectId!==c.project.projectId)throw Error("project-scope-mismatch");
-  if(run.state==="ended"&&run.verdict==="cancelled")return {runId:run.runId,reportId:run.reportId,status:"cancelled"};
+  if(run.state==="ended"&&run.verdict==="cancelled")return {runId:run.runId,reportId:run.reportId,reportState:run.reportState,status:"cancelled"};
   if(run.state!=="ended"||run.reportState==="pending")return {runId:run.runId,status:run.state==="unknown"?"unknown":"accepted"};
   if(run.location?.kind==="local" && (run.reportState==="expired" || run.reportState==="not-retained")) {
     return {runId:run.runId,reportId:run.reportId,reportState:run.reportState,status:resultStatus(run.verdict)};
   }
-  const report=await c.source.getReport(run.runId,{},c.signal,c.project.projectId,c.project.groupId);
+  let report;
+  try{report=local?await local.report():await c.source.getReport(run.runId,{},c.signal,c.project.projectId,c.project.groupId);}
+  catch(error){
+    const fresh=await expiredLocalReceipt(c.source,c.project,run,error,c.signal);
+    if(!fresh)throw error;
+    return {runId:fresh.runId,reportId:fresh.reportId,reportState:fresh.reportState,status:resultStatus(fresh.verdict)};
+  }
   if(projectReference(c.source,report.project)!==projectReference(c.source,c.project))throw Error("project-scope-mismatch");
   return {runId:run.runId,reportId:report.reportId,reportState:run.reportState,status:conclusion(report,run.verdict)};
 }
 async function view(c:Ctx,id:string){
   const record=cliBatch(c).batch(id);
+  const receipts=record.children.length?await localReceipts(c):undefined;
   const items=[];
   for(const {runId,index} of record.children){
     const targetRef=record.cfg.targets![index]!.targetRef;
-    try{items.push({targetRef,...await readResult(c,runId)});}
+    try{items.push({targetRef,...await readResult(c,runId,receipts?.lookup(runId))});}
     catch{c.signal.throwIfAborted();items.push({targetRef,runId,status:record.active&&runId.startsWith("intent:")?"accepted":"unknown"});}
   }
+  await receipts?.verify();
   const remaining=record.cfg.targets!.length-items.length;
   const status=!record.intent?(record.cfg.expires<=Date.now()?"expired":"prepared"):
     items.some(r=>r.status==="unknown")?"unknown":items.some(r=>r.status==="accepted")||record.active?"accepted":
@@ -155,47 +211,74 @@ async function execute(c:Ctx,args:{ticketId:string;binding:string;intentId:strin
   if(cfg.binding!==binding||!cfg.targets)throw Error("confirmation-mismatch");
   if(intent)return view(c,id);
   if(cfg.revision!==c.project.revision)throw Error("collection-changed");
-  const host=hostFor(c);
-  let attached=false;
+  const resolve=targetIndex(targetCatalog(c.source,c.project));
+  const {host,finishChecks}=await createMcpCollectionHost(hostOptions(c),c.project,c.signal);
+  let attached=false,heartbeat:NodeJS.Timeout|undefined;
   try{
     // Validate the full fixed list before dispatching even the first child. Recheck bindings at use.
     for(const entry of cfg.targets){
-      const live=await prepare(host,c,cfg,entry.targetRef);
+      const live=await prepare(host,c,cfg,resolve(entry.targetRef));
       if(fixedBinding(live)!==entry.binding)throw Error("collection-changed");
       await host.discard?.(live.ticketId,c.project.projectId,c.signal,c.project.groupId);
     }
+    await finishChecks();
     c.signal.throwIfAborted();
     store.claim(id,intentId,id);
+    c.onDispatch?.({ticketId:id,intentId,projectRef:projectReference(c.source,c.project)});
     store.attach(id,id);attached=true;
-    c.onDispatch?.({ticketId:id,intentId});
+    // File or credential providers can wait longer than the active record's
+    // ten-second lease. Renew throughout dispatch, including pre-admission waits.
+    const lease=new AbortController();
+    const active={...c,signal:AbortSignal.any([c.signal,lease.signal])};
+    heartbeat=setInterval(()=>{
+      if(lease.signal.aborted)return;
+      try{store.stopped(id);}catch(error){lease.abort(error);}
+    },2500);
+    heartbeat.unref();
     for(const [index,entry] of cfg.targets.entries()){
       if(store.stopped(id))break;
-      const live=await prepare(host,c,cfg,entry.targetRef);
+      const live=await prepare(host,active,cfg,resolve(entry.targetRef));
       if(fixedBinding(live)!==entry.binding)throw Error("collection-changed");
       if(store.stopped(id))break;
       const intent="batch-"+digest([id,intentId,index]).slice(0,48);
-      if(store.child(id,index,"intent:"+intent))break;
-      const run=await host.start({ticketId:live.ticketId,intentId:intent,projectId:c.project.projectId,groupId:c.project.groupId},c.signal);
+      // Stop can commit while a credential or agent authorization is pending.
+      // Check cancel and insert the intent atomically before owned.begin or journal.admit.
+      const cancelled=new Error("collection-stopped");
+      let run;
+      try {
+        run=await host.start({ticketId:live.ticketId,intentId:intent,projectId:c.project.projectId,groupId:c.project.groupId},active.signal,
+          ()=>{if(store.child(id,index,"intent:"+intent))throw cancelled;});
+      } catch(error) {if(error===cancelled)break;throw error;}
       const stopped=store.child(id,index,run.runId);
       if(run.location.kind==="agent"){
         // An in-flight acceptance may have been invisible when the stop request was recorded.
         if(stopped)await host.cancel(run.runId,c.signal,c.project.projectId,c.project.groupId);
         continue;
       }
-      let requested=false;
+      const capability=executionCapabilityFor(c.source);
+      let requested=false,poll=0;
       for(;;){
-        if(!requested&&(store.stopped(id)||c.signal.aborted)){
+        if(!requested&&(store.stopped(id)||active.signal.aborted)){
           requested=true;
           await host.cancel(run.runId,new AbortController().signal,c.project.projectId,c.project.groupId);
         }
-        const state=await c.source.getRun(run.runId,requested?new AbortController().signal:c.signal,c.project.projectId,c.project.groupId);
+        const signal=requested?new AbortController().signal:active.signal;
+        signal.throwIfAborted();
+        // Most local cases settle by the first tick. For longer jobs keep the
+        // source's regular scope/liveness checks and cancellation heartbeat.
+        const owned=poll<2&&capability.kind==="local"&&capability.collection?.available()
+          ?localRun(c.source,c.project,run.runId,signal)?.run:undefined;
+        const state=owned??await c.source.getRun(run.runId,signal,c.project.projectId,c.project.groupId);
         if(state.state==="ended"||state.state==="unknown")break;
-        await sleep(100);
+        await sleep(owned&&poll===0?10:100);
+        poll++;
       }
     }
+    lease.signal.throwIfAborted();
   }finally{
-    if(attached)store.detach(id);
-    await host.close();
+    clearInterval(heartbeat);
+    try{if(attached)store.detach(id);}
+    finally{await host.close();}
   }
   return view(c,id);
 }
@@ -214,16 +297,19 @@ export const collectionOperations:Operation[]=[
     }},
   {name:"rerun-preview",access:"read",description:"只选择本项目已失败且仍存在的目标，重核版本和参数后另行批准",input:z.object({...selection,runIds:z.array(ref).min(1).max(500)}),
     async execute(c,args){
-      const current=new Map([...catalog(c.source,c.project,{executable:true})].map(r=>[runTargetKey(resolveTarget(c.source,c.project,r.targetRef!)),r]));
+      const current=new Map([...catalog(c.source,c.project,{executable:true})].map(r=>[runTargetKey(catalogTarget(c.project,r)),r]));
+      const receipts=await localReceipts(c);
       const selected=new Set<CatalogItem>(),skipped:string[]=[],changed:string[]=[];
       for(const id of new Set<string>(args.runIds)){
-        const view=await c.source.getRun(id,c.signal,c.project.projectId,c.project.groupId);
+        const local=receipts?.lookup(id);
+        const view=local?.run??await c.source.getRun(id,c.signal,c.project.projectId,c.project.groupId);
         if(view.projectId!==c.project.projectId)throw Error("project-scope-mismatch");
         const target=view.targetKey&&current.get(view.targetKey);
-        if(!target||view.state!=="ended"||(await readResult(c,id)).status!=="failed"){skipped.push(id);continue;}
+        if(!target||view.state!=="ended"||(await readResult(c,id,local)).status!=="failed"){skipped.push(id);continue;}
         if(view.definitionRevision!==c.project.snapshot.definitionRevision)changed.push(id);
         selected.add(target);
       }
+      await receipts?.verify();
       if(!selected.size)return {status:"empty",skipped,items:[]};
       return {...await plan(c,args,[...selected],"failures:"+digest(args.runIds)),changed,skipped,requiresConfirmation:true};
     }},
@@ -235,7 +321,7 @@ export const collectionOperations:Operation[]=[
       const db=cliBatch(c),record=db.batch(a.ticketId);
       if(!record.intent)throw Error("confirmation-required");
       let requested=db.cancel(a.ticketId);
-      const host=hostFor(c);
+      const host=createMcpExecutionHost(hostOptions(c));
       try{
         if(record.cfg.location.kind==="agent")for(const row of db.batch(a.ticketId).children){
           if(requested&&row.runId.startsWith("intent:"))continue;

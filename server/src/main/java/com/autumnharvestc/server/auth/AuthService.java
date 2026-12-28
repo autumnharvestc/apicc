@@ -137,9 +137,10 @@ public class AuthService {
         String plainToken=tokenService.issue();
         Instant now=Instant.now();
         Instant expiresAt=now.plus(tokenTtl);
+        String sessionId=java.util.UUID.randomUUID().toString();
         tokens.insert(new TokenRecord(tokenService.sha256Hex(plainToken),account.id(),expiresAt,false,now,
-                java.util.UUID.randomUUID().toString(),device,method));
-        return new LoginResponse(plainToken,expiresAt,UserView.of(account));
+                sessionId,device,method));
+        return new LoginResponse(plainToken,expiresAt,UserView.of(account),sessionId.replace("-","").substring(0,12));
     }
 
     @Transactional

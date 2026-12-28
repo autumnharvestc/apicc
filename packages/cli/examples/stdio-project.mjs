@@ -42,6 +42,10 @@ async function* pages(read) {
     cursor=page.nextCursor;
   }while(cursor);
 }
+function review(runId,reason) {
+  console.error(reason,"请在原项目中用 --run",runId,"回查，不要重新提交。");
+  process.exitCode=2;
+}
 async function main() {
   await client.connect(transport);
   const sdk=createPlatform(mcpTransport(client));
@@ -72,16 +76,39 @@ async function main() {
       return;
     }
     console.log("提交意图",args.intent);
-    const run=await project.start(ticket.ticketId,args.intent);
-    runId=run.runId;
-    console.log("运行编号",runId);
+    try {
+      runId=(await project.start(ticket.ticketId,args.intent)).runId;
+    } catch {
+      return review("intent:"+args.intent,"提交回执未确认。");
+    }
   }
-  const done=await project.wait(runId,{timeoutMs:60000});
-  if(done.state!=="ended")throw new Error("执行结果待核对，请保留运行编号");
-  const report=await project.report(runId);
-  const summary=report.items[0];
-  if(!summary)throw new Error("当前没有可读取的报告");
-  console.log("结果",runId,summary.kind,"通过",summary.passed,"失败",summary.failed,...(summary.skipped===undefined?[]:["跳过",summary.skipped]));
-  if(summary.failed>0)process.exitCode=1;
+  console.log("运行编号",runId);
+  let done;
+  try { done=await project.wait(runId,{timeoutMs:60000}); }
+  catch { return review(runId,"等待超时或查询失败。"); }
+  if(done.state!=="ended")return review(runId,"执行状态尚未确认。");
+  const stopped=["failed","cancelled","aborted","skipped"];
+  if(stopped.includes(done.verdict)) {
+    console.error("执行未通过",done.verdict);
+    process.exitCode=1;
+    return;
+  }
+  if(done.reportState==="expired")return review(runId,"报告已到期。");
+  if(done.reportState!=="archived")return review(runId,"报告未归档。");
+  let report;
+  try { report=await project.report(runId); }
+  catch { return review(runId,"报告读取失败。"); }
+  const summary=report.items?.[0];
+  if(report.state!=="collected" || !summary)return review(runId,"尚未采集完整统计。");
+  const {total,passed,failed,skipped=0}=summary;
+  if(stopped.includes(summary.verdict) || (Number.isSafeInteger(failed) && failed>0)) {
+    console.error("报告未通过",summary.verdict??"failed");
+    process.exitCode=1;
+    return;
+  }
+  if([done.verdict,summary.verdict].some(value=>value!==undefined && value!=="passed")
+      || !Number.isSafeInteger(total) || total<=0 || passed!==total || failed!==0 || skipped!==0)
+    return review(runId,"没有完整一致的通过记录。");
+  console.log("结果",runId,"通过",passed,"失败",failed,"跳过",skipped);
 }
 try { await main(); } finally { await client.close(); }

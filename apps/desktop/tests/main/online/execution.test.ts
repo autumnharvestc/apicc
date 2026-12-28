@@ -1139,7 +1139,7 @@ describe("online execution main boundary", () => {
     const server = createServer((request, response) => { response.setHeader('content-type', 'text/plain'); response.end(request.headers['x-online-plugin'] ?? 'builtin-only'); });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('fixture listener not ready');
-    const manifest = { manifestVersion: 1, id: 'example.online', name: 'online-fixture', version: '1.0.0', apiVersion: 1, engines: { apicc: '>=0.1.0 <0.2.0' }, entry: './index.js', capabilities: ['protocol'], contributions: [{ kind: 'protocol', id: 'example.online/protocol.http' }] };
+    const manifest = { manifestVersion: 1, id: 'example.online', name: 'online-fixture', version: '1.0.0', apiVersion: 1, engines: { apicc: '>=0.1.0 <0.2.0 || 0.1.1-alpha' }, entry: './index.js', capabilities: ['protocol'], contributions: [{ kind: 'protocol', id: 'example.online/protocol.http' }] };
     mkdirSync(join(directory, 'plugin')); mkdirSync(join(directory, '.apicc'));
     writeFileSync(join(directory, 'plugin', 'package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, type: 'module' }));
     writeFileSync(join(directory, 'plugin', 'apicc-plugin.json'), JSON.stringify(manifest));

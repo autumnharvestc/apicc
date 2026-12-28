@@ -64,7 +64,12 @@ export class CliMachineOutput {
   fail(error: unknown) {
     if (error instanceof CommanderError && error.exitCode === 0) return;
     if (this.dispatched) {
-      this.set({ status: "unknown", data: this.reference, error: { code: "outcome_unknown", message: "执行结果尚未确认，请核对原运行，勿重复提交。" } });
+      // A denied receipt read can follow a successful write. Keep the submitted
+      // reference and never infer a safe replay from a later permission failure.
+      const message = error instanceof CliInputError && error.code === "forbidden"
+        ? "当前权限不足，原操作结果尚未确认。请核对项目权限和原记录，勿重复提交。"
+        : "执行结果尚未确认，请核对原运行，勿重复提交。";
+      this.set({ status: "unknown", data: this.reference, error: { code: "outcome_unknown", message } });
       return;
     }
     const detail = error instanceof CliInputError ? { code: error.code, message: error.message }

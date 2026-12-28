@@ -1,6 +1,7 @@
 {
   "name": "@apicc/desktop",
-  "version": "0.1.0",
+  "license": "MIT",
+  "version": "0.1.1-alpha",
   "private": true,
   "description": "开源、本地优先的 API 全生命周期平台（接口定义 · 调试 · 测试 · 设计导出）",
   "author": "autumnharvestc",
@@ -16,10 +17,11 @@
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:preload": "vite build --config vite.preload.config.ts",
     "build": "pnpm typecheck && pnpm typecheck:vue && pnpm build:renderer && pnpm build:electron && pnpm build:preload",
-    "dev": "pnpm build && electron .",
+    "prepare:electron": "node scripts/prepare-electron.mjs",
+    "dev": "pnpm prepare:electron && pnpm build && electron .",
     "gen:icon": "node scripts/gen-icon.mjs",
     "build:dependencies": "pnpm -C ../../packages/plugin-sdk build && pnpm -C ../../packages/core build && pnpm -C ../../packages/execution build && pnpm -C ../share-viewer build",
-    "dist:dir": "pnpm build:dependencies && pnpm build && electron-builder --dir",
+    "dist:dir": "pnpm prepare:electron && pnpm build:dependencies && pnpm build && electron-builder --dir",
     "smoke:dir": "node scripts/smoke-dir.mjs",
     "test": "vitest run"
   },

@@ -21,7 +21,7 @@ export interface OperationContext {
   credentialPrivateRoot?:string;
   networkPrivateRoot?:string;
   syncOrigins?:readonly string[];
-  onDispatch?(ref?:{runId?:string;intentId?:string;ticketId?:string;proposalId?:string}):void;
+  onDispatch?(ref?:{runId?:string;intentId?:string;ticketId?:string;proposalId?:string;projectRef?:string}):void;
   writeArtifact?:(name:string,bytes:Uint8Array)=>Promise<void>;
   readSecret?:()=>Promise<string>;
   pluginsEnabled?:boolean;

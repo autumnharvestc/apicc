@@ -8,7 +8,7 @@ import { createHttpImportProject } from "../src/httpImport.js";
 
 const demoManifest: PluginManifestV1 = {
   manifestVersion: 1, id: "example.demo", name: "apicc-plugin-demo", version: "0.1.0",
-  apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0" }, entry: "./dist/index.js",
+  apiVersion: 1, engines: { apicc: ">=0.1.0 <0.2.0 || =0.1.1-alpha" }, entry: "./dist/index.js",
   capabilities: ["assert"],
   contributions: [{ kind: "assert", id: "example.demo/assert.has-field" }],
 };
@@ -45,12 +45,18 @@ describe("SDK author contracts", () => {
     const plugin=definePlugin({manifest:demoManifest,setup(ctx){setupCount++;ctx.register(demoAssert);}});
     const run=(hostVersion:string,staticManifest:unknown=demoManifest)=>checkPluginContract(plugin,{hostVersion,staticManifest});
     expect(run("0.2.0").problems[0]?.code).toBe("host_incompatible");
+    for (const hostVersion of ["0.1.1-beta", "0.1.1-alpha.1", "0.1.2-alpha"])
+      expect(run(hostVersion).problems[0]?.code).toBe("host_incompatible");
+    const legacy={...demoManifest,engines:{apicc:">=0.1.0 <0.2.0"}};
+    expect(checkPluginContract({...plugin,manifest:legacy},{hostVersion:"0.1.1-alpha"}).problems[0]?.code).toBe("host_incompatible");
     expect(run("0.1.0",{...demoManifest,version:"0.1.1"}).problems[0]?.code).toBe("manifest_mismatch");
     expect(run("0.1.0",{...demoManifest,apiVersion:2}).problems[0]?.path).toBe("manifest.apiVersion");
     expect(checkPluginContract({...plugin,manifest:{...demoManifest,engines:{apicc:"abc"}}}).ok).toBe(false);
     expect(setupCount).toBe(0);
     expect(run("0.1.0",{...demoManifest}).ok).toBe(true);
     expect(setupCount).toBe(1);
+    expect(run("0.1.1-alpha").ok).toBe(true);
+    expect(run("0.1.1").ok).toBe(true);
   });
   it("collects a real assertion that distinguishes present and missing fields", () => {
     const check = checkPluginContract(definePlugin({

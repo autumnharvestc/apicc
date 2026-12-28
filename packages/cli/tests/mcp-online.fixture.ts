@@ -21,6 +21,8 @@ export async function onlineFixture() {
   const deps: McpProfileDeps = { mcpHomeDir: home, mcpEnv: {}, mcpKeyringEntry: (_service, account) => ({ async getPassword() { return vault.get(account); }, async setPassword(value) { vault.set(account, value); }, async deleteCredential() { return vault.delete(account); } }), mcpFetch: async (url, init) => {
     const address = String(url); requests.push({ url: address, method: init?.method ?? "GET", authorization: new Headers(init?.headers).get("authorization") });
     if (address.endsWith("/auth/login")) return Response.json({ token: "ONLINE_SYNTHETIC_MEMBER", expiresAt: "2099-01-01T00:00:00Z", user: { id: "7", username: "member", displayName: "member", role: "USER" } });
+    if (address.endsWith("/workspaces/1/projects")) return Response.json([{ id: "3", groupId: "2", name: "online-project" }]);
+    if (address.endsWith("/workspaces/1/projects/3/access")) return Response.json({ member: true, accountEnabled: true, effectiveRole: "EDITOR" });
     if (address.endsWith("/me")) return Response.json(meStatus === 200 ? { id: "7", username: "member", displayName: "member", role: "USER" } : { code: "unauthorized" }, { status: meStatus });
     if (address.endsWith("/ai/preview")) return Response.json({mode:"personal",revision:"d".repeat(64),target:""});
     if (address.endsWith("/assets")) return Response.json(assets);

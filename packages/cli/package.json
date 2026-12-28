@@ -1,8 +1,9 @@
 {
   "name": "@apicc/cli",
-  "version": "0.1.0",
+  "license": "MIT",
+  "version": "0.1.1-alpha",
   "type": "module",
-  "files": ["dist"],
+  "files": ["dist", "examples/stdio-project.mjs", "LICENSE", "NOTICE"],
   "bin": {
     "apicc": "./dist/bin.js"
   },

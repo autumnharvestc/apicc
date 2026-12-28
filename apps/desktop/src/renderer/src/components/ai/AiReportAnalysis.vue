@@ -7,9 +7,10 @@ import { aiFactRows, aiFactTitle, aiProgramFacts } from '../../ai/presentation.j
 import { reportLimitations } from '../../ai/reportLimitations.js';
 import { computed, onMounted, ref } from 'vue';
 import AiFindings from './AiFindings.vue';
-const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: 'report-analysis' }>; canLocate?: (id: string, index?:number) => boolean; location?: 'local' | 'agent' }>();
+const props = defineProps<{ result: Extract<AiBusinessResultDto, { purpose: 'report-analysis' }>; canLocate?: (id: string, index?:number) => boolean; returnedEvidenceId?: string; location?: 'local' | 'agent' }>();
 const facts = computed(() => aiProgramFacts(props.result.evidence, props.result.analysis.observedFacts));
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const closedReport = computed(() => locale.value === 'en' ? 'The original report view is closed.' : '原报告视图已关闭。');
 const limitations = computed(() => reportLimitations(props.result.analysis.limitations, props.result.evidence, t));
 const reportRoot = ref<HTMLElement>();
 onMounted(() => reportRoot.value?.focus({ preventScroll: true }));
@@ -45,6 +46,8 @@ const isComparison = (fact: AiEvidence) => fact.kind === 'comparison';
           <span v-if="isComparison(fact)" class="ai-capsule is-info">{{ t('ai.factKinds.comparison') }}</span>
           <span class="ai-head-spacer"></span>
           <button v-if="canLocate?.(fact.id)" class="ai-btn-ghost" @click="$emit('locate', fact.id)">{{ citation(fact.id) }}</button>
+          <button v-else-if="returnedEvidenceId === fact.id" type="button" class="ai-btn-ghost" disabled
+            :title="closedReport" :aria-label="citation(fact.id) + ' · ' + closedReport">{{ citation(fact.id) }}</button>
           <details><summary>{{ t('ai.evidence') }}</summary><span class="evidence-ref">{{ fact.id }} · {{ fact.location }}</span></details>
         </div>
         <p v-if="fact.state !== 'collected' || fact.value === null" class="ai-fact-notice">{{ t('ai.notCollected') }}</p>

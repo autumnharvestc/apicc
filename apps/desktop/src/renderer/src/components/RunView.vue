@@ -134,7 +134,10 @@ async function selectObservation(record: Record<string, any>) {
         {{ t(active.stopping ? "runImprovements.stopping" : "runImprovements.active") }}
         <RunElapsed :start="active.started"/>
         <button v-if="pane==='launch'" class="btn-secondary" @click="pane='records'">{{ t("runRecords.details") }}</button>
-        <button v-if="launcher?.canCancel" type="button" class="btn-secondary" data-testid="launch-cancel" @click="launcher?.cancel()">{{ label("cancel") }}</button>
+        <button v-if="launcher?.canCancel || launcher?.ownWorkflow" type="button" class="btn-secondary"
+          data-testid="launch-cancel" :disabled="!launcher?.canCancel" @click="launcher?.cancel()">
+          {{ active.kind === "workflow" ? t("wf.control.stop") : label("cancel") }}
+        </button>
       </div>
       <div v-if="rerunning && pane === 'launch' && projectLocator" class="running" role="status">
         <strong>{{ t("caseEvidence.rerunning") }}</strong>

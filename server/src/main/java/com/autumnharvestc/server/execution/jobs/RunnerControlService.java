@@ -35,6 +35,8 @@ public class RunnerControlService {
         String serverId=properties.requireControlBaseUrl();
         if(nodes.require(agent,true).revoked())throw error(UNAUTHORIZED,"unauthorized","代理身份已撤销");
         if(value==null||!Objects.equals(value.protocolVersion(),1L))bad("运行协议版本无效");
+        if(!String.valueOf(agent).equals(value.agentId()))
+            throw error(CONFLICT,"agent_identity_mismatch","配置的节点编号与认证身份不符，请核对节点编号和身份文件");
         opaque(value.sessionId());hash(value.coreBuildId());hash(value.scriptApiId());opaque(value.nodeVersion());opaque(value.v8Version());opaque(value.runtimeCompatibilityId());
         String script="ef00a81f74f7fc3bf22ad4ba46d4c0f27182e03283cdafd65f2f1628d6e99f85";
         if(!value.nodeVersion().equals("22.19.0")||!value.v8Version().equals("12.4.254.21-node.29")||!value.scriptApiId().equals(script)||!value.runtimeCompatibilityId().equals("node-"+value.nodeVersion()+"-v8-"+value.v8Version()+"-script-"+script))throw error(CONFLICT,"runtime_unsupported","运行时组合未经兼容验证");
@@ -49,9 +51,13 @@ public class RunnerControlService {
         }
         if(jdbc.update("UPDATE execution_agent_runtime SET session_id=?,description_json=? WHERE agent_id=?",value.sessionId(),repo.encode(value),agent)==0)jdbc.update("INSERT INTO execution_agent_runtime(agent_id,session_id,description_json) VALUES(?,?,?)",agent,value.sessionId(),repo.encode(value));
         if(Objects.equals(configs.configurationForDelivery(agent).get("configVersion"),state.configVersion()))configs.acknowledge(agent,state.configVersion(),state.appliedConfigVersion(),state.pendingFields(),state.restartRequiredFields());
-        return Map.of("registered",true,"sessionId",value.sessionId(),"serverId",serverId,"configuration",configs.configurationForDelivery(agent));
+        return Map.of("registered",true,"agentId",String.valueOf(agent),"sessionId",value.sessionId(),"serverId",serverId,"configuration",configs.configurationForDelivery(agent));
     }
-    private JsonNode runtimeDescription(long agent){return jdbc.query("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",(r,n)->repo.parse(r.getString(1)),agent).stream().findFirst().orElseThrow(()->error(CONFLICT,"runtime_required","代理尚未登记实际运行身份"));}
+    private JsonNode runtimeDescription(long agent){
+        return jdbc.query("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",(r,n)->repo.parse(r.getString(1)),agent)
+            .stream().findFirst().filter(row->String.valueOf(agent).equals(row.path("agentId").textValue()))
+            .orElseThrow(()->error(CONFLICT,"runtime_required","代理须按当前节点编号重新登记实际运行身份"));
+    }
     private JsonNode assertRuntime(JobRepo.Job job){
         var actual=runtimeDescription(job.agent());var task=job.task();var capabilities=new HashSet<String>();actual.path("capabilities").forEach(value->capabilities.add(value.asText()));
         if(!task.path("requiredCoreBuildId").asText().equals(actual.path("coreBuildId").asText())||!task.path("runtimeCompatibilityId").asText().equals(actual.path("runtimeCompatibilityId").asText()))throw error(CONFLICT,"runtime_mismatch","任务需要的运行身份与实际代理不符");

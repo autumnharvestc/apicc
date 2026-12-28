@@ -67,8 +67,9 @@ public class ProjectExecutionView {
         var runtime=jdbc.query("SELECT description_json FROM execution_agent_runtime WHERE agent_id=?",(r,n)->repo.decode(r.getString(1),new TypeReference<Map<String,Object>>(){}),agent);
         var control=jdbc.query("SELECT session_id,last_seen FROM execution_agent_control_state WHERE agent_id=?",(r,n)->Map.of("sessionId",r.getString(1),"seen",r.getObject(2,OffsetDateTime.class)),agent);
         OffsetDateTime seen=control.isEmpty()?null:(OffsetDateTime)control.getFirst().get("seen");result.put("lastSeenAt",seen==null?null:seen.toInstant().toString());
-        String availability=runtime.isEmpty()?"runtime-missing":"disconnected";
-        if(!runtime.isEmpty()){
+        boolean registered=!runtime.isEmpty() && String.valueOf(agent).equals(runtime.getFirst().get("agentId"));
+        String availability=registered?"disconnected":"runtime-missing";
+        if(registered){
             result.put("runtime",runtime.getFirst());
             var values=configs.agentValues(agent);
             if(seen!=null&&Objects.equals(control.getFirst().get("sessionId"),runtime.getFirst().get("sessionId")))availability=seen.toInstant().plusMillis(((Number)values.get("offlineAfterMs")).longValue()).isAfter(Instant.now())?"available":"stale";

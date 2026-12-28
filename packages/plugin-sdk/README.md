@@ -1,6 +1,6 @@
 # @apicc/plugin-sdk
 
-apicc 本机插件的公开 SDK，包版本 0.1.0、API 主版本 1。当前宿主产品版本为 0.1.0；插件通过静态清单 `engines.apicc` 单独声明宿主兼容范围。这三个版本各有用途，不能互相替代。
+apicc 本机插件的公开 SDK，包版本 0.1.1-alpha、API 主版本 1。当前宿主产品版本为 0.1.1-alpha。插件通过静态清单 `engines.apicc` 单独声明宿主兼容范围。这三个版本各有用途，不能互相替代。
 
 本包不导入或重新导出 Core、Electron 或内部资源句柄。Node.js 要求 >=22.19.0。作者自检入口按宿主相同的 semver 规则核对版本。
 
@@ -10,14 +10,15 @@ SDK 首版仅使用本地 tarball；不会自动安装或发布到 npm。在 api
 
 ```powershell
 pnpm -C packages/plugin-sdk build
-pnpm -C packages/plugin-sdk pack --pack-destination ../../local/f7a-author-sdk-20261023
+pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.1-alpha.tgz).Path
 apicc create-plugin apicc-plugin-demo --dir C:/your/author-projects
 ```
 
 在生成的作者工程中安装实际 tarball 的绝对路径，然后构建、自检：
 
 ```powershell
-pnpm add -D "C:/path/to/apicc/local/f7a-author-sdk-20261023/apicc-plugin-sdk-0.1.0.tgz"
+pnpm add -D "$sdk"
 pnpm install
 pnpm build
 pnpm test
@@ -29,7 +30,7 @@ pnpm test
 
 `@apicc/plugin-sdk` 导出纯 DTO 类型、`definePlugin`、`validatePluginManifest`、`validatePluginConfig` 和 `validatePluginContribution`。V1 贡献类型为 protocol、auth、assert、importer、reporter；既有 scriptEngine/storage 试验 API 不属于 SDK V1。
 
-`@apicc/plugin-sdk/testing` 提供 `checkPluginContract`。传入解析后的 `staticManifest` 以及目标 `hostVersion`，会在 setup 前核对静态声明和宿主版本，默认宿主版本为 0.1.0。然后执行同步 setup，校验声明与注册是否对应，返回收集到的贡献供作者测试。
+`@apicc/plugin-sdk/testing` 提供 `checkPluginContract`。传入解析后的 `staticManifest` 以及目标 `hostVersion`，会在 setup 前核对静态声明和宿主版本，未传宿主版本时按当前安装的 SDK 包版本检查。然后执行同步 setup，校验声明与注册是否对应，返回收集到的贡献供作者测试。
 
 `@apicc/plugin-sdk/importer` 公开 `createHttpImportProject(input: HttpImportInputV1)`，可从项目名称、模块名称、具名请求的 HTTP 方法和绝对地址生成草稿项目。地址仅接受 HTTP(S) 来源与路径。作者可以读取 `diagnostics[].path` 定位原输入，宿主对最终项目另做完整结构与引用检查。示例见 `examples/plugin-sdk-v1`。
 

@@ -112,7 +112,16 @@ describe("project stress workbench", () => {
     expect(s.running).toBe(true); expect(s.planName).toBe('latest'); expect(s.savedPlanId).toBe('latest');
     expect(s.plan!.target).toEqual({ kind: 'workflow', workflowId: 'latest' });
     const report = stressV2Report(); report.projectId = f.projectLocator.projectId; report.target = saved('latest').plan.target; report.plan = saved('latest').plan;
+    const archived = { ...report, runId: "10000000-0000-4000-8000-000000000099" };
+    let deliverArchive!: () => void;
+    f.api.stressRunsGet = () => new Promise(resolve => {
+      deliverArchive = () => resolve({ kind: "stress", report: archived });
+    });
+    const reading = s.openStressReport("previous.json");
     finish({ ok: true, kind: 'plan', runId: report.runId, report }); await running;
+    deliverArchive(); await reading;
+    expect(s.planReport).toEqual(report);
+    expect(s.planFile).toBeNull();
   });
   it("binds only matching invocation/target progress and holds stopping through cleanup, then fences ABA and project changes", async () => {
     const f = await contractAssetFixture();

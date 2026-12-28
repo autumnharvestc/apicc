@@ -12,6 +12,7 @@ import { runAgentControl } from "./transport/control.js";
 import { equal } from "./invocationContext.js";
 import { runResultOutbox, type ArchiveReceipt } from "./outbox.js";
 import type { PendingReport } from "./ledger.js";
+import { registerAtStartup, TransferTimeout, type RegistrationRetry } from "./registration.js";
 
 async function boundedJSON(response: Response, maximum: number): Promise<unknown> {
   const reader = response.body?.getReader(); if (!reader) throw new Error("Empty data response");
@@ -26,12 +27,18 @@ export function createAgentDataClient(options: { baseUrl: string; token: () => P
     async request(path: string, method: string, body: BodyInit | undefined, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
       signal.throwIfAborted(); const controller = new AbortController(); const abort = () => controller.abort(signal.reason);
       signal.addEventListener("abort", abort, { once: true }); if (signal.aborted) abort();
-      const timeout = setTimeout(() => controller.abort(new Error("Data transfer deadline")), options.config().transferTimeoutMs);
+      const timeout = setTimeout(() => controller.abort(new TransferTimeout("Data transfer deadline")), options.config().transferTimeoutMs);
       try {
         const response = await options.fetch(`${base}/${path}`, { method, body, headers: { authorization: `Bearer ${await options.token()}`, ...headers }, signal: controller.signal, redirect: "error", cache: "no-store" });
-        if (!response.ok) throw new ExecutionHttpError(response.status);
+        if (!response.ok) {
+          await response.body?.cancel().catch(()=>undefined);
+          throw new ExecutionHttpError(response.status);
+        }
         // Complete the body under this data deadline; callers receive a buffered response.
         const maximum = options.config().inputCacheBytes; const json = await boundedJSON(response, maximum); return Response.json(json);
+      } catch (error) {
+        if (controller.signal.reason instanceof TransferTimeout) throw controller.signal.reason;
+        throw error;
       } finally { clearTimeout(timeout); signal.removeEventListener("abort", abort); }
     },
     async inputs(task: TaskEnvelopeV1, signal: AbortSignal) { const response = await this.request(`runner/jobs/${task.jobId}/inputs?executionId=${task.executionId}`, "GET", undefined, {}, signal); return ExecutionInputsSchema.parse(await response.json()); },
@@ -41,11 +48,14 @@ export function createAgentDataClient(options: { baseUrl: string; token: () => P
 }
 
 /** Production assembly always opens the durable ledger; initialization never falls back to memory. */
-export async function bootstrapAgent(deployment: AgentDeployment, signal: AbortSignal, hooks: { fetch?: typeof fetch; onSettled?: (result: SettledExecution) => void } = {}): Promise<void> {
+export async function bootstrapAgent(deployment: AgentDeployment, signal: AbortSignal, hooks: { fetch?: typeof fetch; onSettled?: (result: SettledExecution) => void; onRegistrationRetry?: (notice: RegistrationRetry) => void } = {}): Promise<void> {
   await mkdir(deployment.dataDirectory, { recursive: true });
   const identity = await readBuildIdentity(); const sessionId = randomUUID();
   const compatibility = runtimeCompatibilityIdForRuntime(process.versions.node, process.versions.v8, identity.scriptApiId);
-  const token = async () => { const value = (await readFile(deployment.tokenFile, "utf8")).trim(); if (!value || /[\r\n]/.test(value)) throw new Error("Agent identity file is invalid"); return value; };
+  // A mount replacement must not switch the identity used by an already registered session.
+  const credential = (await readFile(deployment.tokenFile, "utf8")).trim();
+  if (!credential || /[\r\n]/.test(credential)) throw new Error("Agent identity file is invalid");
+  const token = async () => credential;
   const ca = deployment.trustedCaFile ? await readFile(deployment.trustedCaFile, "utf8") : undefined;
   const dispatcher = ca ? new Agent({ connect: { ca, rejectUnauthorized: true } }) : undefined;
   // Dispatcher handlers must come from the same installed HTTP implementation.
@@ -69,8 +79,8 @@ export async function bootstrapAgent(deployment: AgentDeployment, signal: AbortS
     if (registration) return registration;
     const state = supervisor.configurationState(); const key = JSON.stringify(state); if (key === registrationState) return;
     registration = (async () => {
-      const result = await data.runtime({ protocolVersion: 1, sessionId, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId: compatibility, capabilities: identity.capabilities, configuration: state }, signal);
-      if (!result.registered || result.sessionId !== sessionId || canonicalControlBaseUrl(result.serverId) !== deployment.baseUrl) throw new Error("Control service identity or runtime registration mismatch");
+      const result = await data.runtime({ protocolVersion: 1, agentId: deployment.agentId, sessionId, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, nodeVersion: process.versions.node, v8Version: process.versions.v8, runtimeCompatibilityId: compatibility, capabilities: identity.capabilities, configuration: state }, signal);
+      if (!result.registered || result.agentId !== deployment.agentId || result.sessionId !== sessionId || canonicalControlBaseUrl(result.serverId) !== deployment.baseUrl) throw new Error("Control service identity or runtime registration mismatch");
       if (result.configuration.configVersion !== state.configVersion || !equal(result.configuration.config, supervisor.currentConfig)) supervisor.applyConfig(result.configuration.config, result.configuration.configVersion);
       config = supervisor.currentConfig; registrationState = key;
     })();
@@ -82,7 +92,10 @@ export async function bootstrapAgent(deployment: AgentDeployment, signal: AbortS
     const aborted = new Promise<false>(resolve => { stopReady = () => resolve(false); lanes.signal.addEventListener("abort", stopReady, { once: true }); if (lanes.signal.aborted) stopReady(); });
     try { if (!await Promise.race([supervisor.ready.then(() => true), aborted]) || lanes.signal.aborted) return; }
     finally { lanes.signal.removeEventListener("abort", stopReady); }
-    await register(); await register();
+    await registerAtStartup(register,signal,config,hooks.onRegistrationRetry);
+    if(signal.aborted)return;
+    await registerAtStartup(register,signal,config,hooks.onRegistrationRetry);
+    if(signal.aborted)return;
     await Promise.all([
       runAgentControl({ supervisor, transport, heartbeat: (input, signal) => transport.heartbeat(input, signal), sessionId, beforeExchange: async () => { config = supervisor.currentConfig; await register(); } }, lanes.signal),
       runResultOutbox({ config: () => supervisor.currentConfig, reports: () => supervisor.pendingReports(), upload: (report, signal) => data.upload(report, signal), acknowledge: (executionId, receipt) => supervisor.acknowledgeReport(executionId, receipt) }, lanes.signal),

@@ -44,7 +44,7 @@ import type { CollectionLaunchInput } from "../shared/collection-launch.js";
 import { previewCollectionLaunch } from "./collectionLaunch.js";
 import { createDebugController } from "./debugController.js";
 import { createDesktopDebugHistoryStore } from "./debugHistory.js";
-import { listRuns, readRun, readScopedStressRun, listScopedStressRuns } from "./runs.js";
+import { listWorkspaceRuns, readRun, readScopedStressRun, listScopedStressRuns } from "./runs.js";
 import { createStressPlanRepository } from "./stressPlans.js";
 import { preflightStressPlan } from "./stressPreflight.js";
 import { compareStressReports, renderStressHtml } from "@apicc/core";
@@ -157,9 +157,12 @@ export function createIpcDeps(options: IpcDepsOptions) {
       else localActivities.delete(root);
     };
   }
-  function stressProject(scope: ProjectLocator): string {
+  function stressProjectRoot(scope: ProjectLocator): string {
     if (!session.root || !session.locateProject(scope)) throw new Error("未找到当前压测项目");
-    return realpathSync(session.root);
+    return session.root;
+  }
+  function stressProject(scope: ProjectLocator): string {
+    return realpathSync(stressProjectRoot(scope));
   }
   type SessionContext = ReturnType<Session["captureDraftWriteContext"]>;
   type Receipt = { value: unknown; committed: boolean; beforeWorkspace: NonNullable<Session["workspace"]>; context: SessionContext; addedDefinitionFiles: string[] };
@@ -992,7 +995,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return result satisfies IpcResultMap[typeof IpcChannel.DebugHistoryReplay];
       }
       // 运行频道（任务 6）：run:collection 走完整 Runner 并固定落盘 .apicc/runs；
-      // runs:list/get 读历史（目录不存在/文件损坏已在 runs.ts 侧降级为 []/null）。
+      // runs:list 仅缺目录返回空，目录读取失败由 runs.ts 转为固定错误。单条损坏仍独立跳过。
       // registry 注入插件运行时（M7-B 任务 2）：插件协议/认证/断言/脚本在运行频道可选。
       case IpcChannel.CancelCollection: {
         const current = collectionsInFlight.get(requireOwner(owner))?.get(collectionKey(a[0] as RunCollectionInput));
@@ -1032,7 +1035,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.RunsList: {
         if (!session.root) throw new Error("尚未打开工作区");
-        return listRuns(workspaceRunsDir(session.root)) satisfies Array<RunSummaryDTO | StressRunSummaryDTO>;
+        return listWorkspaceRuns(session.root) satisfies Array<RunSummaryDTO | StressRunSummaryDTO>;
       }
       case IpcChannel.RunsGet: {
         if (!session.root) throw new Error("尚未打开工作区");
@@ -1056,7 +1059,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         if (!located || !session.revision) throw new Error("未找到当前压测项目");
         return preflightStressPlan(located.project, plan, session.revision);
       }
-      case IpcChannel.StressRunsList: { const [scope] = a as IpcArgsMap[typeof IpcChannel.StressRunsList]; return listScopedStressRuns(stressProject(scope), scope); }
+      case IpcChannel.StressRunsList: { const [scope] = a as IpcArgsMap[typeof IpcChannel.StressRunsList]; return listScopedStressRuns(stressProjectRoot(scope), scope); }
       case IpcChannel.StressRunsGet: { const [scope, file] = a as IpcArgsMap[typeof IpcChannel.StressRunsGet]; return { kind: 'stress' as const, report: readScopedStressRun(stressProject(scope), scope, file) }; }
       case IpcChannel.StressPlansGet: { const [scope, id] = a as IpcArgsMap[typeof IpcChannel.StressPlansGet]; return createStressPlanRepository(stressProject(scope)).get(scope, id); }
       case IpcChannel.StressPlansSave: {
