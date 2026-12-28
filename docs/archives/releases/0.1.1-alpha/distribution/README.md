@@ -2,6 +2,37 @@
 
 本目录适用于 Windows x64 客户端和 Linux amd64 服务。核对维护者另行提供的 RELEASE.json 摘要后，再按清单逐文件检查 SHA-256。候选目录本身不构成正式发布或签名。
 
+## Windows 首次接收
+
+向交付维护者索取完整的 `apicc` 目录，另从可信渠道取得版本、完整提交号和 `RELEASE.json` 的 SHA-256。不要把同一下载目录里给出的摘要当作独立凭据。当前 Windows 客户端是未签名的目录版。若组织要求已签名程序，请先联系维护者，不要绕过系统或组织策略。
+
+解压到新的短路径，工作区放在程序目录外。请从维护者另行核准的说明中取得下方命令。若只有随包说明，请在可信的 PowerShell 7 中进入解压目录，先用内置的 Get-FileHash 手工核对 RELEASE.json 的 SHA-256，再核对 README.md 与已核准清单中同名项的摘要。两者都匹配后才可复制命令，在同一目录执行。检查完成前不要启动包内程序。期间不要修改目录。以下步骤核对所有随附文件，不检查多出的空目录，出现报错就停用这份副本，重新取得完整目录。
+
+~~~powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  $revision = (Read-Host '维护者给出的 40 位提交号').Trim()
+  $anchor = (Read-Host '维护者给出的清单 SHA-256').Trim()
+  if ($revision -notmatch '^[0-9a-f]{40}$' -or $anchor -notmatch '^[0-9a-f]{64}$') { throw '输入格式错误' }
+  $root = Get-Item -LiteralPath .
+  $items = @(Get-ChildItem -LiteralPath . -Force -Recurse)
+  if (@($root) + $items | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) { throw '请使用无链接的独立目录' }
+  if ((Get-FileHash -LiteralPath RELEASE.json -Algorithm SHA256).Hash -ne $anchor) { throw '清单摘要不符' }
+  $m = Get-Content -Raw -LiteralPath RELEASE.json | ConvertFrom-Json -AsHashtable
+  if ($m.version -cne '0.1.1-alpha' -or $m.revision -ne $revision) { throw '版本或提交不符' }
+  $files = @($items | Where-Object { !$_.PSIsContainer })
+  if ($files.Count -ne ($m.files.Count + 1)) { throw '文件数量不符' }
+  foreach ($f in $files) {
+    $name = [IO.Path]::GetRelativePath($root.FullName, $f.FullName).Replace('\', '/')
+    if ($name -ceq 'RELEASE.json') { continue }
+    $expected = $m.files[$name]
+    if (!$expected -or $f.Length -ne $expected.bytes -or
+        (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -ne $expected.sha256) { throw "请核对 $name" }
+  }
+  "已核对 $($m.version) 和 $($m.files.Count) 个文件"
+}
+~~~
+
 ## 选择入口
 
 | 入口 | 首次使用 | 运行条件 |
@@ -106,6 +137,15 @@ node deploy/images.mjs --id "$anchor" apicc-server "$id"
 升级或恢复前暂停新提交，按最新版本更新全局调度控制，确认已停用并等待归档完成。使用独立卷演练。保留升级前的数据库、代理账本、密钥、原始标签及完整交付目录。
 
 ## 升级和回退
+
+### Windows 目录版
+
+1. 在桌面端保存草稿，停止本机任务，关闭所有窗口、CLI、MCP 和使用这些目录的进程。在线代理的任务要另外查状态。整份备份旧版程序、工作区（包括隐藏文件）和个人配置。默认配置通常在 `%APPDATA%\apicc` 和 `%USERPROFILE%\.apicc`，自定义目录另行保留。备份可能包含凭据和调试数据，要限制访问权限。
+2. 将新版解压到另一目录，按上文重新核对。先用工作区副本验证项目、设置和运行历史，再切换快捷方式和 PATH。不要让两个版本同时写入同一工作区或个人配置。
+3. 卸载时先退出程序，移走程序目录，移除自行添加的快捷方式和 PATH 条目。保留工作区、配置、备份和单独部署的服务。重新安装时用已核准的完整副本，重新打开工作区并核对持久化的设置。
+4. 回退前也按第 1 步保存并停用新版，退出所有关联进程，再另存升级后的工作区和配置。恢复旧版目录、升级前的配置和工作区备份，确认旧入口、项目内容和 CLI 版本。另行核对备份后的更改，必要时重新登录。不要用旧备份覆盖唯一一份新数据。
+
+### 服务端
 
 1. 保留旧安装目录、镜像标识、配置、密钥和匹配的数据库及数据卷备份。先在新目录和新卷上演练恢复。确认服务与数据可以配套回退后再升级。
 2. 停止新提交并处理在途作业。先在独立环境核对登录、读取项目、调试收件、历史和执行代理，再决定是否切换。升级期间不要让两个版本向同一数据目录写入。
