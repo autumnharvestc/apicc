@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat,readFile,readdir } from 'node:fs/promises';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import { join,resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { rowDocuments,rowIndexFiles,verifyTemplate } from './workspace-template.mjs';
+
+// The packaged online launcher needs the bytes of app.asar itself. Leave
+// Electron's virtual filesystem enabled for the application imports that follow.
+const physicalFs = process.versions.electron ? createRequire(import.meta.url)('original-fs') : fs;
+const {createReadStream, promises: {lstat,readFile,readdir}} = physicalFs;
 
 const manifest='SHA256SUMS.txt';
 const runtimeRoots=new Set(['_runs','_online-sessions']);

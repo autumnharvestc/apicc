@@ -7,7 +7,8 @@
 // 本脚本覆盖打包产物「能起、无致命错、renderer 加载成功」三道底线，日常回归够用。
 // 前置：先执行 `pnpm -C apps/desktop dist:dir` 产出 release/win-unpacked/。
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -69,6 +70,40 @@ const pureProbe = `const assert=require('node:assert/strict');const {createRequi
 const pure = spawnSync(exePath, ['-e', pureProbe], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 30000 });
 if (pure.status !== 0 || !pure.stdout.includes('PACKAGED_COLLABORATION_PURE_EXPORTS_READY')) { console.error(`打包协作纯入口加载失败（exit ${pure.status}）：${pure.stderr}`); process.exit(1); }
 ok('实际包的协作 IPC/Core 纯子路径及独立 viewer 资源可加载');
+
+// The online acceptance launcher verifies physical files from Electron's Node
+// host, then loads modules through its virtual ASAR filesystem in that process.
+const inventory = createSmokeRoot("apicc-smoke-dir-");
+try {
+  const archive = join(inventory.path, "app.asar");
+  copyFileSync(join(resources, "app.asar"), archive);
+  const digest = data => createHash("sha256").update(data).digest("hex");
+  const list = digest(readFileSync(archive)) + "  app.asar\n";
+  writeFileSync(join(inventory.path, "SHA256SUMS.txt"), list);
+  const probe = `
+    const assert = require("node:assert/strict");
+    const root = ${JSON.stringify(inventory.path)};
+    const manifest = require("node:path").join(root, "SHA256SUMS.txt");
+    const wrong = "0".repeat(64) + "  app.asar\\n";
+    import(${JSON.stringify(new URL("../../../scripts/acceptance/verify-files.mjs", import.meta.url).href)}).then(async ({verifyFiles}) => {
+      assert.equal(await verifyFiles(root, {anchor: ${JSON.stringify(digest(list))}}), 1);
+      require("node:fs").writeFileSync(manifest, wrong);
+      const anchor = require("node:crypto").createHash("sha256").update(wrong).digest("hex");
+      await assert.rejects(verifyFiles(root, {anchor}), /文件摘要不符/);
+      assert.ok(require(require("node:path").join(root, "app.asar", "package.json")).name);
+      console.log("PACKAGED_INVENTORY_READY");
+    }).catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  const checked = spawnSync(exePath, ["-e", probe], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", windowsHide: true, timeout: 30_000,
+  });
+  if (checked.status !== 0 || !checked.stdout.includes("PACKAGED_INVENTORY_READY")) {
+    throw new Error(`实际包验收文件检查失败（${checked.error?.code ?? checked.status}）${checked.stderr}`);
+  }
+  ok("实际包可核准归档、拒绝错误摘要并继续加载内部模块");
+} finally {
+  await inventory.remove();
+}
 
 const smokeRoot = createSmokeRoot("apicc-smoke-dir-");
 const temporaryRoot = smokeRoot.path;
