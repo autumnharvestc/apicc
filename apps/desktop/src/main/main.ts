@@ -64,8 +64,10 @@ let pendingWake = false;
 let windowStartupComplete = false;
 
 let pendingMember=process.argv.find(arg=>parseMemberTarget(arg));
+const loadedMemberWindows = new WeakSet<BrowserWindow>();
 function deliverMemberTarget() {
-  if (!pendingMember||!mainWindow||mainWindow.isDestroyed()||mainWindow.webContents.isLoadingMainFrame())return;
+  if (!pendingMember || !mainWindow || mainWindow.isDestroyed() || !loadedMemberWindows.has(mainWindow)
+      || mainWindow.webContents.isLoadingMainFrame()) return;
   mainWindow.webContents.send(IpcEvent.MemberTarget,pendingMember);
   pendingMember=undefined;
 }
@@ -124,7 +126,18 @@ function createWindow(): BrowserWindow {
   });
   mainWindows.add(win);
   mainWindow = win;
-  win.webContents.on("did-finish-load",deliverMemberTarget);
+  // On cold start the main frame may still report loading at did-finish-load.
+  // A stop alone is insufficient, as failed navigations also emit it.
+  win.webContents.on("did-start-navigation", event => {
+    if (event.isMainFrame && !event.isSameDocument) loadedMemberWindows.delete(win);
+  });
+  win.webContents.on("did-finish-load", () => {
+    loadedMemberWindows.add(win);
+    if (win === mainWindow) deliverMemberTarget();
+  });
+  win.webContents.on("did-stop-loading", () => {
+    if (win === mainWindow) deliverMemberTarget();
+  });
   win.on("closed", () => { if (mainWindow === win) mainWindow = null; });
   if (windowsOverlay) {
     // Electron retains accelerators on hidden title bars but skips the native

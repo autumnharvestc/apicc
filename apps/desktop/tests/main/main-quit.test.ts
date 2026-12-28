@@ -535,6 +535,26 @@ describe("main.ts 单实例启动", () => {
       loaded();
       expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget))
         .toEqual([[IpcEvent.MemberTarget, link], [IpcEvent.MemberTarget, immediate], [IpcEvent.MemberTarget, queued]]);
+      const navigate = window.webContents.on.mock.calls.find(([event]) => event === "did-start-navigation")?.[1];
+      const stopped = window.webContents.on.mock.calls.find(([event]) => event === "did-stop-loading")?.[1];
+      expect(navigate).toBeTypeOf("function");
+      expect(stopped).toBeTypeOf("function");
+      const pending = link.replace("/4/", "/7/");
+      navigate({ isMainFrame: true, isSameDocument: false });
+      electronState.secondInstance?.(["apicc.exe", pending]);
+      stopped(); // A failed navigation can stop without finishing.
+      expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, pending);
+      navigate({ isMainFrame: true, isSameDocument: false });
+      window.webContents.isLoadingMainFrame.mockReturnValueOnce(true);
+      loaded(); // The real packaged host still reports loading during did-finish-load.
+      expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, pending);
+      navigate({ isMainFrame: false, isSameDocument: false });
+      navigate({ isMainFrame: true, isSameDocument: true });
+      stopped();
+      stopped();
+      loaded();
+      expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget))
+        .toEqual([link, immediate, queued, pending].map(value => [IpcEvent.MemberTarget, value]));
       expect(electronState.windows).toHaveLength(1);
     } finally {
       ready();

@@ -131,7 +131,8 @@ for (const root of privateRoots) {
 const port = await pickFreePort();
 const environment = { ...process.env, APICC_SMOKE_DIR: privateRoots[1], APICC_SMOKE_ISOLATED_ROOT: safeTempRoot, APICC_SMOKE_HIDE_WINDOW: "1" };
 delete environment.ELECTRON_RUN_AS_NODE;
-const child = spawn(exePath, [`--remote-debugging-port=${port}`, `--user-data-dir=${privateRoots[0]}`], { windowsHide: true, env: environment });
+const memberLink = "apicc://member/copy/1/2/41/5/" + "a".repeat(64) + "?server=https%3A%2F%2Fexample.test";
+const child = spawn(exePath, [`--remote-debugging-port=${port}`, `--user-data-dir=${privateRoots[0]}`, memberLink], { windowsHide: true, env: environment });
 const stop = trackSmokeProcess(child);
 child.once("error", error => fail(`冒烟进程错误：${error.message}`));
 const startedAt = Date.now();
@@ -162,6 +163,8 @@ try {
     };
     const documentExpression = `({ url: location.href, readyState: document.readyState,
       title: document.title, children: document.querySelector('#app')?.children.length ?? -1,
+      memberPending: document.querySelectorAll('[data-testid=member-target]').length === 1 &&
+        !document.querySelector('[data-testid=member-open],[data-testid=member-destination]'),
       collaboration: typeof window.apicc?.onlineCollaboration })`;
       // —— 4. 挂载非空：title 只证 index.html，渲染层模块求值崩溃（如 native 面误入渲染
       // bundle）会让 #app 空白而 title 照常——本检查由 2026-09-06 用户白屏报告引入。
@@ -217,7 +220,9 @@ try {
               returnByValue: true,
             }, readinessTimeout());
             if (result.result?.exceptionDetails) throw new Error(JSON.stringify(result.result.exceptionDetails));
-            return result.result?.result?.value;
+            // Vue can mount before did-stop-loading delivers the cold-start link.
+            const state = result.result?.result?.value;
+            return state?.memberPending ? state : null;
           },
         });
         await sleep(Math.max(0, ALIVE_WAIT_MS - (Date.now() - startedAt)));
@@ -228,6 +233,8 @@ try {
           returnByValue: true,
         });
         const finalDocument = r.result?.result?.value;
+        if (finalDocument?.memberPending) ok("冷启动保留一个成员链接，未连接时不可打开");
+        else fail("冷启动成员链接未保留或在未连接时允许打开");
         const documentTitle = finalDocument?.title;
         if (typeof documentTitle === "string" && documentTitle.toLowerCase().includes(PRODUCT_NAME.toLowerCase())) {
           ok(`renderer 加载成功：document.title="${documentTitle}" url=${finalDocument.url}`);

@@ -352,3 +352,5 @@ WQ-08、RA-25 联动复核。第一阶段 1280 × 800 实机截图中，定时�
 [首份完整发行候选的安装、执行与恢复](distribution-b1.md)
 
 [在线验收包的归档读取](release-asar/requirements.md)及[复验记录](release-asar/evidence.md)补充 ZQ-06 在 Windows 打包宿主中的实测。
+
+[客户端冷启动的成员链接](release-member-cold/requirements.md)及[复验记录](release-member-cold/evidence.md)补充 RA-26 在退出后首次启动的检查。
