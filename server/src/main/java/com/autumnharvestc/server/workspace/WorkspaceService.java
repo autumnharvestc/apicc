@@ -49,6 +49,7 @@ public class WorkspaceService {
     private final com.autumnharvestc.server.access.AccessRepo accessRecords;
     private final com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage collaborationStorage;
     private final com.autumnharvestc.server.sync.SyncRepo synchronization;
+    private final com.autumnharvestc.server.execution.ExecutionScopeCleanup execution;
 
     public WorkspaceService(WorkspaceRepo workspaces,
                             UserRepo users,
@@ -57,7 +58,8 @@ public class WorkspaceService {
                             FileVersionRepo fileVersions,
                             GroupRepo groups,
                             ProjectRepo projects,
-                            WorkspaceGuard guard,com.autumnharvestc.server.access.AccessRepo accessRecords,com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage collaborationStorage,com.autumnharvestc.server.sync.SyncRepo synchronization) {
+                            WorkspaceGuard guard,com.autumnharvestc.server.access.AccessRepo accessRecords,com.autumnharvestc.server.collaboration.artifacts.CollaborationStorage collaborationStorage,com.autumnharvestc.server.sync.SyncRepo synchronization,
+                            com.autumnharvestc.server.execution.ExecutionScopeCleanup execution) {
         this.workspaces = workspaces;
         this.users = users;
         this.memberships = memberships;
@@ -69,6 +71,7 @@ public class WorkspaceService {
         this.accessRecords=accessRecords;
         this.collaborationStorage=collaborationStorage;
         this.synchronization=synchronization;
+        this.execution=execution;
     }
 
     /**
@@ -136,6 +139,7 @@ public class WorkspaceService {
         accessRecords.deleteByWorkspace(wsId);
         fileVersions.deleteByWorkspace(wsId);
         synchronization.deleteByWorkspace(wsId);
+        execution.workspace(wsId);
         // groups/projects 一并清理（审查修复）：projects 先于 groups——fk_projects_group 引用顺序
         projects.deleteByWorkspace(wsId);
         groups.deleteByWorkspace(wsId);

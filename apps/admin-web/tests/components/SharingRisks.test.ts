@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
 import {enableAutoUnmount,flushPromises,mount} from '@vue/test-utils';
-import {createI18n} from 'vue-i18n';
+import {createAdminI18n} from '../../src/i18n/index.js';
 import SharingRisks from '../../src/components/SharingRisks.vue';
 import {currentAccess,grant,grants,logs,publication,publicationBody} from '../helpers/collaboration.js';
 import type {CollaborationApi} from '../../src/api/collaboration.js';
@@ -19,7 +19,9 @@ function fixture() {
     setMockEnabled:vi.fn(async()=>({...publicationBody,enabled:false,revision:4})),
     revokeGrant:vi.fn(async()=>undefined)
   };
-  const wrapper=mount(SharingRisks,{props:{api:api as unknown as CollaborationApi,workspaceId:'1'},global:{plugins:[createI18n({legacy:false,locale:'en'})]}});
+  const { i18n }=createAdminI18n();
+  i18n.global.locale.value='en';
+  const wrapper=mount(SharingRisks,{props:{api:api as unknown as CollaborationApi,workspaceId:'1'},global:{plugins:[i18n]}});
   const click=async(name:string)=>{await wrapper.get('[data-testid='+name+']').trigger('click');await flushPromises();};
   return {wrapper,api,click};
 }
@@ -27,6 +29,8 @@ it('C14 reads all pages in authorized projects, scopes identical titles and revi
   const {wrapper,api,click}=fixture();expect(api.directory).not.toHaveBeenCalled();
   await click('risk-scan');
   expect(api.publications).toHaveBeenCalledTimes(4);expect(api.grants).toHaveBeenCalledTimes(2);
+  expect(wrapper.get('select[aria-label="Copy kind"]').text()).toContain('All kinds');
+  expect(wrapper.text()).not.toContain('collaboration.states.');
   expect(wrapper.text()).toContain('Alpha');expect(wrapper.text()).toContain('Beta');
   expect(wrapper.text()).toContain('Release notes');expect(wrapper.text()).toContain('In flight 2');
   expect(wrapper.text()).toContain('Observations missing');

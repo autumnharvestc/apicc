@@ -105,7 +105,8 @@ it("does not send device credentials on forgot and signs out after confirmed enr
   const wire:typeof fetch=async (url,options)=>{
     seen.push({url:String(url).split("/auth/")[1],protected:new Headers(options?.headers).has("authorization")});
     if(String(url).endsWith("/login"))return Response.json({token:"synthetic-token",user,expiresAt:"2027-01-01T00:00:00Z"});
-    if(String(url).endsWith("/mfa/start"))return Response.json({secret:"X".repeat(32)});
+    if(String(url).endsWith("/mfa/pending"))return Response.json({attemptId:"a".repeat(64)});
+    if(String(url).endsWith("/mfa/start"))return Response.json({secret:"X".repeat(32),attemptId:"a".repeat(64)});
     return new Response(null,{status:204});
   };
   const session=createOnlineSession({tokenStore,fetch:wire,createClient:(baseUrl,hooks)=>createOnlineClient({baseUrl,fetch:wire,...hooks})});
@@ -113,10 +114,11 @@ it("does not send device credentials on forgot and signs out after confirmed enr
   await session.identity({action:"forgot",baseUrl,username:user.username});
   const owner={baseUrl,userId:user.id};
   const result=await session.identity({...owner,action:"enroll",username:user.username,password:"synthetic"});
-  expect(result).toEqual({secret:"X".repeat(32)});
-  await session.identity({...owner,action:"confirm",code:"001122"});
+  expect(result).toEqual({secret:"X".repeat(32),attemptId:"a".repeat(64)});
+  expect(await session.identity({...owner,action:"pending"})).toEqual({attemptId:"a".repeat(64)});
+  await session.identity({...owner,action:"confirm",code:"001122",attemptId:"a".repeat(64)});
   expect(seen).toEqual([{url:"login",protected:false},{url:"forgot",protected:false},
-    {url:"mfa/start",protected:true},{url:"mfa/confirm",protected:true}]);
+    {url:"mfa/start",protected:true},{url:"mfa/pending",protected:true},{url:"mfa/confirm",protected:true}]);
   expect(memory.has(baseUrl)).toBe(false);
 });
 

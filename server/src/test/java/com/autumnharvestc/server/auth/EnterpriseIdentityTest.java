@@ -134,7 +134,7 @@ class EnterpriseIdentityTest {
         assertThat(params).containsEntry("code_challenge_method","S256").containsEntry("response_type","code");
         nonce=params.get("nonce");
         challenge=params.get("code_challenge");
-        return new Flow(params.get("state"),result.getResponse().getCookie("apicc_oidc"));
+        return new Flow(params.get("state"),result.getResponse().getCookie("apicc_oidc_"+params.get("state")));
     }
     MvcResult finish(Flow flow,String code) throws Exception {
         return mvc.perform(get(auth+"callback").param("state",flow.state()).param("code",code).cookie(flow.cookie()))
@@ -162,7 +162,7 @@ class EnterpriseIdentityTest {
             challenge=params.get("code_challenge");
             var result=mvc.perform(get(auth+(mixed?"callback":"callback/partner"))
                     .param("state",params.get("state")).param("code","issuer")
-                    .cookie(begin.getResponse().getCookie("apicc_oidc"))).andReturn().getResponse();
+                    .cookie(begin.getResponse().getCookie("apicc_oidc_"+params.get("state")))).andReturn().getResponse();
             assertThat(result.getRedirectedUrl()).endsWith(mixed?"identity=denied":"identity=success");
             if(!mixed) {
                 var partner=result.getCookie("apicc_session");
@@ -178,6 +178,34 @@ class EnterpriseIdentityTest {
         assertThat(db.queryForList("SELECT DISTINCT user_id FROM external_identity WHERE subject=?",Long.class,subject)).hasSize(2);
     }
 
+    @Test void browserKeepsIndependentFlowsAndRejectsLateOrExpiredSignIn() throws Exception {
+        var early=start(false,null);
+        String earlyNonce=nonce, earlyChallenge=challenge;
+        var late=start(false,null);
+        assertThat(early.cookie().getName()).isNotEqualTo(late.cookie().getName());
+        String lateNonce=nonce, lateChallenge=challenge;
+        nonce=earlyNonce; challenge=earlyChallenge;
+        var result=mvc.perform(get(auth+"callback").param("state",early.state()).param("code","ok")
+                .cookie(late.cookie(),early.cookie())).andReturn().getResponse();
+        assertThat(result.getRedirectedUrl()).endsWith("identity=success");
+        assertThat(result.getCookie(early.cookie().getName()).getMaxAge()).isZero();
+        assertThat(result.getCookie(late.cookie().getName())).isNull();
+        var active=result.getCookie("apicc_session");
+        nonce=lateNonce; challenge=lateChallenge;
+        var old=mvc.perform(get(auth+"callback").param("state",late.state()).param("code","ok")
+                .cookie(late.cookie(),active)).andReturn().getResponse();
+        assertThat(old.getRedirectedUrl()).endsWith("identity=denied");
+        assertThat(old.getCookie("apicc_session")).isNull();
+        session(active,200);
+
+        var expired=start(false,null);
+        db.update("UPDATE auth_exchanges SET expires_at=CURRENT_TIMESTAMP WHERE lookup_hash=?",
+                new TokenService().sha256Hex("pending:"+expired.state()));
+        assertThat(finish(expired,"ok").getResponse().getRedirectedUrl()).endsWith("identity=denied");
+        assertThat(finish(start(false,null),"ok").getResponse().getRedirectedUrl()).endsWith("identity=success");
+        session(active,200);
+    }
+
     @Test void verifiesSignedClaimsRequestAndReplay() throws Exception {
         for(String code:List.of("issuer","audience","expiry","nonce","factor")) {
             var flow=start(false,null);
@@ -186,7 +214,7 @@ class EnterpriseIdentityTest {
             assertThat(failed.getCookie("apicc_session")).isNull();
         }
         var flow=start(false,null);
-        assertThat(finish(new Flow(flow.state(),new Cookie("apicc_oidc","wrong")),"ok")
+        assertThat(finish(new Flow(flow.state(),new Cookie(flow.cookie().getName(),"wrong")),"ok")
                 .getResponse().getRedirectedUrl()).endsWith("identity=denied");
         var retry=start(false,null);
         assertThat(finish(retry,"ok").getResponse().getRedirectedUrl()).endsWith("identity=success");

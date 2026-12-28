@@ -20,7 +20,12 @@ function fixture() {
     copy.contract.metadata.name = name;
     return { path: '', kind: 'api' as const, api: copy, raw: '', problems: [], version: 1, snapshot: JSON.stringify(copy), loading: false };
   };
-  online.sessions['11'] = { workspace: { id: '11', name: 'Team', myRole: 'EDITOR' }, baseUrl: 'https://team.test', tree: null, projects: [], buffers: {
+  online.sessions['11'] = { workspace: { id: '11', name: 'Team', myRole: 'EDITOR' }, baseUrl: 'https://team.test', tree: null,
+    projects: [
+      { id: '33', groupId: '22', name: 'Project', myRole: 'EDITOR' },
+      { id: '44', groupId: '22', name: 'Other project', myRole: 'EDITOR' },
+    ],
+    buffers: {
     '33/first': buffer('First'), '33/second': buffer('Second'), '44/other': buffer('Other project'),
   }, activeEditorPath: '33/first' };
   for (const [path, slot] of Object.entries(online.sessions['11']!.buffers)) slot.path = path;
@@ -93,6 +98,8 @@ describe('online request tabs', () => {
     const session = online.sessions['11']!;
     const list = view.get('[role="tablist"]').element as HTMLElement;
     const [first, second] = view.findAll('.request-tab-entry');
+    expect(online.editorPath).toBe('33/first');
+    expect(first!.get('[role="tab"]').attributes('aria-selected')).toBe('true');
     Object.defineProperties(list, { clientWidth: { value: 200 }, scrollWidth: { value: 430, configurable: true } });
     list.getBoundingClientRect = () => new DOMRect(340, 0, 200, 30);
     first!.element.getBoundingClientRect = () => new DOMRect(340 - list.scrollLeft, 0, 190, 30);

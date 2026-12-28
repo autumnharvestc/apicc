@@ -153,7 +153,9 @@ const currentReport = computed(()=>{
         <h3 class="section-title">{{ t('runImprovements.atNotification') }}</h3>
         <dl class="fact-grid">
           <dt v-if="current.verdict">{{ t('onlineExecution.verdict') }}</dt><dd v-if="current.verdict"><span class="pill verdict" :class="verdictTone(current.verdict)" :data-verdict="current.verdict">{{ executionLabel(current.verdict) }}</span></dd>
-          <dt>{{ t("runImprovements.sent") }}</dt><dd>{{ time(current.createdAtUtc) }}</dd>
+          <dt>{{ t("runImprovements.sent") }}</dt><dd><time :title="current.createdAtUtc || undefined">{{ time(current.createdAtUtc) }}</time></dd>
+          <dt>{{ locale === 'zh-CN' ? '事件编号' : 'Event ID' }}</dt><dd>#{{ current.id }}</dd>
+          <dt>{{ locale === 'zh-CN' ? '来源编号' : 'Source ID' }}</dt><dd>{{ current.sourceId }}</dd>
           <dt>{{ t('scheduleHistory.reason') }}</dt><dd>{{ reason(current.reasonCode) }}</dd>
           <template v-if="current.eventKind!=='paused'"><dt>{{ t('onlineExecution.archive') }}</dt><dd>{{ current.reportState === 'pending' ? t('runRecords.pendingArchive') : executionLabel(current.reportState) }}</dd></template>
           <template v-if="current.plannedAtUtc"><dt>{{ t('scheduleHistory.planned') }}</dt><dd class="num">{{ time(current.plannedAtUtc) }}</dd></template>

@@ -3,7 +3,7 @@ import { afterEach, describe, it, expect } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {audit,grant,grants,publication} from '../helpers/collaboration.js';
+import {audit,grant,grants,publication,currentAccess} from '../helpers/collaboration.js';
 import { createOperations } from '../../src/api/operations.js';
 import { createAdminClient } from '../../src/api/client.js';
 import { createAdminI18n } from '../../src/i18n/index.js';
@@ -18,16 +18,18 @@ const schedule={id:'7',workspaceId:'1',projectId:'7',version:'2',revision:'1',en
     preparation:{scope:{workspaceId:'1',groupId:'22',projectId:'7'},manifestHash:'a'.repeat(64),scriptPlanDigest:'c'.repeat(64),scriptRequirements:[],executionProfile:'no-script',dispatchKind:'dedicated-task',requiredCoreBuildId:'b'.repeat(64),requiredCapabilities:['task:workflow'],runtimeCompatibilityId:'compatible'}}};
 const sourceId='10000000-0000-4000-8000-000000000001';
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status});
-function setup(projectId?:string,hold?:Promise<Response>,deliveries=false){
+function setup(projectId?:string,hold?:Promise<Response>|(()=>Response),deliveries=false,sharing?: (path:string)=>Response|undefined){
   localStorage.setItem('apicc.admin.locale','zh-CN');
   const calls:string[]=[];
   const client=createAdminClient({token:'test',fetch:async(url,init)=>{
     const path=new URL(String(url),'https://example.test').pathname;
     calls.push(init?.method+' '+path);
+    const shared=sharing?.(path);
+    if(shared)return shared;
     if(deliveries&&path.endsWith('/notification-deliveries'))return json({items:[{id:'2',eventId:'1',channelId:'3',version:'4',attempts:1,state:'failed',status:403,deadline:'2035-01-01T00:00:00Z',retryable:true}],nextCursor:null});
     if(deliveries&&path.endsWith('/notification-deliveries/2/retry'))return json({id:'2',eventId:'1',state:'pending'},202);
     if(path.endsWith('/projects'))return json([{id:'7',name:'演示项目',groupId:'2',createdAt:'2026-12-18'}]);
-    if(path.endsWith('/7/schedules'))return hold??json({items:[schedule],nextBeforeId:null});
+    if(path.endsWith('/7/schedules'))return typeof hold==='function'?hold():hold??json({items:[schedule],nextBeforeId:null});
     if(path.endsWith('/7/schedules/7/history'))return json(failed);
     if(path.endsWith('/7/sync/sources'))return json([{formatVersion:1,id:sourceId,moduleId:sourceId,revision:'1',kind:'url',url:'https://example.test/hidden-url'}]);
     if(path.endsWith('/7/sync/checks/failures'))return json({sourceId,items:[],nextCursor:null});
@@ -40,6 +42,40 @@ function setup(projectId?:string,hold?:Promise<Response>,deliveries=false){
   return {wrapper,calls};
 }
 describe('M12 scoped operations',()=>{
+  it('distinguishes no records, filtered results, permission loss and connection failure on refresh',async()=>{
+    let state='visible';
+    const {wrapper}=setup('7',()=>{
+      if(state==='denied')return json({code:'forbidden',message:'private'},403);
+      if(state==='network')throw new Error('private');
+      if(state==='expired')return json({code:'unauthorized',message:'private'},401);
+      return json({items:state==='empty'?[]:[schedule],nextBeforeId:null});
+    });
+    await flushPromises();
+    const search=wrapper.get('input[type=search]');
+    await search.setValue('no-such-plan');
+    expect(wrapper.text()).toContain('无匹配计划');
+    await search.setValue('');
+    expect(wrapper.text()).toContain('关键回归');
+    expect(wrapper.text()).toContain('触发 #12');
+    expect(wrapper.get('.failure time').text()).toMatch(/\.\d{3} UTC[+-]\d{2}:\d{2}/);
+    expect(wrapper.get('.failure time').attributes('title')).toBe(failed.items[0].plannedAtUtc);
+    const reload=async(next:string)=>{state=next;await wrapper.get('[data-testid=operations-refresh]').trigger('click');await flushPromises();};
+    await reload('denied');
+    expect(wrapper.text()).not.toContain('关键回归');
+    expect(wrapper.text()).toContain('当前账号无权读取');
+    await reload('network');
+    expect(wrapper.text()).toContain('连接失败');
+    expect(wrapper.text()).not.toContain('private');
+    await reload('empty');
+    expect(wrapper.text()).toContain('尚无定时任务');
+    expect(wrapper.text()).not.toContain('无匹配计划');
+    await reload('visible');
+    expect(wrapper.text()).toContain('关键回归');
+    await reload('expired');
+    expect(wrapper.text()).toContain('登录已失效');
+    expect(wrapper.text()).not.toContain('关键回归');
+    expect(wrapper.text()).not.toContain('material-invalid');
+  });
   it('isolates project services, shows the current owner and failed occurrence, and offers a safe retry path',async()=>{
     const {wrapper,calls}=setup('7');
     await flushPromises();
@@ -81,10 +117,68 @@ describe('M12 scoped operations',()=>{
     repeat=true;
     await expect(api.schedules()).rejects.toThrow();
   });
+  it.each(['access','grants'])('clears old grants and explains loss of authorization at %s',async denial=>{
+    let denied=false;
+    const {wrapper}=setup('7',undefined,false,path=>{
+      if(path.endsWith('/access'))return json(denied && denial==='access'?{...currentAccess,capabilities:[]}:currentAccess);
+      if(path.endsWith('/publications'))return json({items:[publication],nextCursor:null});
+      if(path.endsWith('/grants'))return denied ? json({code:'forbidden',message:'internal-secret'},403)
+        : json({...grants,items:[{...grant,state:'active',reason:undefined}]});
+    });
+    await flushPromises();
+    const panel=()=>wrapper.findAll('section').find(part=>part.find('h3').text()==='外部分享风险')!;
+    expect(panel().text()).toContain('授权 #42');
+    await wrapper.get('input[type=search]').setValue('no-such-grant');
+    expect(panel().text()).toContain('未找到匹配的外部授权');
+    await wrapper.get('input[type=search]').setValue('');
+    denied=true;await wrapper.get('[data-testid=operations-refresh]').trigger('click');await flushPromises();
+    expect(panel().text()).toContain('当前账号无权读取');
+    expect(panel().text()).not.toContain('授权 #42');
+  });
+  it.each(['mock.manage','publication.manage'])('isolates external grants when %s is the only remaining permission',async permission=>{
+    const ids:string[]=[]; let reads=0;
+    const doc={...publication,id:'51',kind:'document',source:{...publication.source,kind:'document'}};
+    const api=createOperations(createAdminClient({token:'test',fetch:async input=>{
+      const path=new URL(String(input),'https://example.test').pathname;
+      if(path.endsWith('/access'))return json(++reads===1?currentAccess:{...currentAccess,capabilities:[permission]});
+      if(path.endsWith('/publications'))return json({items:[publication,doc],nextCursor:null});
+      const id=path.endsWith('/41/grants')?'41':'51'; ids.push(id);
+      if((id==='41')!==(permission==='mock.manage'))return json({code:'forbidden',message:'hidden'},403);
+      return json({...grants,items:[{...grant,publicationId:id,state:'active',reason:undefined}]});
+    }}),'1','7',()=>true);
+    const result=await api.external();
+    expect(ids).toEqual(['41','51']);expect(result.limited).toBe(true);
+    expect(result.rows.map(row=>row.id)).toEqual([permission==='mock.manage'?'41':'51']);
+    expect(JSON.stringify(result)).not.toContain('hidden');
+  });
+  it('discards a previously allowed page if membership is lost before completing the scan',async()=>{
+    let reads=0;
+    const api=createOperations(createAdminClient({token:'test',fetch:async input=>{
+      const path=new URL(String(input),'https://example.test').pathname;
+      if(path.endsWith('/access'))return json(++reads===1?currentAccess:{...currentAccess,member:false,effectiveRole:null,capabilities:[]});
+      if(path.endsWith('/publications'))return json({items:[publication],nextCursor:null});
+      return json(grants);
+    }}),'1','7',()=>true);
+    await expect(api.external()).rejects.toMatchObject({status:403,code:'sharing_access_denied',message:'sharing-access-unavailable'});
+  });
+  it('retains a readable grant but reports the effective download restriction and policy source',async()=>{
+    let downloads=false;
+    const api=createOperations(createAdminClient({token:'test',fetch:async input=>{
+      const path=new URL(String(input),'https://example.test').pathname;
+      if(path.endsWith('/access'))return json(currentAccess);
+      if(path.endsWith('/publications'))return json({items:[{...publication,kind:'document',enabled:true,source:{...publication.source,kind:'document'}}],nextCursor:null});
+      return json({...grants,constraints:{...grants.constraints,externalDownloadAllowed:{value:downloads,source:'workspace'}},
+        items:[{...grant,state:'active',purpose:'view',downloadAllowed:true,reason:undefined}]});
+    }}),'1','7',()=>true);
+    expect((await api.external()).rows[0]!.grants[0]!.download).toMatchObject({original:true,allowed:false,restriction:'download',source:'workspace'});
+    downloads=true;
+    expect((await api.external()).rows[0]!.grants[0]!.download).toMatchObject({original:true,allowed:true,restriction:'none'});
+  });
   it('follows publication, grant, source and audit pages before filtering or counting',async()=>{
     const api=createOperations(createAdminClient({token:'test',fetch:async input=>{
       const url=new URL(String(input),'https://example.test'),path=url.pathname;
       const later=url.searchParams.has('cursor'),seq=[1,2,3,4,5];
+      if(path.endsWith('/access'))return json(currentAccess);
       if(path.endsWith('/publications'))return json(later?{items:[publication],nextCursor:null}
         :{items:seq.map(id=>({...publication,id:String(id)})),nextCursor:'p2'});
       if(path.endsWith('/41/grants'))return json(later?{...grants,items:[{...grant,state:'active',reason:undefined}]}

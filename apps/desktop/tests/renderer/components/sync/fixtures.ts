@@ -16,12 +16,18 @@ export async function mountSyncPanel(language: 'zh-CN' | 'en' = 'zh-CN', options
     import('@vue/test-utils'), import('vue-i18n'), import('../../../../src/renderer/src/components/sync/SyncPanel.vue'), import('../../../../src/renderer/src/stores/synchronization.js'), import('../../../../src/renderer/src/i18n/zh-CN.json'), import('../../../../src/renderer/src/i18n/en.json'),
   ]);
   const applications: unknown[] = [], savedSources: unknown[] = [], scheduleWrites: unknown[] = []; let gate: ReturnType<typeof deferred<unknown>> | undefined;
+  let savedExpiry: string | undefined;
   const store = createSynchronizationStore({ synchronization: async input => {
     const overridden = options?.transport?.(input); if (overridden !== undefined) return overridden;
     if (input.operation === 'saveSource') { savedSources.push(input); return input.source; }
     if (input.operation === 'checks') return { formatVersion: 1, sourceId: source.id, current: null, latestAttempt: null, latestSuccess: null };
     if (input.operation === 'schedule') return scheduleView();
-    if (input.operation === 'saveSchedule') { scheduleWrites.push(input); return { ...scheduleView(), generation: '1', sourceRevision: '2', enabled: input.enabled, subjectUserId: '7', rule: input.rule }; }
+    if (input.operation === 'saveSchedule') {
+      scheduleWrites.push(input);
+      if (input.enabled) savedExpiry = input.validUntilUtc;
+      return { ...scheduleView(), generation: String(scheduleWrites.length), sourceRevision: String(scheduleWrites.length+1),
+        enabled: input.enabled, subjectUserId: '7', rule: input.rule, validUntilUtc: savedExpiry };
+    }
     if (input.operation === 'policy') return policyView();
     if (input.operation === 'access') return { accountEnabled: true, member: true, workspaceRole: 'EDITOR', projectOverride: null, overrideState: 'inherited', effectiveRole: 'EDITOR', capabilities: ['sync.manage','sync.check','sync.apply','credential.manage','material.read'], accessRevision: 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null };
     if (input.operation === 'sources') return [source]; if (input.operation === 'check') return gate ? gate.promise : candidateView();

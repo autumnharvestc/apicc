@@ -21,6 +21,10 @@ const grantIds = ref<string[]>([]), allocationAgent = ref(""), allocationIds = r
 const revokeConfirmed = ref(false);
 const rotationConfirmed = ref(false);
 const impact=ref<AgentImpact>(), impactPending=ref(false), impactFailed=ref(false);
+const isolationConfirmed=ref(false);
+const draining=computed(()=>!!impact.value && (impact.value.inFlight>0 || impact.value.pendingReports>0));
+const canRetire=computed(()=>!!impact.value && !!props.agents.node && !locked.value &&
+  (draining.value ? isolationConfirmed.value : !props.agents.node.revoked));
 const affectedWorkspaces = computed(()=>(impact.value?.workspaceIds ?? props.agents.workspaceIds).map(id=>{
   const name=props.agents.directory.find(row=>row.id===id)?.name;
   return name ? name+' · '+id : '#'+id;
@@ -28,7 +32,7 @@ const affectedWorkspaces = computed(()=>(impact.value?.workspaceIds ?? props.age
 let impactRead=0;
 function clearImpact(){
   impactRead++;
-  rotationConfirmed.value=revokeConfirmed.value=false;
+  rotationConfirmed.value=revokeConfirmed.value=isolationConfirmed.value=false;
   impact.value=undefined;
   impactFailed.value=impactPending.value=false;
 }
@@ -47,11 +51,12 @@ async function inspectImpact(){
 }
 async function changeIdentity(action:'issue'|'revoke'){
   const node=props.agents.node;
-  if (!node || !impact.value || node.revoked || locked.value || !(action==='issue'?rotationConfirmed.value:revokeConfirmed.value) || !mayLeave()) return;
+  if (!node || !impact.value || locked.value || (action==='issue' ? node.revoked || !rotationConfirmed.value : !canRetire.value || !revokeConfirmed.value) || !mayLeave()) return;
+  const isolation=draining.value && isolationConfirmed.value ? impact.value : undefined;
   clearImpact();
   props.agents.enrollment=null;
   if(action==='issue') await props.agents.issueEnrollment(node.id);
-  else await props.agents.revoke(node.id);
+  else await props.agents.revoke(node.id,isolation);
 }
 const queueNever=ref(false);
 const agentFields = Object.keys(defaultAgentConfig) as (keyof typeof defaultAgentConfig)[];
@@ -272,17 +277,22 @@ function applicationTone(value:string){return value==="applied"?"pill-pass":valu
                     <span>{{tr("作为默认代理","Project defaults")}} {{impact.defaults}}</span>
                     <span>{{tr("计划","Schedules")}} {{impact.schedules}} · {{tr("启用","Enabled")}} {{impact.enabled}}</span>
                     <span>{{tr("在途（含排队）","In flight incl. queued")}} {{impact.inFlight}}</span>
+                    <span>{{tr("已结束待归档","Ended, awaiting archive")}} {{impact.pendingReports}}</span>
                   </div>
                   <p v-if="impact.unknown" role="status">{{tr("全平台无法判断代理归属的计划","Schedules with unknown agent across the platform")}} {{impact.unknown}}</p>
                   <p>{{tr("以上为本次核对结果。迁移前请暂停接单并联系项目负责人。","Snapshot only. Pause new jobs and contact project owners before migration.")}}</p>
+                  <p v-if="draining" role="alert">{{tr("请保持原代理在线，处理队列并等待报告上传，再刷新影响。仍有在途或待归档项时，新登记码无法兑换。","Keep the current agent online, resolve the queue and wait for uploads, then refresh. Enrollment is blocked until both counts reach zero.")}}</p>
                 </template>
                 <p>{{ tr('用新码登记后，旧身份将失效。请核对新心跳和脚本授权后再接单。退役将撤销节点身份，依赖它的计划可能无法执行。','Enrolling with the new code replaces the old identity. Verify heartbeat and script grants before resuming. Retirement revokes this identity and can interrupt dependent schedules.') }}</p>
               </div>
               <label class="switch"><input type="checkbox" data-testid="agent-rotation-confirm" v-model="rotationConfirmed" :disabled="!impact||locked||agents.node.revoked" /><span>{{ tr('我已核对影响，确认签发新登记码','I have reviewed the impact and want to issue a new enrollment code') }}</span></label>
               <div class="form-actions"><button data-testid="agent-issue" :disabled="!impact||!rotationConfirmed||locked||agents.node.revoked" @click="changeIdentity('issue')">{{ t("agents.issueEnrollment") }}</button></div>
               <div v-if="agents.enrollment" class="enrollment"><p class="hint">{{ t("agents.enrollmentHint") }} · {{ t("agents.expires") }} {{ readableTime(agents.enrollment.expiresAt) }}</p><output class="token mono">{{ agents.enrollment.enrollmentToken }}</output><button type="button" @click="agents.enrollment=null">{{ t('agents.hideEnrollment') }}</button></div>
-              <label class="switch"><input type="checkbox" v-model="revokeConfirmed" :disabled="!impact||locked||agents.node.revoked" /><span>{{ t("agents.revokeConfirm") }}</span></label>
-              <div class="form-actions"><button class="danger-action" :disabled="!impact||!revokeConfirmed||locked||agents.node.revoked" @click="changeIdentity('revoke')">{{ t("agents.revoke") }}</button></div>
+              <label v-if="draining" class="switch"><input type="checkbox" data-testid="agent-isolated" v-model="isolationConfirmed" :disabled="locked" />
+                <span>{{tr("仅限紧急处置。我已在主机上隔离节点并停止全部执行进程，确认终止在途任务、放弃未上传报告。操作不可撤销。","Emergency only. I isolated this host and stopped every execution process. End active jobs and discard pending uploads. This is irreversible.")}}</span>
+              </label>
+              <label class="switch"><input type="checkbox" data-testid="agent-revoke-confirm" v-model="revokeConfirmed" :disabled="!impact||locked||(agents.node.revoked&&!draining)" /><span>{{ t("agents.revokeConfirm") }}</span></label>
+              <div class="form-actions"><button class="danger-action" data-testid="agent-retire" :disabled="!revokeConfirmed||!canRetire" @click="changeIdentity('revoke')">{{ draining ? tr("紧急终止并撤权","Stop jobs and revoke") : t("agents.revoke") }}</button></div>
             </section>
           </template>
         </div>

@@ -25,4 +25,14 @@ public class ApiException extends RuntimeException {
     public HttpStatus getStatus() {
         return status;
     }
+
+    /** Existing 403/forbidden contract, with an actionable reason for asset editors. */
+    public static final class EditDenied extends ApiException {
+        private final String reason;
+        public EditDenied(String reason, String message) {
+            super(HttpStatus.FORBIDDEN, "forbidden", message);
+            this.reason = reason;
+        }
+        public String getReason() { return reason; }
+    }
 }

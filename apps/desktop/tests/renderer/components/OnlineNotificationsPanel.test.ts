@@ -157,6 +157,8 @@ it('shows in-app read state and external failure separately from an uncollected 
     await f.view.findAll('nav.run-tabs button').find(button => button.text() === '通知')!.trigger('click'); await flushPromises();
     expect(f.view.text()).toContain('每日回归');
     expect(f.view.text()).toContain('投递失败'); expect(f.view.get('.notice-detail dl dd').text()).toContain('UTC'); expect(f.view.get('.notice-detail dl').text()).not.toContain('未采集');
+    expect(f.view.get('.notice-detail dl').text()).toContain('事件编号#6');
+    expect(f.view.get('.notice-detail dl time').attributes('title')).toMatch(/T.*Z$/);
     expect(f.view.text()).toContain('Webhook'); expect(f.view.text()).toContain('站内未读'); expect(f.view.text()).toContain('UTC');
     await f.view.get('[data-testid="notification-read"]').trigger('click'); await flushPromises();
     expect(f.view.text()).toContain('站内已读');

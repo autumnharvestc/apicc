@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {grantDownloadFacts, describeGrantDownload} from '@apicc/execution/client/collaboration';
 import {usePendingGrants} from '../composables/pendingGrants.js';
 import {useDraftRevision} from '../composables/draftRevision.js';
 import RevisionNotice from '../components/RevisionNotice.vue';
@@ -85,9 +86,23 @@ function clearSelection() {
   selected.value = null; publicationDetails.value = null; oneTime.value = null; grantPage.value = null;
   currentConstraints.value = null; logsPage.value = null; reconciled.value = null;
   grantStack.value = []; grantCursor = undefined; grantState.value = 'unread';
+  download.value = false; confirmedContent.value = false; memberFeedback.value = ''; copyFeedback.value = '';
 }
-async function loadPublications(cursor?: string, back = false) {
+function beginSelectionRefresh() {
+  ++selectionGeneration; ++grantsRead; ++logRead;
+  oneTime.value = null; grantPage.value = null; currentConstraints.value = null;
+  publicationDetails.value = null; logsPage.value = null; reconciled.value = null;
+  memberFeedback.value = ''; copyFeedback.value = ''; confirmedContent.value = false;
+  grantState.value = 'loading';
+  return selectionGeneration;
+}
+function selectionUnavailable(error:unknown) {
+  return [401,403,404,410].includes((error as {status?:number})?.status ?? 0);
+}
+async function loadPublications(cursor?: string, back = false, refreshSelection = false) {
   const current = ++publicationRead;
+  const refreshing = refreshSelection ? selected.value?.id : undefined;
+  const refreshingGeneration = refreshing ? beginSelectionRefresh() : undefined;
   publicationState.value = 'loading';
   try {
     const permissions = context?.value ?? await props.api.access(props.scope as AccessScope);
@@ -105,6 +120,9 @@ async function loadPublications(cursor?: string, back = false) {
     const related = page.items.find(item => item.id === selected.value?.id);
     if (!related || related.revision !== selected.value?.revision || related.digest !== selected.value.digest) clearSelection();
     publications.value = page; publicationState.value = 'loaded';
+    if (refreshing && selected.value?.id === refreshing && refreshingGeneration === selectionGeneration) {
+      await reloadSelection(selected.value, refreshingGeneration);
+    }
   } catch (e) {
     if (current !== publicationRead) return;
     clearSelection(); publications.value = null;
@@ -187,7 +205,11 @@ async function copyMember() {
     if (generation === selectionGeneration) memberFeedback.value = 'copiedMember';
   } catch(e) {
     if (generation !== selectionGeneration) return;
-    if ((e as {status?:number})?.status) { publicationDetails.value = null; confirmedContent.value = false; failure(e); }
+    if ((e as {status?:number})?.status) {
+      if (selectionUnavailable(e)) clearSelection();
+      else { publicationDetails.value = null; confirmedContent.value = false; }
+      failure(e);
+    }
     else memberFeedback.value = 'copyFailed';
   }
 }
@@ -205,16 +227,38 @@ async function nextGrants(cursor?: string, back = false) {
     grantCursor = cursor;
     grantPage.value = {...page, items:page.items.filter(item => item.publicationId === row.id)};
     currentConstraints.value = page.constraints;
+    if (!page.constraints.externalDownloadAllowed.value || !page.constraints.externalSharingAllowed.value) download.value = false;
     setDefaultDuration(page.constraints.defaultShareDurationMs.value);
     grantState.value = 'loaded'; refreshNeeded.value = false;
   } catch(e) {
     if (generation !== selectionGeneration || read !== grantsRead) return;
     grantPage.value = null; currentConstraints.value = null;
+    if (selectionUnavailable(e)) clearSelection();
     grantState.value = (e as {status?:number})?.status === 403 ? 'denied' : 'failed';
     failure(e);
   }
 }
-async function refreshGrants(){const generation=selectionGeneration,row=selected.value!;try{const value=await props.api.publication(props.scope as AccessScope,row.id);if(generation!==selectionGeneration)return;await choosePublication({...row,revision:value.revision,enabled:value.enabled});}catch(e){if(generation===selectionGeneration)failure(e);}}
+async function reloadSelection(row:CollaborationPublicationMetadata,generation:number) {
+  try {
+    const value=await props.api.publication(props.scope as AccessScope,row.id);
+    if (generation!==selectionGeneration) return;
+    if (value.id!==row.id || value.kind!==row.kind || value.digest!==row.digest ||
+        (row.kind!=='mock' && !('artifact' in value))) {
+      clearSelection(); errorCode.value='publication_revision_conflict'; return;
+    }
+    selected.value={...row,revision:value.revision,enabled:value.enabled};
+    publicationDetails.value=value;
+    if (mayGrantSelected.value) await nextGrants(grantCursor);
+    else grantState.value='unread';
+  } catch(e) {
+    if (generation!==selectionGeneration) return;
+    clearSelection(); failure(e);
+  }
+}
+async function refreshGrants() {
+  const row=selected.value;
+  if(row) await reloadSelection(row,beginSelectionRefresh());
+}
 const refreshNeeded=ref(false);
 async function refreshAfterWrite(generation: number) {
   if (selected.value?.activeExternalGrants === undefined || publicationState.value === 'loading') return;
@@ -273,13 +317,17 @@ const auditBusy=ref(false);
 function hasCapability(capability:string){return access.value?.capabilities.some(code=>code===capability)===true;}
 async function readLogs(cursor?:string){
   const generation=selectionGeneration;
-  if(!hasCapability('mock.logs.read')){errorCode.value='logs_not_allowed';return;}
+  if(!hasCapability('mock.logs.read')){++logRead;logsPage.value=null;errorCode.value='logs_not_allowed';return;}
   const query=logSearch.query(cursor);if(!query)return;
   const ticket=++logRead;
   try{
     const page=await props.api.mockLogs(props.scope as AccessScope,selected.value!.id,query);
     if(generation===selectionGeneration&&ticket===logRead){logSearch.accept(query);logsPage.value=page;}
-  }catch(e){if(generation===selectionGeneration&&ticket===logRead)failure(e);}
+  }catch(e){
+    if(generation!==selectionGeneration||ticket!==logRead)return;
+    if(selectionUnavailable(e))logsPage.value=null;
+    failure(e);
+  }
 }
 async function scanAudit(download:boolean){
   const query=download?auditSearch.query():{};
@@ -459,7 +507,9 @@ async function confirmGrantChange() {
     refreshNeeded.value = true;
     await refreshAfterWrite(generation);
   } catch (e) {
-    if (generation === selectionGeneration) failure(e);
+    if (generation !== selectionGeneration) return;
+    if (selectionUnavailable(e)) clearSelection();
+    failure(e);
   } finally {
     revoking.value = false;
   }
@@ -692,7 +742,8 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           <option value="">{{ t('collaboration.copyFacts.all') }}</option>
           <option v-for="kind in ['document','report','debug-history','mock']" :key="kind" :value="kind">{{ codeLabel(kind) }}</option>
         </select>
-        <button data-testid="publications-load" @click="loadPublications()">{{t('collaboration.loadPublications')}}</button>
+        <button data-testid="publications-load" :disabled="!!submitting" @click="loadPublications(undefined,false,true)">{{t('collaboration.loadPublications')}}</button>
+        <span v-if="oneTime" role="status">{{ locale.startsWith("en") ? "Refreshing clears the one-time access information." : "刷新会清除一次性访问信息。" }}</span>
       </div>
       <p class="hint">{{t('collaboration.clientEditing')}}</p>
       <p v-if="mockOnly && publications && selected?.kind!=='mock' && !publications.items.some(r=>r.kind==='mock')" id="mock" tabindex="-1" role="status">{{ t(publications.nextCursor?'scope.moreMock':'scope.mockEmpty') }}</p>
@@ -766,6 +817,12 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
                 <th scope="row">{{row.id}} · {{codeLabel(row.purpose)}} / {{codeLabel(row.audience)}}<small class="mono">{{row.publicId??row.memberPath}}</small></th>
                 <td>
                   <span class="pill" :class="stateClass(row.state)">{{codeLabel(row.state)}}</span>
+                  <p v-if="row.purpose==='view' && row.audience==='external'" data-testid="grant-download-state">
+                    {{ describeGrantDownload(grantDownloadFacts(row,selected.enabled,currentConstraints),locale.startsWith('en')) }}
+                    <template v-if="grantDownloadFacts(row,selected.enabled,currentConstraints).source">
+                      · {{ t('collaboration.sources.'+grantDownloadFacts(row,selected.enabled,currentConstraints).source) }}
+                    </template>
+                  </p>
                   <p v-if="row.reason" class="reason">{{codeLabel(row.reason)}}</p>
                 </td>
                 <td class="num">{{row.responsibleId}} · {{t('collaboration.responsibilityEpoch')}} {{row.responsibilityEpoch}}</td>
@@ -815,7 +872,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
           </label>
           <div class="row-actions">
             <button v-if="isMock || audience === 'external'" data-testid="grant-create" :disabled="!canIssue || !!submitting || !!pendingSelected || journalUnavailable || !userId" @click="createGrant">{{t('collaboration.createGrant')}}</button>
-            <button data-testid="grants-refresh" @click="refreshGrants">{{t('collaboration.reload')}}</button>
+            <button data-testid="grants-refresh" :disabled="!!submitting" @click="refreshGrants">{{t('collaboration.reload')}}</button>
 
           </div>
         </div>
@@ -964,7 +1021,7 @@ function stateClass(code:string|null){return code==='active'||code==='MATCHED'?'
               </thead>
               <tbody>
                 <tr v-for="row in auditPage[domain].filter(visibleEvent)" :key="row.id">
-                  <td class="num"><time :datetime="row.time" :title="row.time">{{time(row.time)}}</time></td>
+                  <td class="num"><time :datetime="row.time" :title="row.time">{{time(row.time)}}</time><br>#{{row.id}}</td>
                   <td>{{actorLabel(row.actorId)}}</td>
                   <td>{{describeObject(row.objectKind,row.objectId)}}</td>
                   <td>{{classification(row.action)}}</td>

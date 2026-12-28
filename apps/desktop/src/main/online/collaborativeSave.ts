@@ -22,7 +22,7 @@ function rejection(error: unknown): Rejected | undefined {
   if (error instanceof IncompatibleProject) return reject(error.reason);
   if (!(error instanceof ExecutionHttpError) || error.status < 400 || error.status >= 500 || error.status === 408) return;
   if (error.status === 401) return reject("session-expired");
-  if (error.status === 403) return reject("authorization");
+  if (error.status === 403) return reject(error.reason ?? "authorization");
   if (error.status === 404 || error.status === 410) return reject("removed");
   if (error.code === "project_scope_conflict") return reject("scope");
   if (error.code === "contract_identity_conflict") return reject("identity");

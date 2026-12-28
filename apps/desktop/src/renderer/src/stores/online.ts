@@ -144,8 +144,18 @@ export interface OnlineSession {
   ownerId?: string;
   tree: TreeNodeDTO | null;
   projects: OnlineTreeProject[];
+  recovery?: Array<{ previous: { id: string } & Partial<OnlineTreeProject>; reason: "access" | "moved" | "unverified" }>;
+  workspaceUnverified?: boolean;
   buffers: Record<string, OnlineEditorBuffer>;
   activeEditorPath: string | null;
+}
+
+function blockedPath(session: OnlineSession, path: string) {
+  if (session.workspaceUnverified) return true;
+  if (path === "apicc.workspace.yaml") return false;
+  const [id] = path.split("/", 1);
+  const project = session.projects.find(item => item.id === id);
+  return !project || project.myRole === "NONE" || !!session.recovery?.some(({previous}) => previous.id === id);
 }
 
 /** 活跃驻留会话定位（getter/action 共用的表语义中枢）；无活跃指针 → null。 */
@@ -158,7 +168,7 @@ function activeSessionOf(state: {user?:OnlineUser|null; sessions: Record<string,
 /** 活跃编辑缓冲定位（任务 4 表语义中枢）：活跃会话的活跃路径槽；无会话/无活跃路径 → null。 */
 function activeBufferOf(state: { sessions: Record<string, OnlineSession>; activeWorkspaceId: string | null; activeBaseUrl: string | null }): OnlineEditorBuffer | null {
   const session = activeSessionOf(state);
-  if (!session || session.activeEditorPath === null) return null;
+  if (!session || session.activeEditorPath === null || blockedPath(session, session.activeEditorPath)) return null;
   return session.buffers[session.activeEditorPath] ?? null;
 }
 
@@ -206,7 +216,12 @@ export function movedApiPath(path: string, move: DirectoryMove): string | undefi
  * 登录态，服务器档案保留（裁定 C：档案与登录态分离）；档案激活（新增/切换）即对目标
  * 服务器 resume（裁定 A），恢复成功静默进入登录态、失败保持登出态。
  */
-export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; confirmNewSubmission?: (runId: string) => boolean }) {
+export function createOnlineStore(deps: {
+  api: ApiccApi;
+  storage?: Storage;
+  confirmNewSubmission?: (runId: string) => boolean;
+  residentProjects?: (session: OnlineSession) => string[];
+}) {
   const api = deps.api;
   const storage = deps.storage ?? localStorage;
   const execution = createOnlineExecutionStore(api, { storage, confirmNewSubmission: deps.confirmNewSubmission });
@@ -216,6 +231,32 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
   // Renderer results belong to the authentication attempt that selected their target.
   let authenticationGeneration = 0;
   let directoryTreeGeneration = 0;
+  function residentIds(session: OnlineSession) {
+    const ids = new Set(deps.residentProjects?.(session) ?? []);
+    for (const path of Object.keys(session.buffers)) {
+      const [id] = path.split("/", 1);
+      if (id && path !== "apicc.workspace.yaml") ids.add(id);
+    }
+    return ids;
+  }
+  // Only an open tab or retained editor owns an earlier scope. A directory
+  // listing alone cannot pin an unopened project to an old group or role.
+  function checkProjectAccess(session: OnlineSession, projects: OnlineTreeProject[], unavailable = false) {
+    type Recovery = NonNullable<OnlineSession["recovery"]>;
+    const previous = new Map<string, Recovery[number]["previous"]>(session.projects.map(row => [row.id, row]));
+    for (const row of session.recovery ?? []) previous.set(row.previous.id, row.previous);
+    const latest = new Map(projects.map(row => [row.id, row]));
+    const blocked: Recovery = [];
+    for (const id of residentIds(session)) {
+      const before = previous.get(id);
+      const after = latest.get(id);
+      if (unavailable || !before?.myRole || before.myRole === "NONE") blocked.push({ previous:before ?? {id}, reason:"unverified" });
+      else if (!after || after.myRole === "NONE" || (after.myRole === "VIEWER" && before.myRole !== "VIEWER"))
+        blocked.push({ previous:before, reason:"access" });
+      else if (after.groupId !== before.groupId) blocked.push({ previous:before, reason:"moved" });
+    }
+    return blocked;
+  }
   function captureMigration(store: { activeWorkspaceId: string | null; activeBaseUrl: string | null; sessions: Record<string, OnlineSession> }) {
     const { activeWorkspaceId: workspaceId, activeBaseUrl } = store;
     if (workspaceId === null) return null;
@@ -366,15 +407,14 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       canEdit(state): (path: string | null) => boolean {
         return (path: string | null): boolean => {
           const session = activeSessionOf(state);
-          if (!session || !path) return false;
+          if (!session || !path || blockedPath(session, path)) return false;
           const buffer = session.buffers[path];
           if (buffer?.kind === "api" && (buffer.removed || buffer.loading || buffer.problems.length > 0)) return false;
           if (path === "apicc.workspace.yaml") {
             return session.workspace.myRole === "ADMIN" || session.workspace.myRole === "OWNER";
           }
           const project = session.projects.find((p) => path === p.id || path.startsWith(`${p.id}/`));
-          if (project) return project.myRole !== "VIEWER" && project.myRole !== "NONE";
-          return session.workspace.myRole !== "VIEWER";
+          return !!project && project.myRole !== "VIEWER" && project.myRole !== "NONE";
         };
       },
     },
@@ -382,6 +422,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
       executionContext(projectId: string | null) {
         const session = activeSessionOf(this);
         if (session?.ownerId && session.ownerId !== this.user?.id) return null;
+        if (!session || !projectId || blockedPath(session, projectId)) return null;
         const row = this.projects.find(project => project.id === projectId);
         const parsed = OnlineExecutionContextSchema.safeParse({ serverId: this.activeBaseUrl ? `${this.activeBaseUrl.replace(/\/$/, '')}/api/v1` : '', ownerId: this.user?.id, scope: { workspaceId: this.activeWorkspaceId, groupId: row?.groupId, projectId: row?.id } });
         return (this.loggedIn || this.sessionLocked) && parsed.success ? parsed.data : null;
@@ -466,6 +507,15 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             formalBaselines.set(buffer, { project, context, version: view.assets.version });
           }
         }
+      },
+      removeUnavailableProject(workspaceId: string, projectId: string): void {
+        const session = this.sessions[workspaceId];
+        if (!session) return;
+        const remaining = session.projects.filter(project => project.id !== projectId);
+        // Preserve the original identity before removing a no-longer-visible row.
+        const affected = checkProjectAccess(session, remaining).filter(row => row.previous.id === projectId);
+        session.recovery = [...(session.recovery ?? []).filter(row => row.previous.id !== projectId), ...affected];
+        session.projects = remaining;
       },
       parkUnavailableProject(): void {
         const session = activeSessionOf(this), context = execution.context;
@@ -682,20 +732,36 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             const owned = Object.values(this.sessions).filter(row => row.ownerId === owner && row.baseUrl === baseUrl);
             if (owned.length) {
               const accessible = await api.onlineWorkspaceList();
-              for (const session of owned) {
+              const reviewed = await Promise.all(owned.map(async session => {
                 const ws = accessible.find(item => item.id === session.workspace.id);
-                if (!ws) throw new Error("online-recheck-denied");
-                const tree = await api.onlineTreeGet(ws.id);
-                if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
-                const previous = session.projects;
-                const changed = previous.some(before => !tree.projects.some(now => now.id === before.id
-                  && now.groupId === before.groupId && now.myRole === before.myRole));
-                if (changed || ws.myRole !== session.workspace.myRole) throw new Error("online-recheck-denied");
+                const tree = ws ? await api.onlineTreeGet(ws.id).catch(() => null) : null;
+                const current = ws && tree?.workspaceId === ws.id ? tree : null;
+                const recovery = checkProjectAccess(session, current?.projects ?? [], !!ws && !current);
+                return { session, ws, current, recovery };
+              }));
+              if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+              const scope = execution.visible ? execution.context?.scope : undefined;
+              const active = scope && reviewed.find(row => row.session.workspace.id === scope.workspaceId);
+              let verified = false;
+              if (scope && active?.current && !active.recovery.some(row => row.previous.id === scope.projectId)) {
+                const project = active.current.projects.find(row => row.id === scope.projectId);
+                if (project && project.groupId === scope.groupId) {
+                  verified = await execution.checkForUpdates();
+                  if (!verified) active.recovery.push({ previous:project, reason:execution.projectAccessLost ? "access" : "unverified" });
+                }
               }
-              if (execution.context && execution.visible && !await execution.checkForUpdates()) {
-                throw new Error("online-recheck-failed");
+              if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+              for (const { session, ws, current, recovery } of reviewed) {
+                if (this.sessions[session.workspace.id] !== session) continue;
+                const groups = new Map((session.tree?.source === "online" ? session.tree.children ?? [] : []).filter(item => item.id.startsWith("group:"))
+                  .map(item => [item.id.slice(6), item.label]));
+                if (ws) session.workspace = {id:ws.id, name:ws.name, myRole:ws.myRole};
+                session.recovery = recovery;
+                session.workspaceUnverified = !current;
+                session.projects = current?.projects ?? [];
+                session.tree = current ? onlineTreeToDto(current, session.workspace.name, groups) : null;
               }
-              if (execution.context && execution.visible) {
+              if (verified && execution.context?.scope === scope && execution.visible) {
                 // A member can lose metadata access without any change to their role or project.
                 await execution.reloadMaterials(true).catch(() => { /* Keep the protected list unavailable. */ });
                 if (schedules.recheckOptions && schedules.context && schedules.visible) {
@@ -788,6 +854,8 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         const session = activeSessionOf(this);
         if (!session) return;
         session.buffers = {};
+        const retained = residentIds(session);
+        session.recovery = session.recovery?.filter(row => retained.has(row.previous.id));
         session.activeEditorPath = null;
       },
 
@@ -817,6 +885,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
             ownerId: this.user?.id,
             tree: view.tree,
             projects: view.projects,
+            recovery: existing ? checkProjectAccess(existing, view.projects) : [],
             buffers: this.sessions[ws.id]?.buffers ?? {},
             activeEditorPath: this.sessions[ws.id]?.activeEditorPath ?? null,
           };
@@ -892,13 +961,20 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           const session = this.sessions[workspaceId];
           if (!session) return false;
           session.tree = view.tree;
+          session.recovery = checkProjectAccess(session, view.projects);
+          session.workspaceUnverified = false;
           session.projects = view.projects;
           return true;
         } catch (e) {
           if (isCurrent() && generation === directoryTreeGeneration) {
             this.error = e instanceof Error ? e.message : String(e);
             const session=this.sessions[workspaceId];
-            if(fresh&&session){session.tree=null;session.projects=[];}
+            if (fresh && session) {
+              session.recovery = checkProjectAccess(session, [], true);
+              session.workspaceUnverified = true;
+              session.tree = null;
+              session.projects = [];
+            }
           }
           return false;
         }
@@ -922,7 +998,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
           return;
         }
         const session = activeSessionOf(this);
-        if (!session) return;
+        if (!session || blockedPath(session, id)) return;
         const existing = session.buffers[id];
         if (existing && (existing.removed || existing.loading || (existing.path !== null && !opts?.force))) {
           session.activeEditorPath = id; // 已驻留：仅切指针
@@ -931,7 +1007,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         if (!existing) session.buffers[id] = emptyBuffer();
         const slot = session.buffers[id]!;
         const capture = captureMigration(this);
-        const ownsSlot = () => this.sessions[wsId] === session && session.buffers[id] === slot
+        const ownsSlot = () => this.sessions[wsId] === session && session.buffers[id] === slot && !blockedPath(session, id)
           && (!session.ownerId || session.ownerId === this.user?.id) && (!session.baseUrl || session.baseUrl === this.activeBaseUrl);
         session.activeEditorPath = id;
         // 只有完整读取成功后才能放弃原稿，包括尚未写入模型的输入。
@@ -1175,6 +1251,7 @@ export function createOnlineStore(deps: { api: ApiccApi; storage?: Storage; conf
         for (const path of Object.keys(session.buffers)) {
           if (path.startsWith(prefix)) delete session.buffers[path];
         }
+        session.recovery = session.recovery?.filter(row => row.previous.id !== projectId);
         if (session.activeEditorPath !== null && session.buffers[session.activeEditorPath] === undefined) {
           session.activeEditorPath = null;
         }

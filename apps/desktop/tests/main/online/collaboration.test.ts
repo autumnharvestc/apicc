@@ -505,6 +505,113 @@ it('creates finite grant metadata and copies its one-time secret only on explici
     expect(f.copied).toEqual(['https://public.test/s/' + 'a'.repeat(22) + '#key=' + 's'.repeat(43)]);
   } finally { f.close(); }
 });
+it.each([
+  ['confirm', '41'], ['auto', '41'], ['reconcile', '41'], ['confirm', '43'], ['reconcile', '43'],
+] as const)('CO-14 delayed %s checks the returned publication against denial of %s', async (path, deniedId) => {
+  const f = await fixture(), { owner, context } = f;
+  let entered!: () => void, finish!: () => void, intentId = '', manual = false;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  try {
+    const local = await f.host.handle(f.input, owner);
+    const preview = await f.host.handle({ operation: 'confirm-upload', context, candidateId: local.candidateId }, owner);
+    const command = { operation: 'confirm-publication', context, candidateId: preview.candidateId };
+    f.intercept(async request => {
+      if (request.url.endsWith('/publications/' + deniedId)) return Response.json({ code: 'forbidden' }, { status: 403 });
+      if (request.url.endsWith('/publications')) {
+        intentId = request.body.publicationIntentId;
+        if (path !== 'confirm') return Response.json({ code: 'proxy_timeout' }, { status: 503 });
+        entered(); await waiting;
+        return;
+      }
+      if (request.url.endsWith('/operations/' + intentId)) {
+        if (path === 'reconcile' && !manual) return Response.json({ code: 'operation_not_found' }, { status: 404 });
+        entered(); await waiting;
+        return Response.json({ publicationIntentId: intentId, state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) });
+      }
+    });
+    if (path === 'reconcile') {
+      await expect(f.host.handle(command, owner)).rejects.toThrow('collaboration-publication-pending');
+      manual = true;
+    }
+    const pending = f.host.handle(manual ? { operation: 'reconcile-publication', context, input: { intentId } } : command, owner);
+    await started;
+    await expect(f.host.handle({ operation: 'read-publication', context, input: { publicationId: deniedId } }, owner))
+      .rejects.toMatchObject({ status: 403 });
+    finish();
+    if (deniedId === '41') await expect(pending).rejects.toThrow('collaboration-source-changed');
+    else expect(await pending).toMatchObject(path === 'confirm'
+      ? { stage: 'published', publication: { id: '41' } }
+      : { stage: 'publication-reconciled', receipt: { publicationId: '41' } });
+    expect(f.requests.filter(request => request.url.endsWith('/publications'))).toHaveLength(1);
+    expect((await f.host.handle({ operation: 'pending-operations', context }, owner)).pending).toEqual([]);
+  } finally { finish(); f.close(); }
+});
+it.each(['copy-member', 'read-publication'] as const)('CO-07 drops the matching window key when %s is denied', async operation => {
+  const f = await fixture();
+  try {
+    f.intercept(request => request.method === 'POST' ? Response.json(hostGrant(request.body.operationIntent), { status: 201 })
+      : new Response(null, { status: 403 }));
+    const created = await f.host.handle({ operation: 'create-grant', context: f.context,
+      input: { publicationId: '41', purpose: 'view', audience: 'external', expectedRevision: 1 } }, f.owner);
+    expect(created).toMatchObject({ stage: 'grant', grant: { id: '42' }, keyAvailable: true });
+    const read = (publicationId: string) => f.host.handle({ operation, context: f.context, input: { publicationId } }, f.owner);
+    const copy = () => f.host.handle({ operation: 'copy-grant', context: f.context, input: { grantId: '42' } }, f.owner);
+    await expect.soft(read('43')).rejects.toMatchObject({ message: 'forbidden', status: 403 });
+    expect(await copy()).toEqual({ stage: 'copied' });
+    expect(f.copied).toHaveLength(1);
+    await expect.soft(read('41')).rejects.toMatchObject({ message: 'forbidden', status: 403 });
+    await expect.soft(copy()).rejects.toThrow('collaboration-key-unavailable');
+    expect(f.copied).toHaveLength(1);
+    expect(f.requests.map(row => row.method)).toEqual(['POST', 'GET', 'GET']);
+    expect(f.requests.at(-1)?.url).toMatch(/\/publications\/41$/);
+  } finally { f.close(); }
+});
+it.each(['copy-member', 'create-grant'] as const)('CO-07 prevents a delayed %s from restoring access after the publication is denied', async operation => {
+  const f = await fixture();
+  let finish!: () => void, entered!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  try {
+    f.intercept(async request => {
+      if (f.requests.length > 1) return Response.json({ code: 'forbidden' }, { status: 403 });
+      entered(); await waiting;
+      return request.method === 'POST' ? Response.json(hostGrant(request.body.operationIntent), { status: 201 })
+        : Response.json(readCases[0]!.value);
+    });
+    const input = operation === 'copy-member' ? { publicationId: '41' }
+      : { publicationId: '41', purpose: 'view', audience: 'external', expectedRevision: 1 };
+    const pending = f.host.handle({ operation, context: f.context, input }, f.owner);
+    await started;
+    await expect(f.host.handle({ operation: 'read-publication', context: f.context,
+      input: { publicationId: '41' } }, f.owner)).rejects.toMatchObject({ status: 403 });
+    finish();
+    await expect.soft(pending).rejects.toThrow('collaboration-source-changed');
+    await expect.soft(f.host.handle({ operation: 'copy-grant', context: f.context,
+      input: { grantId: '42' } }, f.owner)).rejects.toThrow('collaboration-key-unavailable');
+    expect(f.copied).toHaveLength(0);
+    expect(f.requests).toHaveLength(2);
+  } finally { finish(); f.close(); }
+});
+it.each([
+  ['revoke', 'forbidden'], ['rotate', 'forbidden'], ['revoke', ''], ['rotate', 'grant_policy_disabled'],
+] as const)('C14 invalidates the window copy key after a forbidden %s (%s)', async (command, code) => {
+  const f = await fixture();
+  try {
+    f.intercept(request => request.url.endsWith('/publications/41/grants')
+      ? Response.json(hostGrant(request.body.operationIntent), { status: 201 })
+      : code ? Response.json({ code }, { status: 403 }) : new Response(null, { status: 403 }));
+    const created = await f.host.handle({ operation: 'create-grant', context: f.context,
+      input: { publicationId: '41', purpose: 'view', audience: 'external', expectedRevision: 1 } }, f.owner);
+    expect(created).toMatchObject({ stage: 'grant', grant: { id: '42' }, keyAvailable: true });
+    await expect(f.host.handle({ operation: command + '-grant', context: f.context,
+      input: { grantId: '42', expectedRevision: 1 } }, f.owner)).rejects.toMatchObject({ status: 403, message: code || 'forbidden' });
+    await expect.soft(f.host.handle({ operation: 'copy-grant', context: f.context,
+      input: { grantId: '42' } }, f.owner)).rejects.toThrow('collaboration-key-unavailable');
+    expect(f.copied).toHaveLength(0);
+    expect(f.requests.map(request => request.method)).toEqual(['POST', command === 'revoke' ? 'DELETE' : 'POST']);
+  } finally { f.close(); }
+});
 it.each(['create', 'rotate'])('reconciles a lost grant %s through grant-operation without replay or recovering a secret', async command => {
   const f = await fixture(); let intent = '';
   try {

@@ -1,0 +1,71 @@
+import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { hash } from '../lib/affected/git.mjs';
+import { plan,jobs } from '../lib/affected/plan.mjs';
+import { checkRendered } from '../lib/affected/materials-compose.mjs';
+
+const overlay='deploy/docker-compose.materials.yml';
+const root=resolve(import.meta.dirname,'../..');
+const {parse}=createRequire(new URL('../../packages/core/package.json',import.meta.url))('yaml');
+
+test('restored database must be paired with an explicitly supplied external, read-only key file',()=>{
+  const {services}=parse(readFileSync(resolve(root,overlay),'utf8'));
+  assert.deepEqual(Object.keys(services),['server']);
+  const {environment,volumes}=services.server;
+  assert.deepEqual(Object.keys(environment).sort(),['APICC_EXECUTION_MATERIALS_KEY_ID','APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE']);
+  assert.equal(volumes.length,1);
+  const [key]=volumes;
+  assert.equal(key.type,'bind');
+  assert.match(key.source,/^\$\{APICC_MASTER_KEY_FILE:\?[^}]+\}$/);
+  assert.equal(key.read_only,true);
+  assert.equal(key.bind.create_host_path,false);
+  assert.equal(key.target,'/run/apicc/materials-key');
+  assert.equal(environment.APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE,key.target);
+  assert.equal(environment.APICC_EXECUTION_MATERIALS_KEY_ID,'${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}');
+});
+
+test('merged materials configuration keeps the restore key and user data',()=>{
+  const mount={type:'bind',target:'/run/apicc/materials-key',source:'/sample',read_only:true};
+  const server={volumes:[mount,{type:'volume',target:'/data',source:'apicc-data'}],environment:{
+    APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE:mount.target,APICC_EXECUTION_MATERIALS_KEY_ID:'secondary'}};
+  const check=()=>checkRendered({services:{server}},'secondary','/sample');
+  check();
+  server.environment.APICC_EXECUTION_MATERIALS_KEY_ID='primary';
+  assert.throws(check);
+  server.environment.APICC_EXECUTION_MATERIALS_KEY_ID='secondary';
+  server.volumes[1].read_only=true;
+  assert.throws(check);
+  server.volumes.pop();
+  assert.throws(check);
+});
+
+test('material overlay requires exact review, compose validation and a real materials API test',()=>{
+  const files=execFileSync('git',['ls-files','-z','--cached','--others','--exclude-standard'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
+  const value={root,files,base:'d'.repeat(40),changes:[overlay],content:{[overlay]:hash(readFileSync(resolve(root,overlay)))},allAffected:true};
+  const first=plan(value);
+  const own=plan({...value,changes:['scripts/tests/materials-overlay.test.mjs']});
+  assert.ok(Object.keys(own.tests).some(file=>file.endsWith('/ExecutionMaterialsApiTest.java')));
+  assert.ok(first.blocked.length);
+  assert.match(first.reviewDigest,/^[a-f0-9]{64}$/);
+  const approved={...value,reviewedInfrastructure:first.reviewDigest};
+  const current=plan(approved);
+  assert.deepEqual([current.blocked,current.gaps],[[],[]]);
+  assert.ok(Object.keys(current.tests).some(file=>file.endsWith('/ExecutionMaterialsApiTest.java')));
+  const step=jobs(current).find(step=>step.tool==='docker'&&step.args.includes(overlay));
+  assert.ok(step.args.includes('deploy/docker-compose.yml'));
+  assert.deepEqual(step.args.slice(-2),['config','--quiet']);
+  assert.equal(step.env.APICC_SERVER_ENV_FILE,'.env.example');
+  assert.equal(step.env.APICC_MASTER_KEY_FILE,'/review/unused-dummy-path');
+  assert.ok(plan({...approved,content:{[overlay]:hash('updated')}}).blocked.length);
+  assert.ok(plan({...approved,allAffected:false}).blocked.length);
+  for(const file of ['deploy/docker-compose.yml','deploy/.env.example']){
+    const input={...value,changes:[file],content:{[file]:hash(readFileSync(resolve(root,file)))}};
+    const covered=plan({...input,reviewedInfrastructure:plan(input).reviewDigest});
+    assert.ok(covered.tests['scripts/tests/materials-overlay.test.mjs']);
+    assert.ok(jobs(covered).some(step=>step.args.includes('scripts/lib/affected/materials-compose.mjs')));
+  }
+});

@@ -61,7 +61,7 @@ export function createAgentsStore({ client }: { client: AdminClient }) {
     },
     async saveGrants(id: string, ids: string[]) {const seq=nodeSeq;return action(async current=>{await api.saveGrants(id,ids);if(current())state.workspaceIds=[...ids];},()=>seq===nodeSeq&&state.node?.id===id);},
     async issueEnrollment(id: string) {const seq=nodeSeq;return action(async current=>{const result=await api.enrollment(id);if(current())state.enrollment=result;},()=>seq===nodeSeq&&state.node?.id===id);},
-    async revoke(id: string) {return action(async current=>{await api.revoke(id);if(!current())return;await store.refreshNodes();if(current())await store.selectNode(id,true);},()=>state.node?.id===id);},
+    async revoke(id: string, isolation?: {inFlight:number;pendingReports:number}) {return action(async current=>{await api.retire(id,isolation);if(!current())return;await store.refreshNodes();if(current())await store.selectNode(id,true);},()=>state.node?.id===id);},
     async loadWorkspace(ws: string) {
       invalidateAction();const session=epoch,seq=++workspaceSeq;allocationSeq++;state.available=[];state.workspace=null;state.projects=[];state.allocation=[];state.allocationAgentId="";state.conflict=false;state.error="";
       state.workspaceId=ws;state.allocationWorkspaceId="";state.allocationStatus="idle";state.validationIssues=[];

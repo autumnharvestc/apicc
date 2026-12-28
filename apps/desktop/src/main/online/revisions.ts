@@ -6,7 +6,7 @@ import { assertAssetsScope, readOnlineProject, onlineProjectDelta } from "./proj
 import type { OnlineSession } from "./session.js";
 
 export async function onlineRevision(session:OnlineSession,input:RevisionInput):Promise<RevisionResult> {
-  if(input.scope.kind!=="online") throw Error("revision-project-unavailable");
+  if(input.operation==="recordRestore" || input.scope.kind!=="online") throw Error("revision-project-unavailable");
   const {context}=input.scope;
   const binding=session.captureExecution(context);
   const request=createExecutionRequest(binding,session.controlFetch);

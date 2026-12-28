@@ -1,5 +1,6 @@
 import { referencesFromApiAsset, referencesFromModelAsset, referencesFromComponentAsset, type ApiAsset, type ModelAsset, type ComponentAsset, type AssetReference,
   ContractProjectSchema, type ContractProject, type ContractCollection, type ContractFolder } from "@apicc/core/schema";
+import { redactCommonCredentialText } from "@apicc/core/import/schema-mapping";
 import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
 import { duplicateAsset, duplicateCase, locateContainer } from "./directoryChange.js";
 
@@ -7,7 +8,7 @@ const lists={workflow:"workflows",environment:"environments",model:"models",comp
 type Kind="project"|"module"|"folder"|"api"|"case"|keyof typeof lists;
 type Item = {key:string;asset:Kind;id:string;name:string;location:string;parent:string;path:string[];data:unknown};
 type Risk="review"|"breaking"|"compatible";
-type Field={path:string;risk:Risk;before:string;after:string};
+type Field={path:string;risk:Risk;before:string;after:string;description?:{omitted:boolean;masked:boolean}};
 export type RevisionChange=Omit<Item,"data">&{previous?:string;change:"added"|"removed"|"moved"|"renamed"|"modified";fields:Field[];affected:string[]};
 
 export function revisionItems(project:ContractProject) {
@@ -37,7 +38,23 @@ export function revisionItems(project:ContractProject) {
   return rows;
 }
 
-function fieldChanges(before:unknown,after:unknown):Field[]{
+// Mask before clipping so a selected context window cannot begin inside a credential.
+function compareDescriptions(before:string,after:string) {
+  const mask = (text:string) => redactCommonCredentialText(text)
+    .replace(/(^|[\r\n])([ \t]*(?:set-cookie|cookie|authorization|proxy-authorization)\s*:[^\r\n]*)/gi, "$1****")
+    .replace(/\b(?:bearer|basic)\s+[^\s,;]+/gi, "****")
+    .replace(/(https?:\/\/)[^\s\/?#@]+@/gi, "$1****@")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "****");
+  const left=mask(before),right=mask(after);
+  let offset=0;
+  while(offset<left.length && left[offset]===right[offset]) offset++;
+  const start=Math.max(left.length,right.length)<=400 ? 0 : Math.max(0,offset-100);
+  const preview=(value:string) => (start ? "…" : "") + value.slice(start,start+400) + (value.length>start+400 ? "…" : "");
+  return { before:preview(left), after:preview(right), description:{
+    omitted:start>0 || Math.max(left.length,right.length)>400, masked:left!==before || right!==after,
+  } };
+}
+function fieldChanges(before:unknown,after:unknown,showDescriptions:boolean):Field[]{
   const fields:Field[]=[];
   function visit(a:unknown,b:unknown,path:string,depth:number) {
     if(sameProjectSaveValue(a,b)) return;
@@ -66,6 +83,10 @@ function fieldChanges(before:unknown,after:unknown):Field[]{
       (obj(b)&&b.required===true && a===undefined) ||
       (b===undefined && /\b(responses|properties)\b/.test(path)) || (name==="enum"&&a===undefined) ? "breaking" :
       /^(metadata\.(name|description|tags|version)|name|documentation|description)$/.test(path)?"compatible":"review";
+    if (showDescriptions && path==="metadata.description" && typeof a==="string" && typeof b==="string") {
+      fields.push({path,risk,...compareDescriptions(a,b)});
+      return;
+    }
     const preview=(x:unknown)=>{
       if(x===undefined)return "—";
       if(["required","enum"].includes(name)&&Array.isArray(x)){
@@ -170,7 +191,7 @@ function impactIndex(items:Item[],validate?:Set<string>) {
     return affected;
   };
 }
-export function revisionChanges(before:ContractProject,after:ContractProject):RevisionChange[] {
+export function revisionChanges(before:ContractProject,after:ContractProject,options:{showDescriptions?:boolean}={}):RevisionChange[] {
   if(before.id!==after.id) throw Error("revision-identity-conflict");
   const left=revisionItems(before),right=revisionItems(after);
   const prev=new Map(left.map(row=>[row.key,row])),next=new Map(right.map(row=>[row.key,row]));
@@ -181,7 +202,7 @@ export function revisionChanges(before:ContractProject,after:ContractProject):Re
     if(a&&b&&a.parent===b.parent&&sameProjectSaveValue(a.data,b.data))continue;
     const {data,...item}=(b??a)!;
     const affected=new Set([...priorImpact(key),...nextImpact(key)]);
-    const fields=a&&b?fieldChanges(a.data,b.data):[];
+    const fields=a&&b?fieldChanges(a.data,b.data,item.asset==="api" && !!options.showDescriptions):[];
     if(a&&b&&a.parent===b.parent&&!fields.length)continue;
     result.push({...item,previous:a?.name,change:!a?"added":!b?"removed":a.parent!==b.parent?"moved":a.name!==b.name?"renamed":"modified",
       fields,affected:[...affected]});

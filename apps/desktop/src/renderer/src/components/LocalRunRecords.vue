@@ -61,11 +61,19 @@ type CaseRow = {kind:"case"; file:string; startedAt:string; task:CaseRunRecord};
 type Item = RunSummary | CaseRow;
 function chooseRecord(row:Item) {
   if(row.kind!=="case") return open(row);
+  requestedFile = "";
   if(row.task.historyId) emit("open-debug-record",row.task.historyId);
 }
 const {container,rememberFocus} = useReportReading(position,computed(() =>
   selected.value && report.value ? JSON.stringify([selectedFile.value,selected.value.archiveDigest]) : ""),showReport);
 let listGeneration = 0, detailGeneration = 0;
+// Keep an accepted navigation only until the latest inventory can resolve it.
+// A finishing task may supersede that inventory, but never a user's new choice.
+let requestedFile = "";
+watch(() => {
+  const p = position.value;
+  return [p.recordQuery, p.recordKind, p.recordFilter, p.recordLocation, p.recordFrom, p.recordTo];
+}, () => { requestedFile = ""; }, { flush: "sync" });
 onBeforeUnmount(() => { listGeneration++; detailGeneration++; });
 const knownScopes = computed(() => props.workspace.tree?.children.flatMap(group => group.children ?? []).filter(node => node.kind === "project").map(node => node.locator) ?? []);
 function ownership(row: RunSummary) {
@@ -84,7 +92,16 @@ const items = computed<Item[]>(()=>{
   return [...current.value,...cases].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
 });
 const facet = (row:Item) => ({kind:kind(row),location:t("onlineExecution.local"), state:"",verdict:verdict(row),time:row.startedAt});
-const visible = computed(() => items.value.filter(row=>matchesRecord(position.value,facet(row),[title(row),row.file,row.kind === "stress" ? row.targetLabel : undefined])));
+const uploadLookup = computed(() => position.value.recordQuery.trim().toLowerCase().startsWith("apicc-run:"));
+const visible = computed(() => items.value.filter(row=>{
+  if (uploadLookup.value) {
+    return row.kind !== "case" && row.kind !== "stress" && !!row.archiveProject && !!row.archiveDigest
+      && !!row.claimDigest && /^[a-f0-9]{64}$/.test(row.claimDigest)
+      && position.value.recordQuery.trim().toLowerCase() === "apicc-run:" + row.claimDigest
+      && matchesRecord(position.value, facet(row), ["apicc-run:" + row.claimDigest]);
+  }
+  return matchesRecord(position.value,facet(row),[title(row),row.file,row.kind === "stress" ? row.targetLabel : undefined]);
+}));
 const trusted = computed(() => !!selected.value?.archiveProject && ownership(selected.value) === "current");
 const runHash = computed(() => {
   if (!trusted.value) return;
@@ -155,8 +172,9 @@ const facts = computed(() => {
       ?? r?.cases.find(v => v.error)?.error ?? r?.suite?.entries?.find(v => v.error)?.error,
     elapsed };
 });
-function closeDetail() { detailGeneration++; selected.value = null; report.value = null; issue.value = ""; rerunTarget.value = null; }
+function closeDetail() { requestedFile = ""; detailGeneration++; selected.value = null; report.value = null; issue.value = ""; rerunTarget.value = null; }
 async function open(row: RunSummary) {
+  requestedFile = "";
   const token = ++detailGeneration;
   position.value.localRecord = { file: row.file, digest: row.archiveDigest, legacy: ownership(row) === "legacy" };
   selected.value = row; selectedFile.value = row.file; report.value = null; issue.value = ""; rerunTarget.value = null;
@@ -170,35 +188,61 @@ async function open(row: RunSummary) {
     report.value = value;
   } catch (e) { if (token === detailGeneration) issue.value = e instanceof Error ? e.message : String(e); }
 }
-async function refresh(file?: string | null) {
-  if (file) clearRecordFilters(position.value);
-  const token = ++listGeneration;
-  loading.value = true; issue.value = "";
+async function refresh(file?: string | null, background = false) {
+  if (file) {
+    clearRecordFilters(position.value);
+    requestedFile = file;
+  }
+  const token = ++listGeneration, detail = detailGeneration;
+  loading.value = true;
+  if (!background || requestedFile || !selected.value) issue.value = "";
   try {
     const [values, cases] = await Promise.all([props.run.readArchiveList(),
       props.run.readCaseRuns?.(props.workspace.root!,props.project).catch(error=>{if(token===listGeneration) props.reportError(error);return [];}) ?? []]);
     if(token===listGeneration) savedCases.value=cases;
     if (token !== listGeneration) return;
+    // Keep the keyboard return marker only for the same verified archive.
+    if (!selected.value && selectedFile.value) {
+      const focused = rows.value.find(row => row.file === selectedFile.value);
+      if (!focused?.archiveDigest || !values.some(row => row.file === focused.file &&
+        row.archiveDigest === focused.archiveDigest && ownership(row) === ownership(focused))) selectedFile.value = "";
+    }
     rows.value = values;
-    await nextTick(); if (token !== listGeneration) return;
-    if (list.value) list.value.scrollTop = position.value.recordScrollTop;
-    const restore = !file && position.value.localRecord;
-    if (file || restore) {
-      const row = file ? current.value.find(item => item.file === file)
-        : (restore && restore.digest && (restore.legacy ? legacy.value : current.value).find(item => item.file === restore.file && item.archiveDigest === restore.digest));
-      if (row) { await open(row); if (file && token === listGeneration) emit("opened"); }
-      else { position.value.localRecord = null; closeDetail(); issue.value = msg("unavailable"); }
+    // Validate against the unfiltered inventory before the visible-list watcher
+    // can mistake a missing or replaced archive for an intentional filter change.
+    const requested = detail === detailGeneration ? requestedFile : "";
+    requestedFile = "";
+    const restore = position.value.localRecord;
+    if (requested || restore) {
+      const row = requested && requested !== restore?.file ? current.value.find(item => item.file === requested)
+        : (restore?.digest && (restore.legacy ? legacy.value : current.value).find(item => item.file === restore.file && item.archiveDigest === restore.digest));
+      if (!row) {
+        position.value.localRecord = null;
+        selectedFile.value = "";
+        closeDetail();
+        issue.value = msg("unavailable");
+      } else if (detail === detailGeneration && (!background || requested || !selected.value)) await open(row);
     } else if (selected.value && !values.some(item => item.file === selected.value!.file && ownership(item) === ownership(selected.value!))) closeDetail();
-  } catch (e) { if (token === listGeneration) issue.value = e instanceof Error ? e.message : String(e); }
-  finally { if (token === listGeneration) loading.value = false; }
+    await nextTick();
+    if (token === listGeneration && list.value) list.value.scrollTop = position.value.recordScrollTop;
+  } catch (e) {
+    if (token === listGeneration && detail === detailGeneration) issue.value = e instanceof Error ? e.message : String(e);
+  }
+  finally { if (token === listGeneration) { requestedFile = ""; loading.value = false; } }
 }
 watch([context, () => props.file], ([key, file], previous) => {
   if (previous?.[0] !== key) { closeDetail(); selectedFile.value = ""; rows.value = []; savedCases.value=[]; legacyOpen.value = false; baseline.value = ""; }
-  if (file || previous?.[0] !== key) void refresh(file);
+  // Consume the one-shot navigation before any lookup can fail or be superseded.
+  // Only the digest-bound selection may be restored on a later mount.
+  if (file && file !== previous?.[1]) {
+    emit("opened");
+    void refresh(file);
+  } else if (previous?.[0] !== key) void refresh();
 }, { immediate: true });
-watch(()=>position.value.pendingLocalLaunch, (pending,old)=>{if (old && !pending) void refresh();});
+watch(()=>position.value.pendingLocalLaunch, (pending,old)=>{if (old && !pending) void refresh(undefined, true);});
 watch(visible,list=>{if(selected.value && ownership(selected.value)==="current" && !list.some(r=>r.file===selected.value?.file)) { closeDetail();selectedFile.value="";position.value.localRecord=null; }});
 watch(() => position.value.recordRestore, () => {
+  requestedFile = "";
   if (!position.value.localRecord) { closeDetail(); selectedFile.value = ""; }
   else void refresh();
 });
@@ -287,6 +331,8 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
       </div>
       <button v-else-if="rerunArchive" data-testid="record-rerun-open" @click="refresh(rerunArchive)">{{ t('caseEvidence.openRerun') }}</button>
       <RecordFilters :position="position" :items="items.map(facet)" />
+      <p v-if="issue && !selected" role="alert" class="record-issue">{{ issue }}</p>
+      <p v-if="uploadLookup && !loading" role="status">{{ t('collaboration.uploadOrigin.matches',{count:visible.length}) }}</p>
       <p v-if="loading" class="record-loading" role="status">{{ t('runReports.loading') }}</p>
       <template v-if="!loading && !items.length && !position.pendingLocalLaunch"><div class="record-empty">
         <HistoryOutlined class="empty-icon" aria-hidden="true" />
@@ -316,7 +362,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
       </details>
     </aside>
     <article ref="container" class="record-detail" @click.capture="rememberFocus">
-      <p v-if="issue" role="alert" class="record-issue">{{ issue }}</p>
+      <p v-if="issue && selected" role="alert" class="record-issue">{{ issue }}</p>
       <template v-if="!selected && pending">
         <header class="record-heading"><h2>{{ pending.name }}</h2></header>
         <dl class="record-facts">

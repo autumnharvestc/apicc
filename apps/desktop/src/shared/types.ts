@@ -253,7 +253,7 @@ export interface ArchiveReporterResult {
   status:"ready"|"cancelled"|"saved";
   items:{id:string;name:string;version:string}[];
 }
-export interface RunSummaryDTO { archiveProject?: ProjectLocator; archiveDigest?: string; kind: "collection" | "suite" | "workflow"; invocationId?: string; projectId?: string; file: string; collectionName: string; startedAt: string; total: number; passed: number; failed: number; skipped?: number; reportingUnits?: RunResult["reportingUnits"]; reportingMode?: RunResult["reportingMode"]; logicalVerdict?: "passed" | "failed" | "aborted" }
+export interface RunSummaryDTO { claimDigest?: string; archiveProject?: ProjectLocator; archiveDigest?: string; kind: "collection" | "suite" | "workflow"; invocationId?: string; projectId?: string; file: string; collectionName: string; startedAt: string; total: number; passed: number; failed: number; skipped?: number; reportingUnits?: RunResult["reportingUnits"]; reportingMode?: RunResult["reportingMode"]; logicalVerdict?: "passed" | "failed" | "aborted" }
 /**
  * runs:list 行摘要（压测，M2-D3 任务 1）：startedAt 为 report.startedAt（epoch ms）格式化的
  * ISO 字符串，与集合行的 startedAt 同口径排序。
@@ -579,7 +579,7 @@ export interface ApiccApi extends TestingApi {
   // —— 在线频道（M3-B 任务 1，规格 §2 D9 / §3）：main 进程 onlineClient 的 IPC 出口 ——
   /** 注册（不建立登录态）。 */
   authConfig(baseUrl:string): Promise<import("./online/contract.js").OnlineAuthConfig>;
-  onlineIdentity(input:import("./online/identity.js").OnlineIdentityInput):Promise<import("./online/identity.js").OnlineDevices|{secret:string}>;
+  onlineIdentity(input:import("./online/identity.js").OnlineIdentityInput):Promise<import("./online/identity.js").OnlineDevices|{attemptId:string;secret?:string}>;
   onlineRegister(input: OnlineRegisterChannelInput): Promise<OnlineUser>;
   /** 登录：token 留在 main 进程（tokenStore 持久化），出口只含 expiresAt + user。 */
   onlineLogin(input: OnlineLoginInput): Promise<OnlineLoginOutput>;

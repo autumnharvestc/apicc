@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from "vue";
 import type { CollaborationStore } from "../stores/collaboration.js";
 import RevisionAssociations from "./RevisionAssociations.vue";
+import { localEventTime } from "../execution/recordMessages.js";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
+import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import type { ContractProject } from "@apicc/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
-import type { RevisionEntry, RevisionInput } from "../../../shared/revisions.js";
+import type { PendingRestore, RevisionEntry, RevisionInput } from "../../../shared/revisions.js";
 import { revisionChanges, revisionItems, revisionDraft, type RevisionChange } from "../../../shared/revisionChanges.js";
 
 const props=defineProps<{
@@ -16,6 +18,7 @@ const props=defineProps<{
   initial:{library?:true;version?:string;digest?:string;sourceRef?:string;apiIds?:string[];key?:string;hash?:string};
   writable:boolean;
   dirty:boolean;
+  openApiDraft?: (id:string, baseline:ContractProject, candidate:ContractProject)=>Promise<void>;
   applyReceipt?:(scope:RevisionInput["scope"],result:import("../../../shared/revisions.js").RevisionResult)=>Promise<void>;
 }>();
 const emit=defineEmits<{close:[];denied:[];restored:[];sync:[id:string]}>();
@@ -45,6 +48,7 @@ const indexed=ref(false);
 const pendingNames=computed(()=>!!query.value.trim()&&!indexed.value);
 const current=shallowRef<ContractProject>(),before=shallowRef<ContractProject>(),after=shallowRef<ContractProject>();
 const atCapacity=ref(false);
+const pendingRestore=ref<PendingRestore>();
 const busy=ref(false),issue=ref(""),feedback=ref(""),truncated=ref(false);
 const subject=ref(props.initial.key??"");
 const linked=ref(new Set(props.initial.apiIds??[]));
@@ -62,16 +66,32 @@ function clearScope(){
 const mode=ref<"compare"|"pin"|"unpin"|"draft"|"copy"|"restore">("compare");
 const name=ref(""),note=ref(""),target=ref("");
 const apiFields=ref<{version:string;description:string}>();
+const owner=useWorkbenchPosition().value;
+let originalEdit = "";
+const fields = () => JSON.stringify([name.value,apiFields.value]);
 const head=computed(()=>entries.value[0]);
+const candidateHead=ref("");
+const staleCandidate=computed(()=>(mode.value==="draft" || mode.value==="copy") && candidateHead.value!==head.value?.version);
 const active=computed(()=>visible.value.find(row=>row.version===selected.value));
 const scope=JSON.parse(JSON.stringify(props.scope)) as RevisionInput["scope"];
-const library=scope.kind==="local" && (props.initial.library||scope.library===true||subject.value.startsWith('["stress",'));
-if(library && scope.kind==="local")scope.library=true;
-const dates=(s:string)=>new Date(s).toLocaleString(locale.value,{dateStyle:"short",timeStyle:"short"});
+const library=scope.kind==="local" && (owner.revisionCandidate?.library ??
+  (props.initial.library || scope.library===true || subject.value.startsWith('["stress",')));
+if(scope.kind==="local"){
+  if(library)scope.library=true;
+  else delete scope.library;
+}
+const dates=(s:string)=>localEventTime(s,locale.value);
 const actorName=(row:RevisionEntry)=>row.actor==="本机"?label("本机","This device"):row.actor||label("未知","Unknown");
 const cache=new Map<string,ContractProject>();
 const sourceGroups=ref(new Map<string,string>());
 let closed=false;
+watch(fields, value => {
+  if (closed || !head.value || (mode.value!=="draft" && mode.value!=="copy")) return;
+  owner.revisionCandidate = value === originalEdit && !staleCandidate.value ? null : {
+    version:selected.value, head:candidateHead.value, mode:mode.value, library:!!library, target:target.value,
+    name:name.value, apiFields:apiFields.value && {...apiFields.value},
+  };
+},{flush:"sync"});
 onBeforeUnmount(()=>{closed=true;cache.clear()});
 function message(error:unknown){
   const text=String(error);
@@ -110,9 +130,16 @@ async function snapshot(version:string){
   if(cache.size>6)cache.delete(cache.keys().next().value!);
   return project;
 }
+function abandon(){
+  if(owner.revisionCandidate && !window.confirm(label("放弃尚未保存的恢复候选？","Discard this unsaved recovery candidate?")))return;
+  owner.revisionCandidate=null;
+  cancel();
+}
 function cancel(){
+  mode.value="compare";
+  candidateHead.value="";
   apiFields.value=undefined;
-  mode.value="compare"; name.value="";note.value="";target.value="";issue.value="";
+  name.value="";note.value="";target.value="";issue.value="";
 }
 async function run(task:()=>Promise<void>){
   if(busy.value)return;
@@ -132,6 +159,7 @@ async function compare(version:string,other?:string){
 async function load(focus?:string){
   cancel();cache.clear();sourceGroups.value.clear();objects.value=new Map();indexed.value=false;truncated.value=false;before.value=after.value=current.value=undefined;
   const result=await request({scope,operation:"list"});
+  pendingRestore.value=result.pendingRestore;
   atCapacity.value=!!result.capacity;
   entries.value=result.entries??[];
   if(!head.value)return;
@@ -143,7 +171,25 @@ async function load(focus?:string){
   await compare(item.version,linked.value.size?"":undefined);
   if(subject.value)await searchObjects();
 }
-onMounted(()=>run(()=>load()));
+async function loadCandidate(recompare=false){
+  const saved=owner.revisionCandidate;
+  await load(saved?.version);
+  if (!saved || closed || !props.writable || !head.value) return;
+  if (saved.library!==!!library || saved.version!==selected.value || !items.value.some(x=>x.key===saved.target)) throw Error("revision-conflict");
+  const reviewed=recompare?head.value.version:saved.head;
+  edit(saved.mode,saved.target,reviewed);
+  name.value=saved.name;
+  apiFields.value=saved.apiFields && {...saved.apiFields};
+  owner.revisionCandidate={...saved,head:reviewed};
+  if(staleCandidate.value)issue.value=message("revision-conflict");
+  else if(recompare)feedback.value=label("已按最新修订重新比较，请核对差异后再操作。","Compared against the latest revision. Review changes before proceeding.");
+}
+async function discardUnavailable(){
+  if (busy.value || !owner.revisionCandidate) return;
+  abandon();
+  if (!owner.revisionCandidate) await run(()=>load(head.value?.version));
+}
+onMounted(()=>run(()=>loadCandidate()));
 const visible=computed(()=>entries.value.filter(row=>{
   if(source.value&&source.value!==row.source || actor.value&&actorName(row)!==actor.value)return false;
   const date=new Date(row.createdAt);
@@ -191,9 +237,9 @@ const from=computed(()=>restoring.value?current.value:before.value);
 const to=computed(()=>restoring.value?preview.value:after.value);
 const items=computed(()=>to.value?revisionItems(to.value):[]);
 const lookup=computed(()=>new Map([...(from.value?revisionItems(from.value):[]),...items.value].map(item=>[item.key,item])));
-const changes=computed(()=>from.value&&to.value?revisionChanges(from.value,to.value):[]);
+const changes=computed(()=>from.value&&to.value?revisionChanges(from.value,to.value,{showDescriptions:true}):[]);
 const shown=computed(()=>changes.value.filter(row=>restoring.value || scopeMatches(row)));
-function edit(kind:"pin"|"unpin"|"draft"|"copy"|"restore",key=""){
+function edit(kind:"pin"|"unpin"|"draft"|"copy"|"restore",key="",reviewed=head.value?.version??""){
   cancel();feedback.value="";target.value=key;filterText.value="";inspectKey.value="";
   const original=lookup.value.get(key);
   name.value=kind==="unpin"?active.value?.checkpoint??"":original?original.name+(kind==="copy"?label(" 副本"," copy"):""):"";
@@ -201,11 +247,24 @@ function edit(kind:"pin"|"unpin"|"draft"|"copy"|"restore",key=""){
     const {version,description}=(original.data as {metadata:{version:string;description:string}}).metadata;
     apiFields.value={version,description};
   }
+  originalEdit=fields();
+  candidateHead.value=reviewed;
   mode.value=kind;
+}
+const transferable = computed(() => mode.value === "draft" && !!apiFields.value && props.openApiDraft && current.value &&
+  revisionItems(current.value).some(item => item.key === target.value && item.asset === "api"));
+async function openInEditor() {
+  if (staleCandidate.value || !transferable.value || !props.writable || props.dirty || !props.openApiDraft || !current.value || !preview.value || issue.value) return;
+  const id = items.value.find(item=>item.key===target.value)?.id;
+  if (!id) return;
+  await props.openApiDraft(id,current.value,preview.value);
+  if (closed) return;
+  owner.revisionCandidate=null;
+  emit("close");
 }
 async function confirm(){
   const entry=active.value;
-  if(!entry||!props.writable||!head.value||issue.value||atCapacity.value&&mode.value!=="unpin")return;
+  if(staleCandidate.value||!entry||!props.writable||!head.value||issue.value||atCapacity.value&&mode.value!=="unpin")return;
   const version=entry.version;
   if(mode.value==="pin"||mode.value==="unpin"){
     const pin=mode.value==="pin";
@@ -214,11 +273,13 @@ async function confirm(){
     feedback.value=pin?label("已创建检查点","Checkpoint created"):label("已解除保护","Checkpoint released");
     return;
   }
-  if(!restoring.value||!preview.value||props.dirty||!changes.value.length)return;
+  if(!restoring.value||pendingRestore.value||!preview.value||props.dirty||!changes.value.length)return;
   const saved=await request({scope,operation:"restore",version,expectedVersion:head.value.version,
     ...(library&&mode.value==="copy"?{planCopySource:JSON.parse(target.value)[1]}:{}),
     ...(mode.value==="restore"?{}:{draft:structuredClone(toRaw(preview.value))})});
   if(!saved.project)throw Error("revision-unavailable");
+  owner.revisionCandidate=null;
+  pendingRestore.value=saved.pendingRestore;
   if(closed)return;
   try {
     await props.applyReceipt?.(scope,saved);
@@ -228,8 +289,17 @@ async function confirm(){
     return;
   }
   emit("restored");
+  if(saved.pendingRestore){cancel();return;}
   await load(saved.version??"");
   feedback.value=label("已写入新修订，恢复前的版本已保护","New revision created. Previous revision protected.");
+}
+async function retryHistory() {
+  if (!pendingRestore.value || !props.writable || scope.kind !== "local") return;
+  const response = await props.api.projectRevision({ scope, operation:"recordRestore", manifestHash:pendingRestore.value.manifestHash });
+  if (!response.version) throw Error("revision-unavailable");
+  pendingRestore.value=undefined;
+  feedback.value=label("已核实磁盘内容并补记恢复历史，未再次改写定义。","Verified the files and recorded the recovery without rewriting the definition.");
+  await load(response.version);
 }
 const heading=computed(()=>({
   compare:library?label("本地计划库历史","Local plan history"):label("版本历史","Version history"), pin:label("创建检查点","Create checkpoint"),unpin:label("解除检查点保护","Release checkpoint"),
@@ -241,11 +311,20 @@ function focusObject(id:string){
   inspectKey.value="";filterText.value="";subject.value=id;
   void run(searchObjects);
 }
-function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value && mode.value!=="compare")return;if(mode.value!=="compare")cancel();else emit("close")}
+function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value && mode.value!=="compare")return;if(mode.value!=="compare")abandon();else emit("close")}
 </script>
 <template>
   <a-modal open :width="1080" :z-index="1500" :footer="null" :title="heading" :mask-closable="false" :keyboard="!busy||mode==='compare'" :closable="!busy||mode==='compare'" @cancel="exit">
-    <section class="versions" data-testid="project-revisions" :aria-busy="busy">
+    <section v-if="owner.revisionCandidate && mode==='compare'" data-testid="revision-recovery-blocked" :aria-busy="busy">
+      <p role="alert" class="warning">{{ busy ? label("正在核对恢复候选…","Checking recovery candidate…") :
+        (issue || label("当前无法继续编辑恢复候选。","The recovery candidate is unavailable.")) }}</p>
+      <div class="toolbar">
+        <a-button :disabled="busy" @click="run(()=>loadCandidate())">{{label("重试","Retry")}}</a-button>
+        <a-button @click="emit('close')">{{label("保留并关闭","Keep and close")}}</a-button>
+        <a-button danger data-testid="revision-abandon-unavailable" :disabled="busy" @click="discardUnavailable">{{label("放弃候选","Discard candidate")}}</a-button>
+      </div>
+    </section>
+    <section v-else class="versions" data-testid="project-revisions" :aria-busy="busy">
       <aside>
         <fieldset :disabled="busy||mode!=='compare'" style="padding:0;border:none;min-width:0;margin:0">
         <form class="filters" @submit.prevent="run(searchObjects)">
@@ -271,7 +350,7 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
         <div class="revisions">
           <button v-for="entry of visible" :key="entry.version" class="entry" data-testid="revision-row" :class="{chosen:selected===entry.version}" :disabled="busy||mode!=='compare'" @click="run(()=>compare(entry.version))">
             <span><strong>#{{entry.version}} · {{typeName(entry.source)}}</strong> {{actorName(entry)}}</span>
-            <small>{{dates(entry.createdAt)}}</small>
+            <small><time :datetime="entry.createdAt" :title="entry.createdAt">{{dates(entry.createdAt)}}</time></small>
             <b v-if="entry.checkpoint">◆ {{entry.checkpoint}}</b>
           </button>
           <p v-if="pendingNames" role="status" data-testid="revision-search-pending">{{busy
@@ -287,10 +366,16 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
           <span class="spacer"></span>
           <template v-if="active && mode==='compare'">
             <a-button :disabled="busy||!writable||(atCapacity&&!active.checkpoint)" @click="edit(active.checkpoint?'unpin':'pin')">{{active.checkpoint?label("解除保护","Release"):label("创建检查点","Checkpoint")}}</a-button>
-            <a-button v-if="!library" :disabled="busy||!writable||dirty||atCapacity||head===active||!after" @click="edit('restore')">{{label("恢复项目","Restore project")}}</a-button>
+            <a-button v-if="!library" :disabled="busy||!writable||dirty||!!pendingRestore||atCapacity||head===active||!after" @click="edit('restore')">{{label("恢复项目","Restore project")}}</a-button>
           </template>
           <a-button v-if="mode==='compare'" :disabled="busy" @click="run(()=>load())">{{label("刷新","Refresh")}}</a-button>
         </div>
+        <section v-if="pendingRestore" class="review" role="alert" data-testid="revision-partial">
+          <strong>{{label("定义已落盘，原修订已保护，新修订尚未核实。","Definition saved and previous revision protected. New history entry unverified.")}}</strong>
+          <span>{{label("恢复来源","Restored from")}} #{{pendingRestore.source}} · {{label("已保护","Protected")}} #{{pendingRestore.previous}}</span>
+          <small>{{label("定义摘要","Definition digest")}} · {{pendingRestore.manifestHash}}</small>
+          <a-button v-if="writable" :disabled="busy" data-testid="revision-retry-history" @click="run(retryHistory)">{{label("仅核验并补记历史","Verify and record history only")}}</a-button>
+        </section>
         <p v-if="atCapacity" class="warning" role="alert">{{label("空间不足，当前修改尚未归档。请解除不需要的检查点。","Storage full. Current changes are not in history. Release unused checkpoints.")}}</p>
         <div v-if="issue || truncated" role="alert" class="warning">{{issue||label("部分版本不可用，筛选结果不完整。","Some revisions were unavailable.")}}</div>
         <div v-if="feedback||busy" role="status">{{busy?label("正在核对…","Checking…"):feedback}}</div>
@@ -311,19 +396,29 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
             <span>→ #{{selected}}</span>
             <input v-model="filterText" type="search" :placeholder="label('筛选对象','Filter objects')" :aria-label="label('筛选对象','Filter objects')">
           </div>
-          <form v-if="mode!=='compare'" class="review" @submit.prevent="!issue&&run(confirm)">
-            <label v-if="mode!=='restore'&&mode!=='unpin'">{{label("名称","Name")}} <input v-model="name" required maxlength="100" data-testid="revision-name"></label>
+          <form v-if="mode!=='compare'" class="review" @submit.prevent="!staleCandidate&&!issue&&run(confirm)">
+            <label v-if="mode!=='restore'&&mode!=='unpin'">{{label("名称","Name")}} <input :disabled="busy" v-model="name" required maxlength="100" data-testid="revision-name"></label>
             <label v-if="mode==='pin'">{{label("说明","Note")}} <input v-model="note" maxlength="500"></label>
             <span v-if="mode==='unpin'">{{label("解除后此修订将参与到期清理。","This revision will be eligible for retention cleanup.")}}</span>
             <template v-if="apiFields">
-              <label>{{label("接口版本","API version")}} <input v-model="apiFields.version" data-testid="revision-api-version"></label>
-              <label>{{label("接口说明","Description")}} <textarea v-model="apiFields.description" rows="2" data-testid="revision-api-description"></textarea></label>
+              <label>{{label("接口版本","API version")}} <input :disabled="busy" v-model="apiFields.version" data-testid="revision-api-version"></label>
+              <label>{{label("接口说明","Description")}} <textarea :disabled="busy" v-model="apiFields.description" rows="2" data-testid="revision-api-description"></textarea></label>
             </template>
             <p v-if="restoring && candidate.error" role="alert">{{candidate.error}}</p>
+            <p v-else-if="staleCandidate" role="alert">{{label("候选原基线","Original baseline")}} #{{candidateHead}} · {{label("当前修订","Current revision")}} #{{head?.version}}</p>
             <p v-else-if="restoring">{{label("将基于","Based on")}} #{{head?.version}} · {{changes.length}} {{label("项变化，写入前自动保护当前修订","changes. Current revision will be protected.")}}</p>
             <div class="toolbar">
-              <a-button :disabled="busy" @click="cancel">{{label("取消","Cancel")}}</a-button>
-              <a-button type="primary" html-type="submit" data-testid="revision-confirm" :disabled="busy||!writable||!!issue||(restoring&&(dirty||!preview||!changes.length))">{{restoring?label("保存为新修订","Save as new revision"):label("确认","Confirm")}}</a-button>
+              <a-button data-testid="revision-abandon" :disabled="busy" @click="abandon">{{label("取消","Cancel")}}</a-button>
+              <a-button v-if="owner.revisionCandidate" data-testid="revision-keep" :disabled="busy" @click="emit('close')">
+                {{label("保留候选并关闭","Keep candidate and close")}}
+              </a-button>
+              <a-button v-if="staleCandidate && owner.revisionCandidate" data-testid="revision-recompare" :disabled="busy||!writable" @click="run(()=>loadCandidate(true))">
+                {{label("按最新修订重新比较","Compare against latest revision")}}
+              </a-button>
+              <a-button v-if="transferable" data-testid="revision-to-editor" :disabled="busy||dirty||!writable||staleCandidate||!!issue||!changes.length" @click="run(openInEditor)">
+                {{label("带回接口编辑器（不保存）","Open in API editor without saving")}}
+              </a-button>
+              <a-button type="primary" html-type="submit" data-testid="revision-confirm" :disabled="busy||!writable||staleCandidate||!!issue||(restoring&&(dirty||!preview||!changes.length))">{{restoring?label("保存为新修订","Save as new revision"):label("确认","Confirm")}}</a-button>
             </div>
           </form>
           <small v-if="!writable">{{label("只读","Read only")}}</small>
@@ -352,7 +447,7 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
                 <span class="spacer"></span>
                 <template v-if="mode==='compare'">
                   <button class="link" @click="focusObject(row.key)">{{label("历史","History")}}</button>
-                  <template v-if="writable&&!dirty&&!atCapacity&&items.some(x=>x.key===row.key)&&!(scope.kind==='local'&&!library&&row.asset==='stress')">
+                  <template v-if="writable&&!dirty&&!atCapacity&&!pendingRestore&&items.some(x=>x.key===row.key)&&!(scope.kind==='local'&&!library&&row.asset==='stress')">
                     <button class="link" @click="edit('draft',row.key)">{{label("恢复为草稿","Restore draft")}}</button>
                     <button v-if="!['module','folder','project'].includes(row.asset)" class="link" @click="edit('copy',row.key)">{{label("另存副本","Copy")}}</button>
                   </template>
@@ -370,8 +465,14 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
               <template v-if="'change' in row">
                 <div v-if="row.previous&&row.previous!==row.name">{{row.previous}} → {{row.name}}</div>
                 <div v-for="field of row.fields" :key="field.path" class="change">
-                  <span :title="field.path">{{fieldLabel(field.path)}}</span><span v-if="field.before!==field.after">{{field.before}} → {{field.after}}</span>
+                  <span :title="field.path">{{fieldLabel(field.path)}}</span><span v-if="!field.description && field.before!==field.after">{{field.before}} → {{field.after}}</span>
                   <span :class="{warning:field.risk==='breaking'}">{{typeName(field.risk)}}</span>
+                  <div class="description-change" v-if="field.description" data-testid="revision-description">
+                    <b>{{label("变更前","Before")}}</b><del>{{field.before || label("空白","Empty")}}</del>
+                    <b>{{label("变更后","After")}}</b><ins>{{field.after || label("空白","Empty")}}</ins>
+                    <small v-if="field.description.omitted">{{label("仅显示首处差异附近的文字","Showing text around the first difference")}}</small>
+                    <small v-if="field.description.masked">{{label("已遮罩疑似凭据","Possible credentials masked")}}</small>
+                  </div>
                 </div>
                 <details v-if="row.affected.length"><summary>{{label("影响范围","Affected")}} · {{row.affected.length}}</summary>
                   <button v-for="key of row.affected" :key="key" class="link" :disabled="mode!=='compare'" @click="inspectKey=key">{{typeName(lookup.get(key)?.asset??'')}} · {{lookup.get(key)?.name}}</button>
@@ -408,7 +509,10 @@ button{cursor:pointer}button:disabled{cursor:default;opacity:.65}
 .warning{color:var(--danger,#b34322)}
 .summary,.review{padding:10px;border-radius:6px}.review{display:grid;gap:8px}
 article{padding:12px 4px;border-bottom:1px solid var(--border)}
-.change{margin-top:6px}
+.change{margin-top:6px;flex-wrap:wrap}
+.description-change{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;flex:0 0 100%;min-width:0;padding-block:6px;line-height:1.6}
+.description-change :is(del,ins){white-space:pre-wrap;text-decoration:none;color:var(--text);overflow-wrap:anywhere}
+.description-change small{grid-column:1/-1}
 p{margin:0}
 @media(max-width:720px){.versions{display:flex;flex-direction:column;overflow:auto}aside{min-height:215px;border-right:0}main{min-height:370px}}
 </style>

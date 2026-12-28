@@ -30,6 +30,11 @@ export function createSessionStore(deps: SessionStoreDeps) {
   const client = deps.client;
   const storage = deps.storage ?? localStorage;
   const marker = client.resumeWebSession ? SESSION_ID : TOKEN_KEY;
+  const rejectedCallback = () => {
+    if (!client.resumeWebSession || !/^\/login\/?$/i.test(location.pathname)) return false;
+    const result = new URLSearchParams(location.search).get("identity");
+    return result === "denied" || result === "conflict";
+  };
   if (client.resumeWebSession) storage.removeItem(TOKEN_KEY);
   let generation = 0;
   let known = storage.getItem(marker);
@@ -62,7 +67,14 @@ export function createSessionStore(deps: SessionStoreDeps) {
       /** 本地会话清空：client 内存 token、storage 存档、state 三处同步（role 复位非超管）。 */
       observeBrowser() {
         const check = () => {
-          if (storage.getItem(marker) === known) return;
+          const current = storage.getItem(marker);
+          if (current === known) return;
+          // Another tab may finish while the rejection page is still mounting.
+          // Keep its error visible. Active and in-flight sessions still retire below.
+          if (this.status === "idle" && !this.token && rejectedCallback()) {
+            known = current;
+            return;
+          }
           this.clearSession(false);
           this.notice = 'switched';
           deps.onSessionExpired?.();
@@ -101,6 +113,13 @@ export function createSessionStore(deps: SessionStoreDeps) {
       },
 
       async initialize(): Promise<void> {
+        // The HttpOnly cookie is shared. A rejected callback must never resume
+        // a sibling's new session, publish its marker, or remove it on a 401.
+        if (rejectedCallback()) {
+          sessionStorage.removeItem("apicc.oidc.pending");
+          this.clearSession(false);
+          return;
+        }
         const saved = known = storage.getItem(marker);
         const interactive = new URLSearchParams(location.search).get("identity") === "success" && sessionStorage.getItem("apicc.oidc.pending")==="1";
         if (interactive) sessionStorage.removeItem("apicc.oidc.pending");

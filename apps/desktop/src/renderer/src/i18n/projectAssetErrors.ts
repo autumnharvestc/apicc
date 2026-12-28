@@ -36,6 +36,7 @@ export function projectAssetError(cause: unknown, action: Operation, locale: str
   const code = cause && typeof cause === "object" && "code" in cause && typeof cause.code === "string" ? cause.code
     : message.match(/(?:^|: |[（(])([\w-]+)[）)]?$/)?.[1];
   // Server IPC uses lower-case codes, while the desktop vault returns upper-case codes.
+  if (code === "credential_unavailable") return t("onlineMaterials.serverKeyUnavailable");
   const credentialCode = code?.toUpperCase();
   if (credentialCode && Object.hasOwn(credentialErrors, credentialCode)) return credentialErrors[credentialCode as DesktopCredentialErrorCode][language]!;
   switch (code) {

@@ -69,6 +69,21 @@ class ExecutionMaterialsApiTest {
         local(f,f.project(),List.of(Map.of("refId","bearer","version","1")),List.of()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("credential_version_conflict"));
         mvc.perform(get(f.url()+"/credentials").header("Authorization","Bearer "+f.token())).andExpect(status().isOk()).andExpect(jsonPath("$[0].value").doesNotExist());
     }
+    @Test void missingDeploymentKeyRejectsWriteAndOriginalKeyRestoresTheSameVersion() throws Exception {
+        Fixture f=fixture();
+        putCredential(f,"0","synthetic-existing").andExpect(status().isOk());
+        var key=Files.readAllBytes(keyFile);
+        try {
+            Files.delete(keyFile);
+            putCredential(f,"1","synthetic-replacement").andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("credential_unavailable"));
+            mvc.perform(get(f.url()+"/credentials").header("Authorization","Bearer "+f.token()))
+                .andExpect(jsonPath("$[0].status").value("unavailable")).andExpect(jsonPath("$[0].version").value("1"));
+            local(f,f.project(),List.of(Map.of("refId","bearer","version","1")),List.of()).andExpect(status().isServiceUnavailable());
+        } finally { Files.write(keyFile,key); }
+        local(f,f.project(),List.of(Map.of("refId","bearer","version","1")),List.of())
+            .andExpect(status().isOk()).andExpect(jsonPath("$.credentials[0].value").value("synthetic-existing"));
+    }
     @Test void staleWriteCannotCreateMissingCredential()throws Exception{
         Fixture f=fixture(); putCredential(f,"1","must-not-save").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("credential_version_conflict"));
     }

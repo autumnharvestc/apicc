@@ -77,6 +77,10 @@ function summarize(runsDir: string, file: string): RunSummary | null {
     const provenance = evidence ? { archiveProject: evidence.scope, archiveDigest: evidence.sha256 } : {};
     const r = parseRunResult(raw);
     if (r) {
+      // Published reports use the parsed source. Keep the exact file digest for the subsequent proof-bound read.
+      if (evidence && (r.projectId ?? r.suite?.projectId) === evidence.scope.projectId) {
+        Object.assign(provenance, { claimDigest: contentHash(JSON.stringify(r)) });
+      }
       return { ...runSummaryIdentity(r), projectId: r.projectId ?? r.suite?.projectId, ...provenance, file, collectionName: r.collectionName, startedAt: r.startedAt, total: r.total, passed: r.passed, failed: r.failed, skipped: r.skipped ?? 0, reportingUnits: r.reportingUnits ?? reportingUnits(r).summary,
         reportingMode: r.reportingMode, logicalVerdict: r.moduleStopped === true ? "aborted" : r.suite?.verdict ?? r.workflow?.verdict };
     }

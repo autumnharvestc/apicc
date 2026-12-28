@@ -18,13 +18,14 @@ import { ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
 
 enableAutoUnmount(afterEach);
 function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history',
-  navigation?: { position: ReturnType<typeof newWorkbenchPosition>; other: ReturnType<typeof scheduleView> }) {
+  navigation?: { position: ReturnType<typeof newWorkbenchPosition>; other: ReturnType<typeof scheduleView> }, attach = false) {
   const calls: Array<Record<string, any>> = [];
   const executionCalls: Array<Record<string, any>> = [];
   let statusGate: Promise<void> | undefined; let mismatchJob = false;
   let listNext: string | null = null;
   let historyPaging = false; let options = scheduleOptions(); let savedRow = typeof saved === 'boolean' ? scheduleView() : saved;
   let detailGate: Promise<void> | undefined;
+  let updateGate: Promise<void> | undefined;
   let previewGate: Promise<void> | undefined; let prepareGate: Promise<void> | undefined;
   let previewNotices = ['schedule-min-interval']; let dstGapHistory = false;
   let twoReports = false;
@@ -68,8 +69,15 @@ function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false
       if (notificationCapture === 'not-ready' || notificationCapture === 'not-observed') { page.items = []; page.sources = [{ sourceId: 'occurrence/3', sourceVersion: '1', observationState: notificationCapture, eventId: null, inApp: null }]; }
       return page;
     }
-    if (input.operation === 'prepare') { if (prepareGate) await prepareGate; const prepared = schedulePreparation(); return { ...prepared, execution: { ...prepared.execution, target: input.input.target } }; }
+    if (input.operation === 'prepare') {
+      if (prepareGate) await prepareGate;
+      const prepared = schedulePreparation();
+      const selected = input.input.materials.attachmentPaths?.["case.csv"];
+      if (selected) prepared.execution.materials = { ...prepared.execution.materials, attachmentPaths:{"case.csv":selected}, attachments:[selected] };
+      return { ...prepared, execution: { ...prepared.execution, target: input.input.target } };
+    }
     if (input.operation === 'save') { saved = true; return savedRow = { ...scheduleView(), ...input.input }; }
+    if (input.operation === 'update' && updateGate) await updateGate;
     if (input.operation === 'update') { if (updateFailure) throw Error(typeof updateFailure === 'string' ? updateFailure : 'version_conflict'); const patch = input.input; const row = savedRow; return savedRow = { ...row, name: patch.name ?? row.name, rule: patch.rule ?? row.rule, policies: patch.policies ?? row.policies, notifications: patch.notifications ?? row.notifications, execution: patch.execution ?? row.execution, enabled: patch.enabled ?? row.enabled, version: '9007199254740996' }; }
     if (input.operation === 'preview') { if (previewGate) await previewGate; return { candidates: [{ plannedAtUtc: '2035-01-01T00:00:00.123456789Z', localTime: '2035-01-01T08:00:00.123456789', offset: '+08:00' }], notices: previewNotices, limits: { minIntervalMs: 60000 } }; }
     throw Error('unexpected scheduling operation');
@@ -85,11 +93,12 @@ function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false
   const adapter = createOnlineProjectAdapter(execution, api, () => false, () => true);
   const { i18n } = createI18nInstance(); i18n.global.locale.value = 'zh-CN';
   const view = mount(OnlineProjectAssets, { props: { online, adapter, localProjects: [], view: 'run' },
-    ...(navigation ? { attachTo: document.body } : {}),
+    ...(navigation || attach ? { attachTo: document.body } : {}),
     global: { plugins: [i18n], ...(navigation ? { provide: { [workbenchPositionKey]: computed(() => navigation.position) } } : {}) } });
   function managePermission(value: boolean) { options = { ...options, canManageSchedules: value }; }
   function savedInputs(inputs: Record<string, string>) { savedRow = { ...savedRow, execution: { ...savedRow.execution, target: { kind: 'workflow', workflowId, inputs } } }; }
-  return { online, execution, context, project, i18n, view, calls, executionCalls, managePermission, savedInputs, twoReports() { twoReports = true; }, reportIO(handler: NonNullable<typeof reportIO>) { reportIO = handler; }, notices(values: string[]) { previewNotices = values; }, dstGapHistory() { dstGapHistory = true; }, delayStatus(promise: Promise<void>) { statusGate = promise; }, delayDetail(promise: Promise<void>) { detailGate = promise; }, delayPreview(promise: Promise<void>) { previewGate = promise; }, delayPrepare(promise: Promise<void>) { prepareGate = promise; }, mismatchJob() { mismatchJob = true; }, listNext(id: string) { listNext = id; }, historyPaging() { historyPaging = true; }, customPolicy() { options = { ...scheduleOptions(), policy: { ...scheduleOptions().policy, queueTimeoutMs: 12345, maxQueueTimeoutMs: 20000, minIntervalMs: 65000 }, sources: { queueTimeoutMs: 'project', minIntervalMs: 'workspace', maxQueueTimeoutMs: 'workspace' } }; } };
+  function delayUpdate(promise: Promise<void>) { updateGate = promise; }
+  return { online, execution, context, project, i18n, view, calls, executionCalls, managePermission, savedInputs, delayUpdate, twoReports() { twoReports = true; }, reportIO(handler: NonNullable<typeof reportIO>) { reportIO = handler; }, notices(values: string[]) { previewNotices = values; }, dstGapHistory() { dstGapHistory = true; }, delayStatus(promise: Promise<void>) { statusGate = promise; }, delayDetail(promise: Promise<void>) { detailGate = promise; }, delayPreview(promise: Promise<void>) { previewGate = promise; }, delayPrepare(promise: Promise<void>) { prepareGate = promise; }, mismatchJob() { mismatchJob = true; }, listNext(id: string) { listNext = id; }, historyPaging() { historyPaging = true; }, customPolicy() { options = { ...scheduleOptions(), policy: { ...scheduleOptions().policy, queueTimeoutMs: 12345, maxQueueTimeoutMs: 20000, minIntervalMs: 65000 }, sources: { queueTimeoutMs: 'project', minIntervalMs: 'workspace', maxQueueTimeoutMs: 'workspace' } }; } };
 }
 async function openSchedules(f: ReturnType<typeof projectFixture>) { await f.view.findAll('nav.run-tabs button').find(b => b.text() === '定时任务')!.trigger('click'); await flushPromises(); }
 async function inspectSaved(f: ReturnType<typeof projectFixture>) { await openSchedules(f); await f.view.get('[data-testid="schedule-open"]').trigger('click'); await flushPromises(); }
@@ -179,6 +188,142 @@ it('audit repair restores unsaved saved-schedule settings across remount and all
     expect(f.calls.some(call=>call.operation==='update')).toBe(false);
   } finally {f.execution.setVisible(false);}
 });
+it("reviews only the fixed dependencies and isolates a one-run attachment during creation and refresh", async () => {
+  const f = projectFixture(false, false, 'history', 'history', undefined, true);
+  const a = {refId:"default-a",version:"1",hash:"a".repeat(64)};
+  const b = {refId:"temporary-b",version:"2",hash:"b".repeat(64)};
+  const c = {refId:"new-default-c",version:"3",hash:"c".repeat(64)};
+  const metadata = (defaultFile:typeof a) => ({ credentials:[], attachments:[a,b,c].map(row=>({...row,size:1,kind:"file" as const})),
+    defaults:{version:"1",attachmentPaths:{"case.csv":defaultFile,"unused.csv":c}} });
+  try {
+    f.execution.materialMetadata = metadata(a);
+    f.execution.bindAttachment("case.csv",b.refId);
+    await openSchedules(f);
+    await f.view.get('[data-testid="schedule-name"]').setValue("Fixed files");
+    await f.view.get('[data-testid="schedule-target"]').setValue('workflow:'+workflowId);
+    await f.view.get('[data-testid="schedule-agent"]').setValue('5');
+    await f.view.get('[data-testid="schedule-save"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==="save")).toHaveLength(0);
+    const review = f.view.get('[data-testid="schedule-attachment-review"]');
+    expect(review.element.closest('details')?.open).toBe(true);
+    expect(review.isVisible()).toBe(true);
+    expect(document.activeElement).toBe(review.get('input').element);
+    expect(review.text()).toContain("case.csv"); expect(review.text()).toContain("default-a");
+    expect(review.text()).not.toMatch(/temporary-b|unused\.csv/);
+    await review.get("input").setValue(true);
+    await f.view.get('[data-testid="schedule-save"]').trigger('click'); await flushPromises();
+    const saved = f.calls.filter(call=>call.operation==="save");
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.input.execution.materials.attachmentPaths).toEqual({"case.csv":a});
+    f.execution.materialMetadata = metadata(c);
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(call=>call.operation==="prepare").at(-1)!.input.materials.attachmentPaths["case.csv"]).toEqual(a);
+    await f.view.get('[data-testid="schedule-use-defaults"]').setValue(true); await flushPromises();
+    expect(f.view.find('[data-testid="schedule-confirm-refresh"]').exists()).toBe(false);
+    await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click'); await flushPromises();
+    expect(f.view.get('[data-testid="schedule-snapshot-diff"]').text()).toContain("new-default-c");
+    expect(f.execution.materials.attachmentPaths["case.csv"]).toEqual(b);
+    expect(f.execution.temporaryBindings).toBe(true);
+  } finally {f.execution.setVisible(false);}
+});
+async function prepareAttachmentRefresh(f: ReturnType<typeof projectFixture>) {
+  const c = { refId: 'new-default-c', version: '3', hash: 'c'.repeat(64) };
+  f.execution.materialMetadata = { credentials: [], attachments: [{ ...c, size: 5, kind: 'file' }],
+    defaults: { version: '3', attachmentPaths: { 'case.csv': c } } };
+  await inspectSaved(f);
+  const defaults = f.view.get<HTMLInputElement>('[data-testid="schedule-use-defaults"]');
+  expect(defaults.element.checked).toBe(false);
+  await defaults.setValue(true);
+  await f.view.get('[data-testid="schedule-refresh-snapshot"]').trigger('click');
+  await flushPromises();
+  expect(f.view.get('[data-testid="schedule-snapshot-diff"]').text()).toContain(c.refId);
+  return { c, defaults, confirm: async () => {
+    await f.view.get('[data-testid="schedule-confirm-refresh"]').trigger('click');
+    await flushPromises();
+  } };
+}
+
+it('CO-05 consumes the confirmed project defaults and allows enabling that fixed snapshot', async () => {
+  const f = projectFixture(true);
+  try {
+    const { c, confirm } = await prepareAttachmentRefresh(f);
+    await confirm();
+    const saved = f.online.schedules.selected!;
+    expect(saved.execution.materials.attachmentPaths).toEqual({ 'case.csv': c });
+    expect(saved.enabled).toBe(false);
+    expect(f.view.get('[data-testid="schedule-attachment-source"]').text()).toContain(c.refId);
+    expect(f.view.get<HTMLInputElement>('[data-testid="schedule-use-defaults"]').element.checked).toBe(false);
+    expect(f.online.schedules.readEditorDraft(f.context, saved.id)).toBeNull();
+    await f.view.get('[data-testid="schedule-preview"]').trigger('click'); await flushPromises();
+    const risk = f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]');
+    expect(risk.element.checked).toBe(false);
+    expect(risk.element.disabled).toBe(false);
+    await risk.setValue(true);
+    await f.view.get('[data-testid="schedule-enable"]').trigger('click'); await flushPromises();
+    expect(f.calls.filter(c => c.operation === 'update').map(c => c.input)).toEqual([
+      expect.objectContaining({ refreshExecution: true, enabled: false, execution: saved.execution }),
+      { enabled: true, expectedVersion: saved.version },
+    ]);
+    expect(f.online.schedules.selected?.enabled).toBe(true);
+  } finally { f.execution.setVisible(false); }
+});
+
+it('CO-05 leaves the project defaults selected for retry when confirmation fails', async () => {
+  const f = projectFixture(true, true);
+  try {
+    const { defaults, confirm } = await prepareAttachmentRefresh(f);
+    const previous = f.online.schedules.selected!;
+    await confirm();
+    expect(f.online.schedules.selected).toBe(previous);
+    expect(f.online.schedules.error).toBe('version_conflict');
+    expect(defaults.element.checked).toBe(true);
+    expect(f.online.schedules.readEditorDraft(f.context, previous.id)?.values.useProjectAttachments).toBe(true);
+    expect(f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]').element.disabled).toBe(true);
+  } finally { f.execution.setVisible(false); }
+});
+
+it.each(['name-before', 'name-during', 'select-again', 'other-project', 'other-project-clean'] as const)(
+  'CO-05 keeps edits made around a delayed refresh (%s)', async scenario => {
+    const f = projectFixture(true);
+    let release!: () => void;
+    f.delayUpdate(new Promise<void>(resolve => { release = resolve; }));
+    try {
+      const { c, defaults, confirm } = await prepareAttachmentRefresh(f);
+      const store = f.online.schedules, id = store.selected!.id;
+      const editName = () => f.view.get('[data-testid="schedule-name"]').setValue('Unrelated edit');
+      if (scenario !== 'name-during' && scenario !== 'other-project-clean') await editName();
+      await confirm();
+      expect(store.busy).toBe(true);
+      if (scenario === 'name-during') await editName();
+      if (scenario === 'select-again') {
+        await defaults.setValue(false);
+        await defaults.setValue(true);
+      }
+      if (scenario === 'other-project' || scenario === 'other-project-clean') {
+        const other = { ...f.context, scope: { ...f.context.scope, projectId: '44' } };
+        const original = store.readEditorDraft(f.context, id)!;
+        store.activate(other);
+        store.writeEditorDraft({ ...original, context: other, values: { ...original.values, name: 'Other project' } }, true);
+        const untouched = store.readEditorDraft(other, id);
+        expect(untouched?.values).toMatchObject({ useProjectAttachments: true, name: 'Other project' });
+        release(); await flushPromises();
+        expect(store.context).toEqual(other);
+        expect(store.selected).toBeNull();
+        expect(store.readEditorDraft(other, id)).toEqual(untouched);
+        if (scenario === 'other-project-clean') expect(store.readEditorDraft(f.context, id)).toBeNull();
+        else expect(store.readEditorDraft(f.context, id)?.values).toMatchObject({ useProjectAttachments: false, name: 'Unrelated edit' });
+        return;
+      }
+      release(); await flushPromises();
+      expect(store.selected?.execution.materials.attachmentPaths).toEqual({ 'case.csv': c });
+      expect(store.selected?.name).not.toBe('Unrelated edit');
+      expect(f.view.get<HTMLInputElement>('[data-testid="schedule-name"]').element.value).toBe('Unrelated edit');
+      expect(store.readEditorDraft(f.context, id)?.values).toMatchObject({ name: 'Unrelated edit', useProjectAttachments: scenario === 'select-again' });
+      expect(f.view.get<HTMLInputElement>('[data-testid="schedule-risk-confirm"]').element.disabled).toBe(true);
+      expect(f.view.get<HTMLButtonElement>('[data-testid="schedule-update"]').element.disabled).toBe(scenario === 'select-again');
+    } finally { release(); f.execution.setVisible(false); }
+  });
+
 it('audit repair keeps an in-flight new schedule submission owned while its form is remounted', async () => {
   const f=projectFixture();let finish!:()=>void;const pending=new Promise<void>(done=>{finish=done;});f.delayPrepare(pending);
   try {

@@ -1,4 +1,14 @@
 {
+  "publicationWrite": {
+    "waiting": "Publication submitted. Closing this panel cannot undo it. If the result is unknown, reopen Sharing and check the pending operation.",
+    "hide": "Hide while publishing"
+  },
+  "memberLink": {
+    "open": "Open member link",
+    "input": "Paste the desktop link from the member page. You can review the destination before opening it.",
+    "invalid": "This is not a valid desktop member link. Copy the link from the member page.",
+    "check": "Check destination"
+  },
   "stressHistory": {
     "similar": "Matching settings · {name} (plan unverified)",
     "receipts": "This list includes this session and loaded agent jobs with a verified plan link on this device. Other jobs remain in task records.",
@@ -38,6 +48,8 @@
     "private": "Export writes only the chosen file. It does not publish a snapshot. Review addresses and examples before sharing."
   },
   "onlineMaterials": {
+    "serverKey": "Online project credentials require a separate 32-byte master key on the control server. Ordinary file attachments do not need this key.",
+    "serverKeyUnavailable": "Project credentials are unavailable. Ask an administrator to verify the control server’s master key, key ID and matching data backup, then refresh. Avoid overwriting existing credentials.",
     "noAccess": "You cannot view project materials. Contact the project administrator.",
     "noFileEdit": "You can view files but cannot upload, delete or change project defaults.",
     "noCredentialEdit": "Your account cannot manage project credentials.",
@@ -807,7 +819,7 @@
       "credential-unavailable": "Credential unavailable. Check its binding.",
       "attachment-unavailable": "File unavailable. Check the project material binding and path.",
       "preparation-failed": "Preparation failed. The task was not submitted.",
-      "result-persistence-failed":"Result persistence failed; complete output is unavailable.","online-session-changed":"The online session or project changed. Prepare again in the current project.","local-material-required":"Selected material is local-only. Save project material explicitly or choose local execution yourself.","runtime-mismatch":"Actual Node / V8 / Core or script API does not match a controlled runtime. No target request was started.","agent-unavailable":"This agent is unavailable. Check acceptance, recent connection and applied configuration.","script-admission-denied":"These script versions require project administrator approval:","version_conflict":"The server project version changed. Refresh and review changes before saving again.","save-before-running":"Save the suite or workflow first to avoid running old content.","debug-session-expired":"The debug session expired. Explicitly create a new session before running.","debug-session-scope-mismatch":"The debug session belongs to another server, project, user or agent. Explicitly create a new session.","debug-session-capacity-exceeded":"Debug session capacity is full. Close unused sessions.","input-capacity-exceeded":"Input material exceeds the effective budget. Reduce it or contact an administrator.","fixed-input-mismatch":"Snapshot, material versions or preparation digest differs. Prepare again.","policy-mismatch":"Run settings conflict with the effective policy. Adjust them and prepare again.","result-capacity-exceeded":"The result exceeded its archive budget; full output is unavailable.","execution-requires-https":"Online execution requires a valid HTTPS server URL.","local-run-unavailable-no-backend-handoff":"The local run is unavailable. It was not handed to the backend or replayed."},
+      "result-persistence-failed":"Result persistence failed; complete output is unavailable.","online-session-changed":"The online session or project changed. Prepare again in the current project.","local-material-required":"Selected material is local-only. Save project material explicitly or choose local execution yourself.","runtime-mismatch":"Actual Node / V8 / Core or script API does not match a controlled runtime. No target request was started.","agent-unavailable":"This agent is unavailable. Check acceptance, recent connection and applied configuration.","script-admission-denied":"Ask a project administrator to approve the script versions for this run.","version_conflict":"The server project version changed. Refresh and review changes before saving again.","save-before-running":"Save the suite or workflow first to avoid running old content.","debug-session-expired":"The debug session expired. Explicitly create a new session before running.","debug-session-scope-mismatch":"The debug session belongs to another server, project, user or agent. Explicitly create a new session.","debug-session-capacity-exceeded":"Debug session capacity is full. Close unused sessions.","input-capacity-exceeded":"Input material exceeds the effective budget. Reduce it or contact an administrator.","fixed-input-mismatch":"Snapshot, material versions or preparation digest differs. Prepare again.","policy-mismatch":"Run settings conflict with the effective policy. Adjust them and prepare again.","result-capacity-exceeded":"The result exceeded its archive budget; full output is unavailable.","execution-requires-https":"Online execution requires a valid HTTPS server URL.","local-run-unavailable-no-backend-handoff":"The local run is unavailable. It was not handed to the backend or replayed."},
     "newSessionReady": "A new debug session will be used for the next request."
   },
   "testingUi": {
@@ -911,6 +923,7 @@
     "unsaved": "Unsaved changes",
     "count": "{n} unsaved",
     "discard": "Discard changes to “{name}”?",
+    "revisionCandidate": "Recovery candidate",
     "discardStale": "Draft changed. Review before discarding.",
     "gvars": "Global variables",
     "gparams": "Global parameters",
@@ -989,6 +1002,9 @@
     "verify": "Verify save",
     "dismiss": "Dismiss",
     "accessLost": "This project can no longer be accessed. Unsaved input is retained in this session.",
+    "recoveryMoved": "The project moved to another group. Drafts at the old location are locked. Return to the project list to work on other projects.",
+    "recoveryAccess": "This project is unavailable or your access was reduced. Drafts remain in this session. Reopen the workspace once access is restored.",
+    "recoveryUnverified": "This project could not be verified. Drafts remain in this session. Check the connection and reopen the workspace.",
     "identityChanged": "The server project changed identity. Reopen it to continue. Unsaved input is retained in this session.",
     "contentUnavailable": "The latest server content could not be read. Showing the last readable version.",
     "initialContentUnavailable": "The project could not be loaded. Refresh to try again.",
@@ -1042,6 +1058,9 @@
     "rejected": {
       "session-expired": "Your session expired during the save. Check with the original account.",
       "authorization": "Your account does not have the required permissions.",
+      "script-edit-required": "This change requires script editing permission. Keep your draft and contact the project administrator.",
+      "script-classification-disabled": "Script classification is disabled. Editors without script permission need this service even for ordinary changes.",
+      "script-classification-unavailable": "Script changes could not be verified. Ask an administrator to check the classification service and project layout before saving your draft.",
       "removed": "The project was removed or access was lost.",
       "scope": "The project moved to another group or workspace.",
       "identity": "The project or asset identity changed.",
@@ -2957,6 +2976,7 @@
   "collaboration": {
     "linkTools": {"unit": "Grant duration unit", "days": "days", "hours": "hours", "minutes": "minutes", "ms": "ms", "identity": "Member Mock calls also require a signed-in project member.", "regenerate": "The key is unavailable. Rotating it invalidates the previous key.", "copied": "Access details copied.", "copy": "Copy access details", "owner": "Responsible member #{id}"},
     "directory": {"unread": "Published copies have not been loaded.", "loading": "Loading…", "loaded": "No records on this page.", "denied": "Access denied. Contact a project administrator.", "failed": "Could not read this page. Try again.", "back": "Previous page", "empty": "No matches on this page. Change filters or page.", "filter": "Filter this page", "all": "All types"},
+    "uploadOrigin": {"lookup":"On the original device, open the local project’s run records. Reset filters and paste this fingerprint into search.","matches":"Matching records in this project and filter: {count}. Check the workspace, project and archive retention if missing.","open":"Check member upload","title":"Project {project} · Member upload #{id}","scope":"This is the uploaded record. The original local report stays on the device where it ran.","denied":"You do not have permission to read this project’s history. Return to the published copy or contact a project administrator.","unavailable":"The uploaded record is unavailable or does not match this copy. Check access and retention."},
     "origin": {"saved": "Check original definition", "current": "Check current assets", "close": "Back to published copy", "old": "At publication · Project revision {version}", "new": "Current project revision {version}", "draft": "Draft", "published": "Published", "deprecated": "Deprecated", "renamed": "Renamed", "unavailable": "Definition unavailable or inconsistent with this copy. Check connectivity and version retention.", "denied": "You cannot inspect this definition. Contact a project administrator.", "missing": "Original API unavailable or deleted. No same-name API opened.", "report": "The source revision identifies the report. It cannot locate the current API without a verified definition revision."},
     "readCopy": "Read copy",
     "copyMember": "Copy project link",

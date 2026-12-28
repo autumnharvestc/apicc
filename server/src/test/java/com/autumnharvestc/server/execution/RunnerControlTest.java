@@ -8,6 +8,90 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class RunnerControlTest extends StressJobsFixture {
+    @Test void retirementDistinguishesPendingReportsAndRequiresAnExplicitDisposition() throws Exception {
+        var f=fixture();
+        String id=seed(f,"preparing"),path="/api/v1/agents/"+f.agent();
+        send(f,message(id,"accepted","accept-retire")).andExpect(status().isOk());
+        member(f,post("/api/v1/jobs/"+id+"/cancel"),Map.of()).andExpect(status().isOk());
+        var cancel=message(id,"cancel-confirmed","end-retire");
+        cancel.putAll(Map.of("finishedAt","2030-01-01T00:00:00Z","executionReleased",true,"evidenceComplete",true));
+        send(f,cancel).andExpect(status().isOk());
+        member(f,get(path+"/impact"),null).andExpect(jsonPath("$.inFlight").value(0))
+            .andExpect(jsonPath("$.pendingReports").value(1));
+        member(f,post(path+"/retire"),Map.of("disposition","drained")).andExpect(status().isConflict());
+        var code=body(member(f,post(path+"/enrollments"),Map.of()).andExpect(status().isCreated())).get("enrollmentToken").asText();
+        mvc.perform(post("/api/v1/runner/enroll").contentType("application/json").content(json.writeValueAsString(Map.of("enrollmentToken",code))))
+            .andExpect(status().isConflict());
+        var previous=jobRepo.require(Long.parseLong(id),false);
+        assertThat(previous.reportState()).isEqualTo("pending");
+        String running=seed(f,"running"),queued=seed(f,"queued");
+        member(f,post(path+"/retire"),Map.of("disposition","isolated","inFlight",0,"pendingReports",1)).andExpect(status().isConflict());
+        member(f,post(path+"/retire"),Map.of("disposition","isolated","inFlight",2,"pendingReports",1)).andExpect(status().isOk());
+        assertThat(jobRepo.require(Long.parseLong(id),false).summary()).isEqualTo(previous.summary());
+        for(var job:List.of(id,running,queued)) {
+            var row=jobRepo.require(Long.parseLong(job),false);
+            assertThat(row.state()).isEqualTo("ended");
+            assertThat(row.reportState()).isEqualTo("none");
+            assertThat(row.resultBytes()).isZero();
+            member(f,get("/api/v1/jobs/"+job+"/report"),null).andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("report_unavailable"));
+        }
+        member(f,get(path+"/impact"),null).andExpect(jsonPath("$.inFlight").value(0))
+            .andExpect(jsonPath("$.pendingReports").value(0));
+        send(f,cancel).andExpect(status().isUnauthorized());
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"running","ended-pending","uploaded-first"})
+    void isolationSettlesOnlyOutstandingStressTransfers(String phase) throws Exception {
+        var f=configured();
+        String job=claimStress(f,"stress-retirement-"+phase), path="/api/v1/jobs/"+job;
+        long id=Long.parseLong(job);
+        send(f,message(job,"accepted","accept-"+job)).andExpect(status().isOk());
+        send(f,stressStart(job)).andExpect(status().isOk());
+        var started=message(job,"started","started-"+job);
+        started.put("permitId",jobRepo.require(id,false).permitId());
+        started.put("startedAt","2030-01-01T00:00:00Z");
+        send(f,started).andExpect(status().isOk());
+        var fixed=jobRepo.status(id).stressMetadata();
+        assertThat(fixed.at("/status/execution").asText()).isEqualTo("running");
+        assertThat(fixed.at("/status/upload").asText()).isEqualTo("pending");
+        boolean ended=phase.equals("ended-pending"), archived=phase.equals("uploaded-first");
+        byte[] bytes=json.writeValueAsBytes(Map.of("kind","stress-failure","started",true,
+            "requests",Map.of("started",1,"completed",0),"error","synthetic failure"));
+        var upload=put("/api/v1/runner/jobs/"+job+"/report").param("executionId",execution(job))
+            .header("Authorization","Bearer "+f.agentToken()).header("X-Report-Hash",Hashes.sha256Hex(bytes))
+            .contentType("application/octet-stream").content(bytes);
+        if(ended){
+            var done=message(job,"completed","settled-"+job);
+            done.putAll(Map.of("verdict","failed","finishedAt","2030-01-01T00:01:00Z","executionReleased",true,
+                "evidenceComplete",true,"reportHash",Hashes.sha256Hex(bytes),"reportBytes",bytes.length));
+            send(f,done).andExpect(status().isOk());
+        }
+        if(archived)mvc.perform(upload).andExpect(status().isOk());
+        else member(f,get(path+"/report"),null).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_pending"));
+        var previous=jobRepo.require(id,false);
+        var retire="/api/v1/agents/"+f.agent()+"/retire";
+        member(f,post(retire),Map.of("disposition","isolated","inFlight",0,"pendingReports",0)).andExpect(status().isConflict());
+        assertThat(jobRepo.status(id).stressMetadata().at("/status/upload").asText()).isEqualTo(archived?"complete":"pending");
+        member(f,post(retire),Map.of("disposition","isolated","inFlight",ended?0:1,"pendingReports",ended?1:0)).andExpect(status().isOk());
+        var row=jobRepo.require(id,false);
+        assertThat(row.resultBytes()).isZero();
+        assertThat(row.reportHash()).isEqualTo(previous.reportHash());
+        assertThat(row.reportBytes()).isEqualTo(previous.reportBytes());
+        if(ended)assertThat(row.summary()).isEqualTo(previous.summary());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_stress_reservations WHERE job_id=?",Long.class,id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_management_audit WHERE action='agent.report-abandoned' AND scope_id=?",Long.class,id))
+            .isEqualTo(archived?0L:1L);
+        member(f,get(path),null).andExpect(status().isOk()).andExpect(jsonPath("$.state").value("ended"))
+            .andExpect(jsonPath("$.executionReleased").value(true)).andExpect(jsonPath("$.reportState").value(archived?"archived":"none"))
+            .andExpect(jsonPath("$.stressMetadata.status.preparation").value("ready"))
+            .andExpect(jsonPath("$.stressMetadata.status.execution").value(ended?"failed":"interrupted"))
+            .andExpect(jsonPath("$.stressMetadata.status.upload").value(archived?"complete":"failed"));
+        assertThat(jobRepo.status(id).stressMetadata().path("resources")).isEqualTo(fixed.path("resources"));
+        mvc.perform(upload).andExpect(status().isUnauthorized());
+        if(archived)member(f,get(path+"/report"),null).andExpect(status().isOk()).andExpect(content().bytes(bytes));
+        else member(f,get(path+"/report"),null).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_unavailable"));
+    }
     @Test void endedStressWithoutStartPermitCannotAcknowledgeLateProgress() throws Exception {
         var f = configured();
         String job = claimStress(f, "cancel-before-permit");

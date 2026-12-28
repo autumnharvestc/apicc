@@ -25,6 +25,10 @@ it('C02 member with only reading rights can search the reviewed copy, changing u
   expect(launch).toMatch(/^apicc:\/\/member\/copy\/1\/2\/41\/5\/[0-9a-f]{64}\?server=/);
   expect(launch).not.toContain("token");
   expect(wrapper.get('[data-testid="member-desktop-current"]').attributes("href")).toBe(launch.replace("/copy/","/current/"));
+  const help = wrapper.get('[data-testid="desktop-link-help"]');
+  expect(help.text()).toContain("Ctrl+K");
+  expect(help.findAll("input").map(input => input.element.value)).toEqual([launch,launch.replace("/copy/","/current/")]);
+  expect(help.findAll("input").every(input=>input.element.readOnly)).toBe(true);
   expect(calls[0]).toMatch(/^GET .*\/workspaces\/1\/projects\/2\/collaboration\/publications\/41$/);
   for (const phrase of ['安全接口','公开示例','用例']) expect(wrapper.text()).toContain(phrase);
   expect(wrapper.text()).not.toContain('policyRevision');
@@ -32,6 +36,7 @@ it('C02 member with only reading rights can search the reviewed copy, changing u
   expect(wrapper.text()).not.toContain('公开示例');
   await wrapper.get('input[type=search]').setValue('');
   await wrapper.setProps({userId:'6'});
+  expect(wrapper.find('[data-testid="desktop-link-help"]').exists()).toBe(false);
   expect(wrapper.text()).not.toContain('公开示例');
   await flushPromises();
   expect(calls).toHaveLength(2);

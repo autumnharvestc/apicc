@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useReportGuard } from "../ai/reportGuard.js";
+import { localEventTime } from "../execution/recordMessages.js";
 import { computed, ref, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, InputNumber as AInputNumber, Modal as AModal, Select as ASelect } from "ant-design-vue";
@@ -66,15 +67,6 @@ function statusTone(status?: number): string {
   if (status >= 300) return "tone-info";
   if (status >= 200) return "tone-pass";
   return "tone-muted";
-}
-
-function formatTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(locale.value, {
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
-  });
 }
 
 function formatTimeShort(value: string): string {
@@ -512,9 +504,10 @@ async function savePreferences() {
                 <span class="method-badge" :class="methodTone(selectedMethod)">{{ selectedMethod.toUpperCase() }}</span>
                 <strong>{{ selectedSummary ? itemName(selectedSummary) : t("debugLoop.historyTitle") }}</strong>
               </div>
-              <span class="row-time">{{ selectedSummary ? formatTime(selectedSummary.createdAt) : "" }}</span>
+              <time v-if="selectedSummary" class="row-time" :datetime="selectedSummary.createdAt" :title="selectedSummary.createdAt">{{ localEventTime(selectedSummary.createdAt,locale) }}</time>
               <a-button size="small" danger :loading="busyAction === 'delete'" data-testid="debug-history-delete" @click="deleteRecord">{{ t("debugLoop.deleteRecord") }}</a-button>
             </div>
+            <small class="history-id">#{{ record.historyId }}</small>
             <RecordedProtocol v-if="record.result.identityAvailable !== false && record.result.replay.identityAvailable !== false"
               :request="record.result.replay.requestTemplate" />
             <div class="detail-tools">
@@ -755,6 +748,7 @@ async function savePreferences() {
 .empty-action:hover { border-color: var(--accent-border); background: var(--accent-weak); }
 .empty-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .detail-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.history-id { overflow-wrap:anywhere; color:var(--text-muted); }
 .detail-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
 .detail-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -22,7 +22,7 @@ public class AgentImpact {
         this.json=json;
     }
 
-    public record Counts(long associated, long defaults, long schedules, long enabled, long inFlight, long unknown, java.util.List<String> workspaceIds) {}
+    public record Counts(long associated, long defaults, long schedules, long enabled, long inFlight, long pendingReports, long unknown, java.util.List<String> workspaceIds) {}
 
     @GetMapping("/api/v1/agents/{id}/impact")
     @Transactional(readOnly=true)
@@ -33,7 +33,8 @@ public class AgentImpact {
         var workspaces=repo.workspaceGrants(agent);
         long projects=repo.count("SELECT COUNT(*) FROM execution_project_agents WHERE agent_id=?",agent);
         long defaults=repo.count("SELECT COUNT(*) FROM execution_project_settings WHERE default_agent_id=?",agent);
-        long jobs=repo.count("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND state IN ('queued','preparing','running')",agent);
+        long jobs=repo.inFlight(agent);
+        long pendingReports=repo.pendingReports(agent);
         // Agent selection lives inside the active execution snapshot. Older revisions must not count.
         return jdbc.query("""
             SELECT s.enabled,r.execution_json FROM execution_schedules s
@@ -55,7 +56,7 @@ public class AgentImpact {
                     }
                 } catch (JsonProcessingException | ApiException invalid) { unknown++; }
             }
-            return new Counts(projects,defaults,total,enabled,jobs,unknown,workspaces);
+            return new Counts(projects,defaults,total,enabled,jobs,pendingReports,unknown,workspaces);
         });
     }
 }

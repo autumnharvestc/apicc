@@ -97,10 +97,10 @@ export async function securityRequest(input:Exclude<OnlineIdentityInput,{action:
   } else {
     if(!token)throw Error("online-not-signed-in");
     headers.Authorization="Bearer "+token;
-    path=input.action==="activity"?"activity":input.action==="revoke"?"sessions/"+encodeURIComponent(input.sessionId)+"/revoke"
+    path=input.action==="pending"?"mfa/pending":input.action==="activity"?"activity":input.action==="revoke"?"sessions/"+encodeURIComponent(input.sessionId)+"/revoke"
       :input.action==="provider"?"oidc/logout":input.action==="all"?"logout-all":"sessions";
   }
-  return wire(base+path,{method:input.action==="devices"?"GET":"POST",body,headers,redirect:"error",signal:AbortSignal.timeout(15000)});
+  return wire(base+path,{method:input.action==="devices"||input.action==="pending"?"GET":"POST",body,headers,redirect:"error",signal:AbortSignal.timeout(15000)});
 }
 
 export async function readDevices(response:Response) {

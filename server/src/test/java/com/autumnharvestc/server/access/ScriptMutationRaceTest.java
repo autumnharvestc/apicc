@@ -111,6 +111,7 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
     void atomicScriptMutationIsDeniedAndPreservesRealRevision(String name) throws Exception {
         var f=scope();member(f,"EDITOR",0).andExpect(status().isOk());seed(f,true);var sample=variant(name);var state=expect(sample.path("afterFiles"),sample.path("result"),false,false);positiveRpc(state);denyScript(f);
         var beforeFiles=stored(f);long revisionBefore=revision(f);var response=atomic(f,sample.path("afterFiles"));var afterFiles=stored(f);long revisionAfter=revision(f);
+        response.andExpect(jsonPath("$.reason").value("script-edit-required"));
         assertAll(()->response.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("forbidden")),()->assertThat(afterFiles).isEqualTo(beforeFiles),()->assertThat(revisionAfter).isEqualTo(revisionBefore),()->assertThat(state.calls.get()).isEqualTo(1),()->assertThat(state.mismatch.get()).isFalse());
     }
     // Catches keyword/file-extension guesses, and treating a child reference itself as script editing.
@@ -134,6 +135,7 @@ class ScriptMutationRaceTest extends AccessHttpFixture {
     }
     @Test void unavailableClassificationFailsClosedForRestrictedAtomicWriter() throws Exception {
         var f=scope();member(f,"EDITOR",0).andExpect(status().isOk());seed(f,true);var sample=variant("metadata");var state=expect(sample.path("afterFiles"),sample.path("result"),true,false);denyScript(f);var saved=stored(f);long rev=revision(f);var response=atomic(f,sample.path("afterFiles"));
+        response.andExpect(jsonPath("$.reason").value("script-classification-unavailable"));
         assertAll(()->response.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("forbidden")),()->assertThat(stored(f)).isEqualTo(saved),()->assertThat(revision(f)).isEqualTo(rev),()->assertThat(state.calls.get()).isEqualTo(1));
     }
     @Test void unknownLayoutFailsClosed() throws Exception {

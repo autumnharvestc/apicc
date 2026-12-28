@@ -46,7 +46,7 @@ const project = (w: string, p: string) => `${ws(w)}/projects/${e(p)}`;
 const impactCount = z.number().int().nonnegative().safe();
 const AgentImpactSchema = z.object({
   associated:impactCount, defaults:impactCount, schedules:impactCount, enabled:impactCount,
-  inFlight:impactCount, unknown:impactCount, workspaceIds:z.array(EntityIdSchema),
+  inFlight:impactCount, pendingReports:impactCount, unknown:impactCount, workspaceIds:z.array(EntityIdSchema),
 }).strict();
 export type AgentImpact = z.infer<typeof AgentImpactSchema>;
 
@@ -62,7 +62,10 @@ export function createAgentsApi(client: AdminClient) {
     save: (id: string, expectedVersion: string, config: AgentPatch, extra: { name?: string; acceptingJobs?: boolean; expectedPolicyVersion?: string; policy?: { maxQueuedJobs: number } } = {}) =>
       call("PATCH", `/agents/${e(id)}`, AgentDetailSchema, { expectedVersion, config: AgentConfigPatchSchema.parse(config), ...extra }),
     impact: (id:string) => call("GET", `/agents/${e(id)}/impact`, AgentImpactSchema),
-    revoke: (id: string) => empty("POST", `/agents/${e(id)}/revoke`),
+    retire: (id: string, isolation?: Pick<AgentImpact,"inFlight"|"pendingReports">) =>
+      empty("POST", `/agents/${e(id)}/retire`, isolation
+        ? {disposition:"isolated",inFlight:isolation.inFlight,pendingReports:isolation.pendingReports}
+        : {disposition:"drained"}),
     enrollment: (id: string) => call("POST", `/agents/${e(id)}/enrollments`, z.object({ agentId: EntityIdSchema, enrollmentToken: z.string(), expiresAt: z.string().datetime() }).strict()),
     grants: (id: string) => call("GET", `/agents/${e(id)}/workspace-grants`, z.object({ workspaceIds: z.array(EntityIdSchema) }).strict()),
     saveGrants: (id: string, workspaceIds: string[]) => empty("PUT", `/agents/${e(id)}/workspace-grants`, { workspaceIds }),

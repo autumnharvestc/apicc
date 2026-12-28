@@ -86,8 +86,22 @@ async function fixture(extra?: (url: string, init?: RequestInit) => Response | P
   return { session, requests, fetcher, host: createOnlineExecutionHost({ session, fetch: fetcher }) };
 }
 describe("online execution main boundary", () => {
+  it.each(["script-edit-required","script-classification-disabled","script-classification-unavailable"])("keeps the reviewed asset denial reason without a second write (%s)", async reason => {
+    const baseline=assetsFixture();
+    const f=await fixture((url,init) => {
+      if(!url.endsWith("/assets"))return;
+      return init?.method === "PUT" ? Response.json({code:"forbidden",reason,message:"private"},{status:403}) : Response.json(baseline.assets);
+    });
+    try {
+      await expect(f.host.handle({ context, operation:"saveAssetEdit",intentId:randomUUID(),contractProjectId:baseline.project.id,baseVersion:"1",
+        change:{kind:"workflow-create",workflow:{executionVersion:2 as const,inputs:{},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000},id:randomUUID(),name:"Ordinary",status:"draft",nodes:[],edges:[]}},
+      })).resolves.toEqual({status:"rejected",reason});
+      expect(f.requests.filter(row=>row.method==="PUT")).toHaveLength(1);
+    } finally { await f.host.close(); }
+  });
   it.each([
     ["status", "GET", "credentials", 403, "forbidden", "权限不足"],
+    ["put", "PUT", "credentials/qa-ref", 503, "credential_unavailable", "主密钥"],
     ["put", "PUT", "credentials/qa-ref", 409, "credential_version_conflict", "凭据版本已变化"],
     ["remove", "DELETE", "credentials/qa-ref", 409, "credential_version_conflict", "凭据版本已变化"],
     ["materials", "GET", "credentials", 403, "forbidden", "权限不足"],
@@ -107,7 +121,7 @@ describe("online execution main boundary", () => {
           attachment: { refId: "qa-ref", kind: "file", contentBase64: "AQ==", expectedVersion: "2" } })
       : f.host.handle({ context, operation: "credential", action, storage: "project", contractProjectId: assets.contractProjectId,
           expectedVersion:"2", ref: { id: "qa-ref", policy: "test-auto" }, ...(action === "put" ? { value: "private-client-value" } : {}) });
-    if(action==="put" || action==="remove"){
+    if((action==="put" || action==="remove") && code==="credential_version_conflict"){
       const conflict=await call;
       expect(conflict).toEqual({ok:false,error:{code:"CREDENTIAL_VERSION_CONFLICT",refId:"qa-ref",message:"credential_version_conflict"}});
       expect(JSON.stringify(conflict)).not.toMatch(/private-|AQ==/);

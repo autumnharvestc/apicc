@@ -32,6 +32,8 @@ public class SourceSnapshotReader {
         if(metadata.workspace()!=EntityIds.parse(workspace)||metadata.project()!=EntityIds.parse(project))
             throw new ApiException(FORBIDDEN,"source_scope_mismatch","报告来源不属于当前项目");
         if("expired".equals(metadata.reportState()))throw new ApiException(GONE,"source_report_expired","来源报告保留期已结束");
+        if("ended".equals(metadata.state())&&"none".equals(metadata.reportState()))
+            throw new ApiException(CONFLICT,"source_report_missing","执行已结束，没有可归档的来源报告");
         if(!"ended".equals(metadata.state())||!"archived".equals(metadata.reportState()))
             throw new ApiException(CONFLICT,"source_report_pending","来源报告尚未完成归档");
         });

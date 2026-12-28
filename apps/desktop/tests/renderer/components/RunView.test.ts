@@ -66,7 +66,97 @@ async function mountRunView(props: Record<string, unknown> = {}) {
   return { wrapper, api, workspace, run, group, project, collectionNode };
 }
 
+async function mountArchiveNavigation() {
+  const { wrapper, api, project } = await mountRunView();
+  const original = { kind: "collection" as const, file: "a.json", collectionName: "Original",
+    archiveProject: project.locator, projectId: project.locator.projectId, archiveDigest: "a".repeat(64),
+    startedAt: "2030-01-01T08:11:22.345Z", total: 1, passed: 1, failed: 0 };
+  const other = { ...original, file: "b.json", collectionName: "Other", archiveDigest: "b".repeat(64) };
+  const replacement = { ...original, collectionName: "Replacement", archiveDigest: "c".repeat(64) };
+  const list = vi.spyOn(api, "runsList").mockResolvedValue([original, other]);
+  const detail = (row: typeof original) => ({ ...row, collectionId: "module", finishedAt: row.startedAt, cases: [] });
+  const read = vi.spyOn(api, "runsGet").mockImplementation(async (file, proof) => detail(
+    file === other.file ? other : proof?.digest === replacement.archiveDigest ? replacement : original));
+  const records = async () => { await wrapper.get('[data-testid="runs-history-btn"]').trigger("click"); await flushPromises(); };
+  const revisit = async () => {
+    await wrapper.get('[data-testid="run-launch-tab"]').trigger("click");
+    expect(wrapper.find(".record-list").exists()).toBe(false);
+    await records();
+  };
+  const request = async () => { wrapper.vm.openRecord(original.file); await flushPromises(); };
+  const select = async (file: string) => { await wrapper.get('[data-file="' + file + '"] .record-link').trigger("click"); await flushPromises(); };
+  return { wrapper, original, other, replacement, list, detail, read, records, revisit, request, select };
+}
+
 describe("RunView", () => {
+  it("CO-06 consumes a refused same-name request before remounting local records", async () => {
+    const { wrapper, original, replacement, list, read, records, revisit, request, select } = await mountArchiveNavigation();
+    await records(); await select(original.file);
+    expect(wrapper.get(".record-detail h2").text()).toBe("Original");
+    list.mockResolvedValue([replacement]);
+    await request();
+    expect(wrapper.get('.record-list [role="alert"]').text()).toContain("关联记录已不可用");
+    await revisit();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(wrapper.find(".record-detail h2").exists()).toBe(false);
+    await request();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenLastCalledWith(replacement.file, { scope: replacement.archiveProject, digest: replacement.archiveDigest });
+    expect(wrapper.get(".record-detail h2").text()).toBe("Replacement");
+  });
+
+  it.each([false, true])("CO-06 ignores a stale list failure after manually opening another report (read failed %s)", async failed => {
+    const { wrapper, other, list, read, records, request, select } = await mountArchiveNavigation();
+    await records();
+    let reject!: (error: Error) => void;
+    list.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    await request();
+    if (failed) read.mockRejectedValueOnce(new Error("Current report unavailable"));
+    await select(other.file);
+    reject(new Error("Previous list unavailable"));
+    await flushPromises();
+    expect(wrapper.get(".record-detail h2").text()).toBe("Other");
+    expect(wrapper.text()).not.toContain("Previous list unavailable");
+    if (failed) expect(wrapper.get('.record-detail [role="alert"]').text()).toBe("Current report unavailable");
+  });
+
+  it("CO-06 consumes a failed initial list request without reopening it on return", async () => {
+    const { wrapper, list, read, request, revisit } = await mountArchiveNavigation();
+    list.mockRejectedValueOnce(new Error("List unavailable"));
+    await request();
+    expect(wrapper.get('.record-list [role="alert"]').text()).toBe("List unavailable");
+    await revisit();
+    expect(read).not.toHaveBeenCalled();
+    expect(wrapper.find(".record-detail h2").exists()).toBe(false);
+  });
+
+  it.each(["list", "detail"])("CO-06 keeps a manual choice when the requested %s arrives late and records remount", async stage => {
+    const { wrapper, original, other, list, read, detail, records, request, select, revisit } = await mountArchiveNavigation();
+    await records();
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    if (stage === "list") list.mockImplementationOnce(async () => { await waiting; return [original, other]; });
+    else read.mockImplementationOnce(async () => { await waiting; return detail(original); });
+    await request(); await select(other.file);
+    finish(); await flushPromises();
+    expect(wrapper.get(".record-detail h2").text()).toBe("Other");
+    await revisit();
+    expect(read.mock.calls.map(([file]) => file)).toEqual(stage === "list" ? ["b.json", "b.json"] : ["a.json", "b.json", "b.json"]);
+    expect(wrapper.get(".record-detail h2").text()).toBe("Other");
+  });
+
+  it("CO-06 accepts a fresh request for the same file while an earlier lookup is pending", async () => {
+    const { wrapper, list, read, request } = await mountArchiveNavigation();
+    let finish!: () => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve([]); }));
+    await request(); await request();
+    finish(); await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(wrapper.get(".record-detail h2").text()).toBe("Original");
+    expect(wrapper.find(".record-issue").exists()).toBe(false);
+  });
+
   it("RA-13 fences unparsed input for the exact case and its module and consumes an explicit saved run once",async()=>{
     const {wrapper,api,workspace,project}=await mountRunView();
     const editor=wrapper.props("editor"),cases=wrapper.props("cases");

@@ -35,6 +35,17 @@ export function useRecordMessages() {
   return (key: keyof typeof messages.en) => messages[locale.value === "zh-CN" ? "zh-CN" : "en"][key];
 }
 
+/** Match local date filters. Resolve the offset on the event date, including DST. */
+export function localEventTime(value: string, locale: string, timeZone?: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "—";
+  const zone = new Intl.DateTimeFormat("en", { timeZone, timeZoneName: "longOffset" })
+    .formatToParts(date).find(part => part.type === "timeZoneName")?.value;
+  const offset = zone === "GMT" ? "UTC+00:00" : zone?.replace(/^GMT/, "UTC");
+  return new Intl.DateTimeFormat(locale, { timeZone, year:"numeric", month:"2-digit", day:"2-digit",
+    hour:"2-digit", minute:"2-digit", second:"2-digit", fractionalSecondDigits:3, hourCycle:"h23" }).format(date) + " " + (offset || timeZone || "");
+}
+
 export function recordTime(value: unknown, locale: string, compact = false): string | undefined {
   const epoch = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
   if (!Number.isFinite(epoch) || !Number.isFinite(new Date(epoch).getTime())) return undefined;

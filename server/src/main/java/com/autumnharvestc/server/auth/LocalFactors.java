@@ -109,23 +109,28 @@ class LocalFactors {
                 values.getFirst(),user,values.getFirst())!=1)
             throw new ApiException(HttpStatus.UNAUTHORIZED,"invalid_credentials","请核对密码或动态验证码");
     }
-    String enroll(long user,String session) {
+    private String attemptId(String encrypted) {
+        return secrets.sha256Hex("enrollment:"+encrypted);
+    }
+    record Enrollment(String secret,String attemptId) {}
+    Enrollment enroll(long user,String session) {
         if(!enabled())throw unavailable();
         byte[] bytes=new byte[20];
         random.nextBytes(bytes);
         String value=new Base32().encodeToString(bytes);
+        String encrypted=cipher(user).encrypt(value);
         db.update("""
             MERGE INTO local_factors(user_id,pending,session_id,expires_at) KEY(user_id)
             VALUES(?,?,?,DATEADD(MINUTE,5,CURRENT_TIMESTAMP))
-            """,user,cipher(user).encrypt(value),session);
-        return value;
+            """,user,encrypted,session);
+        return new Enrollment(value,attemptId(encrypted));
     }
     @Transactional
-    public void finish(long user,String session,String code) {
+    public void finish(long user,String session,String attempt,String code) {
         db.queryForObject("SELECT id FROM users WHERE id=? AND disabled=false FOR UPDATE",Long.class,user);
         var steps=db.query("""
                 SELECT pending FROM local_factors WHERE user_id=? AND session_id=? AND expires_at>CURRENT_TIMESTAMP FOR UPDATE
-                """,(rs,n)->validStep(user,rs.getString(1),code,-1),user,session);
+                """,(rs,n)->attemptId(rs.getString(1)).equals(attempt) ? validStep(user,rs.getString(1),code,-1) : -1L,user,session);
         if(steps.isEmpty() || steps.getFirst()<0)throw invalid();
         db.update("UPDATE local_factors SET secret=pending,pending=NULL,last_step=?,session_id=NULL,expires_at=NULL WHERE user_id=?",
                 steps.getFirst(),user);
@@ -133,8 +138,21 @@ class LocalFactors {
         tokens.revokeAllByUser(user, com.autumnharvestc.server.store.TokenRepo.Revocation.IDENTITY_CHANGED);
         audit(user,user,"mfa-enroll","success");
     }
-    void cancel(long user,String session) {
-        db.update("UPDATE local_factors SET pending=NULL,session_id=NULL,expires_at=NULL WHERE user_id=? AND session_id=?",user,session);
+    private Optional<String> pending(long user,String session) {
+        return db.queryForList("""
+                SELECT pending FROM local_factors WHERE user_id=? AND session_id=?
+                  AND pending IS NOT NULL AND expires_at>CURRENT_TIMESTAMP
+                """,String.class,user,session).stream().findFirst();
+    }
+    String pendingId(long user,String session) {
+        return pending(user,session).map(this::attemptId).orElse("");
+    }
+    void cancel(long user,String session,String attempt) {
+        pending(user,session).filter(value->attemptId(value).equals(attempt)).ifPresent(value->
+            db.update("""
+                UPDATE local_factors SET pending=NULL,session_id=NULL,expires_at=NULL
+                WHERE user_id=? AND session_id=? AND pending=?
+                """,user,session,value));
     }
     void verifyAddress(long user) {
         db.update("UPDATE users SET verified_email=COALESCE(activation_email,verified_email) WHERE id=?",user);

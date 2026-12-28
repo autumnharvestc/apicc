@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,shallowRef,watch} from 'vue';
+import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {RouterLink} from 'vue-router';
-import {readableTime} from '../api/agents.js';
-import type {AdminClient} from '../api/client.js';
+import {describeGrantDownload} from '@apicc/execution/client/collaboration';
+import {localTime} from '../composables/metadataFilters.js';
+import {AdminApiError,AdminProtocolError,type AdminClient} from '../api/client.js';
 import {createOperations,retryDelivery,type Delivery,type Operations} from '../api/operations.js';
 import MemberExecutionAccess from '../components/MemberExecutionAccess.vue';
 import {readExecutionAccess} from '../api/memberExecution.js';
@@ -15,7 +16,8 @@ const props=defineProps<{client:AdminClient,workspaceId:string,projectId?:string
 const {t,te,locale}=useI18n();
 const tr=(zh:string,en:string)=>locale.value==='zh-CN'?zh:en;
 const facts=shallowRef<Partial<Operations>>({});
-const failed=ref<(keyof Operations)[]>([]);
+const failed=ref<Partial<Record<keyof Operations,number>>>({});
+const sessionLost=ref(false);
 const pending=ref(0);
 const query=ref(''),issuesOnly=ref(false),page=ref(1);
 const access=(ws:string,project:string,user:string)=>readExecutionAccess(props.client,ws,project,user);
@@ -28,8 +30,9 @@ const schedules=computed(()=>facts.value.schedules?.rows.filter(r=>
   &&(match(r.name,r.id,r.owner,r.agent,r.paused)||r.history?.failures.some(f=>match(f.id,f.subjectUserId,f.jobId,f.reasonCode)))));
 const sources=computed(()=>facts.value.synchronization?.rows.filter(s=>
   (!issuesOnly.value||s.faults.length||s.attempt?.state==='failed'||s.attempt?.state==='lost')
-  &&(match(s.id,s.revision,s.kind,s.attempt?.reasonCode)||s.faults.some(f=>match(f.id,f.revision)))));
-const changes=computed(()=>facts.value.changes?.filter(r=>match(r.action,changeLabel(r.action),r.objectId,r.objectKind,r.actorId)));
+  &&(match(s.id,s.revision,s.kind,s.attempt?.reasonCode,s.attempt?.checkId)||s.faults.some(f=>match(f.id,f.revision)))));
+const changes=computed(()=>facts.value.changes?.filter(r=>match(r.id,r.domain,r.action,changeLabel(r.action),r.objectId,r.objectKind,r.actorId)));
+const deliveries=computed(()=>facts.value.deliveries?.filter(r=>match(r.id,r.eventId,r.channelId)));
 const size=20;
 watch(query,()=>page.value=1);
 watch(()=>[props.client,props.workspaceId,props.projectId],()=>{query.value='';issuesOnly.value=false;page.value=1;});
@@ -55,25 +58,41 @@ function refresh(){
   const api=createOperations(props.client,props.workspaceId,props.projectId,current);
   const keys:(keyof Operations)[]=props.projectId?['agents','schedules','synchronization','external','changes','deliveries']:['projects','available'];
   facts.value={};
-  failed.value=[];
+  failed.value={};
+  sessionLost.value=false;
   pending.value=keys.length;
   keys.forEach(async key=>{
     try{
       const result=await api[key]();
       if(current())facts.value={...facts.value,[key]:result};
-    }catch{
-      if(current())failed.value.push(key);
+    }catch(error){
+      if(!current())return;
+      const status=error instanceof AdminApiError || error instanceof AdminProtocolError ? error.status : -1;
+      if(status===401){
+        generation++;
+        facts.value={};pending.value=0;sessionLost.value=true;
+        retry.value=undefined;sending.value=false;receipt.value='';
+      }else failed.value[key]=status;
     }finally{
       if(current())pending.value--;
     }
   });
 }
 watch(()=>[props.client,props.workspaceId,props.projectId],refresh,{immediate:true});
-onBeforeUnmount(()=>generation++);
+function visibilityChanged(){
+  if(document.visibilityState==='visible')refresh();
+  else {generation++;facts.value={};retry.value=undefined;receipt.value='';}
+}
+onMounted(()=>document.addEventListener('visibilitychange',visibilityChanged));
+onBeforeUnmount(()=>{generation++;document.removeEventListener('visibilitychange',visibilityChanged);});
 function unavailable(key:keyof Operations){
-  return failed.value.includes(key)
-    ? tr('无法读取。请核对范围、权限或网络后刷新。','Unable to read. Check scope, permissions and connectivity, then refresh.')
-    : tr('正在读取…','Loading…');
+  if(sessionLost.value)return tr('登录已失效，请重新登录。','Session expired. Sign in again.');
+  switch(failed.value[key]){
+    case undefined:return tr('正在读取…','Loading…');
+    case 403:return tr('无法读取。当前账号无权读取此板块，请联系项目或工作区管理员。','Access denied. Contact the project or workspace administrator.');
+    case 0:return tr('连接失败，请检查网络后刷新重试。','Connection failed. Check your network and refresh to retry.');
+    default:return tr('读取失败，请核对范围或服务状态后刷新重试。','Read failed. Check the scope or service status and refresh to retry.');
+  }
 }
 const workspace=(name:string)=>({name,params:{id:props.workspaceId}});
 const project=(name:string,projectId=props.projectId)=>({name,params:{id:props.workspaceId,projectId}});
@@ -120,7 +139,7 @@ function changeLabel(code:string){
 }
 function time(value:number|string){
   const date=new Date(value);
-  return Number.isFinite(date.getTime())?date.toLocaleString(locale.value):'—';
+  return Number.isFinite(date.getTime())?localTime(value,locale.value):'—';
 }
 </script>
 <template>
@@ -131,7 +150,7 @@ function time(value:number|string){
         <p class="page-sub">{{tr('工作区','Workspace')}} #{{workspaceId}} <template v-if="projectId"> · {{tr('项目','Project')}} #{{projectId}}</template></p>
       </div>
       <div class="buttons">
-        <button type="button" :disabled="!!pending||sending" @click="refresh">{{pending?tr('刷新中…','Refreshing…'):tr('刷新','Refresh')}}</button>
+        <button type="button" data-testid="operations-refresh" :disabled="!!pending||sending" @click="refresh">{{pending?tr('刷新中…','Refreshing…'):tr('刷新','Refresh')}}</button>
         <RouterLink :to="workspace(projectId?'workspace-operations':'workspace-org')">{{projectId?tr('返回工作区总览','Back to workspace'):tr('返回组织管理','Back to organization')}}</RouterLink>
       </div>
     </div>
@@ -169,7 +188,7 @@ function time(value:number|string){
           <article v-for="node in facts.agents?.agents" :key="node.id">
             <strong>{{node.name}} · #{{node.id}} · {{t('agents.availability.'+node.availability)}}</strong>
             <span v-if="facts.agents?.defaultAgentId===node.id"> · {{tr('默认','Default')}}</span>
-            <p>{{tr('最近心跳','Last heartbeat')}} · {{node.lastSeenAt?readableTime(node.lastSeenAt):tr('未采集','Not reported')}}</p>
+            <p>{{tr('最近心跳','Last heartbeat')}} · <time v-if="node.lastSeenAt" :title="node.lastSeenAt" :datetime="node.lastSeenAt">{{time(node.lastSeenAt)}}</time><template v-else>{{tr('未采集','Not reported')}}</template></p>
             <AgentRecovery :node="node"/>
             <details v-if="node.stressCapacity"><summary>{{tr('查看六项压测容量','Inspect six load-test limits')}}</summary><StressCapacityView :capacity="node.stressCapacity"/></details>
           </article>
@@ -177,7 +196,9 @@ function time(value:number|string){
         </section>
         <section>
           <h3>{{tr('定时任务与失败','Schedules and failures')}}</h3>
+          <p>{{tr('这里只列定时任务。普通在线执行请在客户端的运行记录中查看。','Schedules only. For other online runs, open run records in the desktop client.')}}</p>
           <p v-if="!facts.schedules">{{unavailable('schedules')}}</p>
+          <p v-else-if="!facts.schedules.rows.length">{{tr('尚无定时任务','No schedules yet')}}</p>
           <p v-else-if="!schedules?.length">{{tr('无匹配计划','No matching schedules')}}</p>
           <p v-if="facts.schedules">{{tr('匹配计划','Matching schedules')}} {{schedules?.length}} · {{tr('历史读取不全','History incomplete')}} {{facts.schedules.missing}}</p>
           <article v-for="row in schedules" :key="row.id">
@@ -188,7 +209,8 @@ function time(value:number|string){
             <template v-else>
               <p v-if="!row.history.failures.length&&!row.history.windows.length">{{tr('未记录失败或错过的窗口','No recorded failures or missed windows')}}</p>
               <div v-for="item in row.history.failures" class="failure" :key="item.id">
-                <strong>{{occurrenceLabel(item.state,item.execution.verdict)}}</strong> · {{time(item.plannedAtUtc)}} · {{tr('当次身份','Run identity')}} #{{item.subjectUserId}}
+                <strong>{{occurrenceLabel(item.state,item.execution.verdict)}}</strong> · {{tr('触发','Occurrence')}} #{{item.id}}
+                · <time :title="item.plannedAtUtc" :datetime="item.plannedAtUtc">{{time(item.plannedAtUtc)}}</time> · {{tr('当次身份','Run identity')}} #{{item.subjectUserId}}
                 <span v-if="item.jobId"> · {{tr('作业','Job')}} #{{item.jobId}}</span>
                 <span v-if="item.reasonCode"> · {{scheduleReason(item.reasonCode)}}</span>
                 <CopyRecovery :base="client.baseUrl" :workspace="workspaceId" :project="projectId" kind="schedule"
@@ -196,7 +218,7 @@ function time(value:number|string){
                 <MemberExecutionAccess :key="item.subjectUserId" :workspace-id="workspaceId" :project-id="projectId" :user-id="item.subjectUserId"
                   :projects="[{id:projectId,name:tr('当前项目','Current project')+' #'+projectId}]" :read="access" locked />
               </div>
-              <p v-for="w in row.history.windows" :key="w.id">{{tr('错过窗口','Missed window')}} · {{time(w.fromUtc)}} – {{time(w.throughUtc)}} · {{scheduleReason(w.reasonCode)}}</p>
+              <p v-for="w in row.history.windows" :key="w.id">{{tr('错过窗口','Missed window')}} #{{w.id}} · <time :title="w.fromUtc">{{time(w.fromUtc)}}</time> – <time :title="w.throughUtc">{{time(w.throughUtc)}}</time> · {{scheduleReason(w.reasonCode)}}</p>
             </template>
           </article>
           <p>{{tr('请责任人在客户端的定时任务中按名称和编号定位计划，核对失败记录、身份、执行快照和代理，修复后按原权限重新授权或启用。先确认是否已执行，避免重复请求。','In the desktop client, locate the schedule by name and ID. Have the owner review history, identity, snapshot and agent, then reauthorize or enable as permitted. Check for prior execution to avoid duplicate requests.')}}</p>
@@ -207,6 +229,7 @@ function time(value:number|string){
           <p v-if="!facts.synchronization">{{unavailable('synchronization')}}</p>
           <template v-else>
             <p v-if="facts.synchronization.missing">{{tr('无法读取的来源','Unreadable sources')}} · {{facts.synchronization.missing}}</p>
+            <p v-else-if="!facts.synchronization.rows.length">{{tr('尚无同步来源','No sync sources yet')}}</p>
             <p v-else-if="!sources?.length">{{tr('无匹配来源','No matching sources')}}</p>
             <p>{{tr('匹配来源','Matching sources')}} {{sources?.length}}</p>
             <article v-for="row in sources" :key="row.id">
@@ -215,14 +238,14 @@ function time(value:number|string){
               <p>{{tr('当前修订','Current revision')}} {{row.revision}}</p>
               <details v-if="row.faults.length">
                 <summary>{{tr('异常记录','Failure history')}} · {{row.faults.length}}</summary>
-                <div v-for="fault in row.faults" :key="fault.id"><p>{{time(fault.createdAtMs)}} · {{tr('修订','Revision')}} {{fault.revision}} · {{t('syncStatus.states.'+fault.state)}} · {{fault.id}}</p>
+                <div v-for="fault in row.faults" :key="fault.id"><p><time :title="String(fault.createdAtMs)">{{time(fault.createdAtMs)}}</time> · {{tr('修订','Revision')}} {{fault.revision}} · {{t('syncStatus.states.'+fault.state)}} · {{fault.id}}</p>
                   <CopyRecovery :base="client.baseUrl" :workspace="workspaceId" :project="projectId" kind="sync" :parts="[row.id,fault.revision,fault.id]" />
                 </div>
               </details>
               <p v-if="row.current">{{tr('当前','Current')}} · {{t('syncStatus.states.'+row.current.state)}}</p>
               <p v-if="!row.attempt">{{tr('尚无检查记录','No check recorded')}}</p>
               <template v-else>
-                <p>{{tr('最近尝试','Last attempt')}} · {{t('syncStatus.states.'+row.attempt.state)}} · {{time(row.attempt.createdAtMs)}}</p>
+                <p>{{tr('最近尝试','Last attempt')}} · {{t('syncStatus.states.'+row.attempt.state)}} · <time :title="String(row.attempt.createdAtMs)">{{time(row.attempt.createdAtMs)}}</time> · #{{row.attempt.checkId}}</p>
                 <p v-if="row.attempt.state==='failed'||row.attempt.state==='lost'">{{reason(row.attempt.reasonCode)}} {{row.attempt.detailCode?reason(row.attempt.detailCode):''}} · {{syncAdvice(row.attempt.reasonCode)}}</p>
               </template>
             </article>
@@ -234,12 +257,19 @@ function time(value:number|string){
           <h3>{{tr('外部分享风险','External sharing risks')}}</h3>
           <p v-if="!facts.external">{{unavailable('external')}}</p>
           <template v-else>
+            <p v-if="query.trim() && !facts.external.rows.some(pub=>pub.grants.some(g=>match(pub.id,g.id,g.owner)))" role="status">
+              {{tr('未找到匹配的外部授权','No matching external grants')}}
+            </p>
+            <p v-if="facts.external.limited" role="status">{{tr('仅显示当前账号可管理的分享类型。','Only sharing types this account may manage are shown.')}}</p>
             <p>{{tr('已检查发布物','Publications checked')}} {{facts.external.rows.length}} · {{tr('无法读取','Unreadable')}} {{facts.external.missing}} · {{tr('外部活跃授权','Active external grants')}} {{facts.external.rows.reduce((n,r)=>n+r.grants.length,0)}}</p>
             <template v-for="pub in facts.external.rows" :key="pub.id">
               <article v-for="grant in pub.grants.filter(g=>match(pub.id,g.id,g.owner))" :key="grant.id">
                 <strong>{{tr('发布物','Publication')}} #{{pub.id}} · {{tr('授权','Grant')}} #{{grant.id}}</strong>
-                <p>{{tr('责任人','Owner')}} #{{grant.owner}} · {{grant.purpose==='call'?tr('外部调用','External calls'):tr('外部查看','External views')}} · {{grant.download?tr('允许下载','Download allowed'):tr('禁止下载','Download disabled')}}</p>
-                <p>{{tr('到期','Expires')}} · {{time(grant.expiry)}}</p>
+                <p>{{tr('责任人','Owner')}} #{{grant.owner}} · {{grant.purpose==='call'?tr('外部调用','External calls'):tr('外部查看','External views')}}</p>
+                <p v-if="grant.purpose==='view'">{{describeGrantDownload(grant.download,locale.startsWith('en'))}}
+                  <span v-if="grant.download.source"> · {{t('collaboration.sources.'+grant.download.source)}}</span>
+                </p>
+                <p>{{tr('到期','Expires')}} · <time :title="String(grant.expiry)">{{time(grant.expiry)}}</time></p>
               </article>
             </template>
           </template>
@@ -249,10 +279,11 @@ function time(value:number|string){
           <h3>{{tr('通知投递异常','Delivery failures')}}</h3>
           <p v-if="!facts.deliveries">{{unavailable('deliveries')}}</p>
           <p v-else-if="!facts.deliveries.length">{{tr('无异常投递','No delivery failures')}}</p>
-          <article v-for="item in facts.deliveries?.filter(r=>match(r.id,r.eventId,r.channelId))" :key="item.id">
+          <p v-else-if="!deliveries?.length">{{tr('无匹配投递','No matching deliveries')}}</p>
+          <article v-for="item in deliveries" :key="item.id">
             <strong>{{tr('投递','Delivery')}} #{{item.id}} · {{tr('事件','Event')}} #{{item.eventId}}</strong>
             <p>{{tr('渠道','Channel')}} #{{item.channelId}} · {{tr('版本','Version')}} {{item.version}} · {{tr('已尝试','Attempts')}} {{item.attempts}} <span v-if="item.status"> · HTTP {{item.status}}</span></p>
-            <p>{{tr('截止','Deadline')}} {{time(item.deadline)}}</p>
+            <p>{{tr('截止','Deadline')}} <time :title="item.deadline" :datetime="item.deadline">{{time(item.deadline)}}</time></p>
             <button v-if="item.retryable" :disabled="!!retry||sending||locked.has(item.id)" data-testid="delivery-review" @click="retry=item;receipt=''">{{tr('重试原投递','Retry delivery')}}</button>
             <small v-else>{{tr('无法安全重试，请核对送达状态、渠道与剩余额度。','Verify delivery, channel and remaining budget before recovery.')}}</small>
           </article>
@@ -268,8 +299,9 @@ function time(value:number|string){
         <section>
           <h3>{{tr('最近授权变更','Recent access changes')}}</h3>
           <p v-if="!facts.changes">{{unavailable('changes')}}</p>
+          <p v-else-if="!facts.changes.length">{{tr('尚无授权变更记录','No access changes recorded')}}</p>
           <p v-else-if="!changes?.length">{{tr('无匹配事件','No matching events')}}</p>
-          <p v-for="row in changes?.slice(0,size*page)" :key="row.domain+row.id">{{time(row.time)}} · {{changeLabel(row.action)}} · {{tr('对象','Object')}} {{row.objectKind}} {{row.objectId??'—'}} · {{tr('操作人','Actor')}} {{row.actorId??'—'}}
+          <p v-for="row in changes?.slice(0,size*page)" :key="row.domain+row.id"><time :title="row.time" :datetime="row.time">{{time(row.time)}}</time> · {{changeLabel(row.action)}} · {{tr('事件','Event')}} {{t('collaboration.auditDomains.'+row.domain)}} #{{row.id}} · {{tr('对象','Object')}} {{row.objectKind}} {{row.objectId??'—'}} · {{tr('操作人','Actor')}} {{row.actorId??'—'}}
             <RouterLink :to="{...project('project-collaboration'),hash:'#audit',query:{event:row.action,object:row.objectKind&&row.objectId?row.objectKind+':'+row.objectId:undefined}}"
               target="_blank" rel="noopener">{{tr('查看审计','View audit')}}</RouterLink>
           </p>

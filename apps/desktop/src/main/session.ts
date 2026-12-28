@@ -1,5 +1,5 @@
 import { projectRevisions, encodeContractWorkspace } from "@apicc/core";
-import type { RevisionInput, RevisionResult } from "../shared/revisions.js";
+import type { PendingRestore, RevisionInput, RevisionResult } from "../shared/revisions.js";
 import {subtreeAssets} from "../shared/directoryTransfer.js";
 import { assertContractPreview, contractPreview, type ApiSavePreview } from "../shared/contractPreview.js";
 import { rankDuplicate, applyDirectoryChange, type DirectoryChange, type DirectoryReceipt } from "../shared/directoryChange.js";
@@ -143,6 +143,7 @@ export interface SessionOptions {
   storage?: StorageAdapter;
   listLocalPlans?: (root: string, scope: ProjectLocator) => NonNullable<ContractProject["stressPlans"]>;
   readStable?: typeof readStableContractWorkspace;
+  revisionStore?:typeof projectRevisions;
   newId?: (kind: string, sourceId?: string, ownerId?: string) => string;
   platform?: NodeJS.Platform;
 }
@@ -672,6 +673,7 @@ export function createSession(options: SessionOptions = {}) {
   }
   const newId = options.newId ?? (() => randomUUID());
   let active: ActiveSession | null = null;
+  const pendingRestores = new Map<string, PendingRestore>();
   const knownDirectories = new Map<string, WorkspaceDirectory>();
   const commandGeneration = new AsyncLocalStorage<number>();
   let activeContextGeneration = 0;
@@ -2439,13 +2441,40 @@ function setContainerOperations(
           assertDraftWriteContext(context);
           await verifyWorkspaceDirectory(current.directory);
         };
-        const history = projectRevisions(current.root, {...scope.locator,library:scope.library}, assertOwner);
+        const history = (options.revisionStore??projectRevisions)(current.root, {...scope.locator,library:scope.library}, assertOwner);
+        const owner = JSON.stringify([current.root,scope.locator.workspaceId,scope.locator.groupId,projectId,!!scope.library]);
+        const pending = pendingRestores.get(owner);
+        if (input.operation === "recordRestore" && (!pending || pending.manifestHash !== input.manifestHash || current.readOnly))
+          throw Error("revision-conflict");
+        if (pending && (input.operation === "list" || input.operation === "recordRestore" || input.operation === "restore")) {
+          const disk = await stableWorkspace(current);
+          const verified = await withWorkspaceSnapshotLock(current.root,async lease => {
+            if (await calculateWorkspaceRevision(current.root) !== disk.revision) throw Error("revision-conflict");
+            const project = scope.library
+              ? ContractProjectSchema.parse({ id:projectId, name:"", globals:{}, stressPlans:createStressPlanRepository(current.root).list(scope.locator,true) })
+              : findProject(disk.workspace,scope.locator)?.project;
+            if (!project || createProjectSnapshot(project).definitionRevision !== pending.manifestHash) return;
+            if (input.operation === "recordRestore") {
+              const version = await history.recordRestore(project,lease,pending.previous,pending.source);
+              return { project, version };
+            }
+            return { project };
+          },assertOwner);
+          if (!verified) pendingRestores.delete(owner);
+          else if (input.operation === "list") return { entries:await history.retained().catch(()=>[]), pendingRestore:pending };
+          else if (input.operation === "recordRestore") {
+            pendingRestores.delete(owner);
+            return verified;
+          }
+          if (input.operation !== "list") throw Error("revision-conflict");
+        }
+        if (input.operation === "recordRestore") throw Error("revision-conflict");
         if(input.operation==="list"){
           try {
             if(!scope.library)return {entries:await history.list()};
             const repo=createStressPlanRepository(current.root);
             return await withWorkspaceSnapshotLock(current.root,async lease=>({
-              entries:await history.observeLibrary(repo.list(scope.locator),lease)
+              entries:await history.observeLibrary(repo.list(scope.locator,true),lease)
             }),assertOwner);
           } catch(error) {
             if(!(error instanceof Error)||error.message!=="revision-capacity")throw error;
@@ -2455,14 +2484,17 @@ function setContainerOperations(
         if (input.operation === "read") return {project:await history.read(input.version)};
         if (current.readOnly) throw Error("revision-read-only");
         if (input.operation === "pin") { await history.pin(input.version,input.name,input.note); return {}; }
-        if (input.operation === "unpin") { await history.unpin(input.version,input.name); return {}; }
+        if (input.operation === "unpin") {
+          if (pending?.previous === input.version) throw Error("checkpoint-conflict");
+          await history.unpin(input.version,input.name); return {};
+        }
         if(scope.library) {
           if(!input.draft||input.draft.id!==projectId)throw Error("revision-identity-conflict");
           const draft=input.draft;
           const source=await history.read(input.version);
           const previous=await history.read(input.expectedVersion);
           const repo=createStressPlanRepository(current.root);
-          const observe=()=>withWorkspaceSnapshotLock(current.root,lease=>history.observeLibrary(repo.list(scope.locator),lease),assertOwner);
+          const observe=()=>withWorkspaceSnapshotLock(current.root,lease=>history.observeLibrary(repo.list(scope.locator,true),lease),assertOwner);
           const head=(await observe())[0];
           if(!head||head.version!==input.expectedVersion)throw Error("version_conflict");
           const original=previous.stressPlans??[],next=draft.stressPlans??[];
@@ -2480,13 +2512,30 @@ function setContainerOperations(
           validateRevisionDependencies({...project,stressPlans:next},"stress",plan.id);
           if(!head.checkpoint)await history.pin(head.version,"恢复前 · "+head.version);
           return withWorkspaceSnapshotLock(current.root,async lease=>{
-            const entries=await history.observeLibrary(repo.list(scope.locator),lease);
-            if(entries[0]?.version!==head.version||await calculateWorkspaceRevision(current.root)!==disk.revision)throw Error("version_conflict");
+            const before=repo.list(scope.locator,true);
+            const entries=await history.observeLibrary(before,lease);
+            if(entries[0]?.version!==head.version||!sameProjectSaveValue(before,original)
+                ||await calculateWorkspaceRevision(current.root)!==disk.revision)throw Error("version_conflict");
             await lease();
             const saved=repo.restore(scope.locator,plan);
-            const plans=next.map(row=>row.id===saved.id?saved:row);
-            const restored=await history.observeLibrary(plans,lease,"restore").catch(()=>undefined);
-            return {project:{...draft,stressPlans:plans},version:restored?.[0]?.version};
+            // The repository sorts by the actual write time. Reusing the draft's order
+            // would record a different snapshot and invalidate a deferred history append.
+            await lease();
+            const plans=repo.list(scope.locator,true);
+            const expected=new Map(before.map(row=>[row.id,row]));
+            expected.set(saved.id,saved);
+            if(!sameProjectSaveValue(saved,{...plan,updatedAt:saved.updatedAt})
+                ||plans.length!==expected.size || !plans.some(row=>row.id===saved.id)
+                ||plans.some(row=>!sameProjectSaveValue(row,expected.get(row.id))))
+              throw Error("revision-identity-conflict");
+            const library = ContractProjectSchema.parse({ id: projectId, name:"", globals:{}, stressPlans:plans });
+            const manifestHash = createProjectSnapshot(library).definitionRevision;
+            const version = await history.recordRestore(library,lease,head.version,input.version).catch(()=>undefined);
+            const project = { ...draft, stressPlans:plans };
+            if (version) return {project,version};
+            const pendingRestore = {previous:head.version, source:input.version, manifestHash};
+            pendingRestores.set(owner,pendingRestore);
+            return {project,pendingRestore};
           },assertOwner);
         }
         const disk = await stableWorkspace(current);
@@ -2506,10 +2555,16 @@ function setContainerOperations(
         const delta = workspaceDefinitionDelta(disk.workspace,parsed,[...encodeContractWorkspace(disk.workspace).files.keys()]);
         if (!delta.files.size && !delta.deletions.length) throw Error("revision-unchanged");
         if (!head.checkpoint) await history.pin(head.version,"恢复前 · "+head.version);
+        const manifestHash = createProjectSnapshot(replacement).definitionRevision;
         const saved = await commitWritePlan(current.root,{files:delta.files},{expectedRevision:disk.revision,
           deletions:delta.deletions,assertDirectory:assertOwner,revisionSource:{source:"restore",ref:input.version}});
+        const latest = await history.retained().then(rows=>rows[0]).catch(()=>undefined);
         active = {...current, workspace:parsed, revision:saved.revision, partial:undefined};
-        return {project:replacement};
+        if (latest?.manifestHash === manifestHash && latest.source === "restore" && latest.sourceRef === input.version)
+          return {project:replacement,version:latest.version};
+        const pendingRestore = {previous:head.version, source:input.version, manifestHash};
+        pendingRestores.set(owner,pendingRestore);
+        return {project:replacement,pendingRestore};
       });
     },
     runSyncContext,

@@ -42,6 +42,18 @@ class SharedAuthenticationTest {
             var first=pool.submit(read); var second=pool.submit(read);
             assertThat(java.util.Arrays.asList(first.get(),second.get())).containsExactlyInAnyOrder("value",null);
         }
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var left=pool.submit(()->store().claimBrowser("left",java.util.List.of("left","right")));
+            var right=pool.submit(()->store().claimBrowser("right",java.util.List.of("right","left")));
+            assertThat(java.util.List.of(left.get(),right.get())).containsExactlyInAnyOrder(true,false);
+        }
+        // A entered its callback before B existed. B finished validating first.
+        assertThat(store().claimBrowser("fast",java.util.List.of("slow","fast"))).isTrue();
+        assertThat(store().claimBrowser("slow",java.util.List.of("slow"))).isFalse();
+        // The browser has cleared fast. An abandoned cookie must not poison a fresh flow.
+        assertThat(store().claimBrowser("fresh",java.util.List.of("slow","fresh","slow"))).isTrue();
+        assertThat(store().claimBrowser("slow",java.util.List.of("slow","fresh"))).isFalse();
+        assertThat(store().claimBrowser("outside",java.util.List.of("outside"))).isTrue();
         store().put("pending","state","secret",-1);
         assertThat(store().take("pending","state",String.class)).isNull();
         db.update("DROP TABLE auth_attempts");

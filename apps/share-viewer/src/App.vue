@@ -19,6 +19,24 @@ const search=ref('');
 const searchInput=ref<HTMLInputElement>();
 function clearSearch(){search.value='';searchInput.value?.focus();}
 const visit=reactive(readFragment(location.hash));
+// A separately supplied key must never enter section links, history or persisted state.
+const keyDraft=ref('');
+const invalidKey=ref(false);
+const manualTarget=/^\/s\/[A-Za-z0-9_-]{22}\/?$/.test(location.pathname)?location.pathname:'';
+let suppliedKey='';
+function submitKey(){
+  if(suspended||pending.value||visit.key||location.pathname!==manualTarget)return;
+  const key=keyDraft.value.trim();
+  keyDraft.value='';
+  invalidKey.value=!/^[A-Za-z0-9_-]{43}$/.test(key);
+  if(invalidKey.value)return;
+  suppliedKey=key;
+  void reload();
+}
+function leave(){
+  history.replaceState(null,'',location.pathname);
+  reopen();
+}
 const sections=computed(()=>artifact.value?publicSections(artifact.value,language.value):[]);
 const hits=computed(()=>sections.value.filter(s=>[s.title,...s.blocks.map(b=>b.kind==='text'?b.text:b.kind==='code'?b.title+' '+b.text:b.headers.join(' ')+' '+b.rows.flat().join(' '))].join(' ').toLocaleLowerCase().includes(search.value.toLocaleLowerCase())));
 const content = ref<HTMLElement>();
@@ -61,11 +79,14 @@ const errorMessage=computed(()=>{
   return failure.value?.code==='export_too_large'?(en?'Escaped offline file exceeds the generation limit':'离线文件超过生成上限'):failure.value?.code==='export_failed'?(en?'Offline file could not be generated':'离线文件无法生成'):failure.value?.code==='capacity'?(en?'Access capacity is full':'访问容量已满'):failure.value?.code==='service_unavailable'?(en?'Service is temporarily unavailable':'服务暂不可用'):(en?'Shared content is unavailable':'共享内容不可用');
 });
 async function reload(download=false) {
+  keyDraft.value='';
+  invalidKey.value=false;
+  if(location.pathname!==manualTarget)suppliedKey='';
   const own=++generation; pending.value=true; loaded.value=undefined;downloadAllowed.value=false;failure.value=undefined;version.value='';copied.value=false;copyFailed.value=false;
-  const result=await readPublic(location.origin,location.pathname.split('/')[2]??'',visit.key,download);
+  const result=await readPublic(location.origin,location.pathname.split('/')[2]??'',visit.key||suppliedKey,download);
   if(own!==generation)return;
   pending.value=false;
-  if(!result.ok){failure.value=result;return;}
+  if(!result.ok){suppliedKey='';failure.value=result;return;}
   loaded.value=result.artifact;version.value=result.version;downloadAllowed.value=result.downloadAllowed;
   if(download){
     try {
@@ -81,6 +102,8 @@ async function copy(text:string){copied.value=false;copyFailed.value=false;try{a
 let suspended=false;
 function clearLive() {
   ++generation;
+  suppliedKey=keyDraft.value='';
+  invalidKey.value=false;
   loaded.value=undefined;
   downloadAllowed.value=false;
   version.value='';
@@ -122,7 +145,7 @@ onMounted(()=>{
   void reload();
 });
 onBeforeUnmount(()=>{
-  ++generation;
+  clearLive();
   window.removeEventListener("popstate",revisit);
   window.removeEventListener('hashchange',onFragment);
   window.removeEventListener('pagehide',suspend);
@@ -147,6 +170,7 @@ onBeforeUnmount(()=>{
         </div>
         <button type="button" class="btn" data-action="refresh" @click="reload()">{{language==='en'?'Refresh':'刷新'}}</button>
         <button v-if="downloadAllowed" type="button" class="btn btn-primary" data-action="download" @click="reload(true)">{{language==='en'?'Download offline HTML':'下载离线 HTML'}}</button>
+        <button v-if="!props.artifact" type="button" class="btn" data-action="leave" @click="leave">{{language==='en'?'Leave publication':'退出阅读'}}</button>
       </div>
     </header>
     <div class="body">
@@ -171,11 +195,19 @@ onBeforeUnmount(()=>{
             <p v-if="failure.code==='export_too_large'||failure.code==='export_failed'">{{language==='en'?'Freshly authorized facts are retained below. No file was downloaded. Contact the person who shared it to reduce the publication scope, or retry export in a supported browser.':'下方保留本次重新授权的发布事实，未下载文件。请联系分享者缩小发布范围，或在支持导出的浏览器中重试。'}}</p>
             <p v-else>{{failure.code==='capacity'||failure.code==='service_unavailable'?(language==='en'?'Retry later.':'请稍后重试。'):(language==='en'?'Contact the person who shared this link for a new authorized link.':'请联系分享者获取新的有效授权链接。')}}</p>
           </div>
+          <form v-if="manualTarget && !props.artifact && !visit.key && failure && failure.code!=='share_inactive' && !artifact" class="notice access-form" autocomplete="off" @submit.prevent="submitKey">
+            <label for="access-key">{{language==='en'?'Access key':'访问密钥'}}</label>
+            <p>{{language==='en'?'Open the complete link, or enter the key provided separately. You will need to re-enter it if you leave this tab.':'可直接打开完整授权链接，或在这里输入分享者单独提供的密钥。切换标签页后需重新输入。'}}</p>
+            <input id="access-key" v-model="keyDraft" type="password" autocomplete="off" spellcheck="false" :aria-invalid="invalidKey" @input="invalidKey=false">
+            <p v-if="invalidKey" role="alert">{{language==='en'?'Enter the 43-character key only.':'请只输入 43 位访问密钥。'}}</p>
+            <button class="btn btn-primary" type="submit">{{language==='en'?'Open publication':'打开共享内容'}}</button>
+          </form>
           <p v-if="copied" class="toast" role="status">{{language==='en'?'Copied':'已复制'}}</p>
           <p v-if="copyFailed" class="toast toast-warn" role="status">{{language==='en'?'Copy is unavailable; select the snippet manually.':'复制不可用，请手动选择片段'}}</p>
           <template v-if="artifact">
             <div class="doc-head">
               <h1>{{artifact.title}}</h1>
+              <p v-if="artifact.source.trust==='member-claim'">{{language==='en'?'This is a shared copy. Authorized project members can find the upload in the project’s publication details. Local files stay on the original device.':'此页仅展示共享副本。有权限的项目成员可在项目的发布详情中核对成员上传记录。本地原件保留在原设备。'}}</p>
               <div class="doc-meta">
                 <span v-if="version" class="pill">{{language==='en'?'Publication version':'发布版本'}}: {{version}}</span>
                 <span class="fingerprint">{{language==='en'?'Content fingerprint':'内容指纹'}}: <code>{{artifact.source.digest.slice(0,12)}}</code></span>
@@ -498,6 +530,9 @@ code { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere
 .notice p { margin: 0; line-height: 1.7; }
 .notice-error { border-color: var(--fail-border); border-left-color: var(--fail); background: var(--fail-weak); }
 .notice-error h2 { color: var(--fail); }
+.access-form { margin-top: 12px; align-items: flex-start; }
+.access-form input { box-sizing: border-box; width: min(100%, 32rem); padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
+.access-form [role=alert] { color: var(--fail); }
 .toast {
   justify-self: start;
   margin: 0;

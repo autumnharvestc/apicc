@@ -132,7 +132,13 @@ class ExecutionRetentionTest extends JobsFixture {
         assertThat(jobRepo.receipt(Long.parseLong(f.agent()),"ended-"+job)).isNotNull();
     }
     @Test void reportDownloadsRetainCurrentAuthorizationAndPendingOrMissingResponses()throws Exception{
-        var f=fixture();String archived=archive(f,true),pending=seed(f,"ended");
+        var f=fixture();String archived=archive(f,true),pending=seed(f,"preparing"),noReport=seed(f,"queued");
+        var completed=message(pending,"completed","pending-"+pending);
+        completed.putAll(Map.of("verdict","rejected","finishedAt",clock.instant().toString(),"executionReleased",true,"evidenceComplete",false));
+        send(f,completed).andExpect(status().isOk());
+        member(f,get("/api/v1/jobs/"+noReport+"/report"),Map.of()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_pending"));
+        member(f,post("/api/v1/jobs/"+noReport+"/cancel"),Map.of()).andExpect(status().isOk());
+        member(f,get("/api/v1/jobs/"+noReport+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_unavailable"));
         member(f,get("/api/v1/jobs/"+pending+"/report"),Map.of()).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("report_pending"));
         member(f,get("/api/v1/jobs/999999999/report"),Map.of()).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("job_not_found"));
         mvc.perform(get("/api/v1/jobs/"+archived+"/report")).andExpect(status().isUnauthorized());
@@ -140,8 +146,26 @@ class ExecutionRetentionTest extends JobsFixture {
         org.mockito.Mockito.clearInvocations(observedJobs);
         member(f,get("/api/v1/jobs/"+archived+"/report"),Map.of()).andExpect(status().isForbidden());
         member(f,get("/api/v1/jobs/"+pending+"/report"),Map.of()).andExpect(status().isForbidden());
+        member(f,get("/api/v1/jobs/"+noReport+"/report"),Map.of()).andExpect(status().isForbidden());
         org.mockito.Mockito.verify(observedJobs,org.mockito.Mockito.never()).reportPayload(org.mockito.ArgumentMatchers.anyLong());
         assertThat(jobRepo.reportContent(Long.parseLong(archived))).isEqualTo(content);
+    }
+    @Test void restartDoesNotReopenAnExplicitlyAbandonedCompletionDigest()throws Exception{
+        var f=fixture();String job=seed(f,"preparing");
+        var done=message(job,"completed","awaiting-"+job);
+        done.putAll(Map.of("verdict","rejected","finishedAt",clock.instant().toString(),"executionReleased",true,"evidenceComplete",true,
+            "reportHash",Hashes.sha256Hex(content),"reportBytes",content.length));
+        send(f,done).andExpect(status().isOk());
+        var original=jobRepo.require(Long.parseLong(job),false);
+        member(f,post("/api/v1/agents/"+f.agent()+"/retire"),Map.of("disposition","isolated","inFlight",0,"pendingReports",1)).andExpect(status().isOk());
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(new org.springframework.core.io.ClassPathResource("schema.sql")).execute(Objects.requireNonNull(jdbc.getDataSource()));
+        var after=jobRepo.require(original.id(),false);
+        assertThat(after.reportHash()).isEqualTo(original.reportHash());
+        assertThat(after.reportBytes()).isEqualTo(original.reportBytes());
+        assertThat(after.summary()).isEqualTo(original.summary());
+        assertThat(after.reportState()).isEqualTo("none");
+        assertThat(after.resultBytes()).isZero();
+        member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_unavailable"));
     }
     @Test void scheduledCleanupUsesCurrentRetentionAndBoundedBatchesWithoutRemovingIntentOrAcknowledgementIdentity()throws Exception{
         var f=fixture();var old=List.of(archive(f,true),archive(f,true),archive(f,true));

@@ -3,6 +3,7 @@ import type { ApiccApi } from '../../../shared/types.js';
 import type { OnlineExecutionContext } from '../../../shared/online/execution.js';
 import type { PendingSharingOperation, CollaborationInput, CollaborationResult } from '../../../shared/online/collaboration.js';
 import type { CollaborationHistoryMetadata } from '@apicc/execution/client';
+import { matchesMemberUpload } from '@apicc/execution/client/collaboration';
 type HistoryQuery = Extract<CollaborationInput, { operation: 'history' }>['input'];
 type HistoryRef = Extract<CollaborationInput, { operation: 'read-history' }>['input'];
 type ResultOf<S extends CollaborationResult['stage']> = Extract<CollaborationResult, { stage: S }>;
@@ -12,7 +13,7 @@ type DirectoryState = 'unread' | 'loading' | 'loaded' | 'failed' | 'denied';
 type Grant = ResultOf<'grant'>['grant'];
 interface CollaborationState {
   context: OnlineExecutionContext | null; visible: boolean; access: ResultOf<'access'>['access'] | null;
-  error: string; busy: boolean; result: CollaborationResult | null; preview: ResultOf<'local' | 'server'> | null;
+  error: string; busy: boolean; publishing: boolean; result: CollaborationResult | null; preview: ResultOf<'local' | 'server'> | null;
   history: CollaborationHistoryMetadata[]; historyCursor: string | null; historyBody: ResultOf<'history-body'>['history'] | null;
   publication: ResultOf<'publication'>['publication'] | null; memberCopied: boolean;
   activity: ResultOf<'audit'|'mock-logs'> | null; activityPublicationId: string;
@@ -23,6 +24,7 @@ interface CollaborationState {
     }>;
   readCurrentRevision(): Promise<string | undefined>;
   readOrigin(): Promise<ResultOf<'origin'>['origin'] | null>;
+  readMemberUpload(): Promise<ResultOf<'history-body'>['history'] | null>;
   readPublication(publicationId: string): Promise<void>; closePublication(): void; copyMember(): Promise<void>; openPolicy(): Promise<void>;
   publicationState: DirectoryState; grantState: DirectoryState;
   previousPublications(): Promise<void>; previousGrants(): Promise<void>;
@@ -32,7 +34,7 @@ interface CollaborationState {
   availableGrantId: string; copiedGrantId: string;
   grantRefreshRequired: boolean; grantBusy: boolean; grantPending: boolean;
   grantConstraints: ResultOf<'grants'>['page']['constraints'] | null;
-  activate(context: OnlineExecutionContext): Promise<void>; close(): Promise<void>; invalidateSessionConfirmations(): void;
+  activate(context: OnlineExecutionContext): Promise<void>; close(): Promise<void>; cancelReopen(): void; invalidateSessionConfirmations(): void;
   pending: PendingSharingOperation[];
   reconcile(kind: 'publication' | 'grant', intentId?: string): Promise<void>;
   createGrant(audience: 'members' | 'external', durationMs: number, downloadAllowed: boolean): Promise<void>;
@@ -42,10 +44,10 @@ interface CollaborationState {
   loadGrants(publicationId: string, input?: GrantQuery, back?: boolean): Promise<void>; nextGrants(): Promise<void>;
   loadPublications(input?: PublicationQuery, back?: boolean, recheckAccess?: boolean): Promise<void>; nextPublications(): Promise<void>;
   selectArchive(context: OnlineExecutionContext, jobId: string, title: string): Promise<void>;
-  selectLocal(context: OnlineExecutionContext, source: Extract<CollaborationInput, { operation: 'preview-local' }>['source'], title: string): Promise<void>;
+  selectLocal(context: OnlineExecutionContext, source: Extract<CollaborationInput, { operation: 'preview-local' }>['source'], title: string, access?: ResultOf<'access'>['access']): Promise<void>;
   selectOnline(input: Extract<CollaborationInput, { operation: 'preview-online' }>['input']): Promise<void>;
   confirmUpload(expectedId?: string): Promise<void>; confirmPublication(expectedId?: string): Promise<void>; cancelPreview(): Promise<void>;
-  historyParents: HistoryQuery[]; historyState: DirectoryState;
+  historyParents: HistoryQuery[]; historyState: DirectoryState; historyGeneration: number;
   loadHistory(input?: HistoryQuery, back?:boolean): Promise<void>; previousHistory(): Promise<void>; nextHistory(): Promise<void>; readHistory(input: HistoryRef): Promise<void>;
 }
 export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboration'> & Partial<Pick<ApiccApi, 'projectRevision'>>) {
@@ -55,8 +57,57 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
   };
   const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   let generation = 0;
+  let reopening = 0;
+  const contextKey = (context: OnlineExecutionContext) => JSON.stringify([
+    context.serverId,context.ownerId,context.scope.workspaceId,context.scope.groupId,context.scope.projectId,
+  ]);
+  type Receipt = { id:string; digest:string; epoch?:number; required?:ResultOf<'access'>['access']['capabilities']; reconciliation?:ResultOf<'publication-reconciled'> };
+  const hidden = new Map<string,Receipt>();
+  function rememberHidden(result: CollaborationResult) {
+    if (store.visible || !store.context) return false;
+    const key = contextKey(store.context), epoch = store.access?.membershipEpoch, required = store.access?.capabilities.slice();
+    if (result.stage === 'published') {
+      hidden.set(key,{ id:result.publication.id,digest:result.publication.digest,epoch,required });
+    } else if (result.stage === 'publication-reconciled' && result.receipt.state === 'committed') {
+      hidden.set(key,{ id:result.receipt.publicationId,digest:result.receipt.candidateDigest,epoch,required,reconciliation:plain(result) });
+    } else return false;
+    store.result = null;
+    return true;
+  }
+  async function restoreReceipt(context: OnlineExecutionContext) {
+    const key = contextKey(context), receipt = hidden.get(key);
+    if (!receipt) return;
+    const token = stamp(), access = store.access;
+    if (!access?.accountEnabled || !access.member || !access.effectiveRole
+        || receipt.required?.some(code=>!access.capabilities.includes(code))
+        || receipt.epoch !== undefined && receipt.epoch !== access.membershipEpoch) {
+      hidden.delete(key); clearFrames(); store.error = 'forbidden'; return;
+    }
+    const verified = await owned({operation:'read-publication',context:plain(context),input:{publicationId:receipt.id}}).catch(error=>{
+      if (current(token) && store.error === 'forbidden') { hidden.delete(key); clearFrames(); }
+      throw error;
+    });
+    if (!current(token) || !store.visible || hidden.get(key) !== receipt) return;
+    hidden.delete(key);
+    if (verified?.stage !== 'publication' || verified.publication.id !== receipt.id || verified.publication.digest !== receipt.digest) {
+      store.error = 'publication_revision_conflict'; return;
+    }
+    store.result = receipt.reconciliation ?? {stage:'published',publication:verified.publication};
+  }
   let grantGeneration = 0;
   let managementGeneration = 0, readerGeneration = 0;
+  let readingPublicationId = '';
+  let publicationVersion = 0;
+  const deniedPublications = new Map<string, number>();
+  function replyDenied(result: CollaborationResult, version: number) {
+    const id = result.stage === 'published' || result.stage === 'publication' ? result.publication.id
+      : result.stage === 'publication-reconciled' ? result.receipt.publicationId
+      : result.stage === 'grant' ? result.grant.publicationId : undefined;
+    return !!id && (deniedPublications.get(id) ?? 0) > version;
+  }
+  function preserveRefusal(code: string, version: number) {
+    return code === 'collaboration-source-changed' && store.error === 'forbidden' && version !== publicationVersion;
+  }
   let directoryRead = 0, grantRead = 0, activityRead = 0;
   let historyRead = 0, historyDetailRead = 0;
   let historyQuery: HistoryQuery = {};
@@ -67,32 +118,74 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
   // Grant ownership survives selecting another preview, but never a session/context reset.
   const grantStamp = () => ({ generation: grantGeneration, context: JSON.stringify(store.context) });
   const grantCurrent = (value: ReturnType<typeof grantStamp>) => value.generation === grantGeneration && value.context === JSON.stringify(store.context);
-  function clearGrantSelection() {
+  function clearGrantSelection(keepReceipt = false) {
     ++grantRead; ++managementGeneration; grantQuery = {};
     store.availableGrantId = store.copiedGrantId = '';
     store.grants = []; store.grantsCursor = null; store.grantConstraints = null;
     store.grantRefreshRequired = false; store.selectedPublicationId = '';
     store.grantParents = []; store.grantState = 'unread';
-    if (store.result?.stage !== 'published') store.result = null;
+    if (store.result?.stage !== 'published' && !(keepReceipt && store.result?.stage === 'publication-reconciled')) store.result = null;
+  }
+  function denyPublication(id: string) {
+    deniedPublications.set(id, ++publicationVersion);
+    if (store.publication?.id === id || readingPublicationId === id) store.closePublication();
+    if (store.activityPublicationId === id) store.closeActivity();
+    if (store.selectedPublicationId === id) clearGrantSelection(true);
+    const result = store.result;
+    if (result?.stage === 'published' && result.publication.id === id ||
+        result?.stage === 'publication-reconciled' && result.receipt.publicationId === id ||
+        result?.stage === 'grant' && result.grant.publicationId === id) store.result = null;
+    if (store.context) {
+      const key = contextKey(store.context);
+      if (hidden.get(key)?.id === id) hidden.delete(key);
+    }
+  }
+  function resetHistory(state: 'denied' | 'unread') {
+    ++historyRead; ++historyDetailRead; historyQuery = {}; store.historyParents = [];
+    store.history = []; store.historyCursor = null; store.historyBody = null;
+    store.historyState = state;
+    ++store.historyGeneration;
   }
   function resetPermissionViews() {
     clearGrantSelection();
+    store.result = null;
     store.closePublication();
     store.closeActivity();
-    ++historyRead; ++historyDetailRead; historyQuery = {}; store.historyParents = []; store.historyState = 'unread';
-    store.history = []; store.historyCursor = null; store.historyBody = null;
+    resetHistory('unread');
   }
   function clearFrames() {
+    store.publishing = false; store.busy = false;
+    deniedPublications.clear();
     ++directoryRead; publicationQuery = {}; store.publicationParents = []; store.publicationState = 'unread';
     resetPermissionViews(); grantGeneration++;
     store.publications = []; store.publicationsCursor = null; store.grantBusy = false;
-    store.pending = []; store.access = null; store.result = null;
+    store.pending = []; store.access = null;
   }
   async function owned(input: CollaborationInput, management?: number, operationCurrent?: () => boolean): Promise<CollaborationResult | undefined> {
-    const token = stamp();
+    const token = stamp(), reader = readerGeneration, version = publicationVersion;
+    const id = 'input' in input && input.input && 'publicationId' in input.input ? input.input.publicationId : undefined;
     const outcome = await (async () => { try { return { ok: true as const, value: await api.onlineCollaboration(input) }; } catch (error) { return { ok: false as const, error }; } })();
     if (!(operationCurrent ? operationCurrent() : current(token)) || management !== undefined && management !== managementGeneration) return;
-    if (!outcome.ok) { store.error = errorCode(outcome.error); throw new Error(store.error); }
+    if (id && (deniedPublications.get(id) ?? 0) > version) return;
+    if (outcome.ok && replyDenied(outcome.value, version)) return;
+    if (!outcome.ok) {
+      const code = errorCode(outcome.error);
+      if (input.operation === 'reconcile-publication' && preserveRefusal(code, version)) throw new Error(code);
+      if (code === 'forbidden' && (input.operation === 'read-publication' || input.operation === 'copy-member')) {
+        const active = reader === readerGeneration || (store.publication?.id ?? readingPublicationId) === input.input.publicationId;
+        denyPublication(input.input.publicationId);
+        if (!active) return;
+      }
+      store.error = code;
+      if (store.error === 'forbidden' || store.error === 'grant_policy_disabled') {
+        if (input.operation === 'history' || input.operation === 'read-history') resetHistory('denied');
+        if (input.operation === 'grants' || input.operation.endsWith('-grant') || input.operation === 'try-mock') {
+          store.availableGrantId = store.copiedGrantId = '';
+          if (store.result?.stage === 'grant' || store.result?.stage === 'copied') store.result = null;
+        }
+      }
+      throw new Error(store.error);
+    }
     return outcome.value;
   }
   async function refreshGrantDirectory(publicationId: string, includeGrants: boolean) {
@@ -113,38 +206,72 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
   async function confirm(operation: 'confirm-upload' | 'confirm-publication', expectedId?: string) {
     if (!expectedId || expectedId !== store.preview?.candidateId) throw new Error('collaboration-source-changed');
     if (store.busy) return;
-    const token = generation, context = plain(store.context!); store.busy = true;
+    const preview = store.preview;
+    if (operation === 'confirm-publication' && preview?.stage === 'server' &&
+      store.pending.some(item => item.command === 'publication' && item.target === preview.preview.candidateDigest)) {
+      store.error = 'collaboration-publication-pending';
+      return;
+    }
+    const token = stamp(), version = publicationVersion, context = plain(store.context!); store.busy = true;
+    store.publishing = operation === 'confirm-publication';
     try {
       const result = await api.onlineCollaboration({ operation, context, candidateId: expectedId });
-      if (token !== generation) return;
+      if (!current(token)) return;
       if (operation === 'confirm-upload') store.preview = result as ResultOf<'local' | 'server'>;
       else {
-        store.result = result; store.preview = null;
+        store.preview = null;
+        if (replyDenied(result, version) || rememberHidden(result)) return;
+        store.result = result;
         if (result.stage === 'published' && !store.access && store.visible) {
           const fresh = await owned({ operation: 'access', context, input: {} }).catch(() => undefined);
-          if (token !== generation) return;
-          if (fresh?.stage === 'access') store.access = fresh.access;
+          if (!current(token) || replyDenied(result, version)) return;
+          if (fresh?.stage !== 'access') { resetPermissionViews(); return; }
+          store.access = fresh.access;
         }
         if (result.stage === 'published' && store.access) {
           const published = result.publication;
           await store.loadPublications().catch(() => {});
-          if (generation === token && store.publications.some(row => row.id === published.id && row.digest === published.digest)) {
+          if (current(token) && !replyDenied(result, version) &&
+              store.publications.some(row => row.id === published.id && row.digest === published.digest)) {
             store.publication = published;
           }
         }
       }
     } catch (error) {
-      if (token === generation) {
-        store.preview = null; store.error = errorCode(error);
-        if (store.error === 'collaboration-publication-pending') await readPending();
+      const code = errorCode(error);
+      if (current(token)) {
+        store.preview = null;
+        if (!preserveRefusal(code, version)) store.error = code;
+        if (code === 'collaboration-publication-pending') await readPending();
       }
-      throw new Error(errorCode(error));
-    } finally { if (token === generation) store.busy = false; }
+      throw new Error(code);
+    } finally { if (current(token)) { store.busy = false; store.publishing = false; } }
   }
+  function forgetPreview() {
+    // Revocation must hide all content immediately. An already submitted write remains in the host journal.
+    if (!store.publishing) { void store.cancelPreview().catch(() => {}); return; }
+    generation++; store.preview = null; store.publishing = false; store.busy = false;
+  }
+  const submittingHere = (context: OnlineExecutionContext) => store.publishing && !!store.context && contextKey(store.context) === contextKey(context);
   const store: CollaborationState = reactive({
     context: null as OnlineExecutionContext | null,
     visible: false,
     async activate(context: OnlineExecutionContext) {
+      const opening = ++reopening;
+      if (submittingHere(context)) {
+        const token = stamp(), previous = store.access;
+        const result = await owned({ operation:'access', context:plain(context), input:{} }).catch(() => undefined);
+        if (!current(token) || opening !== reopening) return;
+        if (result?.stage !== 'access' || !result.access.accountEnabled || !result.access.member || !result.access.effectiveRole
+          || !previous && (!result.access.capabilities.includes('publication.manage') || !result.access.capabilities.includes('history.read'))
+          || previous && (previous.membershipEpoch !== result.access.membershipEpoch || previous.capabilities.some(code=>!result.access.capabilities.includes(code)))) {
+          hidden.delete(contextKey(context)); forgetPreview(); clearFrames(); store.error = 'forbidden';
+        } else {
+          store.access = result.access;
+          if (!store.publishing && hidden.has(contextKey(context))) return store.activate(context);
+        }
+        store.visible = true; return;
+      }
       generation++; clearFrames(); store.preview = null; store.context = plain(context); store.visible = true;
       const token = stamp();
       store.error = '';
@@ -155,28 +282,35 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const result = await owned({ operation: 'access', context: plain(context), input: {} });
       if (!result || !current(token)) return;
       store.access = (result as Extract<CollaborationResult, { stage: 'access' }>).access;
+      if (hidden.has(contextKey(context))) {
+        await restoreReceipt(context);
+        if (!current(token) || !store.access || !store.visible) return;
+      }
       if (store.access.capabilities.includes('history.read')) await store.loadHistory().catch(() => {});
       if (!current(token)) return;
       await store.loadPublications();
       } catch { /* The visible collaboration panel owns finite localized recovery. */ }
     },
-    async close() { store.visible = false; await store.cancelPreview(); },
+    // Navigation can leave a pending access check behind while publication continues hidden.
+    cancelReopen() { ++reopening; },
+    async close() { ++reopening; store.visible = false; if (!store.publishing) await store.cancelPreview(); },
     invalidateSessionConfirmations() {
+      ++reopening; hidden.clear();
       store.visible = false;
-      if (store.context) void store.cancelPreview().catch(() => {});
+      if (store.context) forgetPreview();
       clearFrames();
       store.error = '';
       store.context = null;
     },
     access: null as Extract<CollaborationResult, { stage: 'access' }>['access'] | null,
-    error: '', busy: false, result: null as CollaborationResult | null,
+    error: '', busy: false, publishing: false, result: null as CollaborationResult | null,
     preview: null as Extract<CollaborationResult, { stage: 'local' | 'server' }> | null,
     history: [] as CollaborationHistoryMetadata[], historyCursor: null as string | null,
     historyBody: null as Extract<CollaborationResult, { stage: 'history-body' }>['history'] | null,
     publicationState: 'unread', grantState: 'unread', publicationParents: [], grantParents: [],
     publication: null, memberCopied: false,
     closePublication() {
-      ++readerGeneration;
+      ++readerGeneration; readingPublicationId = '';
       store.publication = null; store.memberCopied = false;
     },
     async readPublication(publicationId: string) {
@@ -184,13 +318,18 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const expected = store.publications.find(row => row.id === publicationId);
       if (!expected || !store.context) return;
       const token = readerGeneration;
-      const result = await owned({ operation: 'read-publication', context: plain(store.context), input: { publicationId } });
-      if (token !== readerGeneration || result?.stage !== 'publication') return;
-      const copy = result.publication;
-      if (copy.id !== expected.id || copy.digest !== expected.digest || copy.kind !== expected.kind) {
-        store.error = 'publication_revision_conflict'; return;
+      readingPublicationId = publicationId;
+      try {
+        const result = await owned({ operation: 'read-publication', context: plain(store.context), input: { publicationId } });
+        if (token !== readerGeneration || result?.stage !== 'publication') return;
+        const copy = result.publication;
+        if (copy.id !== expected.id || copy.digest !== expected.digest || copy.kind !== expected.kind) {
+          store.error = 'publication_revision_conflict'; return;
+        }
+        store.publication = copy;
+      } finally {
+        if (token === readerGeneration) readingPublicationId = '';
       }
-      store.publication = copy;
     },
     activity: null, activityPublicationId: '',
     closeActivity() { ++activityRead; store.activity = null; store.activityPublicationId = ''; },
@@ -233,6 +372,18 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const result = await api.projectRevision({operation:'list', scope:{kind:'online',context:plain(store.context)}});
       if (token === readerGeneration && store.publication === copy) return result.entries?.[0]?.version;
     },
+    async readMemberUpload() {
+      const copy = store.publication, id = copy?.source.uploadId, token = readerGeneration, scope = stamp();
+      if (!copy || !store.context || !id || !/^[1-9][0-9]{0,18}$/.test(id)) return null;
+      const epoch = store.historyGeneration;
+      const valid = () => current(scope) && token === readerGeneration && store.publication === copy && epoch === store.historyGeneration;
+      const permitted = () => store.access?.capabilities.includes('history.read');
+      if (!permitted()) { resetHistory('denied'); throw new Error('forbidden'); }
+      const result = await owned({operation:'read-history',context:plain(store.context),input:{source:'member-history',id}}, undefined, valid);
+      if (!valid() || result?.stage !== 'history-body') return null;
+      if (!permitted()) { resetHistory('denied'); throw new Error('forbidden'); }
+      return matchesMemberUpload(copy,result.history) ? result.history : null;
+    },
     async readOrigin() {
       const copy = store.publication, token = readerGeneration;
       if (!copy || !store.context) return null;
@@ -265,18 +416,26 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
     },
     async reconcile(kind: 'publication' | 'grant', intentId?: string) {
       if (kind === 'grant' && store.grantBusy) return;
-      const token = kind === 'grant' ? grantStamp() : stamp();
+      if (kind === 'publication' && store.busy) return;
+      const token = kind === 'grant' ? grantStamp() : stamp(), version = publicationVersion;
       const isCurrent = () => kind === 'grant' ? grantCurrent(token) : current(token);
       if (kind === 'grant') store.grantBusy = true;
+      else store.busy = store.publishing = true;
       try {
       const result = await owned({ operation: `reconcile-${kind}`, context: plain(store.context!),
         ...(intentId ? { input: { intentId } } : {}) }, undefined, isCurrent);
-      if (result) {
-        store.result = result; store.error = '';
+      if (result && isCurrent() && !replyDenied(result, version)) {
+        if (kind !== 'publication' || !rememberHidden(result)) store.result = result;
+        store.error = '';
         store.pending = store.pending.filter(row => row.intentId !== intentId);
         if (kind === 'grant' && store.selectedPublicationId) store.grantRefreshRequired = true;
       }
-      } finally { if (isCurrent() && kind === 'grant') store.grantBusy = false; }
+      } finally {
+        if (isCurrent()) {
+          if (kind === 'grant') store.grantBusy = false;
+          else store.busy = store.publishing = false;
+        }
+      }
     },
     async createGrant(audience: 'members' | 'external', durationMs: number, downloadAllowed: boolean) {
       if (store.grantBusy || store.grantPending) return;
@@ -311,6 +470,7 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
     },
     grantConstraints: null as Extract<CollaborationResult, { stage: 'grants' }>['page']['constraints'] | null,
     async grantCommand(command: 'copy' | 'rotate' | 'revoke', row: Extract<CollaborationResult, { stage: 'grant' }>['grant']) {
+      if (command === 'copy' && (store.availableGrantId !== row.id || store.selectedPublicationId !== row.publicationId)) return;
       if (command !== 'copy' && (store.grantBusy || (command === 'rotate' && store.grantPending))) return;
       const token = command === 'rotate' ? grantStamp() : stamp();
       const isCurrent = () => command === 'rotate' ? grantCurrent(token) : current(token);
@@ -381,6 +541,12 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       const seq = ++directoryRead;
       let token = stamp();
       const valid = () => current(token) && seq === directoryRead;
+      const refresh = recheckAccess ? store.selectedPublicationId : "";
+      if (refresh) {
+        ++grantRead;
+        store.grantConstraints = null; store.grants = []; store.grantState = "loading";
+        store.availableGrantId = store.copiedGrantId = "";
+      }
       store.publicationState = 'loading';
       try {
         if (recheckAccess) {
@@ -394,7 +560,7 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
               previous?.capabilities.some(c => !next.capabilities.includes(c))) {
             resetPermissionViews();
             // Cancellation invalidates late previews synchronously, including the main-process candidate.
-            void store.cancelPreview();
+            forgetPreview();
             token = stamp();
           }
           store.access = next;
@@ -411,13 +577,14 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
         store.publicationState = 'loaded';
         if (store.selectedPublicationId && !page.items.some(row => row.id === store.selectedPublicationId)) clearGrantSelection();
         if (store.publication && !page.items.some(row => row.id === store.publication?.id && row.digest === store.publication.digest)) store.closePublication();
+        if (refresh && store.selectedPublicationId === refresh) await store.loadGrants(refresh,grantQuery).catch(() => {});
       } catch (e) {
         if (valid()) {
           store.publicationState = store.error === 'forbidden' ? 'denied' : 'failed';
           store.publications = []; store.publicationsCursor = null;
           if (store.error === 'forbidden' || recheckAccess) {
             resetPermissionViews();
-            void store.cancelPreview();
+            forgetPreview();
             store.access = null;
           } else {
             clearGrantSelection(); store.closePublication();
@@ -434,7 +601,9 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       if (previous) await store.loadPublications(previous, true);
     },
     async selectArchive(context: OnlineExecutionContext, jobId: string, title: string) {
-      if (JSON.stringify(store.context) !== JSON.stringify(context)) clearFrames();
+      if (submittingHere(context) || hidden.has(contextKey(context))) return store.activate(context);
+      if (!store.visible || JSON.stringify(store.context) !== JSON.stringify(context)) clearFrames();
+      store.visible = true;
       const token = ++generation;
       store.context = plain(context); store.error = ''; store.preview = null; store.busy = false;
       const result = await owned({operation:'access',context:plain(context),input:{}});
@@ -446,27 +615,32 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
       }
       await store.selectOnline({title,includeEvidence:false,source:{kind:'server-report',jobId}});
     },
-    async selectLocal(context: OnlineExecutionContext, source: Extract<CollaborationInput, { operation: 'preview-local' }>['source'], title: string) {
-      if (JSON.stringify(store.context) !== JSON.stringify(context)) clearFrames();
+    async selectLocal(context: OnlineExecutionContext, source: Extract<CollaborationInput, { operation: 'preview-local' }>['source'], title: string, access?: ResultOf<'access'>['access']) {
+      if (submittingHere(context) || hidden.has(contextKey(context))) return store.activate(context);
+      if (!store.visible || JSON.stringify(store.context) !== JSON.stringify(context)) clearFrames();
+      if (access) store.access = access;
+      store.visible = true;
       const token = ++generation; store.context = plain(context); store.preview = null; store.error = ''; store.busy = false;
       try { const result = await api.onlineCollaboration({ operation: 'preview-local', context: plain(context), source: plain(source), title }); if (token === generation) store.preview = result as ResultOf<'local' | 'server'>; }
       catch (error) { if (token === generation) store.error = errorCode(error); throw new Error(errorCode(error)); }
     },
     async confirmUpload(expectedId = store.preview?.candidateId) { await confirm('confirm-upload', expectedId); },
     async selectOnline(input: Extract<CollaborationInput, { operation: 'preview-online' }>['input']) {
+      if (store.publishing) return;
       const token = ++generation; store.preview = null; store.error = '';
       const result = await owned({ operation: 'preview-online', context: plain(store.context!), input: plain(input) });
       if (result && token === generation) store.preview = result as ResultOf<'local' | 'server'>;
     },
     async confirmPublication(expectedId = store.preview?.candidateId) { await confirm('confirm-publication', expectedId); },
     async cancelPreview() {
+      if (store.publishing) return;
       store.availableGrantId = store.copiedGrantId = '';
       const token = ++generation;
       store.preview = null; store.busy = false;
       try { await api.onlineCollaboration({ operation: 'cancel-preview', context: plain(store.context!) }); }
       catch (error) { if (generation === token) store.error = errorCode(error); }
     },
-    historyParents: [], historyState: 'unread',
+    historyParents: [], historyState: 'unread', historyGeneration: 0,
     async loadHistory(input: HistoryQuery = {}, back = false) {
       const token = stamp(), ticket = ++historyRead;
       const valid = () => current(token) && ticket === historyRead;
@@ -481,9 +655,10 @@ export function createCollaborationStore(api: Pick<ApiccApi, 'onlineCollaboratio
         store.history = result.page.items; store.historyCursor = result.page.nextCursor;
         store.historyState = 'loaded';
       } catch (error) {
-        if (!valid()) return;
-        store.history = []; store.historyCursor = null;
-        store.historyState = store.error === 'forbidden' ? 'denied' : 'failed';
+        if (valid()) {
+          store.history = []; store.historyCursor = null;
+          store.historyState = 'failed';
+        }
         throw error;
       }
     },

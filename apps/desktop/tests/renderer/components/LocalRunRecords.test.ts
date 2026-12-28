@@ -8,6 +8,192 @@ import { stressV2Report } from "../../helpers/stressV2.js";
 import LocalRunRecords from "../../../src/renderer/src/components/LocalRunRecords.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 
+function localRefreshProbe() {
+  const project = { workspaceId: "w", groupId: "g", projectId: "p" };
+  const original = { kind: "collection", file: "saved.json", collectionName: "Original",
+    startedAt: "2030-01-01T08:11:22.345Z", total: 1, passed: 1, failed: 0, archiveProject: project,
+    projectId: project.projectId, archiveDigest: "a".repeat(64), claimDigest: "b".repeat(64) };
+  const replacement = { ...original, collectionName: "Another result", archiveDigest: "c".repeat(64), claimDigest: "d".repeat(64) };
+  const readArchiveList = vi.fn(async () => [original]);
+  const readArchive = vi.fn(async () => ({ ...original, cases: [] as never[] }));
+  const { i18n } = createI18nInstance();
+  i18n.global.locale.value = "zh-CN";
+  const position = newWorkbenchPosition();
+  const view = mount(LocalRunRecords, { props: { project, workspace: { root: "/fixture" } as never,
+    run: { readArchiveList, readArchive } as never, reportError: vi.fn() },
+    global: { plugins: [i18n], provide: { [workbenchPositionKey as symbol]: computed(() => position) } } });
+  const search = (value: string) => view.get('[data-testid="record-search"]').setValue(value);
+  const pick = () => view.get('[data-file="saved.json"] .record-link').trigger("click");
+  const refresh = () => view.get('.record-list .record-tools button').trigger("click");
+  return { view, readArchiveList, readArchive, original, replacement, search, pick, refresh, position };
+}
+
+it.each(["missing", "same path", "other project", "same path without a filter"])(
+  "CO-06 reports a lost local selection on refresh without reopening it (%s)", async reason => {
+    const { view, readArchiveList, readArchive, original, replacement, search, pick, refresh, position } = localRefreshProbe();
+    try {
+      await flushPromises();
+      if (reason !== "same path without a filter") await search("apicc-run:" + original.claimDigest);
+      await pick(); await flushPromises();
+      expect(view.get(".record-detail h2").text()).toBe("Original");
+      expect(view.find('[data-testid="record-share"]').exists()).toBe(true);
+      readArchiveList.mockResolvedValueOnce(reason === "missing" ? [] : reason === "other project"
+        ? [{ ...original, archiveProject: { ...original.archiveProject, groupId: "elsewhere" } }] : [replacement]);
+      await refresh(); await flushPromises();
+      expect(view.findAll(".record-issue")).toHaveLength(1);
+      expect(view.get('.record-list [role="alert"]').text()).toBe("关联记录已不可用，或当前成员无权查看。");
+      expect(position.localRecord).toBeNull();
+      expect(view.find('[data-file][aria-current="true"]').exists()).toBe(false);
+      expect(view.find(".record-detail h2").exists()).toBe(false);
+      expect(view.find('[data-testid="record-share"]').exists()).toBe(false);
+      expect(view.emitted("collaboration")).toBeUndefined();
+      expect(view.emitted("launch")).toBeUndefined();
+      await refresh(); await flushPromises();
+      expect(view.find(".record-issue").exists()).toBe(false);
+      expect(view.find(".record-detail h2").exists()).toBe(false);
+      expect(readArchive).toHaveBeenCalledTimes(1);
+      await pick(); await flushPromises();
+      expect(readArchive).toHaveBeenLastCalledWith(original.file, { scope: original.archiveProject, digest: original.archiveDigest });
+      expect(view.get(".record-detail h2").text()).toBe("Original");
+    } finally { view.unmount(); }
+  });
+
+it("CO-06 clears an intentional filter change without a missing-record alert or late reopen", async () => {
+  const { view, readArchiveList, readArchive, search, pick, refresh, position } = localRefreshProbe();
+  try {
+    await flushPromises(); await pick(); await flushPromises();
+    let release!: () => void;
+    readArchiveList.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve([]); }));
+    await refresh();
+    await search("not a match");
+    expect(position.localRecord).toBeNull();
+    release(); await flushPromises(); await search(""); await refresh(); await flushPromises();
+    expect(view.find(".record-issue").exists()).toBe(false);
+    expect(view.find(".record-detail h2").exists()).toBe(false);
+    expect(readArchive).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); }
+});
+
+it("CO-06 discards a late detail after its file disappears and stays quiet without a selection", async () => {
+  const { view, readArchiveList, readArchive, original, pick, refresh } = localRefreshProbe();
+  try {
+    await flushPromises(); await refresh(); await flushPromises();
+    expect(view.find(".record-issue").exists()).toBe(false);
+    let release!: () => void;
+    readArchive.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ ...original, cases: [] }); }));
+    await pick();
+    readArchiveList.mockResolvedValueOnce([]);
+    await refresh(); await flushPromises();
+    release(); await flushPromises();
+    expect(view.get('.record-list .record-issue').text()).toContain("关联记录已不可用");
+    expect(view.find(".report-heading").exists()).toBe(false);
+    expect(view.find('[data-testid="record-share"]').exists()).toBe(false);
+    expect(readArchive).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); }
+});
+
+it("CO-06 does not highlight a replacement or warn after returning to the list", async () => {
+  const { view, readArchiveList, readArchive, replacement, pick, refresh, position } = localRefreshProbe();
+  try {
+    await flushPromises(); await pick(); await flushPromises();
+    await view.get(".record-detail .record-heading .record-back").trigger("click");
+    expect(position.localRecord).toBeNull();
+    readArchiveList.mockResolvedValueOnce([replacement]);
+    await refresh(); await flushPromises();
+    expect(view.get('[data-file="saved.json"]').attributes("aria-current")).toBe("false");
+    expect(view.find(".record-issue").exists()).toBe(false);
+    expect(view.find(".record-detail h2").exists()).toBe(false);
+    expect(readArchive).toHaveBeenCalledTimes(1);
+  } finally { view.unmount(); }
+});
+
+it("CO-06 leaves a newer selection alone when an earlier list refresh finishes", async () => {
+  const { view, readArchiveList, readArchive, original, replacement, pick, refresh, position } = localRefreshProbe();
+  try {
+    const other = { ...replacement, file: "other.json" };
+    await flushPromises();
+    readArchiveList.mockResolvedValueOnce([original, other]);
+    await refresh(); await flushPromises(); await pick(); await flushPromises();
+    let release!: () => void;
+    readArchiveList.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve([other]); }));
+    await refresh();
+    readArchive.mockResolvedValueOnce({ ...other, cases: [] });
+    await view.get('[data-file="other.json"] .record-link').trigger("click"); await flushPromises();
+    release(); await flushPromises();
+    expect(position.localRecord).toEqual({ file: other.file, digest: other.archiveDigest, legacy: false });
+    expect(view.get(".record-detail h2").text()).toBe(other.collectionName);
+    expect(view.find(".record-issue").exists()).toBe(false);
+    expect(readArchive).toHaveBeenCalledTimes(2);
+  } finally { view.unmount(); }
+});
+
+it.each(["empty", "old selection", "manual choice", "filter", "project", "detail pending"])(
+  "CO-06 preserves only the current navigation when a task completes during a lookup (%s)", async scenario => {
+    const { view, readArchiveList, readArchive, original, replacement, refresh, search, position } = localRefreshProbe();
+    try {
+      const other = { ...replacement, file: "other.json" };
+      const pickOther = async () => {
+        readArchive.mockResolvedValueOnce({ ...other, cases: [] });
+        await view.get('[data-file="other.json"] .record-link').trigger("click"); await flushPromises();
+      };
+      await flushPromises();
+      position.pendingLocalLaunch = { kind: "module", id: "job", name: "Pending", token: "id", started: Date.now(), stopping: false };
+      readArchiveList.mockResolvedValue([original, other]);
+      await refresh(); await flushPromises();
+      if (scenario === "old selection") await pickOther();
+      readArchive.mockClear(); readArchiveList.mockClear();
+      let release!: () => void;
+      const waiting = new Promise<void>(resolve => { release = resolve; });
+      if (scenario === "detail pending") readArchive.mockImplementationOnce(async () => { await waiting; return { ...original, cases: [] }; });
+      else readArchiveList.mockImplementationOnce(async () => { await waiting; return []; });
+      await view.setProps({ file: original.file }); await flushPromises();
+      expect(readArchiveList).toHaveBeenCalledTimes(1);
+      if (scenario === "manual choice") await pickOther();
+      if (scenario === "filter") await search("Original");
+      if (scenario === "project") {
+        const project = { ...original.archiveProject, projectId: "elsewhere" };
+        readArchiveList.mockResolvedValue([{ ...original, archiveProject: project, projectId: project.projectId }]);
+        await view.setProps({ project }); await flushPromises();
+      }
+      position.pendingLocalLaunch = null;
+      await flushPromises();
+      expect(readArchiveList).toHaveBeenCalledTimes(scenario === "project" ? 3 : 2);
+      release(); await flushPromises();
+      expect(view.emitted("opened")).toHaveLength(1);
+      expect(view.find(".record-issue").exists()).toBe(false);
+      if (scenario === "filter" || scenario === "project") {
+        expect(readArchive).not.toHaveBeenCalled();
+        expect(position.localRecord).toBeNull();
+        expect(view.find(".record-detail h2").exists()).toBe(false);
+        if (scenario === "filter") expect(position.recordQuery).toBe("Original");
+      } else {
+        const expected = scenario === "manual choice" ? other : original;
+        expect(readArchive).toHaveBeenCalledTimes(1);
+        expect(readArchive).toHaveBeenCalledWith(expected.file, { scope: expected.archiveProject, digest: expected.archiveDigest });
+        expect(position.localRecord).toEqual({ file: expected.file, digest: expected.archiveDigest, legacy: false });
+        expect(view.get(".record-detail h2").text()).toBe(expected.collectionName);
+      }
+    } finally { view.unmount(); }
+  });
+
+it("CO-06 limits a pasted member upload fingerprint to verified records in the current project", async () => {
+  const project={workspaceId:"w",groupId:"g",projectId:"p"},claimDigest="a".repeat(64),archiveDigest="b".repeat(64);
+  const summary={kind:"collection",file:"exact.json",collectionName:"Same name",startedAt:"2030-01-01T08:11:22.345Z",
+    total:1,passed:1,failed:0,archiveProject:project,archiveDigest,projectId:"p",claimDigest};
+  const readArchive=vi.fn(async()=>({...summary,cases:[]}));
+  const rows=[summary,{...summary,file:"other.json",archiveProject:{...project,groupId:"other"}},
+    {...summary,file:"same-name.json",collectionName:"apicc-run:"+claimDigest,claimDigest:"c".repeat(64)}];
+  const {i18n}=createI18nInstance();
+  const view=mount(LocalRunRecords,{props:{project,workspace:{root:"/fixture"} as never,run:{readArchiveList:async()=>rows,readArchive} as never,reportError:vi.fn()},global:{plugins:[i18n]}});
+  try{
+    await flushPromises();
+    await view.get('[data-testid=record-search]').setValue("apicc-run:"+claimDigest);
+    expect(view.findAll("[data-file]").map(row=>row.attributes("data-file"))).toEqual(["exact.json"]);
+    await view.get('[data-file="exact.json"]').trigger("click");await flushPromises();
+    expect(readArchive).toHaveBeenCalledWith("exact.json",{scope:project,digest:archiveDigest});
+  }finally{view.unmount();}
+});
+
 it("shows the recorded environment name, readable duration and task refresh action", async () => {
   const project = { workspaceId:"w", groupId:"g", projectId:"p" };
   const summary = {kind:"collection",file:"suite.json", collectionName:"Daily checks", startedAt:"2030-01-01T08:11:22.345Z", total:1,passed:1,failed:0,archiveProject:project, archiveDigest:"a".repeat(64), projectId:"p"};

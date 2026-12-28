@@ -24,7 +24,13 @@ const logoutProvider=ref(false);
 const busy=ref(false);
 const failure=ref("");
 const otpEnabled=ref(false),otp=ref("");
-const panel=ref<"change"|"link"|"factor"|null>(null);
+const bindingSchema=z.object({
+  status:z.enum(["allowed","none","privileged","required","directory","unavailable"]),
+  provider:z.string(),label:z.string()
+});
+const binding=ref<z.infer<typeof bindingSchema>>();
+const unlinkRequest=ref<{provider:string;owner:string|undefined}>();
+const panel=ref<"change"|"link"|"factor"|"unlink"|null>(null);
 const password=ref("");
 const current=computed(()=>devices.value.find(item=>item.current));
 const pending=ref<{action:"revoke"|"all"|"provider";id:string;target:string;owner:string|undefined}|null>(null);
@@ -43,6 +49,10 @@ async function load() {
     providers.value=config.oidcProviders??[];
     mappings.value=[];
     logoutProvider.value=!!config.oidcLogout;
+    binding.value=undefined;
+    if(oidc.value && current.value)binding.value=bindingSchema.parse(await props.client.request({
+      method:"GET",path:"/auth/oidc/binding",schema:bindingSchema
+    }));
     if(oidc.value && props.session.role==="SUPERADMIN")
       mappings.value=await props.client.request({method:"GET",path:"/admin/identity/mappings",query:providers.value.length>1?{provider:provider.value}:undefined,schema:mappingsSchema}) as Mappings;
   }catch{failure.value=t("identity.failed");}
@@ -80,15 +90,42 @@ async function confirm() {
   finally{busy.value=false;}
 }
 async function startFactor(password:string,otp?:string){
-  const schema=z.object({secret:z.string().regex(/^[A-Z2-7]{32}$/)});
+  const schema=z.object({secret:z.string().regex(/^[A-Z2-7]{32}$/),attemptId:z.string().regex(/^[a-f0-9]{64}$/)});
   return schema.parse(await props.client.request({method:"POST",path:"/auth/mfa/start",schema,
-    body:{username:props.session.user?.username,password,otp}})).secret;
+    body:{username:props.session.user?.username,password,otp}}));
 }
-async function confirmFactor(code:string){
-  await props.client.request({method:"POST",path:"/auth/mfa/confirm",body:{code}});
+async function pendingFactor(){
+  const schema=z.object({attemptId:z.string().regex(/^(?:[a-f0-9]{64})?$/)});
+  return schema.parse(await props.client.request({method:"GET",path:"/auth/mfa/pending",schema})).attemptId;
+}
+async function confirmFactor(code:string,attemptId:string){
+  await props.client.request({method:"POST",path:"/auth/mfa/confirm",body:{code,attemptId}});
   close();
 }
-async function cancelFactor(){await props.client.request({method:"POST",path:"/auth/mfa/cancel"});}
+async function cancelFactor(attemptId:string){await props.client.request({method:"POST",path:"/auth/mfa/cancel",body:{attemptId}});}
+function openIdentityPanel(next:typeof panel.value){
+  password.value=otp.value="";
+  unlinkRequest.value=undefined;
+  panel.value=next;
+}
+function askUnlink(){
+  if(!password.value || busy.value || binding.value?.status!=="allowed" || panel.value!=="unlink")return;
+  unlinkRequest.value={provider:binding.value.provider,owner:props.session.token};
+}
+async function unlink(){
+  const request=unlinkRequest.value;
+  unlinkRequest.value=undefined;
+  if(!request || busy.value || request.owner!==props.session.token || !password.value
+    || panel.value!=="unlink" || binding.value?.status!=="allowed" || request.provider!==binding.value.provider)return;
+  busy.value=true;failure.value="";
+  const credentials={username:props.session.user?.username,password:password.value,...(otp.value?{otp:otp.value}:{})};
+  password.value=otp.value="";
+  try{
+    await props.client.request({method:"POST",path:"/auth/oidc/unlink",body:{provider:request.provider,confirmed:true,credentials}});
+    close();
+  }catch{failure.value=t("identity.unlinkFailed");}
+  finally{busy.value=false;}
+}
 async function link() {
   if(!password.value || busy.value)return;
   busy.value=true;
@@ -106,13 +143,28 @@ async function link() {
       <h1>{{t("identity.title")}}</h1>
       <p>{{session.user?.displayName}} · {{session.user?.username}}</p>
       <div class="actions">
-        <Button v-if="current?.method!=='oidc'" :disabled="busy" @click="panel='change'">{{t("identity.change")}}</Button>
-        <Button v-if="oidc && current?.method==='password' && session.role!=='SUPERADMIN'" :disabled="busy" @click="panel='link'">{{t("identity.link")}}</Button>
-        <Button v-if="otpEnabled && current?.method==='password'" :disabled="busy" data-testid="factor-open" @click="panel='factor'">{{locale.startsWith('zh')?'绑定或更换验证器':'Set up or replace authenticator'}}</Button>
+        <Button v-if="current?.method!=='oidc'" :disabled="busy" @click="openIdentityPanel('change')">{{t("identity.change")}}</Button>
+        <Button v-if="oidc && binding?.status==='none' && current?.method==='password' && session.role!=='SUPERADMIN'" :disabled="busy" @click="openIdentityPanel('link')">{{t("identity.link")}}</Button>
+        <Button v-if="otpEnabled && current?.method==='password'" :disabled="busy" data-testid="factor-open" @click="openIdentityPanel('factor')">{{locale.startsWith('zh')?'绑定或更换验证器':'Set up or replace authenticator'}}</Button>
+        <Button danger v-if="binding?.status==='allowed'" data-testid="unlink-open" :disabled="busy" @click="openIdentityPanel('unlink')">{{t("identity.unlink")}}</Button>
         <Button danger :disabled="busy" @click="ask('all')">{{t("identity.all")}}</Button>
         <Button v-if="current?.method==='oidc' && (current.providerLogout??logoutProvider)" :disabled="busy" @click="ask('provider')">{{t("identity.provider")}}</Button>
       </div>
-      <FactorPanel v-if="panel==='factor'" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" @close="panel=null"/>
+      <p v-if="binding && binding.status!=='none' && binding.status!=='allowed'">
+        {{ t('identity.unlinkBlocked.'+binding.status) }}
+      </p>
+      <form v-if="panel==='unlink' && binding?.status==='allowed'" data-testid="unlink-form" @submit.prevent="askUnlink">
+        <p>{{ t("identity.unlinkHelp",{provider:binding.label}) }}</p>
+        <label>{{t("identity.currentPassword")}}<InputPassword v-model:value="password" autocomplete="current-password" :disabled="busy" /></label>
+        <label v-if="otpEnabled">{{t("identity.unlinkCode")}}<InputPassword v-model:value="otp" :maxlength="6" autocomplete="one-time-code" :disabled="busy" /></label>
+        <div class="actions">
+          <Button type="primary" danger html-type="submit" :loading="busy" :disabled="!password">{{t("identity.unlink")}}</Button>
+          <Button :disabled="busy" @click="openIdentityPanel(null)">{{t("common.cancel")}}</Button>
+        </div>
+        <ConfirmChange v-if="unlinkRequest" test-id="unlink" :action="t('identity.unlink')"
+          :prompt="t('identity.unlinkConfirm',{provider:binding.label})" @confirm="unlink" @cancel="openIdentityPanel(null)" />
+      </form>
+      <FactorPanel v-if="panel==='factor'" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" :pending="pendingFactor" @close="panel=null"/>
       <PasswordForm :otp-enabled="otpEnabled" v-if="panel==='change'" :username="session.user?.username??''" :client="client" @cancel="panel=null" @changed="close" />
       <form v-if="panel==='link'" @submit.prevent="link">
         <p>{{t("identity.linkHelp")}}</p>

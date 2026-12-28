@@ -67,11 +67,15 @@ export class OnlineApiError extends Error {
 
 /** Only known member categories cross the desktop boundary; never upstream text. */
 const memberErrorMessages: Readonly<Record<string, string>> = {
+  "script-edit-required": "本次修改需要脚本编辑权限 / Script editing permission required（script-edit-required）",
+  "script-classification-disabled": "请管理员启用脚本分类服务 / Ask an administrator to enable script classification（script-classification-disabled）",
+  "script-classification-unavailable": "请核对脚本分类服务和项目结构 / Check script classification and the project layout（script-classification-unavailable）",
   attachment_version_conflict: "附件版本已变化 / Attachment changed（attachment_version_conflict）",
   project_scope_conflict: "项目分组已变化，请重新进入项目 / Reopen the project in its current group（project_scope_conflict）",
   attachment_bindings_conflict: "默认路径已变化 / Default bindings changed（attachment_bindings_conflict）",
   attachment_size_limit: "附件超过大小限制 / Attachment exceeds size limit（attachment_size_limit）",
   attachment_missing: "附件不可用 / Attachment unavailable（attachment_missing）",
+  credential_unavailable: "请核对控制服务主密钥和凭据备份 / Check the control server master key and credential backup（credential_unavailable）",
   forbidden: "权限不足 / Permission denied（forbidden）", unauthorized: "当前登录授权失效，请重新登录 / Authorization expired; sign in again（unauthorized）",
   script_approval_required: "保存脚本需要批准 / Saved scripts require approval（script_approval_required）", script_permission_denied: "没有保存脚本执行权限 / Saved-script execution permission denied（script_permission_denied）",
   script_grant_changed: "保存脚本批准版本已改变 / Saved-script approval changed（script_grant_changed）", material_version_conflict: "固定材料版本已变化 / Captured material version changed（material_version_conflict）",
@@ -85,7 +89,7 @@ export function adaptMemberExecutionError(error: unknown): unknown {
   // The renderer receives only the message over IPC. Preserve the denial
   // even for an unrecognised server code without passing through server text.
   const code = error.status === 401 ? "unauthorized" :
-    error.status === 403 ? (error.code === "script_permission_denied" ? error.code : "forbidden") :
+    error.status === 403 ? (error.reason ?? (error.code === "script_permission_denied" ? error.code : "forbidden")) :
     error.code && Object.hasOwn(memberErrorMessages, error.code) ? error.code : "execution-request-failed";
   return new OnlineApiError(error.status, code, memberErrorMessages[code] ?? "成员执行请求失败，请检查当前权限与来源 / Member execution request failed; check permissions and source（execution-request-failed）");
 }

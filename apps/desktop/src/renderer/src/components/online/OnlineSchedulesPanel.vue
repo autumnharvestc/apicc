@@ -14,6 +14,7 @@ import type { ScheduleOccurrence } from '@apicc/execution/contract';
 import type { JsonValue } from '@apicc/core';
 import { sameProjectSaveValue } from '@apicc/core/collaboration/project-save';
 import RunWorkflowInputs from '../RunWorkflowInputs.vue';
+import ScheduleAttachments from './ScheduleAttachments.vue';
 const emit = defineEmits<{ report: [row: ScheduleOccurrence] }>();
 const props = defineProps<{ execution: OnlineExecutionStore; schedules: OnlineSchedulesStore; draftDirty?: boolean }>();
 const { t, te, locale } = useI18n();
@@ -34,9 +35,16 @@ const ruleMode = ref('daily'); const zone = ref('Asia/Shanghai'); const hour = r
 const late = ref(10); const catchup = ref(300); const queue = ref(300); const misfire = ref<'skip' | 'catch-up-one'>('skip'); const overlap = ref<'skip' | 'queue-one'>('skip');
 const inApp = ref(true); const eventKinds = ref<string[]>(['failed', 'abnormal', 'expired', 'paused']); const channelIds = ref<string[]>([]);
 const riskConfirmed = ref(false); const subjectConfirmed = ref(false); const ruleTouched = ref(false);
+const useProjectAttachments = ref(false), attachmentApproval = ref(false);
+type ScheduleMaterials = import('@apicc/execution/contract').ScheduleSave['execution']['materials'];
+const attachmentReview = ref<Pick<ScheduleMaterials, 'attachments' | 'attachmentPaths'>>();
+const reviewList = ref<HTMLElement>();
+const schedulePaths = computed(() => props.schedules.selected && !useProjectAttachments.value
+  ? props.schedules.selected.execution.materials.attachmentPaths ?? {}
+  : props.execution.materialMetadata?.defaults?.attachmentPaths ?? {});
 const formFields = { name, target, agentId, environmentId, workflowInputs, workflowInputsValid, workflowInputText, editingWorkflowInputs,
   jobSeconds, scriptSeconds, credentialModes, fixedVersions, ruleMode, zone, hour, minute, weekday, cron, atUtc, dstOverlap,
-  late, catchup, queue, misfire, overlap, inApp, eventKinds, channelIds, ruleTouched };
+  late, catchup, queue, misfire, overlap, inApp, eventKinds, channelIds, ruleTouched, useProjectAttachments };
 const baseline = ref(''), draftConflict = ref(false);
 let baselineValues: Record<string, unknown> = {};
 let initializing = false;
@@ -44,8 +52,8 @@ let formOwner: { context: import('../../../../shared/online/execution.js').Onlin
 let submittingOwner: string | null = null;
 const copy = <T,>(value: T): T => value === undefined ? value : JSON.parse(JSON.stringify(value));
 function values() { return Object.fromEntries(Object.entries(formFields).map(([key, value]) => [key, copy(value.value)])); }
-function formSnapshot() {
-  const { workflowInputsValid: _, editingWorkflowInputs: __, ruleTouched: ___, workflowInputText: text, ...value } = values();
+function formSnapshot(fields = values()) {
+  const { workflowInputsValid: _, editingWorkflowInputs: __, ruleTouched: ___, workflowInputText: text, ...value } = fields;
   const invalidText = Object.fromEntries(Object.entries(text as Record<string, string>).filter(([, raw]) => { if (!raw.trim()) return false; try { JSON.parse(raw); return false; } catch { return true; } }));
   return JSON.stringify({ ...value, workflowInputs: value.workflowInputs ?? {}, invalidText });
 }
@@ -108,7 +116,12 @@ function enableSaved() {
   riskConfirmed.value = false;
   return props.schedules.update({enabled:true});
 }
-function rememberForm() { if (!initializing && formOwner) props.schedules.writeEditorDraft({ ...formOwner, baseline: baseline.value, baselineValues: copy(baselineValues), values: values() }, editorDirty.value); }
+function rememberForm() {
+  if (initializing || !formOwner) return;
+  const fields = values();
+  const defaultsOnly = useProjectAttachments.value && formSnapshot({ ...fields, useProjectAttachments: false }) === baseline.value;
+  props.schedules.writeEditorDraft({ ...formOwner, baseline: baseline.value, baselineValues: copy(baselineValues), values: fields, defaultsOnly }, editorDirty.value);
+}
 watch(Object.values(formFields), rememberForm, { deep: true, flush: 'sync' });
 function restoreForm(value: Record<string, unknown>) { for (const [key, field] of Object.entries(formFields)) if (Object.hasOwn(value, key)) (field as Ref<unknown>).value = copy(value[key]); }
 function resetRisk() { riskConfirmed.value = false; subjectConfirmed.value = false; deleteConfirmed.value = false; props.schedules.invalidateRefresh(); props.schedules.invalidatePreview(); }
@@ -191,6 +204,7 @@ const reasons = computed(() => [
   ...(!agentId.value ? ['agent'] : []),
 ]);
 const snapshotChanged = computed(() => {
+  if (props.schedules.selected && useProjectAttachments.value) return true;
   const saved = props.schedules.selected?.execution;
   if (!saved) return false;
   const originalTarget = saved.target.kind === "suite" ? "suite:" + saved.target.suiteId :
@@ -313,8 +327,10 @@ watch(() => [props.execution.context, props.execution.visible, position.value.sc
   }
 }, { immediate: true });
 function loadForm(row: OnlineSchedulesStore['selected']) {
+  attachmentReview.value = undefined; attachmentApproval.value = false;
   initializing = true;
   try {
+  useProjectAttachments.value = false;
   const context = props.execution.context;
   formOwner = context ? { context: copy(context), id: row?.id ?? '', version: row?.version ?? null } : null;
   riskConfirmed.value = false; subjectConfirmed.value = false; ruleTouched.value = false;
@@ -371,11 +387,13 @@ function policies() { return SchedulePoliciesSchema.parse({ lateToleranceMs: Mat
 function notifications() { return { inApp: inApp.value, eventKinds: [...eventKinds.value] as Array<'failed' | 'abnormal' | 'expired' | 'paused' | 'succeeded' | 'skipped'>, channelIds: [...channelIds.value] }; }
 function preparation(): OnlineSchedulePreparationInput {
   const e = props.execution; if (!e.context || !e.view) throw Error('online-project-unavailable');
+  const attachmentPaths = copy(schedulePaths.value);
+  const attachments = [...new Map(Object.values(attachmentPaths).map(item => [item.refId, item])).values()];
   const [kind, id] = target.value.split(':');
   const { jobTimeoutMs: _job, scriptTimeoutMs: _script, ...previousSettings } = props.schedules.selected?.execution.runConfig ?? {};
   const runConfig = RunConfigSchema.parse({ ...previousSettings, ...(jobSeconds.value === '' ? {} : { jobTimeoutMs: Math.round(Number(jobSeconds.value) * 1000) }), ...(scriptSeconds.value === '' ? {} : { scriptTimeoutMs: Math.round(Number(scriptSeconds.value) * 1000) }) });
   const credentials = Object.entries(credentialModes.value).filter(([, mode]) => mode === 'fixed-version').map(([refId]) => ({ refId, mode: 'fixed-version' as const, version: fixedVersions.value[refId] ?? props.schedules.materialOptions?.credentials.find(ref => ref.refId === refId)?.version ?? '' }));
-  return { context: e.context, expectedVersion: e.view.assets.version, agentId: agentId.value, target: kind === 'suite' ? { kind: 'suite', suiteId: id!, allowDraft: false } : { kind: 'workflow', workflowId: id!, ...(workflowInputs.value && Object.keys(workflowInputs.value).length ? { inputs: JSON.parse(JSON.stringify(workflowInputs.value)) } : {}) }, ...(environmentId.value ? { environmentId: environmentId.value } : {}), runConfig, materials: { projectId: e.context.scope.projectId, attachments: e.materials.attachments, attachmentPaths: e.materials.attachmentPaths }, credentialBindings: credentials, localOnlyRefIds: e.localOnlyRefIds, ...(props.schedules.selected?.execution.network ? { network: props.schedules.selected.execution.network } : {}) };
+  return { context: e.context, expectedVersion: e.view.assets.version, agentId: agentId.value, target: kind === 'suite' ? { kind: 'suite', suiteId: id!, allowDraft: false } : { kind: 'workflow', workflowId: id!, ...(workflowInputs.value && Object.keys(workflowInputs.value).length ? { inputs: JSON.parse(JSON.stringify(workflowInputs.value)) } : {}) }, ...(environmentId.value ? { environmentId: environmentId.value } : {}), runConfig, materials: { projectId: e.context.scope.projectId, attachments, attachmentPaths }, credentialBindings: credentials, localOnlyRefIds: e.localOnlyRefIds, ...(props.schedules.selected?.execution.network ? { network: props.schedules.selected.execution.network } : {}) };
 }
 async function action(operation: () => Promise<unknown>) { try { await operation(); } catch (e) { props.schedules.error = e instanceof Error ? e.message : String(e); } }
 async function refreshSnapshot() {
@@ -388,9 +406,33 @@ async function refreshSnapshot() {
 async function save() {
   if (props.schedules.requiresPreview || reasons.value.length || !name.value || !target.value || !canManage.value || workflow.value && !workflowInputsValid.value) return;
   const owner = formOwner && JSON.stringify([formOwner.context, formOwner.id]); submittingOwner = owner;
-  try { await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation())); }
+  const before = attachmentContext();
+  try { await action(() => props.schedules.create({ name: name.value, rule: rule(), policies: policies(), notifications: notifications() }, preparation(), materials => {
+    const actual = { attachmentPaths: materials.attachmentPaths ?? {}, attachments: materials.attachments };
+    if (!actual.attachments.length && !attachmentReview.value?.attachments.length) return true;
+    if (before !== attachmentContext() || !canManage.value || props.schedules.selected) return false;
+    if (attachmentApproval.value && sameProjectSaveValue(actual, attachmentReview.value)) {
+      attachmentApproval.value = false;
+      return true;
+    }
+    attachmentReview.value = copy(actual); attachmentApproval.value = false;
+    void nextTick(() => {
+      const review = reviewList.value;
+      if (!review || before !== attachmentContext()) return;
+      const policy = review.closest("details");
+      if (policy) policy.open = true;
+      review.querySelector("input")?.focus({ preventScroll: true });
+      review.scrollIntoView?.({ block: "nearest" });
+    });
+    return false;
+  })); }
   finally { if (submittingOwner === owner) submittingOwner = null; }
 }
+function attachmentContext() {
+  return JSON.stringify([props.execution.context,props.execution.view?.assets.version,props.schedules.selected?.id,formSnapshot(),schedulePaths.value]);
+}
+watch(attachmentContext, () => { attachmentReview.value = undefined; attachmentApproval.value = false; }, {flush:'sync'});
+watch(schedulePaths, () => { riskConfirmed.value = false; props.schedules.invalidateRefresh(); }, { deep:true });
 async function update() {
   const row = props.schedules.selected; if (!row || props.schedules.requiresPreview || snapshotChanged.value || draftConflict.value) return;
   const patch: Omit<ScheduleUpdate, 'expectedVersion'> = {};
@@ -456,7 +498,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <label>{{ t('scheduling.agent') }}<select v-model="agentId" data-testid="schedule-agent"><option value="">{{ t('scheduling.blocked.agent') }}</option><option v-for="agent in execution.agents?.agents ?? []" :key="agent.id" :value="agent.id" :disabled="agent.availability !== 'available' || agent.configuration.status !== 'applied'">{{ agent.name }} · {{ t('onlineExecution.states.' + agent.availability) }}<template v-if="agent.configuration.status !== 'applied'"> · {{ t('scheduleAgentConfig.' + agent.configuration.status) }}</template></option></select></label>
         <details v-if="schedules.selected" :open="snapshotChanged || !!schedules.refreshCandidate" class="plan-options snapshot-options"><summary>{{ t('scheduleEditor.refresh') }}</summary><details class="field-help"><summary>{{ t('editorActions.help') }}</summary><p>{{ t('scheduleRun.refreshHint') }}</p></details>
           <button data-testid="schedule-refresh-snapshot" :disabled="reasons.length > 0 || !target || !!workflow && !workflowInputsValid" @click="refreshSnapshot">{{ t('scheduleEditor.refresh') }}</button>
-          <section v-if="schedules.refreshCandidate" data-testid="schedule-snapshot-diff"><h3>{{ t('scheduleEditor.diff') }}</h3><div class="table-scroll"><table><thead><tr><th>{{ t('scheduleEditor.area') }}</th><th>{{ t('scheduleEditor.before') }}</th><th>{{ t('scheduleEditor.after') }}</th></tr></thead><tbody><tr v-for="area in schedules.refreshCandidate.preparation.snapshotDiff.areas" :key="area.area"><th>{{ t('scheduleEditor.areas.' + area.area) }} · {{ t(area.changed ? 'scheduleEditor.changed' : 'scheduleEditor.unchanged') }}</th><td v-for="(value, side) in [area.before, area.after]" :key="side"><template v-if="value"><span v-if="value.name">{{ value.name }}</span><div v-for="(origin, index) in value.origins" :key="index">{{ origin ?? t('scheduleEditor.runtimeOrigin') }}</div><ul v-if="value.ids"><li v-for="id in value.ids" :key="id" :title="id">{{ short(id) }}</li></ul><span v-if="value.count !== undefined">{{ t('scheduleEditor.count') }}: {{ value.count }}</span><span v-if="value.version">{{ t('scheduleDetails.version') }}: {{ value.version }}</span><span v-if="value.fingerprint" :title="value.fingerprint">{{ short(value.fingerprint) }}</span><details v-if="value.fingerprint || value.ids?.some(id => id.length > 24)"><summary>{{ t('scheduleOriginal.comparison') }}</summary><ul><li v-for="id in value.ids ?? []" :key="id"><code>{{ id }}</code></li></ul><code v-if="value.fingerprint">{{ value.fingerprint }}</code></details></template><span v-else>{{ t('scheduleEditor.noPrevious') }}</span></td></tr></tbody></table></div><button data-testid="schedule-confirm-refresh" @click="schedules.confirmRefresh()">{{ t(schedules.selected.enabled ? 'scheduleEditor.refreshAndPause' : 'scheduleEditor.confirmRefresh') }}</button></section>
+          <section v-if="schedules.refreshCandidate" data-testid="schedule-snapshot-diff"><h3>{{ t('scheduleEditor.diff') }}</h3><div class="table-scroll"><table><thead><tr><th>{{ t('scheduleEditor.area') }}</th><th>{{ t('scheduleEditor.before') }}</th><th>{{ t('scheduleEditor.after') }}</th></tr></thead><tbody><tr v-for="area in schedules.refreshCandidate.preparation.snapshotDiff.areas" :key="area.area"><th>{{ t('scheduleEditor.areas.' + area.area) }} · {{ t(area.changed ? 'scheduleEditor.changed' : 'scheduleEditor.unchanged') }}</th><td v-for="(value, side) in [area.before, area.after]" :key="side"><template v-if="value"><span v-if="value.name">{{ value.name }}</span><div v-for="(origin, index) in value.origins" :key="index">{{ origin ?? t('scheduleEditor.runtimeOrigin') }}</div><ul v-if="value.ids"><li v-for="id in value.ids" :key="id" :title="id">{{ short(id) }}</li></ul><span v-if="value.count !== undefined">{{ t('scheduleEditor.count') }}: {{ value.count }}</span><span v-if="value.version">{{ t('scheduleDetails.version') }}: {{ value.version }}</span><span v-if="value.fingerprint" :title="value.fingerprint">{{ short(value.fingerprint) }}</span><details v-if="value.fingerprint || value.ids?.some(id => id.length > 24)"><summary>{{ t('scheduleOriginal.comparison') }}</summary><ul><li v-for="id in value.ids ?? []" :key="id"><code>{{ id }}</code></li></ul><code v-if="value.fingerprint">{{ value.fingerprint }}</code></details></template><span v-else>{{ t('scheduleEditor.noPrevious') }}</span></td></tr></tbody></table></div><ScheduleAttachments :materials="schedules.refreshCandidate.preparation.execution.materials" /><button data-testid="schedule-confirm-refresh" @click="schedules.confirmRefresh()">{{ t(schedules.selected.enabled ? 'scheduleEditor.refreshAndPause' : 'scheduleEditor.confirmRefresh') }}</button></section>
         </details>
         <fieldset class="trigger-rule" @input="ruleChanged" @change="ruleChanged"><legend>{{ t('scheduleEditor.rule') }}</legend>
           <select v-model="ruleMode" data-testid="schedule-rule-mode" :aria-label="t('scheduleEditor.rule')"><option value="daily">{{ t('scheduleEditor.daily') }}</option><option value="weekly">{{ t('scheduleEditor.weekly') }}</option><option value="cron">{{ t('scheduleEditor.cron') }}</option><option value="once">{{ t('scheduleEditor.once') }}</option></select>
@@ -477,6 +519,20 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <details class="plan-options"><summary>{{ t('runRecords.planPolicy') }}</summary>
       <section v-if="schedules.options"><h3>{{ t('schedulePolicy.title') }}</h3><dl><dt>{{ t('schedulePolicy.minInterval') }}</dt><dd>{{ schedules.options.policy.minIntervalMs / 1000 }} {{ t('schedulePolicy.seconds') }} · {{ t('schedulePolicy.sources.' + schedules.options.sources.minIntervalMs) }}</dd><dt>{{ t('schedulePolicy.maxQueue') }}</dt><dd>{{ schedules.options.policy.maxQueueTimeoutMs / 1000 }} {{ t('schedulePolicy.seconds') }} · {{ schedules.options.sources.maxQueueTimeoutMs ? t('schedulePolicy.sources.' + schedules.options.sources.maxQueueTimeoutMs) : t('onlineExecution.notCollected') }}</dd><dt>{{ t('schedulePolicy.maxSchedules') }}</dt><dd>{{ schedules.options.policy.maxSchedules }}</dd><dt>{{ t('schedulePolicy.versions') }}</dt><dd>{{ t('schedulePolicy.sources.workspace') }} {{ schedules.options.policyVersion.workspace }} / {{ t('schedulePolicy.sources.project') }} {{ schedules.options.policyVersion.project }}</dd></dl></section>
         <label>{{ t('scheduleRun.job') }}<input v-model="jobSeconds" type="number" min="0.001" step="0.001" :placeholder="t('scheduleRun.inherit')" data-testid="schedule-job-seconds" /></label><label>{{ t('scheduleRun.script') }}<input v-model="scriptSeconds" type="number" min="0.001" step="0.001" :placeholder="t('scheduleRun.inherit')" data-testid="schedule-script-seconds" /></label>
+        <fieldset v-if="canManage" data-testid="schedule-attachment-source">
+          <legend>{{ locText('计划附件','Schedule attachments') }}</legend>
+          <p>{{ schedules.selected && !useProjectAttachments ? locText('刷新沿用原计划快照中的附件。','Refresh keeps attachments from the original schedule snapshot.') :
+            locText('使用项目默认附件，按目标实际依赖筛选。','Use project defaults required by the selected target.') }}</p>
+          <p v-if="execution.temporaryBindings">{{ locText('本次手动运行的临时附件不会写入计划。','One-time attachments apply only to the manual run.') }}</p>
+          <label v-if="schedules.selected"><input type="checkbox" v-model="useProjectAttachments" data-testid="schedule-use-defaults" />
+            {{ locText('刷新时改用项目默认附件','Use project defaults on refresh') }}</label>
+          <ScheduleAttachments v-if="schedules.selected" :materials="schedules.selected.execution.materials" />
+          <section v-else-if="attachmentReview" ref="reviewList" data-testid="schedule-attachment-review">
+            <ScheduleAttachments :materials="attachmentReview" />
+            <label><input v-model="attachmentApproval" type="checkbox" data-testid="approve-schedule-attachments" />
+              {{ locText('已核对固定附件。启用后，后续定时运行将重复使用这些版本。','I reviewed the fixed attachments. Future scheduled runs will reuse these versions once enabled.') }}</label>
+          </section>
+        </fieldset>
         <fieldset><legend>{{ t('scheduleRun.materials') }}</legend><button data-testid="schedule-material-options" @click="schedules.loadMaterialOptions()">{{ t('scheduleRun.loadMetadata') }}</button><details class="field-help"><summary>{{ t('editorActions.help') }}</summary><p>{{ t('scheduleRun.materialHint') }}</p></details><label v-for="credential in schedules.materialOptions?.credentials ?? []" :key="credential.refId">{{ credential.refId }}<select :value="credentialModes[credential.refId] ?? 'current-at-trigger'" data-testid="schedule-credential-mode" @change="credentialModes[credential.refId] = ($event.target as HTMLSelectElement).value"><option value="current-at-trigger">{{ t('scheduleRun.current') }}</option><option value="fixed-version">{{ t('scheduleRun.fixed') }}</option></select><input v-if="credentialModes[credential.refId] === 'fixed-version'" :aria-label="t('scheduleDetails.version')" :value="fixedVersions[credential.refId] ?? credential.version" @input="fixedVersions[credential.refId] = ($event.target as HTMLInputElement).value" /></label></fieldset>
         <label>{{ t('scheduleEditor.late') }}<input v-model.number="late" type="number" min="1" step="0.001" /></label>
         <label>{{ t('scheduleEditor.misfire') }}<select v-model="misfire"><option value="skip">{{ t('scheduleEditor.skipMissed') }}</option><option value="catch-up-one">{{ t('scheduleEditor.catchupOne') }}</option></select></label>
@@ -548,7 +604,7 @@ function time(value: string | null) { if (!value) return t('onlineExecution.notC
         <span v-if="editorDirty">{{ t('testing.unsaved') }}</span>
         <span v-if="draftConflict" role="alert">{{ t('scheduleCodes.version_conflict') }}</span>
         <button v-if="editorDirty || draftConflict || schedules.refreshCandidate" data-testid="schedule-discard" :disabled="schedules.busy" @click="discardForm">{{ t('common.cancel') }}</button>
-        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!canManage || schedules.busy || schedules.requiresPreview || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ t('scheduling.savePaused') }}</button>
+        <button v-if="!schedules.selected" class="primary" data-testid="schedule-save" :disabled="!!attachmentReview && !attachmentApproval || !canManage || schedules.busy || schedules.requiresPreview || reasons.length > 0 || !name || !target || !!workflow && !workflowInputsValid" @click="save">{{ !attachmentReview && Object.keys(schedulePaths).length ? locText('核对计划附件','Review schedule attachments') : t('scheduling.savePaused') }}</button>
         <template v-else><button data-testid="schedule-update" :disabled="!canManage || schedules.busy || schedules.requiresPreview || snapshotChanged || draftConflict" @click="action(update)">{{ t(reschedulingOnce ? 'scheduleEditor.saveAndPause' : 'runRecords.saveSettings') }}</button>
           <button class="primary" :disabled="!canManage || schedules.busy || (!schedules.selected.enabled && snapshotChanged)" data-testid="schedule-action-options" @click="showPlanActions">{{ t(schedules.selected.enabled ? 'scheduleEditor.pauseOptions' : 'scheduleEditor.enableOptions') }}</button></template>
       </footer>

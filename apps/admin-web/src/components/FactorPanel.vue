@@ -1,45 +1,77 @@
 <script setup lang="ts">
-import {onBeforeUnmount,ref} from "vue";
+import {onBeforeUnmount,onMounted,ref} from "vue";
 import {useI18n} from "vue-i18n";
 import {Button,Input,InputPassword} from "ant-design-vue";
 const props=defineProps<{
-  start:(password:string,otp?:string)=>Promise<string>;
-  confirm:(code:string)=>Promise<void>;
-  cancel:()=>Promise<void>;
+  start:(password:string,otp?:string)=>Promise<{secret:string;attemptId:string}>;
+  confirm:(code:string,attemptId:string)=>Promise<void>;
+  cancel:(attemptId:string)=>Promise<void>;
+  pending:()=>Promise<string>;
 }>();
 const emit=defineEmits<{close:[]}>();
 const {t,locale}=useI18n();
 const busy=ref(false),password=ref(""),current=ref(""),code=ref(""),secret=ref(""),failed=ref(false);
 let alive=true;
 function clear(){secret.value=code.value=password.value=current.value="";}
-async function apply(){
+const attempt=ref("");
+const state=ref<"checking"|"ready"|"unknown"|"pending"|"cleared">("checking");
+async function check(afterCancel=false){
   if(busy.value)return;
+  busy.value=true;state.value="checking";
+  try{
+    const current=await props.pending();
+    if(!alive)return;
+    attempt.value=current;
+    state.value=current?"pending":afterCancel?"cleared":"ready";
+  }catch{state.value="unknown";}
+  finally{busy.value=false;}
+}
+onMounted(()=>check());
+async function apply(){
+  if(busy.value || (state.value!=="ready" && state.value!=="cleared"))return;
   busy.value=true;failed.value=false;
   try {
     if(!secret.value){
       const value=await props.start(password.value,current.value||undefined);
-      if(!alive){await props.cancel();return;}
-      clear();secret.value=value;
+      if(!alive){await props.cancel(value.attemptId);return;}
+      clear();state.value="ready";secret.value=value.secret;attempt.value=value.attemptId;
     }else{
-      await props.confirm(code.value);
+      await props.confirm(code.value,attempt.value);
       clear();emit("close");
     }
-  }catch{failed.value=true;}
-  finally{busy.value=false;}
+  }catch{
+    failed.value=true;
+    if(!secret.value && alive){busy.value=false;await check();}
+  }finally{busy.value=false;}
 }
-function exit(){
-  if(secret.value)void props.cancel().catch(()=>undefined);
-  clear();emit("close");
+async function exit(){
+  if(busy.value)return;
+  clear();failed.value=false;
+  if(!attempt.value){emit("close");return;}
+  busy.value=true;state.value="checking";
+  try{await props.cancel(attempt.value);}
+  catch{ /* Only a fresh status can establish whether the request took effect. */ }
+  finally{busy.value=false;}
+  if(alive)await check(true);
 }
 onBeforeUnmount(()=>{
   alive=false;
-  if(secret.value && !busy.value)void props.cancel().catch(()=>undefined);
+  if(secret.value && !busy.value)void props.cancel(attempt.value).catch(()=>undefined);
   clear();
 });
 </script>
 <template>
   <form class="factor" data-testid="factor-panel" @submit.prevent="apply">
     <strong>{{locale.startsWith('zh')?'绑定或更换验证器':'Set up or replace an authenticator'}}</strong>
+    <span v-if="state==='checking'" role="status">{{locale.startsWith('zh')?'正在核对待绑定状态…':'Checking pending setup…'}}</span>
+    <div v-else-if="state==='pending' || state==='unknown'">
+      <p role="alert" v-if="state==='unknown'">{{locale.startsWith('zh')?'无法核对绑定状态，请检查连接后重新核对。':'Setup status could not be checked. Check the connection and try again.'}}</p>
+      <p role="alert" v-else>{{locale.startsWith('zh')?'当前会话仍有待绑定操作。请取消或等待五分钟后重新核对。':'A setup is still pending in this session. Cancel it or check again in five minutes.'}}</p>
+      <Button data-testid="factor-check" :disabled="busy" @click="check(true)">{{locale.startsWith('zh')?'重新核对':'Check again'}}</Button>
+      <Button v-if="state==='pending'" data-testid="factor-cancel" :disabled="busy" @click="exit">{{t('common.cancel')}}</Button>
+    </div>
+    <template v-else>
+    <span v-if="state==='cleared'" role="status">{{locale.startsWith('zh')?'已核实当前会话没有待绑定操作，可以重新开始。':'No setup is pending in this session. You can start again.'}}</span>
     <template v-if="!secret">
       <label>{{t('identity.currentPassword')}}<InputPassword v-model:value="password" autocomplete="current-password" data-testid="factor-password" /></label>
       <label>{{locale.startsWith('zh')?'原动态验证码（更换时填写）':'Current code (for replacement)'}}
@@ -59,8 +91,9 @@ onBeforeUnmount(()=>{
       <Button type="primary" html-type="submit" :loading="busy" :disabled="secret?code.length!==6:!password" data-testid="factor-apply">
         {{secret?(locale.startsWith('zh')?'确认绑定':'Confirm'):(locale.startsWith('zh')?'下一步':'Next')}}
       </Button>
-      <Button :disabled="busy" @click="exit">{{t('common.cancel')}}</Button>
+      <Button data-testid="factor-cancel" :disabled="busy" @click="exit">{{t('common.cancel')}}</Button>
     </div>
+    </template>
   </form>
 </template>
 <style scoped>

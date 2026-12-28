@@ -97,7 +97,8 @@ export const OnlineDirectoryResultSchema = z.discriminatedUnion("status", [
     references: RemovalReferencesSchema }).strict(),
 ]);
 export type OnlineDirectoryResult = z.infer<typeof OnlineDirectoryResultSchema>;
-export const OnlineAssetSaveRejectionSchema = z.enum(["session-expired", "authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent"]);
+export const OnlineAssetSaveRejectionSchema = z.enum(["session-expired", "authorization", "removed", "scope", "identity", "quota", "invalid", "unsupported", "unavailable", "intent",
+  "script-edit-required", "script-classification-disabled", "script-classification-unavailable"]);
 export const OnlineAssetEditResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("saved"), view: OnlineProjectViewSchema, disposition: z.enum(["written", "converged", "recovered"]) }).strict(),
   z.object({ status: z.literal("conflict"), conflict: ProjectSaveConflictSchema, view: OnlineProjectViewSchema, references: RemovalReferencesSchema.optional() }).strict(),

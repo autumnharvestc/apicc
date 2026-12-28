@@ -43,6 +43,17 @@
     "failed": "Operation failed. Refresh and try again.",
     "link": "Link organization account",
     "linkFailed": "Could not link accounts. Check your password and organization identity.",
+    "unlink": "Unlink organization identity",
+    "unlinkHelp": "Unlink {provider} from this account. Verify your local password and any enabled authenticator first. You will need them to sign in again.",
+    "unlinkCode": "Authenticator code if enabled",
+    "unlinkConfirm": "Unlink {provider}, remove directory-managed access and sign out all devices? Independent access stays in place. This does not sign you out of the provider. A future organization sign-in may create a separate account.",
+    "unlinkFailed": "Unlinking was not confirmed. Check your local credentials and refresh security settings before retrying.",
+    "unlinkBlocked": {
+      "privileged": "Administrators cannot unlink their own organization identity. Arrange a successor and review the account role first.",
+      "required": "Organization sign-in is required. The identity must remain linked.",
+      "directory": "Your directory manages this identity. Contact your directory administrator.",
+      "unavailable": "This provider is currently unavailable. Contact an administrator to review the link."
+    },
     "linkHelp": "Confirm your local password, then sign in with your organization. This identity will use the current account’s permissions.",
     "all": "Sign out all devices",
     "allHelp": "Sign out this account on every browser and desktop. Your organization session stays active.",
@@ -313,6 +324,7 @@
   "collaboration": {
     "linkTools": {"unit": "Grant duration unit", "days": "days", "hours": "hours", "minutes": "minutes", "ms": "ms", "identity": "Member Mock calls also require a signed-in project member.", "regenerate": "The key is unavailable. Rotating it invalidates the previous key.", "copied": "Access details copied.", "copy": "Copy access details", "owner": "Responsible member #{id}"},
     "directory": {"unread": "Published copies have not been loaded.", "loading": "Loading…", "loaded": "No records on this page.", "denied": "Access denied. Contact a project administrator.", "failed": "Could not read this page. Try again.", "back": "Previous page", "empty": "No matches on this page. Change filters or page.", "filter": "Filter this page", "all": "All types"},
+    "uploadOrigin": {"lookup":"On the original device, open the local project’s run records. Reset filters and paste this fingerprint into search.","open":"Check member upload","title":"Project {project} · Member upload #{id}","scope":"This is the uploaded record. The original local report stays on the device where it ran.","denied":"You do not have permission to read this project’s history. Return to the published copy or contact a project administrator.","unavailable":"The uploaded record is unavailable or does not match this copy. Check access and retention."},
     "origin": {"executed": "Project version {version} at execution", "snapshotScope": "These APIs come from the project snapshot. Refer to the fixed report for the scope of the run.", "saved": "Check original definition", "current": "Check current assets", "close": "Back to published copy", "old": "At publication · Project revision {version}", "new": "Current project revision {version}", "draft": "Draft", "published": "Published", "deprecated": "Deprecated", "renamed": "Renamed", "unavailable": "Definition unavailable or inconsistent with this copy. Check connectivity and version retention.", "denied": "You cannot inspect this definition. Contact a project administrator.", "missing": "Original API unavailable or deleted. No same-name API opened.", "report": "The source revision identifies the report. It cannot locate the current API without a verified definition revision."},
     "mockReview": {
       "enable": "Enable Mock #{id} (version {version}, policy {policy}) to allow calls with valid grants to these fixed rules.",

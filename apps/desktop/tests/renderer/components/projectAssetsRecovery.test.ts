@@ -47,8 +47,6 @@ describe("project asset disk recovery", () => {
     ["en", "credential_version_conflict", "The credential version changed"],
     ["zh-CN", "credential_missing", "未找到凭据"],
     ["en", "credential_missing", "Credential not found"],
-    ["zh-CN", "credential_unavailable", "凭据存储不可用"],
-    ["en", "credential_unavailable", "The credential store is unavailable"],
   ] as const)("localizes %s credential IPC failures for %s", async (locale, code, hint) => {
     const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
     const detail = code === "credential_version_conflict" ? "固定凭据版本已变化 / Captured credential version changed" : "private-detail";
@@ -76,6 +74,59 @@ describe("project asset disk recovery", () => {
     await flushPromises();
     expect(api.credentialRemove).toHaveBeenCalledOnce();
     expect(message()).toBe(fromIpc);
+  });
+
+  it.each([
+    ["zh-CN", "credential_unavailable", "项目凭据不可用。请管理员核对控制服务的主密钥、密钥标识和数据备份是否匹配，恢复后刷新。不要覆盖原凭据。"],
+    ["en", "credential_unavailable", "Project credentials are unavailable. Ask an administrator to verify the control server’s master key, key ID and matching data backup, then refresh. Avoid overwriting existing credentials."],
+    ["zh-CN", "CREDENTIAL_UNAVAILABLE", "凭据存储不可用，请检查后再试。"],
+    ["en", "CREDENTIAL_UNAVAILABLE", "The credential store is unavailable. Check it and try again."],
+  ] as const)("localizes %s credential IPC failures for %s", async (locale, code, hint) => {
+    const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
+    const remote = code === "credential_unavailable";
+    // The control server rejects the IPC call. The local vault returns a typed failure.
+    const fail = async () => {
+      if (code === "credential_unavailable") {
+        throw new Error("Error invoking remote method 'online:execution': OnlineApiError: private-detail（credential_unavailable）");
+      }
+      return { ok: false, error: { code, refId: "private-ref", message: "private-detail" } } as const;
+    };
+    const api = {
+      credentialStatus: vi.fn<ApiccApi["credentialStatus"]>(fail),
+      credentialPut: vi.fn<ApiccApi["credentialPut"]>(fail),
+      credentialRemove: vi.fn<ApiccApi["credentialRemove"]>(fail),
+    };
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    wrapper = mount(CredentialEditor, { props: { api, locator: project,
+      auth: { kind: "bearer", token: { id: "private-ref", policy: remote ? "test-auto" : "local" } } }, global: { plugins: [i18n] } });
+    const message = () => wrapper!.get('[data-testid="credential-error"]').text();
+    await flushPromises();
+    const fromStatus = message();
+    expect(fromStatus).toBe(hint);
+    expect(fromStatus).not.toMatch(/invoking|private-|credential_|OnlineApiError/i);
+    expect(wrapper.get('[data-testid="credential-remove"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="credential-remove"]').trigger("click");
+    expect(api.credentialRemove).not.toHaveBeenCalled();
+    api.credentialStatus.mockResolvedValueOnce({ ok: true, status: "available", ...(remote ? { version: "2" } : {}) });
+    await wrapper.get('[data-testid="credential-reload"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialStatus).toHaveBeenCalledTimes(2);
+    expect(api.credentialPut).not.toHaveBeenCalled();
+    expect(api.credentialRemove).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="credential-error"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="credential-value"]').setValue("synthetic-value");
+    await wrapper.get('[data-testid="credential-save"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialPut).toHaveBeenCalledOnce();
+    expect(message()).toBe(fromStatus);
+    expect(wrapper.find('[data-testid="credential-saved"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="credential-remove"]').trigger("click");
+    await flushPromises();
+    expect(api.credentialRemove).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledTimes(remote ? 2 : 0);
+    expect(message()).toBe(fromStatus);
+    expect(wrapper.find('[data-testid="credential-removed"]').exists()).toBe(false);
+    expect(wrapper.emitted("changed")).toBeUndefined();
   });
 
   it("identifies credential status and removal failures without showing internal details or references", async () => {

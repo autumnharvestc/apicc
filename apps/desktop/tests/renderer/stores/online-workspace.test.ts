@@ -352,6 +352,7 @@ describe("同工作区双项目编辑缓冲（计划 C 任务 4：按 editorPath
     const ctx = await opened();
     const wsId = ctx.store.activeWorkspace!.id;
     await ctx.api.onlineFilePut({ workspaceId: wsId, path: API_PATH, content: VALID_API_YAML, baseVersion: 1 });
+    ctx.store.sessions[wsId]!.projects.push({ id: PID2, name: "接口乙", myRole: "EDITOR" });
     await ctx.api.onlineFilePut({ workspaceId: wsId, path: PATH2, content: API2_YAML, baseVersion: 0 });
     return { ...ctx, wsId };
   }
@@ -538,7 +539,7 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
 
   it("canEdit：工作区 VIEWER → 恒只读；EDITOR + 项目 VIEWER/NONE 覆盖 → 该项目只读（path 实体化：按 projects.id 前缀定位）", async () => {
     // path 实体化（2026-09-08）：内容 path 首段=项目实体 id（2026-09-09 BIGINT 化后为数字字符串），所属项目按 id 前缀匹配
-    const pid = "101";
+    const pid = ONLINE_SEED_PROJECT_ID;
     const pidPath = `${pid}/collections/示例集合/apis/示例接口/api.yaml`;
     const { store } = await opened();
     // 会话表化后项目角色清单/工作区角色驻留在活跃会话内（表语义测试夹具直接改会话槽）
@@ -550,7 +551,9 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
     activeSession().projects = [{ id: pid, name: "示例项目", myRole: "NONE" }];
     expect(store.canEdit(pidPath)).toBe(false);
     // 前缀必须整段命中：另一项目（不同 id）→ 不误伤（相邻数字 id 亦不前缀串扰）
-    activeSession().projects = [{ id: "999", name: "示例项目", myRole: "NONE" }];
+    activeSession().projects = [{ id: pid + "0", name: "示例项目", myRole: "NONE" }];
+    expect(store.canEdit(pidPath)).toBe(false); // 无项目授权时不能使用工作区角色代替
+    activeSession().projects.push({ id: pid, name: "可编辑", myRole: "EDITOR" });
     expect(store.canEdit(pidPath)).toBe(true);
     // 同名项目按 id 定位（同名回归：按 name 匹配会张冠李戴）：
     // 两个同名「示例项目」，甲 VIEWER、乙 EDITOR——pidPath 属乙（id=pid）→ 可编辑

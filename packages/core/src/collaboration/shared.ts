@@ -5,6 +5,7 @@ import { StressReportV2WireSchema, StressCompletenessWireSchema, StressPhaseSumm
 import { StressComparisonSchema } from "../stress/compare.js";
 import { DebugHistoryRecordSchema, DebugResultSchema } from "../debug/model.js";
 import { WorkflowStatusSchema } from '../workflow/model.js';
+import { SuiteRerunSchema } from "../testing/model.js";
 import { HttpMethodSchema } from "../domain/primitives.js";
 import { MockConditionSchema, MockRuleSchema } from "../mock/config.js";
 import { StringRecordSchema } from "../contract/schemaNode.js";
@@ -78,6 +79,16 @@ const traceEvent = z.object({ ...invocationFields, entryId: z.string().optional(
 }).strict();
 const summaryCounts = { total: count, passed: count, failed: count, skipped: count };
 const workflowUnit = z.object({ entryId: z.string(), suiteRow: z.number().optional(), workflowId: z.string(), invocationId: z.string().optional(), verdict: z.enum(["passed", "failed", "aborted", "skipped"]), error: z.string().optional() }).strict();
+const suiteEntry = {
+  entryId: z.string(), workflowId: z.string().optional(), caseLocator: caseLocator.optional(), suiteRow: z.number().optional(),
+  status: z.enum(["passed", "failed", "skipped", "aborted"]), skipReason: z.enum(["fail-fast", "aborted"]).optional(),
+  error: z.string().optional(),
+};
+// Only case entries carry replay digests. Replay identity belongs to the input, never the public DTO.
+const suiteEntryInput = z.discriminatedUnion("kind", [
+  z.object({ ...suiteEntry, kind: z.literal("case"), rerunDigest: SuiteRerunSchema.shape.dataDigest.optional() }).strict(),
+  z.object({ ...suiteEntry, kind: z.literal("workflow") }).strict(),
+]);
 export const RunReportInputWireSchema = z.object({
   moduleStopped: z.literal(true).optional(),
   moduleScope:z.object({ started:count, total:count, rowsStarted:count.optional(), rowsPlanned:count.optional(), requestsStarted:count.optional() }).strict().optional(),
@@ -91,7 +102,8 @@ export const RunReportInputWireSchema = z.object({
   workflow: z.object({ verdict: z.enum(["passed", "failed", "aborted"]).optional(), ...summaryCounts, entries: z.array(z.object({ entryId: z.string(), kind: z.literal("workflow"), workflowId: z.string(), suiteRow: z.number().optional(), nodeKind: z.string().optional(), label: z.string().optional(), state: z.string().optional(), skipReason: z.string().optional(), failureKind: z.string().optional(), status: z.enum(["passed", "failed", "skipped"]), error: z.string().optional() }).strict()) }).strict().optional(),
   reportingUnits: z.object({ ...summaryCounts, entryDiagnostics: count }).strict().optional(),
   suite: z.object({ suiteRunId: z.string(), projectId: z.string(), definitionRevision: z.string(), environmentId: z.string().optional(), datasetId: z.string().optional(), dataDigest: z.string().optional(), verdict: z.enum(["passed", "failed", "aborted"]), ...summaryCounts,
-    entries: z.array(z.object({ entryId: z.string(), kind: z.enum(["case", "workflow"]), workflowId: z.string().optional(), caseLocator: caseLocator.optional(), suiteRow: z.number().optional(), status: z.enum(["passed", "failed", "skipped", "aborted"]), skipReason: z.enum(["fail-fast", "aborted"]).optional(), error: z.string().optional() }).strict()).optional(),
+    rerun: SuiteRerunSchema.optional(),
+    entries: z.array(suiteEntryInput).optional(),
   }).strict().optional(),
   collectionId: z.string(), collectionName: z.string(), envName: z.string().optional(), startedAt: z.string(), finishedAt: z.string(),
   total: count, passed: count, failed: count, skipped: count.optional(), cases: z.array(caseOutcome), warnings: z.array(z.string()).optional(),

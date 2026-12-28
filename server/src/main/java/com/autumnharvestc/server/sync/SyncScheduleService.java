@@ -63,11 +63,16 @@ public class SyncScheduleService {
         if(!request.path("enabled").isBoolean()||!revision(request.path("expectedSourceRevision"))||!revision(request.path("expectedGeneration")))throw SyncDtos.invalid();
         if(!request.path("expectedSourceRevision").equals(current.path("revision")))throw SyncDtos.conflict("SYNC_SOURCE_REVISION_CHANGED");
         if(!request.path("expectedGeneration").equals(old.path("generation")))throw SyncDtos.conflict("SYNC_SCHEDULE_GENERATION_CHANGED");
-        rule(current,request.path("rule"),time.now());
+        // Disabling revokes the saved grant. A client-side editor may still
+        // contain a partial or unrelated rule, which must not replace it.
+        boolean enabling=request.path("enabled").asBoolean();
+        JsonNode savedRule=enabling?request.path("rule"):current.path("schedule").path("rule");
+        if(enabling) rule(current,savedRule,time.now());
         cancelOwned(w,p,source,old.path("generation").asText());
-        current.put("revision",SyncDtos.next(current.path("revision").asText()));current.set("schedule",json.createObjectNode().put("enabled",request.path("enabled").asBoolean()).set("rule",request.path("rule")));repo.saveSource(w,p,current);
+        current.put("revision",SyncDtos.next(current.path("revision").asText()));current.set("schedule",json.createObjectNode().put("enabled",enabling).set("rule",savedRule));repo.saveSource(w,p,current);
         var next=json.createObjectNode().put("generation",SyncDtos.next(old.path("generation").asText())).put("sourceRevision",current.path("revision").asText()).put("enabled",request.path("enabled").asBoolean()).put("subjectUserId",String.valueOf(actor.id())).put("syncCheckEpoch",String.valueOf(authority.syncCheckEpoch(w,p,actor.id()))).put("evaluatedThroughUtc",time.now().toString());
         if(request.has("validUntilUtc"))next.set("validUntilUtc",request.get("validUntilUtc"));
+        else if(!enabling && old.has("validUntilUtc"))next.set("validUntilUtc",old.get("validUntilUtc"));
         if(request.path("enabled").asBoolean()){var effective=policies.requireEffective(w,p);next.set("materials",json.valueToTree(materials.capture(w,p,current,effective.path("deploymentLimits").path("maxWireBytes").asLong()-effective.path("deploymentLimits").path("envelopeReserveBytes").asLong())));}else next.set("materials",json.createObjectNode());write(w,p,source,next);return view(w,p,current,next);
     }
     public JsonNode preview(UserAccount actor,String ws,String project,String source,JsonNode input){var current=sources.read(actor,ws,project,source);fields(input,"formatVersion","rule","afterUtc");if(!input.path("afterUtc").isTextual())throw SyncDtos.invalid();return json.valueToTree(rule(current,input.path("rule"),ScheduleRuleCalculator.instant(input.path("afterUtc").asText())));}

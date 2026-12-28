@@ -311,7 +311,9 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <div class="sync-card-actions"><button type="button" @click="store.readCheck()">{{ t('sync.refresh') }}</button></div></div>
           <p v-if="store.checkStatus.reasonCode" class="sync-reason">{{ reason(store.checkStatus.reasonCode) }}</p>
           <p v-if="store.checkStatus.detailCode" class="sync-reason">{{ reason(store.checkStatus.detailCode) }}</p>
-          <dl class="sync-key-values"><dt>{{ t('sync.created') }}</dt><dd><time :title="String(store.checkStatus.createdAtMs)">{{ utcTime(store.checkStatus.createdAtMs) }}</time></dd><dt>{{ t('sync.completed') }}</dt><dd><time :title="String(store.checkStatus.completedAtMs)">{{ utcTime(store.checkStatus.completedAtMs) ?? t('sync.pending') }}</time></dd></dl>
+          <dl class="sync-key-values">
+            <dt>{{ trOps('检查编号', 'Check ID') }}</dt><dd class="sync-break">{{ store.checkStatus.checkId }}</dd>
+            <dt>{{ t('sync.created') }}</dt><dd><time :title="String(store.checkStatus.createdAtMs)">{{ utcTime(store.checkStatus.createdAtMs) }}</time></dd><dt>{{ t('sync.completed') }}</dt><dd><time :title="String(store.checkStatus.completedAtMs)">{{ utcTime(store.checkStatus.completedAtMs) ?? t('sync.pending') }}</time></dd></dl>
         </section>
         <div v-if="store.policy && (failedLimit || checkState === 'failed')" class="sync-note" data-testid="sync-failure-policy">
           <strong v-if="failedLimit && store.policy.effective">{{ t('sync.policyFields.' + failedLimit.key) }} · {{ fieldValue(store.policy.effective.policy[failedLimit.key], failedLimit.unit) }}</strong>
@@ -400,16 +402,34 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
           </div>
           <div class="sync-card-actions">
             <button type="button" class="is-primary" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(true, { ...rule }, until || undefined)">{{ t(store.schedule.enabled ? 'sync.reauthorize' : 'sync.authorize') }}</button>
-            <button type="button" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" @click="store.saveSchedule(false, { ...rule })">{{ t('sync.disableSchedule') }}</button>
+            <button type="button" :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check')" data-testid="sync-disable-saved" @click="store.saveSchedule(false, store.schedule.rule)">{{ t('sync.disableSchedule') }}</button>
+            <button v-if="!store.schedule.enabled && store.ruleDrafts.has(store.sourceId)" type="button" data-testid="sync-resume-saved"
+              :disabled="store.scheduleBusy || !can('sync.manage') || !can('sync.check') || (!!store.schedule.validUntilUtc && Date.parse(store.schedule.validUntilUtc) <= Date.now())"
+              @click="store.saveSchedule(true, store.schedule.rule, store.schedule.validUntilUtc, true)">{{ trOps('按已保存规则重新授权','Reauthorize saved rule') }}
+              · {{ store.schedule.validUntilUtc
+                ? (Date.parse(store.schedule.validUntilUtc) <= Date.now() ? trOps('已过期，请指定新期限','Expired. Choose a new expiry') : utcTime(store.schedule.validUntilUtc))
+                : trOps('无到期时间','No expiry') }}</button>
             <button type="button" data-testid="sync-preview-schedule" @click="action(() => store.previewSchedule({ ...rule }))">{{ t('sync.previewSchedule') }}</button>
           </div>
-          <p v-if="store.scheduleError" class="sync-alert" role="alert">{{ reason(store.scheduleError) }}</p>
+          <p v-if="store.ruleDrafts.has(store.sourceId)" class="sync-note">
+            {{ trOps('停用和按已保存规则重新授权均保留当前编辑，不提交草稿。','Disabling or reauthorizing the saved rule keeps your edits pending.') }}
+            {{ store.schedule.rule.expression }} · {{ store.schedule.rule.timeZone }}
+          </p>
+          <p v-if="store.scheduleError" class="sync-alert" role="alert">{{ store.scheduleError === 'schedule-still-enabled'
+            ? trOps('计划未更新，当前仍启用。','Schedule unchanged. It remains enabled.')
+            : store.scheduleError === 'schedule-still-disabled' ? trOps('计划未更新，当前仍停用。','Schedule unchanged. It remains disabled.')
+            : reason(store.scheduleError) }}</p>
           <ol v-if="store.preview" class="sync-preview"><li v-for="candidate in store.preview.candidates" :key="candidate.plannedAtUtc"><time :title="candidate.plannedAtUtc">{{ utcTime(candidate.plannedAtUtc) }}</time> · {{ candidate.localTime }} {{ candidate.offset }}</li></ol>
           <p v-for="notice in store.preview?.notices ?? []" :key="notice" class="sync-note">{{ reason(notice) }}</p>
           <section v-if="store.schedule.lastOccurrence" class="sync-last-occurrence"><h4>{{ t('sync.lastOccurrence') }}</h4>
             <div class="sync-schedule-status"><span class="sync-pill is-muted">{{ t('sync.' + store.schedule.lastOccurrence.associationState) }}</span><span class="sync-pill" :class="stateTone(store.schedule.lastOccurrence.state)">{{ t('sync.' + store.schedule.lastOccurrence.state) }}</span></div>
             <p><time :title="store.schedule.lastOccurrence.plannedAtUtc">{{ utcTime(store.schedule.lastOccurrence.plannedAtUtc) }}</time></p>
-            <dl class="sync-key-values"><dt>{{ t('sync.dueCount') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.coalescedDueCount ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.requestedSubject') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.requestedSubjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.executedSubject') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.executedSubjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.window') }}</dt><dd>{{ utcTime(store.schedule.lastOccurrence.evaluatedAfterUtc) ?? t('sync.notCollected') }} → {{ utcTime(store.schedule.lastOccurrence.evaluatedThroughUtc) ?? t('sync.notCollected') }}</dd></dl>
+            <dl class="sync-key-values">
+              <dt>{{ trOps('调度事件编号', 'Occurrence ID') }}</dt><dd class="sync-break">{{ store.schedule.lastOccurrence.occurrenceId }}</dd>
+              <template v-if="store.schedule.lastOccurrence.checkId">
+                <dt>{{ trOps('检查编号', 'Check ID') }}</dt><dd class="sync-break">{{ store.schedule.lastOccurrence.checkId }}</dd>
+              </template>
+              <dt>{{ t('sync.dueCount') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.coalescedDueCount ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.requestedSubject') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.requestedSubjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.executedSubject') }}</dt><dd class="sync-num">{{ store.schedule.lastOccurrence.executedSubjectUserId ?? t('sync.notCollected') }}</dd><dt>{{ t('sync.window') }}</dt><dd>{{ utcTime(store.schedule.lastOccurrence.evaluatedAfterUtc) ?? t('sync.notCollected') }} → {{ utcTime(store.schedule.lastOccurrence.evaluatedThroughUtc) ?? t('sync.notCollected') }}</dd></dl>
             <p v-if="store.schedule.lastOccurrence.missedBeforeWindow" class="sync-note">{{ t('sync.missedWindow') }}</p>
             <div class="sync-card-actions"><button v-if="store.schedule.lastOccurrence.checkId" type="button" @click="store.readCheck(store.schedule!.lastOccurrence!.checkId!)">{{ t('sync.checkState') }}</button></div>
           </section>

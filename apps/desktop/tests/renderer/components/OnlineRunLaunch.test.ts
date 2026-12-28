@@ -8,6 +8,15 @@ import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
+
+it.each(["zh-CN","en"] as const)("RUN-8 describes a script refusal without promising a missing list (%s)",locale=>{
+  const {i18n}=createI18nInstance();
+  i18n.global.locale.value=locale;
+  const note=i18n.global.t("onlineExecution.reasons.script-admission-denied");
+  expect(note).toMatch(/未获批准|approval|approve/i);
+  expect(note).toMatch(/管理员|administrator/i);
+  expect(note).not.toMatch(/[:：]\s*$/);
+});
 import OnlineRunLaunch from "../../../src/renderer/src/components/online/OnlineRunLaunch.vue";
 import TestView from "../../../src/renderer/src/components/TestView.vue";
 import { previewOnlineSuite, runOnlineSuite } from "../../../src/renderer/src/execution/launch.js";

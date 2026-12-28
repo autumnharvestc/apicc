@@ -30,6 +30,13 @@ it('shows real Chinese report facts and switches all fixed labels to English', a
   const english = wrapper.find('button[data-language="en"]'); expect(english.exists()).toBe(true);
   await english.trigger('click'); expect.soft(wrapper.text()).toContain('Logical units'); expect.soft(wrapper.text()).toContain('Real requests'); expect.soft(wrapper.text()).toContain('Not collected');
 });
+it('explains where members can locate uploads without exposing a member link to anonymous readers', () => {
+  const dto=reportFixture();dto.source.trust='member-claim';
+  const viewer=mount(App,{props:{artifact:dto}});
+  expect(viewer.text()).toContain('成员上传记录');
+  expect(viewer.html()).not.toContain('/history/');expect(viewer.html()).not.toContain('/workspaces/');
+  viewer.unmount();
+});
 it('boots from current fragment and obtains safe publication from actual viewer fetch', async () => {
   history.replaceState(null,'','/s/'+'a'.repeat(22)+'#key=synthetic-secret&section=nodes');
   let request!: Request;
@@ -88,6 +95,48 @@ it('has no pseudo-download action without permission and no borrowed member stor
   history.replaceState(null,'','/s/'+'a'.repeat(22));
   const storage=vi.spyOn(Storage.prototype,'getItem');const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
   const absent=mount(App);await flushPromises();expect.soft(absent.text()).toContain('共享内容不可用');expect.soft(absent.text()).toContain('联系分享者');expect.soft(fetcher).not.toHaveBeenCalled();expect.soft(storage).not.toHaveBeenCalled();
+});
+it('accepts a separate access key only after submission, reauthorizes downloads and clears expired access', async () => {
+  history.replaceState(null, '', '/s/'+'a'.repeat(22));
+  const key='x'.repeat(43);
+  const fetcher=vi.fn<(request: Request)=>Promise<Response>>()
+    .mockResolvedValueOnce(new Response('',{status:404}))
+    .mockResolvedValueOnce(new Response(JSON.stringify(reportFixture()),{headers:{'X-Apicc-Download-Allowed':'true'}}))
+    .mockResolvedValueOnce(new Response(JSON.stringify({reason:'expired'}),{status:410}));
+  vi.stubGlobal('fetch',fetcher);
+  const wrapper=mount(App);await flushPromises();
+  const input=()=>wrapper.get('input[type="password"]');
+  const submit=async()=>{await wrapper.get('form').trigger('submit');await flushPromises();};
+  await input().setValue('short');await submit();
+  expect(wrapper.text()).toContain('43');expect(fetcher).not.toHaveBeenCalled();
+  await input().setValue('y'.repeat(43));await submit();
+  expect((input().element as HTMLInputElement).value).toBe('');
+  await input().setValue(key);expect(fetcher).toHaveBeenCalledTimes(1);await submit();
+  expect(wrapper.get('h1').text()).toBe(reportFixture().title);
+  await wrapper.get('nav a').trigger('click');
+  expect(location.href).not.toContain(key);expect(wrapper.html()).not.toContain(key);
+  await wrapper.get('[data-action="download"]').trigger('click');await flushPromises();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  for(const [request] of fetcher.mock.calls.slice(1)){
+    expect(request.headers.get('X-Apicc-Share-Key')).toBe(key);
+    expect(request.url).not.toContain(key);expect(request.credentials).toBe('omit');
+  }
+  expect(fetcher.mock.calls[2]![0].url).toMatch(/\/download$/);
+  expect(wrapper.find('h1').exists()).toBe(false);expect(wrapper.text()).toContain('授权已到期');
+  await wrapper.get('[data-action="leave"]').trigger('click');await flushPromises();
+  expect(location.hash).toBe('');expect((input().element as HTMLInputElement).value).toBe('');
+  await wrapper.get('[data-action="refresh"]').trigger('click');await flushPromises();
+  expect(fetcher).toHaveBeenCalledTimes(3);wrapper.unmount();
+});
+it('leaves a complete link while its read is pending without restoring the late publication', async () => {
+  history.replaceState(null, '', '/s/'+'a'.repeat(22)+'#key=synthetic-secret');
+  let resolve!: (response: Response)=>void;
+  vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(done=>{resolve=done;})));
+  const wrapper=mount(App);await flushPromises();
+  await wrapper.get('[data-action="leave"]').trigger('click');
+  resolve(new Response(JSON.stringify(reportFixture())));await flushPromises();
+  expect(location.hash).toBe('');expect(wrapper.find('h1').exists()).toBe(false);
+  expect(wrapper.find('input[type="password"]').exists()).toBe(true);wrapper.unmount();
 });
 it('downloads only newly authorized DTO as real controlled HTML without key or old cached body', async () => {
   const f=setupLive();const wrapper=mount(App,{attachTo:document.body});await flushPromises();

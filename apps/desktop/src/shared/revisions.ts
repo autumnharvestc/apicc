@@ -11,6 +11,7 @@ const scope = z.discriminatedUnion("kind", [
 export const RevisionInputSchema = z.discriminatedUnion("operation",[
   z.object({operation:z.literal("resolveSnapshot"),scope,snapshotId:version,manifestHash:z.string().regex(/^[a-f0-9]{64}$/),contractProjectId:z.string().uuid()}).strict(),
   z.object({operation:z.literal("list"),scope}).strict(),
+  z.object({operation:z.literal("recordRestore"),scope,manifestHash:z.string().regex(/^[a-f0-9]{64}$/)}).strict(),
   z.object({operation:z.literal("read"),scope,version}).strict(),
   z.object({operation:z.literal("pin"),scope,version,name:z.string().trim().min(1).max(100),note:z.string().max(500)}).strict(),
   z.object({operation:z.literal("unpin"),scope,version,name:z.string().min(1).max(100)}).strict(),
@@ -22,4 +23,5 @@ export const RevisionEntrySchema = z.object({
 }).strict();
 export type RevisionInput = z.infer<typeof RevisionInputSchema>;
 export type RevisionEntry = z.infer<typeof RevisionEntrySchema>;
-export type RevisionResult = {entries?:RevisionEntry[]; capacity?:boolean; project?:ContractProject; version?:string; sourceGroupId?:string; restoredView?:import("./online/execution.js").OnlineProjectView};
+export type PendingRestore = { source: string; previous: string; manifestHash: string };
+export type RevisionResult = {pendingRestore?:PendingRestore; entries?:RevisionEntry[]; capacity?:boolean; project?:ContractProject; version?:string; sourceGroupId?:string; restoredView?:import("./online/execution.js").OnlineProjectView};

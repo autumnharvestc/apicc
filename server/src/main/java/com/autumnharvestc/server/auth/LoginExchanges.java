@@ -34,6 +34,34 @@ class LoginExchanges {
             db.update("INSERT INTO auth_exchanges VALUES(?,?,DATEADD(SECOND,?,CURRENT_TIMESTAMP))",hash,payload,seconds);
         });
     }
+    // Two callbacks may carry the same cookie jar before either response reaches the browser.
+    // Serialize only the final browser claim, across instances, without storing cookie values.
+    boolean claimBrowser(String binding, java.util.List<String> siblings) {
+        if (siblings.size()>16 || !siblings.contains(binding)) return false;
+        return Boolean.TRUE.equals(tx.execute(status->{
+            db.queryForObject("SELECT gate FROM auth_gates WHERE gate='oidc' FOR UPDATE",String.class);
+            db.update("DELETE FROM auth_exchanges WHERE expires_at<=CURRENT_TIMESTAMP");
+            // An earlier callback can have a smaller cookie set than the one which won.
+            // Fence every observed sibling, but never treat an abandoned loser as a winner
+            // when the browser has since started a new flow.
+            var claims=new java.util.LinkedHashMap<String,String>();
+            for (String value:new java.util.LinkedHashSet<>(siblings)) {
+                String key=tokens.sha256Hex("browser-claim:"+value);
+                var existing=db.query("SELECT payload FROM auth_exchanges WHERE lookup_hash=?",
+                        (rs,i)->rs.getString(1),key);
+                if (!existing.isEmpty()) {
+                    if (value.equals(binding) || !"blocked".equals(existing.getFirst())) return false;
+                    continue;
+                }
+                claims.put(key,value.equals(binding) ? "true" : "blocked");
+            }
+            if (db.queryForObject("SELECT COUNT(*) FROM auth_exchanges",Integer.class)+claims.size()>1024) return false;
+            claims.forEach((key,role)->db.update("INSERT INTO auth_exchanges VALUES(?,?,DATEADD(SECOND,300,CURRENT_TIMESTAMP))",
+                    key,role));
+            return true;
+        }));
+    }
+
     <T> T take(String kind,String code,Class<T> type) {
         if(code==null || code.length()>256) return null;
         String hash=tokens.sha256Hex(kind+":"+code);

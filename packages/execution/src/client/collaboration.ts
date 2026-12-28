@@ -75,6 +75,34 @@ export const GrantOperationSchema = z.object({ grantId: id, command: z.enum(['cr
 export const CollaborationGrantSchema = z.object({ id, publicationId: id, version: revision, purpose: z.enum(['view','call']), audience: z.enum(['members','external']), responsibleId: id, responsibilityEpoch: revision, generation: revision, expiresAt: revision, downloadAllowed: z.boolean(), revision, state: z.string(), operationIntent: z.string(), publicId: z.string().optional(), publicUrl: z.string().optional(), baseUrl: z.string().optional(), memberPath: z.string().optional(), key: z.string().optional(), reason: z.string().optional() }).strict();
 export const CollaborationGrantMetadataSchema = CollaborationGrantSchema.omit({ key: true }).strict();
 export const CollaborationGrantsSchema = z.object({ items: z.array(CollaborationGrantMetadataSchema), nextCursor: cursor, constraints: CollaborationGrantConstraintsSchema }).strict();
+
+/** A management snapshot. A real download still requires a fresh server authorization. */
+export function grantDownloadFacts(grant: z.infer<typeof CollaborationGrantMetadataSchema>, enabled: boolean,
+  constraints?: z.infer<typeof CollaborationGrantConstraintsSchema> | null, now = Date.now()) {
+  const restriction = grant.purpose !== "view" || grant.audience !== "external" ? "inapplicable"
+    : !enabled || grant.state !== "active" || grant.expiresAt <= now ? "inactive"
+    : !grant.downloadAllowed ? "grant"
+    : !constraints ? "unknown"
+    : !constraints.externalSharingAllowed.value ? "sharing"
+    : !constraints.externalDownloadAllowed.value ? "download" : "none";
+  const source = restriction === "sharing" ? constraints?.externalSharingAllowed.source : restriction === "download" ? constraints?.externalDownloadAllowed.source : undefined;
+  return { original: grant.downloadAllowed, allowed: restriction === "none", restriction, source } as const;
+}
+
+export function describeGrantDownload(facts: ReturnType<typeof grantDownloadFacts>, en: boolean) {
+  if (facts.restriction === "inapplicable") return en ? "Download not applicable" : "下载不适用";
+  const grant = en ? (facts.original ? "Grant allows downloads" : "Grant prohibits downloads")
+    : (facts.original ? "授权原值允许下载" : "授权原值禁止下载");
+  const policy = {
+    none: ["当前策略允许下载", "Current policy allows downloads"],
+    inactive: ["副本或授权已失效，不能下载", "Copy or grant inactive, download unavailable"],
+    unknown: ["当前策略未核实", "Current policy unverified"],
+    grant: ["当前禁止下载", "Download disabled"],
+    sharing: ["外部分享策略禁止访问", "External sharing policy blocks access"],
+    download: ["当前策略禁止下载", "Current policy prohibits downloads"],
+  } as const;
+  return grant + " · " + policy[facts.restriction][en ? 1 : 0];
+}
 const auditBase = { id, actorId: textOrNull, action: z.string(), time: z.string(), revision: revision.nullable(), objectKind: textOrNull, objectId: textOrNull };
 const pageFacts = { nextCursor: cursor, scannedCount: revision, pageLimit: revision };
 export const CollaborationAuditSchema = z.object({ access: z.array(z.object({ ...auditBase, reason: textOrNull }).strict()), execution: z.array(z.object({ ...auditBase, agentId: textOrNull, locations: z.array(z.string()).nullable(), locationLabel: z.string(), summary: textOrNull, summaryLabel: z.string(), beforeRevision: textOrNull, afterRevision: textOrNull }).strict()), collaboration: z.array(z.object({ ...auditBase, reason: textOrNull }).strict()), accessDetails: z.object({ state: z.enum(['bounded','disabled','observations-missing']), retentionMs: revision }).strict().optional(), ...pageFacts }).strict();
@@ -167,6 +195,15 @@ export type MemberCollaborationClient = ReturnType<typeof createMemberCollaborat
 export type CollaborationPolicy = z.infer<typeof CollaborationPolicySchema>;
 export type CollaborationPreview = z.infer<typeof CollaborationPreviewSchema>;
 export type CollaborationPublication = z.infer<typeof CollaborationPublicationSchema>;
+/** Member uploads are private project history. Match the original claim, not a republished title. */
+export function matchesMemberUpload(copy: CollaborationPublication, row: z.infer<typeof CollaborationHistoryBodySchema>): boolean {
+  return 'artifact' in copy && ['member-history','member-upload'].includes(copy.source.kind)
+    && copy.trust === 'member-claim' && copy.source.uploadId === row.id && /^[1-9][0-9]{0,18}$/.test(row.id)
+    && row.source === 'member-history' && row.artifact.kind === copy.kind && copy.artifact.kind === copy.kind
+    && row.artifact.source.trust === 'member-claim' && copy.artifact.source.trust === 'member-claim'
+    && !!row.artifact.source.digest && row.artifact.source.digest === copy.artifact.source.digest
+    && row.artifact.source.revision === copy.artifact.source.revision;
+}
 export type CollaborationPublicationMetadata = z.infer<typeof CollaborationPublicationMetadataSchema>;
 export type CollaborationHistoryMetadata = z.infer<typeof CollaborationHistoryMetadataSchema>;
 export type CollaborationGrant = z.infer<typeof CollaborationGrantSchema>;

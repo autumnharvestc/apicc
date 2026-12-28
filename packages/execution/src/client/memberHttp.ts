@@ -69,7 +69,11 @@ export function createMemberExecutionRequest(binding: Pick<MemberBinding,'server
       signal.throwIfAborted(); if (!authenticationDenied) binding.assertCurrent();
       if (!response.ok) {
         const code = typeof raw === 'object' && raw !== null && 'code' in raw && typeof raw.code === 'string' && (/^[a-z][a-z0-9_-]{0,95}$/.test(raw.code) || (!authenticationDenied && finiteErrorCodes.has(raw.code))) ? raw.code : 'execution-request-failed';
-        throw new ExecutionHttpError(response.status, code);
+        const reason = response.status === 403 && code === 'forbidden' && typeof raw === 'object' && raw !== null && 'reason' in raw
+          ? raw.reason : undefined;
+        throw new ExecutionHttpError(response.status, code,
+          reason === 'script-edit-required' || reason === 'script-classification-disabled' || reason === 'script-classification-unavailable'
+            ? reason : undefined);
       }
       return schema.parse(raw);
     } finally { clearTimeout(timeout); }

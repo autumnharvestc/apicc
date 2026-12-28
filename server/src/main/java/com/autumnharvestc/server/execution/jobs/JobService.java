@@ -238,6 +238,8 @@ public class JobService implements AssignedMaterialAuthorizer {
         var status=repo.status(id(job));
         agents.requireCapability(caller,String.valueOf(status.workspace()),String.valueOf(status.project()),Capability.HISTORY_READ);
         var payload=repo.reportPayload(status.id());
+        if(payload.jobState().equals("ended")&&payload.state().equals("none"))
+            throw error(GONE,"report_unavailable","执行已结束，没有可归档的报告");
         if(payload.state().equals("expired"))throw error(GONE,"report_expired","报告保留期已结束；执行身份与归档确认仍保留");
         if(!payload.state().equals("archived"))throw error(CONFLICT,"report_pending","结果仍待归档");
         return payload.content();
@@ -354,6 +356,14 @@ public class JobService implements AssignedMaterialAuthorizer {
     public void assertDebugSession(JobRepo.Job j){
         if(j.task().has("debugSessionId"))requireDebugSession(j.workspace(),j.project(),j.user(),j.agent(),
             j.task().get("debugSessionId").asText(),repo.activeDebugSessions(j.agent()),now());
+    }
+    /** Called under the retirement agent and job locks after explicit physical isolation. */
+    public void abandonPendingReport(long agent,long job){
+        if(jdbc.update("""
+            UPDATE execution_jobs SET report_state='none',report_abandoned=TRUE,reserved_result_bytes=0
+            WHERE id=? AND agent_id=? AND state='ended' AND report_state='pending'
+            """,job,agent)!=1)throw error(CONFLICT,"state_conflict","待归档任务状态已变化");
+        stressResources.failUpload(job);
     }
     /** The conditional end is the single release point; receipt retries cannot renew the idle deadline. */
     public void end(JobRepo.Job j,Object summary,String hash,Long bytes,boolean cancelled){

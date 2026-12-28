@@ -2,7 +2,10 @@ import { z } from "zod";
 import { AgentMessageV1Schema, ControlBatchV1Schema, ControlExchangeSchema, MessageAcknowledgementSchema, type AgentControlTransport } from "../contract/index.js";
 export type HttpClientOptions = { baseUrl: string; fetch: typeof fetch; token: () => string | Promise<string>; timeoutMs?: number };
 export class ExecutionHttpError extends Error {
-  constructor(public readonly status: number, public readonly code?: string) { super(`execution control request failed: HTTP ${status}`); this.name = "ExecutionHttpError"; }
+  constructor(public readonly status: number, public readonly code?: string,
+    public readonly reason?: "script-edit-required" | "script-classification-disabled" | "script-classification-unavailable") {
+    super(`execution control request failed: HTTP ${status}`); this.name = "ExecutionHttpError";
+  }
 }
 /** No implicit retries: message identity and caller supervision determine whether a retry is safe. */
 export function createAgentControlTransport(options: HttpClientOptions): AgentControlTransport {

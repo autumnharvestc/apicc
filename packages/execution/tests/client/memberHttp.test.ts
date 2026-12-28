@@ -5,6 +5,13 @@ import { syncErrorCodeValues } from '../../src/contract/synchronization.js';
 
 const binding = () => ({ serverId: 'https://control.test/api/v1', token: () => 'owned-member', assertCurrent() {} });
 const reply = (code: string, status = 409): typeof fetch => async () => Response.json({ code, message: 'PRIVATE SERVER BODY' }, { status });
+it.each(['script-edit-required', 'script-classification-disabled', 'script-classification-unavailable', 'private-reason'])('limits asset edit denial details to known reasons (%s)', async reason => {
+  const request = createMemberExecutionRequest(binding(), async () => Response.json({code:'forbidden',reason,message:'private'}, {status:403}));
+  await expect(request('PUT','assets',{},z.null())).rejects.toMatchObject({
+    code:'forbidden', status:403, reason:reason === 'private-reason' ? undefined : reason,
+    message:'execution control request failed: HTTP 403',
+  });
+});
 it('fix2 permits only the configured finite diagnostic vocabulary after the existing bounded read', async () => {
   const request = createMemberExecutionRequest(binding(), reply('SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED'), undefined, { errorCodes: syncErrorCodeValues });
   await expect(request('GET', 'fixed-detail', undefined, z.null())).rejects.toMatchObject({ status: 409, code: 'SYNC_COMPARE_OUTPUT_BYTES_EXCEEDED' });

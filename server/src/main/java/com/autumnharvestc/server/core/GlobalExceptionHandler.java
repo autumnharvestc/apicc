@@ -34,6 +34,13 @@ public class GlobalExceptionHandler {
         this.consoleLocator = consoleLocator;
     }
 
+    public record EditDenial(String code, String message, String reason) {}
+
+    @ExceptionHandler(ApiException.EditDenied.class)
+    public ResponseEntity<EditDenial> handleEditDenial(ApiException.EditDenied ex) {
+        return ResponseEntity.status(ex.getStatus()).body(new EditDenial(ex.getCode(), ex.getMessage(), ex.getReason()));
+    }
+
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> handleApiException(ApiException ex) {
         return ResponseEntity.status(ex.getStatus())

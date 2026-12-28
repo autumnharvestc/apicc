@@ -72,6 +72,9 @@ public class AgentService {
         long agent=agentIds.getFirst();if(repo.require(agent,true).revoked())throw error(HttpStatus.UNAUTHORIZED,"unauthorized","代理身份已撤销");
         var now=java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
         if(jdbc.update("UPDATE execution_agent_enrollments SET used_at=? WHERE token_hash=? AND agent_id=? AND used_at IS NULL AND expires_at>?",now,hash,agent,now)!=1)throw error(HttpStatus.UNAUTHORIZED,"unauthorized","登记材料无效、过期或已使用");
+        // Recheck at exchange, under the node lock. A rejection rolls back token consumption.
+        if(repo.inFlight(agent)>0 || repo.pendingReports(agent)>0)
+            throw error(HttpStatus.CONFLICT,"agent_not_drained","代理仍有在途任务或待归档报告。请暂停接单，完成排空后再登记。");
         String identity="agent_"+tokens.issue();jdbc.update("UPDATE execution_agents SET identity_hash=? WHERE id=?",tokens.sha256Hex(identity),agent);
         repo.audit(agent,"agent.enrolled","agent",agent,null);return Map.of("agentId",String.valueOf(agent),"agentToken",identity);
     }
@@ -79,9 +82,10 @@ public class AgentService {
     public void revoke(UserAccount caller,String agentId) { requirePlatform(caller);long agent=id(agentId);repo.require(agent,true);repo.revoke(agent);repo.audit(caller.id(),"agent.revoke","agent",agent,null); }
     public List<String> workspaceGrants(UserAccount caller,String agentId) { requirePlatform(caller);long agent=id(agentId);repo.require(agent,false);return repo.workspaceGrants(agent); }
     public void grantWorkspaces(UserAccount caller,String agentId,List<String> workspaceIds) {
-        requirePlatform(caller);long agent=id(agentId);repo.require(agent,true);
+        requirePlatform(caller);long agent=id(agentId);
         var granted=ids(workspaceIds);
-        for(long ws:granted) if(repo.count("SELECT COUNT(*) FROM workspaces WHERE id=?",ws)==0) throw error(HttpStatus.NOT_FOUND,"workspace_not_found","工作区不存在");
+        for(long ws:granted) if(jdbc.queryForList("SELECT id FROM workspaces WHERE id=? FOR UPDATE",ws).isEmpty()) throw error(HttpStatus.NOT_FOUND,"workspace_not_found","工作区不存在");
+        repo.require(agent,true);
         for(String existing:repo.workspaceGrants(agent)) if(!granted.contains(id(existing))) {
             long ws=id(existing);
             jdbc.update("DELETE FROM execution_project_agents WHERE agent_id=? AND project_id IN (SELECT project_id FROM execution_agent_project_allocations WHERE agent_id=? AND workspace_id=?)",agent,agent,ws);

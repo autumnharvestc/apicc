@@ -78,11 +78,11 @@ public class JobRepo {
     public List<Job> queued(long agent){return jdbc.query("SELECT "+JOB_COLUMNS+" FROM execution_jobs WHERE agent_id=? AND state='queued' ORDER BY id",this::row,agent);}
     public JsonNode inputs(long job) { return parse(jdbc.queryForObject("SELECT inputs_json FROM execution_jobs WHERE id=?", String.class, job)); }
     public byte[] reportContent(long job) { return jdbc.queryForObject("SELECT report_content FROM execution_jobs WHERE id=?", byte[].class, job); }
-    public record ReportPayload(String state,byte[] content) {}
+    public record ReportPayload(String jobState,String state,byte[] content) {}
     /** Retention changes lifecycle and body together; downloads must observe the same row image. */
     public ReportPayload reportPayload(long job) {
-        return jdbc.query("SELECT report_state,report_content FROM execution_jobs WHERE id=?",
-            (r,n)->new ReportPayload(r.getString("report_state"),r.getBytes("report_content")),job)
+        return jdbc.query("SELECT state,report_state,report_content FROM execution_jobs WHERE id=?",
+            (r,n)->new ReportPayload(r.getString("state"),r.getString("report_state"),r.getBytes("report_content")),job)
             .stream().findFirst().orElseThrow(()->error(NOT_FOUND,"job_not_found","任务不存在"));
     }
     /** One actual row image for the new fixed-source path; the old report API remains separate. */
@@ -162,7 +162,7 @@ public class JobRepo {
         jdbc.update("DELETE FROM execution_stress_reservations WHERE job_id=? AND agent_id=?",j.id(),j.agent());
         jdbc.update("UPDATE execution_job_outbox SET acknowledged=TRUE WHERE job_id=?",j.id());
     }
-    public void archive(Job j,String hash,byte[] bytes,OffsetDateTime retainedAt){if(jdbc.update("UPDATE execution_jobs SET report_hash=?,report_bytes=?,report_content=?,report_state='archived',report_retained_at=?,reserved_result_bytes=0 WHERE id=? AND execution_id=? AND agent_id=? AND report_content IS NULL AND report_state<>'expired'",hash,bytes.length,bytes,retainedAt,j.id(),j.execution(),j.agent())!=1)throw error(CONFLICT,"report_conflict","已有不同归档内容");}
+    public void archive(Job j,String hash,byte[] bytes,OffsetDateTime retainedAt){if(jdbc.update("UPDATE execution_jobs SET report_hash=?,report_bytes=?,report_content=?,report_state='archived',report_retained_at=?,reserved_result_bytes=0 WHERE id=? AND execution_id=? AND agent_id=? AND report_content IS NULL AND report_state<>'expired' AND report_abandoned=FALSE",hash,bytes.length,bytes,retainedAt,j.id(),j.execution(),j.agent())!=1)throw error(CONFLICT,"report_conflict","报告已停止归档或已有不同归档内容");}
     public static String deliveryId(Job j){return "delivery-"+j.id()+"-"+j.execution();}
     public void outbox(long agent,Long job,Long execution,String kind,String message,Object payload){if(count("SELECT COUNT(*) FROM execution_job_outbox WHERE message_id=?",message)==0)jdbc.update("INSERT INTO execution_job_outbox(message_id,agent_id,job_id,execution_id,kind,payload_json) VALUES(?,?,?,?,?,?)",message,agent,job,execution,kind,encode(payload));}
     public List<Map<String,Object>> pending(long agent,String kind){return jdbc.query("SELECT payload_json FROM execution_job_outbox WHERE agent_id=? AND acknowledged=FALSE AND "+(kind.equals("delivery")?"kind='delivery'":"kind<>'delivery'")+" ORDER BY message_id",(r,n)->map(parse(r.getString(1))),agent);}

@@ -114,11 +114,15 @@ public class StressResourceReservations {
         if(j.submission().path("runConfig").path("stress").path("trial").asBoolean(false)) metadata.put("trial",true);
         jdbc.update("UPDATE execution_jobs SET stress_metadata_json=? WHERE id=? AND stress_metadata_json IS NULL",repo.encode(metadata),j.id());
     }
+    void failUpload(long job){status(job,null,null,"failed");}
     public void status(JobRepo.Job j,String preparation,String execution,String upload){
-        var raw=jdbc.queryForObject("SELECT stress_metadata_json FROM execution_jobs WHERE id=?",String.class,j.id());if(raw==null)return;
+        status(j.id(),preparation,execution,upload);
+    }
+    private void status(long job,String preparation,String execution,String upload){
+        var raw=jdbc.queryForObject("SELECT stress_metadata_json FROM execution_jobs WHERE id=?",String.class,job);if(raw==null)return;
         var value=(com.fasterxml.jackson.databind.node.ObjectNode)repo.parse(raw);var status=(com.fasterxml.jackson.databind.node.ObjectNode)value.path("status");
         if(preparation!=null)status.put("preparation",preparation);if(execution!=null)status.put("execution",execution);if(upload!=null)status.put("upload",upload);
-        jdbc.update("UPDATE execution_jobs SET stress_metadata_json=? WHERE id=?",repo.encode(value),j.id());
+        jdbc.update("UPDATE execution_jobs SET stress_metadata_json=? WHERE id=?",repo.encode(value),job);
     }
     public static void validateObservationShape(JsonNode observation){
         if(!observation.isObject())bad("进程观测必须是对象");

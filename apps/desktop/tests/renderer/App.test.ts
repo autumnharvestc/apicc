@@ -50,7 +50,7 @@ import SyncPanel from '../../src/renderer/src/components/sync/SyncPanel.vue';
 import { candidateView as syncCandidate, source as syncSource, receipt as syncReceipt } from "./components/sync/fixtures.js";
 import { defaultSyncPolicyValues } from "@apicc/core/sync/shared";
 import CollaborationPanel from '../../src/renderer/src/components/online/CollaborationPanel.vue';
-import { port as collaborationPort } from './components/collaboration-fixtures.js';
+import { port as collaborationPort, server as serverPreview, publication as publishedItem } from './components/collaboration-fixtures.js';
 import { useDebugHistoryStore } from '../../src/renderer/src/stores/debugHistory.js';
 import { useDebugStore } from '../../src/renderer/src/stores/debug.js';
 import { useEditorStore } from '../../src/renderer/src/stores/editor.js';
@@ -1333,6 +1333,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         online.activeWorkspaceId = "22";
         await flushPromises();
         expect(online.sessions["11"]?.projects).toEqual([]);
+        expect(online.sessions["11"]?.recovery).toMatchObject([{previous:{id:"33",groupId:"22"},reason:"access"}]);
         expect(failingApi.onlineTreeView).not.toHaveBeenCalledWith("22", true);
         expect(tabs.tabs.some(tab => tab.projectName === asset.name)).toBe(true);
         return;
@@ -1350,7 +1351,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
-  it.each(['entry', 'entry-en', 'online-local', 'session-change', 'navigation', 'local-target'] as const)('T9 opens the actual App collaboration panel and binds its %s flow to the selected online project', async flow => {
+  it.each(['entry', 'entry-en', 'online-local', 'session-change', 'navigation', 'local-target', 'late-reopen'] as const)('T9 opens the actual App collaboration panel and binds its %s flow to the selected online project', async flow => {
     const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution', 'onlineCollaboration'] as const, originals = new Map(names.map(name => [name, failingApi[name]]));
     const projectAsset = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!, scope = { workspaceId: '11', groupId: '22', projectId: '33' }, api = collaborationPort();
     const projects = [{ id: '33', groupId: '22', name: projectAsset.name, myRole: 'EDITOR' as const }], view = { workspaceId: '11', name: 'Member fixture', myRole: 'OWNER' as const, projects, tree: onlineTreeToDto({ workspaceId: '11', rootVersion: 1, files: [], projects }, 'Member fixture') };
@@ -1367,6 +1368,30 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await expectBody('collaboration-entry').trigger('click'); await flushPromises();
       expect(wrapper.findComponent(CollaborationPanel).exists()).toBe(true); expect(api.calls.map(call => call.operation)).toEqual(['activate', 'access', 'history', 'publications']);
       expect(wrapper.findComponent(CollaborationPanel).text()).toContain('40');
+      if (flow === 'late-reopen') {
+        const store=wrapper.getComponent(CollaborationPanel).props('collaboration');
+        const access=store.access!;
+        store.preview=serverPreview() as typeof store.preview;
+        let send!:()=>void, answer!:()=>void;
+        const sending=new Promise<void>(r=>{send=r}), checking=new Promise<void>(r=>{answer=r});
+        api.override(async input=>{
+          if(input.operation==='confirm-publication'){await sending;return {stage:'published',publication:publishedItem()};}
+          if(input.operation==='access'){await checking;return {stage:'access',access};}
+        });
+        const submitting=store.confirmPublication();
+        await store.close();await flushPromises();
+        await wrapper.get('[data-testid="project-tools"]').trigger('click');
+        await expectBody('collaboration-entry').trigger('click');await flushPromises();
+        expect(api.calls.at(-1)?.operation).toBe('access');
+        expect(store.visible).toBe(false);
+        await wrapper.get('[data-testid="topbar-home"]').trigger('click');await flushPromises();
+        answer();await flushPromises();
+        expect.soft(store.visible).toBe(false);
+        expect.soft(wrapper.findComponent(CollaborationPanel).exists()).toBe(false);
+        send();await submitting;
+        expect(store.visible).toBe(false);
+        expect(api.calls.filter(call=>call.operation==='confirm-publication')).toHaveLength(1);
+      }
       if (flow === 'entry') {
         const panel = wrapper.get('.collaboration-panel');
         await panel.trigger('keydown', { key: 'Escape', isComposing: true });
@@ -6347,6 +6372,7 @@ describe("App 测试模块装配（M9-D）", () => {
   });
   it("opens the original case's exact history receipt and rejects another project's archive navigation", async () => {
     const read = vi.spyOn(failingApi, "debugHistoryGet");
+    const readArchive = vi.spyOn(failingApi, "runsGet");
     const wait = failingApi.debugWait.bind(failingApi);
     const receipt = vi.spyOn(failingApi, "debugWait").mockImplementation(async input => ({
       ...await wait(input), ...(input.includeHistoryId ? { historyId: "host-history-receipt" } : {}),
@@ -6363,12 +6389,23 @@ describe("App 测试模块装配（M9-D）", () => {
       const test = wrapper.getComponent({name:"TestView"}), editor = wrapper.getComponent(CasePanel).props("editor");
       const session = editor.sessions[editor.activeKey!]!;
       const { workspaceId, groupId, projectId } = session.locator;
-      const target = { root:session.root, project:{workspaceId,groupId,projectId}, kind:"archive", id:"exact-run.json" };
+      const project = { workspaceId, groupId, projectId };
+      const run = await failingApi.runCollection({ locator: { ...project, collectionId: session.locator.collectionId } });
+      const file = run.archiveFile!;
+      const row = (await failingApi.runsList()).find(item => item.file === file);
+      expect(row?.archiveProject).toEqual(project);
+      expect(row?.archiveDigest).toBeTruthy();
+      const target = { root:session.root, project, kind:"archive", id:file };
       test.vm.$emit("open-run-record", {...target, project:{...target.project,groupId:"another-group"}});
       await flushPromises(); expect(wrapper.findComponent(RunView).exists()).toBe(false);
+      expect(readArchive).not.toHaveBeenCalled();
       test.vm.$emit("open-run-record", target);
-      await vi.waitFor(() => expect(wrapper.getComponent({name:"LocalRunRecords"}).props("file")).toBe("exact-run.json"));
-    } finally { wrapper.unmount(); receipt.mockRestore(); read.mockRestore(); }
+      await vi.waitFor(() => expect(readArchive).toHaveBeenCalledExactlyOnceWith(file, {scope: project, digest: row!.archiveDigest}));
+      const records = wrapper.getComponent({ name: "LocalRunRecords" });
+      expect(records.props("file")).toBe(""); // The navigation request is consumed once.
+      expect(records.get('.record-row[aria-current="true"]').attributes("data-file")).toBe(file);
+      expect(records.get(".record-detail .record-heading h2").text()).toBe(run.collectionName);
+    } finally { wrapper.unmount(); receipt.mockRestore(); read.mockRestore(); readArchive.mockRestore(); }
   });
   it("rail-test 打开测试模块：单接口用例面板选接口后可编辑，case-run 运行结果内嵌上屏", async () => {
     const wrapper = await mountApp(document.body);

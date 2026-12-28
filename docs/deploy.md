@@ -84,6 +84,24 @@ curl http://localhost:8080/api/v1/ping    # {"status":"ok"}
 见 [deploy/k8s/README.md](../deploy/k8s/README.md)（ConfigMap / Secret / PVC /
 单副本 Deployment + Recreate / NodePort Service，探针复用 `/api/v1/ping`）。
 
+## 在线项目凭据的独立主密钥
+
+在线本机及在线代理使用项目凭据时，需要**控制服务**可读的独立主密钥。默认单机配置保留空值，此时不能保存或解析项目凭据。仅查看元数据、上传普通附件不要求该密钥。口令、私钥不得当作普通附件上传。代理和桌面端均无需挂载此文件。
+
+在数据目录和代码仓库以外的私有目录中，首次初始化生成并离线保管 32 字节随机原始文件。已有库必须恢复原文件和原密钥标识，禁止用新文件覆盖。将文件读权限限于控制服务运行身份和备份管理员。示例在仓库根运行，路径换成实际受控目录。
+
+```sh
+export APICC_MASTER_KEY_FILE=/secure/apicc/materials-key
+# 仅用于全新部署，防止覆盖已有文件
+(umask 077 && set -C && openssl rand 32 > "$APICC_MASTER_KEY_FILE") || exit 1
+test "$(wc -c < "$APICC_MASTER_KEY_FILE")" -eq 32 || exit 1
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.materials.yml up -d --build server
+```
+
+后续重建沿用相同挂载和 Compose 项目名，跳过生成步骤。独立服务设置 `APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE` 指向服务内可读的文件路径。密钥标识 `APICC_EXECUTION_MATERIALS_KEY_ID` 默认 `primary`，恢复时保持一致。不要把密钥内容、证书口令或凭据写入日志。
+
+冷备时把文件和标识与数据卷分开保管。隔离恢复到新卷后，先以原标识挂载原文件，检查测试项目中的合成凭据显示可用。验证原引用能读取、同名更新后版本递增且旧版本被拒、删除后不能再解析。断开挂载时应看到不可用，禁止覆盖或降级发送。密钥遗失不能靠数据库恢复原值。
+
 ## 数据与备份
 
 一切状态都在 H2 元数据库（单文件，容器内 `/data/metadata.mv.db`）：

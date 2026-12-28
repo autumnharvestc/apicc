@@ -10,7 +10,7 @@ import type { DraftWriteContext } from '../session.js';
 import type { OnlineExecutionContext, OnlineLocalResult } from '../../shared/online/execution.js';
 import { tryMock } from './mockTrial.js';
 import { sharingJournal } from './pendingSharing.js';
-import { type PendingSharingOperation, CollaborationInputSchema, COLLABORATION_LOCAL_LIMITS } from '../../shared/online/collaboration.js';
+import { type PendingSharingOperation, type CollaborationInput, CollaborationInputSchema, COLLABORATION_LOCAL_LIMITS } from '../../shared/online/collaboration.js';
 import type { ProjectLocator } from '../../shared/locations.js';
 import { readScopedRun, readScopedStressRun } from '../runs.js';
 
@@ -24,6 +24,25 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
   type Operation = { entry: PendingSharingOperation; context: OnlineExecutionContext; binding: ReturnType<OnlineSession['captureExecution']> };
   const grantOperations = new WeakMap<object, Operation>(), publicationOperations = new WeakMap<object, Operation>();
   const grantSecrets = new WeakMap<object, { grants: Map<string, { key?: string; grant: ReturnType<typeof CollaborationGrantMetadataSchema.parse> }>; binding: ReturnType<OnlineSession['captureExecution']>; context: OnlineExecutionContext }>();
+  // A publication denial supersedes older reads and writes for that copy only.
+  const publicationAccess = new WeakMap<object, { version: number; denied: Map<string, number> }>();
+  function capturePublications(owner: object, context: OnlineExecutionContext) {
+    const frame = publicationAccess.get(owner) ?? { version: 0, denied: new Map<string, number>() };
+    publicationAccess.set(owner, frame);
+    const version = frame.version, scope = JSON.stringify(context);
+    const current = (id: string) => frame === publicationAccess.get(owner) && (frame.denied.get(scope + ':' + id) ?? 0) <= version;
+    return {
+      check(id: string) { if (!current(id)) throw changed(); },
+      deny(id: string) {
+        if (!current(id)) return;
+        frame.denied.set(scope + ':' + id, ++frame.version);
+        const cache = grantSecrets.get(owner);
+        if (!cache || JSON.stringify(cache.context) !== scope) return;
+        for (const [key, item] of cache.grants) if (item.grant.publicationId === id) cache.grants.delete(key);
+        if (!cache.grants.size) grantSecrets.delete(owner);
+      },
+    };
+  }
   const fingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const changed = () => new Error('collaboration-source-changed');
   function lookup(owner: object, context: OnlineExecutionContext, kind: 'grant' | 'publication', intentId?: string) {
@@ -73,12 +92,8 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     if (candidate.readCurrent && (!current || fingerprint(current) !== candidate.digest)) throw changed();
     return candidate;
   }
-  function clearOwner(owner: object) { generations.set(owner, (generations.get(owner) ?? 0) + 1); candidates.delete(owner); grantSecrets.delete(owner); }
-  async function handle(raw: unknown, owner?: object): Promise<any> {
-    if (!owner || typeof owner !== 'object') throw new Error('collaboration-candidate-unavailable');
-    const parsed = CollaborationInputSchema.safeParse(raw);
-    if (!parsed.success) throw new Error('collaboration-invalid-input');
-    const input = parsed.data;
+  function clearOwner(owner: object) { generations.set(owner, (generations.get(owner) ?? 0) + 1); candidates.delete(owner); grantSecrets.delete(owner); publicationAccess.delete(owner); }
+  async function handle(input: CollaborationInput, owner: object, publications: ReturnType<typeof capturePublications>): Promise<any> {
     if (input.operation === 'open-policy') {
       const binding = deps.session.captureExecution(input.context);
       const access = await client.readAccess(input.context, {});
@@ -96,6 +111,8 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     if (input.operation === 'read-origin') return { stage: 'origin', origin: await client.readOrigin(input.context, input.input) };
     if (input.operation === 'read-publication' || input.operation === 'copy-member') {
       const publication = await client.readPublication(input.context, input.input);
+      publications.check(input.input.publicationId);
+      if (publication.id !== input.input.publicationId) throw changed();
       if (input.operation === 'read-publication') return { stage: 'publication', publication };
       if (!('artifact' in publication) || !deps.writeClipboard) throw new Error('collaboration-key-unavailable');
       const { workspaceId, projectId } = input.context.scope;
@@ -105,6 +122,8 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     if (input.operation === 'publications') return { stage: 'publications', page: await client.listPublications(input.context, { ...input.input, summary:'1' }) };
     if (input.operation === 'grants') {
       const binding = deps.session.captureExecution(input.context), page = await client.listGrants(input.context, input.input);
+      publications.check(input.input.publicationId);
+      if (page.items.some(grant => grant.publicationId !== input.input.publicationId)) throw changed();
       grantSecrets.set(owner, { grants: new Map(page.items.map(grant => [grant.id, { grant }])), binding, context: structuredClone(input.context) });
       return { stage: 'grants', page };
     }
@@ -132,6 +151,7 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
       const { grant, key } = selected;
       if (input.operation === 'try-mock') {
         const result = await tryMock(grant, key ?? '', secret.binding, input.input);
+        publications.check(grant.publicationId);
         if (secret !== grantSecrets.get(owner)) throw changed();
         return { stage:'trial', ...result };
       }
@@ -139,7 +159,12 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
       await deps.writeClipboard?.(grant.memberPath ? new URL(memberPublicationPath(input.context.scope.workspaceId, input.context.scope.projectId, grant.publicationId), input.context.serverId).href : grant.purpose === 'call' ? `${grant.baseUrl}\nX-Apicc-Mock-Key: ${key}` : `${grant.publicUrl}#key=${encodeURIComponent(key!)}`);
       return { stage: 'copied' };
     }
-    if (input.operation === 'revoke-grant') { await client.revokeGrant(input.context, input.input); grantSecrets.delete(owner); return { stage: 'revoked' }; }
+    if (input.operation === 'revoke-grant') {
+      const previous = grantSecrets.get(owner);
+      await client.revokeGrant(input.context, input.input);
+      if (previous === grantSecrets.get(owner)) grantSecrets.delete(owner);
+      return { stage: 'revoked' };
+    }
     if (input.operation === 'create-grant' || input.operation === 'rotate-grant') {
       const operationIntent = randomUUID(), binding = deps.session.captureExecution(input.context), generation = generations.get(owner);
       const entry: PendingSharingOperation = { intentId: operationIntent, startedAt: Date.now(), ...(input.operation === 'create-grant'
@@ -153,6 +178,8 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
         if (generation !== generations.get(owner)) throw changed();
         binding.assertCurrent();
         sharingJournal(deps.pendingRoot, input.context).finish(entry);
+        publications.check(grant.publicationId);
+        if (input.operation === 'create-grant' && grant.publicationId !== input.input.publicationId) throw changed();
         grantSecrets.set(owner, { grants: new Map([[grant.id, { key, grant }]]), binding, context: structuredClone(input.context) });
         return { stage: 'grant', grant, keyAvailable: !!key };
       } catch (error) {
@@ -161,7 +188,7 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     }
     if (input.operation === 'activate' || input.operation === 'pending-operations') {
       deps.session.captureExecution(input.context).assertCurrent();
-      if (input.operation === 'activate') { generations.set(owner, (generations.get(owner) ?? 0) + 1); grantSecrets.delete(owner); }
+      if (input.operation === 'activate') { generations.set(owner, (generations.get(owner) ?? 0) + 1); grantSecrets.delete(owner); publicationAccess.delete(owner); }
       return { stage: 'idle', pending: sharingJournal(deps.pendingRoot, input.context).list() };
     }
     if (input.operation === 'cancel-preview') {
@@ -260,9 +287,33 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
     return { stage: 'local', candidateId, artifact, expiresAt: new Date(expiresAt).toISOString(), artifactBytes: Buffer.byteLength(JSON.stringify(artifact)), uploadBytes: Buffer.byteLength(JSON.stringify(upload)), localLimits: COLLABORATION_LOCAL_LIMITS, source: { kind: source.kind === 'online-local' ? 'online-local' : `local-${source.kind}`, location: 'local', selectionCount: 1, project: source.kind === 'online-local' ? input.context.scope : source.project } };
   }
   return { clearOwner, async handle(raw: unknown, owner?: object): Promise<any> {
-    try { return await handle(raw, owner); }
+    if (!owner || typeof owner !== 'object') throw new Error('collaboration-candidate-unavailable');
+    const parsed = CollaborationInputSchema.safeParse(raw);
+    if (!parsed.success) throw new Error('collaboration-invalid-input');
+    const input = parsed.data, previous = grantSecrets.get(owner);
+    const publications = capturePublications(owner, input.context);
+    try {
+      const result = await handle(input, owner, publications);
+      // The publication ID is known only after commit or recovery of its receipt.
+      // Check after journal settlement, including a query made by checkWrite.
+      if (result.stage === 'published' || result.stage === 'publication') publications.check(result.publication.id);
+      if (result.stage === 'publication-reconciled') publications.check(result.receipt.publicationId);
+      return result;
+    }
     catch (error) {
-      if (error instanceof ExecutionHttpError) throw Object.assign(new Error(error.code ?? 'collaboration-request-failed'), { code: error.code, status: error.status });
+      if (error instanceof ExecutionHttpError) {
+        const denied = error.status === 401 || error.status === 403;
+        if (denied && (input.operation === 'read-publication' || input.operation === 'copy-member')) {
+          publications.deny(input.input.publicationId);
+        }
+        const grant = input.operation === 'grants' || input.operation.endsWith('-grant') || input.operation === 'try-mock';
+        if (denied && grant && previous && previous === grantSecrets.get(owner)
+          && JSON.stringify(previous.context) === JSON.stringify(input.context)) grantSecrets.delete(owner);
+        const read = ['access', 'publications', 'read-publication', 'copy-member', 'history', 'read-history'].includes(input.operation);
+        const code = denied && (read || grant && error.code !== 'grant_policy_disabled')
+          ? 'forbidden' : error.code ?? 'collaboration-request-failed';
+        throw Object.assign(new Error(code), { code, status: error.status });
+      }
       if (error instanceof Error && (/^collaboration-[a-z-]+$/.test(error.message) || /^PUBLICATION_[A-Z_]+$/.test(error.message) || ['online-session-changed','execution-requires-https'].includes(error.message))) throw error;
       throw new Error('collaboration-request-failed');
     }

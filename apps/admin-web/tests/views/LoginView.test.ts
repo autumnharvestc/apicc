@@ -12,6 +12,7 @@ import { createWorkspacesStore } from "../../src/stores/workspaces.js";
 import { createUsersStore } from "../../src/stores/users.js";
 import { createOrgStore } from "../../src/stores/org.js";
 import { createAppRouter } from "../../src/router/index.js";
+import { loginTarget } from "../../src/router/memberPublication.js";
 import App from "../../src/App.vue";
 
 interface CapturedRequest { url: string; method: string; headers: Record<string, string>; body?: unknown }
@@ -67,6 +68,9 @@ interface Mounted {
 
 /** 挂装配根 App（真实路由/store/i18n；jsdom 初始 URL = http://localhost/ → 守卫送 /login）。 */
 async function mountApp(handler: FetchHandler = defaultHandler): Promise<Mounted> {
+  // createWebHistory reads the browser URL before the first navigation, even after unmount.
+  window.history.replaceState(null, "", "/");
+  sessionStorage.clear();
   localStorage.clear();
   const stub = fetchStub(handler);
   const client = createAdminClient({ baseUrl: "http://127.0.0.1:8080/api/v1", fetch: stub.impl });
@@ -96,10 +100,31 @@ async function fillRegister(wrapper: VueWrapper, username: string, displayName: 
 }
 
 describe("LoginView 登录流", () => {
+  it("rechecks the original member URL after a sign-in in another tab and reevaluates access", async () => {
+    const { wrapper, router, session, calls } = await mountApp(request =>
+      request.url.endsWith("/me") ? json(200,{ ...USER,id:"9" }) :
+        request.url.includes("/publications/3") ? json(403, { code: "forbidden" }) : defaultHandler(request));
+    const path = "/workspaces/1/projects/2/publications/3";
+    await router.replace({name:"login",query:{redirect:path}});
+    session.notice = "switched";
+    localStorage.setItem("apicc.admin.token","other-session");
+    await flushPromises(); await wrapper.get('[data-testid="session-notice"] button').trigger("click"); await flushPromises(); await flushPromises();
+    expect(session.user?.id).toBe("9");
+    expect(router.currentRoute.value.fullPath).toBe(path);
+    expect(calls.filter(call=>call.url.includes("/publications/3"))).toHaveLength(1);
+    expect(wrapper.find('[data-testid="member-desktop-copy"]').exists()).toBe(false);
+  });
+  it("rejects invalid member redirects and off-site or duplicate redirect parameters", async () => {
+    const {router} = await mountApp(), path = "/workspaces/1/projects/2/publications/3";
+    for (const invalid of ["//host/path","/\\host",path+"?secret=value",path+"#fragment",[path,path],"/login",path+"/links/no"])
+      expect(loginTarget(router,invalid)).toBe("/");
+    expect(loginTarget(router,path+"/links/4")).toBe(path+"/links/4");
+  });
   it("登录成功 → 回跳 redirect 目标（守卫带来的原路径）", async () => {
     const { wrapper, router, session, calls } = await mountApp();
-    // 初始导航 / → 守卫送 /login?redirect=/
+    // 根路由先解析到工作区列表，守卫再保留该地址。
     expect(router.currentRoute.value.name).toBe("login");
+    expect(router.currentRoute.value.query.redirect).toBe("/workspaces");
     await fillLogin(wrapper, "alice", "password8");
     await wrapper.find("[data-testid=login-submit]").trigger("click");
     await flushPromises();
@@ -107,7 +132,6 @@ describe("LoginView 登录流", () => {
     expect(calls.some((c) => c.url.endsWith("/auth/login"))).toBe(true);
     expect(session.isAuthenticated).toBe(true);
     expect(localStorage.getItem("apicc.admin.token")).toBe("tok-abc123");
-    // 回跳 redirect 目标 "/"：经布局壳 index 重定向落到工作区列表（任务 3 起）
     expect(router.currentRoute.value.path).toBe("/workspaces");
     expect(wrapper.find("[data-testid=workspaces-view]").exists()).toBe(true);
   });
@@ -271,4 +295,28 @@ it("leaves the login form after an authenticated organization callback",async()=
   await flushPromises();
   expect(router.currentRoute.value.name).toBe("workspaces");
   expect(wrapper.find("[data-testid=login-form]").exists()).toBe(false);
+});
+
+it("separates provider logout from unlinking and requires confirmation before sending credentials",async()=>{
+  const {wrapper,router,session,calls}=await mountApp(req=>{
+    if(req.url.endsWith("/auth/config"))return json(200,{allowRegistration:true,oidcEnabled:true});
+    if(req.url.endsWith("/auth/sessions"))return json(200,[{sessionId:"one",device:"web",method:"oidc",
+      createdAt:"2026-10-03T00:00:00Z",lastUsedAt:"2026-10-03T00:00:01Z",expiresAt:"2026-11-03T00:00:00Z",active:true,current:true}]);
+    if(req.url.endsWith("/auth/oidc/binding"))return json(200,{status:"allowed",provider:"default",label:"Main"});
+    if(req.url.endsWith("/auth/oidc/unlink"))return new Response(null,{status:204});
+    return defaultHandler(req);
+  });
+  await session.login({username:"alice",password:"password8"});
+  await router.push("/security"); await flushPromises();
+  await wrapper.get("[data-testid=unlink-open]").trigger("click");
+  expect(wrapper.get("[data-testid=unlink-form]").text()).toContain("Main");
+  await wrapper.get("[data-testid=unlink-form] input").setValue("password8");
+  await wrapper.get("[data-testid=unlink-form]").trigger("submit"); await flushPromises();
+  expect(calls.some(call=>call.url.endsWith("/auth/oidc/unlink"))).toBe(false);
+  const confirm=document.querySelector<HTMLButtonElement>("[data-testid=unlink-confirm]");
+  expect(confirm).toBeTruthy();
+  confirm!.click(); await flushPromises();
+  expect(calls.filter(call=>call.url.endsWith("/auth/oidc/unlink")).map(call=>call.body)).toEqual([
+    {provider:"default",confirmed:true,credentials:{username:"alice",password:"password8"}}
+  ]);
 });

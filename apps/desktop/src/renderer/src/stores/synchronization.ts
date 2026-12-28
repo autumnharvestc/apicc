@@ -465,12 +465,41 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     async saveSettings(value: Pick<SyncHostSettings, 'maxRedirects' | 'policy'>) { if (store.scope?.kind !== 'local') return; const scope = copy(store.scope), token = generation; const settings = SyncHostSettingsSchema.parse(await request({ scope, operation: 'saveSettings', ...value })); if (current(token, scope)) { store.settings = settings; clearPreview(); } },
     async configureTool(tool: 'git' | 'ssh') { if (store.scope?.kind !== 'local') return; const scope = copy(store.scope), token = generation; const settings = SyncHostSettingsSchema.parse(await request({ scope, operation: 'configureTools', tool })); if (current(token, scope)) store.settings = settings; },
     invalidateSchedulePreview() { ruleGeneration++; store.preview = null; },
-    async saveSchedule(enabled: boolean, rule: SyncSource['schedule']['rule'], validUntilUtc?: string) {
+    async saveSchedule(enabled: boolean, rule: SyncSource['schedule']['rule'], validUntilUtc?: string, keepDraft = false) {
       if (store.scope?.kind !== 'online' || !store.schedule || store.scheduleBusy || store.selectedSource?.paused) return; const scope = copy(store.scope), token = generation, preview = previewGeneration, sourceId = store.sourceId, original = store.schedule; store.scheduleBusy = true; store.scheduleError = '';
-      try { let result: SyncScheduleView;
-        try { result = SyncScheduleViewSchema.parse(await request({ scope, operation: 'saveSchedule', sourceId, expectedSourceRevision: original.sourceRevision, expectedGeneration: original.generation, enabled, rule, validUntilUtc })); }
-        catch { result = SyncScheduleViewSchema.parse(await request({ scope, operation: 'schedule', sourceId })); if (result.generation !== (BigInt(original.generation) + 1n).toString() || result.enabled !== enabled || result.subjectUserId !== scope.context.ownerId || result.validUntilUtc !== validUntilUtc || JSON.stringify(result.rule) !== JSON.stringify(rule)) throw Error('SYNC_SCHEDULE_OUTCOME_UNKNOWN'); }
-        if (previewCurrent(token, preview, scope, sourceId)) { ruleDrafts.delete(sourceId); store.invalidateSchedulePreview(); store.schedule = result; store.sources = store.sources.map(s => s.id === sourceId ? { ...s, revision: result.sourceRevision, schedule: { enabled: result.enabled, rule: result.rule } } : s); store.candidate = null; store.decisions = []; store.keepConfirmed = false; }
+      if (!enabled) { rule = copy(original.rule); validUntilUtc = undefined; }
+      else if (keepDraft) { rule = copy(original.rule); validUntilUtc = original.validUntilUtc; }
+      const sentRule = copy(rule);
+      try {
+        let result: SyncScheduleView;
+        try {
+          result = SyncScheduleViewSchema.parse(await request({ scope, operation: 'saveSchedule', sourceId,
+            expectedSourceRevision: original.sourceRevision, expectedGeneration: original.generation, enabled, rule:sentRule, validUntilUtc }));
+        } catch {
+          try { result = SyncScheduleViewSchema.parse(await request({ scope, operation: 'schedule', sourceId })); }
+          catch { throw Error('SYNC_SCHEDULE_OUTCOME_UNKNOWN'); }
+          if (result.generation === original.generation && result.sourceRevision === original.sourceRevision && result.enabled === original.enabled) {
+            if (previewCurrent(token, preview, scope, sourceId)) {
+              store.schedule = result;
+              store.scheduleError = result.enabled ? "schedule-still-enabled" : "schedule-still-disabled";
+            }
+            return;
+          }
+          if (result.generation !== (BigInt(original.generation) + 1n).toString() || result.enabled !== enabled ||
+            result.subjectUserId !== scope.context.ownerId || result.validUntilUtc !== (enabled ? validUntilUtc : original.validUntilUtc) ||
+            JSON.stringify(result.rule) !== JSON.stringify(sentRule)) throw Error('SYNC_SCHEDULE_OUTCOME_UNKNOWN');
+        }
+        if (previewCurrent(token, preview, scope, sourceId)) {
+          const draft = ruleDrafts.get(sourceId);
+          if (draft?.generation === original.generation && (!enabled || keepDraft ||
+            JSON.stringify(draft.rule) !== JSON.stringify(sentRule) || (draft.until || undefined) !== validUntilUtc)) {
+            ruleDrafts.set(sourceId, { ...draft, generation:result.generation });
+          } else ruleDrafts.delete(sourceId);
+          store.invalidateSchedulePreview();
+          store.schedule = result;
+          store.sources = store.sources.map(s => s.id === sourceId ? { ...s, revision: result.sourceRevision, schedule: { enabled: result.enabled, rule: result.rule } } : s);
+          store.candidate = null; store.decisions = []; store.keepConfirmed = false;
+        }
       } catch (error) { if (previewCurrent(token, preview, scope, sourceId)) store.scheduleError = message(error); }
       finally { if (previewCurrent(token, preview, scope, sourceId)) store.scheduleBusy = false; }
     },

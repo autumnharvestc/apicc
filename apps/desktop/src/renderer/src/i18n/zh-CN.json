@@ -1,4 +1,14 @@
 {
+  "publicationWrite": {
+    "waiting": "发布已提交，关闭面板不能撤销。若未收到结果，请重新打开分享面板并核对待确认操作。",
+    "hide": "隐藏面板，继续发布"
+  },
+  "memberLink": {
+    "open": "打开成员链接",
+    "input": "粘贴成员页提供的客户端链接，核对目标后再打开。",
+    "invalid": "成员链接无效，请重新从成员页复制客户端链接。",
+    "check": "核对目标"
+  },
   "stressHistory": {
     "similar": "配置匹配 · {name}（未确认计划归属）",
     "receipts": "这里只列本次会话和此设备已核对计划归属的已加载代理任务。其他历史可在任务记录中查看。",
@@ -38,6 +48,8 @@
     "private": "导出只写入所选文件，不会发布固定副本。外发前请检查地址和示例中的敏感内容。"
   },
   "onlineMaterials": {
+    "serverKey": "在线项目凭据需要管理员在控制服务单独挂载 32 字节的主密钥。普通文件附件无需此密钥。",
+    "serverKeyUnavailable": "项目凭据不可用。请管理员核对控制服务的主密钥、密钥标识和数据备份是否匹配，恢复后刷新。不要覆盖原凭据。",
     "noAccess": "无权查看项目材料。请联系项目管理员。",
     "noFileEdit": "仅有附件查看权限，无法上传、删除或修改项目默认路径。",
     "noCredentialEdit": "当前账号不能维护项目凭据。",
@@ -807,7 +819,7 @@
       "credential-unavailable": "凭据不可用，请检查绑定",
       "attachment-unavailable": "文件不可用，请检查项目材料绑定和相对路径。",
       "preparation-failed": "执行准备失败，任务未提交",
-      "result-persistence-failed":"结果持久化失败，完整输出不可用。","online-session-changed":"在线会话或项目已变化，请回到当前项目重新准备。","local-material-required":"所选材料仅在本机可用。请显式保存项目材料，或自行选择本机执行。","runtime-mismatch":"实际 Node / V8 / Core 或脚本 API 与受控兼容档位不符，目标请求未开始。","agent-unavailable":"此代理暂不可用，请检查接单、最近连接和配置应用状态。","script-admission-denied":"以下脚本 / 版本未获批准，请项目管理员批准：","version_conflict":"服务端项目版本已变化。请刷新并核对修改后重新保存。","save-before-running":"请先保存套件或工作流，避免执行旧内容。","debug-session-expired":"调试会话已过期。请显式新建调试会话后运行。","debug-session-scope-mismatch":"调试会话不属于当前服务器、项目、用户或代理。请显式新建会话。","debug-session-capacity-exceeded":"调试会话容量已满，请关闭不再使用的会话。","input-capacity-exceeded":"准备材料超出输入额度，请减少材料或联系管理员。","fixed-input-mismatch":"固定快照、材料版本或准备摘要不一致，请重新准备。","policy-mismatch":"运行参数与当前有效策略不符，请调整后重新准备。","result-capacity-exceeded":"结果超出归档预算，完整输出不可用。","execution-requires-https":"在线执行要求配置有效的 HTTPS 服务地址。","local-run-unavailable-no-backend-handoff":"本机运行已不可用；没有将它转交后端，也没有自动重跑。"},
+      "result-persistence-failed":"结果持久化失败，完整输出不可用。","online-session-changed":"在线会话或项目已变化，请回到当前项目重新准备。","local-material-required":"所选材料仅在本机可用。请显式保存项目材料，或自行选择本机执行。","runtime-mismatch":"实际 Node / V8 / Core 或脚本 API 与受控兼容档位不符，目标请求未开始。","agent-unavailable":"此代理暂不可用，请检查接单、最近连接和配置应用状态。","script-admission-denied":"本次运行的脚本版本未获批准，请联系项目管理员。","version_conflict":"服务端项目版本已变化。请刷新并核对修改后重新保存。","save-before-running":"请先保存套件或工作流，避免执行旧内容。","debug-session-expired":"调试会话已过期。请显式新建调试会话后运行。","debug-session-scope-mismatch":"调试会话不属于当前服务器、项目、用户或代理。请显式新建会话。","debug-session-capacity-exceeded":"调试会话容量已满，请关闭不再使用的会话。","input-capacity-exceeded":"准备材料超出输入额度，请减少材料或联系管理员。","fixed-input-mismatch":"固定快照、材料版本或准备摘要不一致，请重新准备。","policy-mismatch":"运行参数与当前有效策略不符，请调整后重新准备。","result-capacity-exceeded":"结果超出归档预算，完整输出不可用。","execution-requires-https":"在线执行要求配置有效的 HTTPS 服务地址。","local-run-unavailable-no-backend-handoff":"本机运行已不可用；没有将它转交后端，也没有自动重跑。"},
     "newSessionReady": "已新建调试会话，下次发送将使用新会话。"
   },
   "testingUi": {
@@ -911,6 +923,7 @@
     "unsaved": "未保存项",
     "count": "{n} 项未保存",
     "discard": "放弃对「{name}」的更改？",
+    "revisionCandidate": "版本恢复候选",
     "discardStale": "草稿已变化，请重新确认",
     "gvars": "全局变量",
     "gparams": "全局参数",
@@ -989,6 +1002,9 @@
     "verify": "核对保存结果",
     "dismiss": "关闭提示",
     "accessLost": "无法继续访问此项目。未保存的输入仍保留在当前会话。",
+    "recoveryMoved": "项目所属组已变化，旧位置的草稿已隔离。可返回项目列表继续处理其他项目。",
+    "recoveryAccess": "此项目已不可用或权限已降低。草稿仍保留在当前会话，权限恢复后请重新打开工作区。",
+    "recoveryUnverified": "暂时无法核对此项目，草稿仍保留在当前会话。请检查连接后重新打开工作区。",
     "identityChanged": "服务端项目身份已变化，请重新打开项目。未保存的输入仍保留在当前会话。",
     "contentUnavailable": "暂时无法读取服务器的最新内容，正在显示上一份可读取的版本。",
     "initialContentUnavailable": "暂时无法读取项目内容，请刷新后重试。",
@@ -1042,6 +1058,9 @@
     "rejected": {
       "session-expired": "保存期间登录已失效。请使用原账号核对。",
       "authorization": "当前账号缺少所需权限。",
+      "script-edit-required": "本次变更涉及脚本，需要脚本编辑权限。请保留草稿并联系项目管理员。",
+      "script-classification-disabled": "脚本分类服务未启用。当前账号没有脚本编辑权限，普通修改也需先启用分类服务才能保存。",
+      "script-classification-unavailable": "无法确认脚本是否变化。请管理员检查分类服务和项目结构，再保存草稿。",
       "removed": "项目已删除或无法访问。",
       "scope": "项目所属分组或工作区已变化。",
       "identity": "项目或资产身份已变化。",
@@ -2957,6 +2976,7 @@
   "collaboration": {
     "linkTools": {"unit": "授权期限单位", "days": "天", "hours": "小时", "minutes": "分钟", "ms": "毫秒", "identity": "成员 Mock 调用还需项目成员登录身份。", "regenerate": "本页没有密钥，重新生成会让旧密钥失效。", "copied": "已复制访问信息。", "copy": "复制访问信息", "owner": "责任人 #{id}"},
     "directory": {"unread": "尚未读取固定副本。", "loading": "正在加载…", "loaded": "本页暂无记录。", "denied": "无权查看。请联系项目管理员。", "failed": "读取失败，请重试。", "back": "上一页", "empty": "本页无匹配项，请修改筛选或翻页。", "filter": "在本页筛选", "all": "全部类型"},
+    "uploadOrigin": {"lookup":"在原设备打开对应本地项目的运行记录，重置筛选后将此指纹粘贴到搜索框。","matches":"本项目当前筛选内有 {count} 条匹配记录。若未找到，请核对工作区、项目和原件是否保留。","open":"核对成员上传记录","title":"项目 {project} · 成员上传记录 #{id}","scope":"这里显示上传的记录。本地原始报告保留在运行设备上。","denied":"当前账号无权读取该项目的历史记录。请返回固定副本或联系项目管理员。","unavailable":"成员上传记录不可用或与副本不匹配，请检查访问权限和留存期限。"},
     "origin": {"saved": "核对发布时定义", "current": "查看当前资产", "close": "返回固定副本", "old": "发布时项目版本 {version}", "new": "当前项目版本 {version}", "draft": "草稿", "published": "已发布", "deprecated": "已弃用", "renamed": "已改名", "unavailable": "定义版本不可用或与副本不匹配。请检查连接和版本留存。", "denied": "当前账号无权回查定义，请联系项目管理员。", "missing": "原接口已删除或无法定位，未打开同名接口。", "report": "此处的来源修订标识报告记录。没有已核对的定义版本时，不能据此定位当前接口。"},
     "readCopy": "阅读副本",
     "copyMember": "复制项目内链接",

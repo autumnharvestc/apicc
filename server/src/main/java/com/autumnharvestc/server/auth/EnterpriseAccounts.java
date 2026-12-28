@@ -136,6 +136,41 @@ class EnterpriseAccounts {
         sync(caller,new Sync(issuer,subject,bound==null?1:Math.incrementExact(bound.version()),active,groups,display));
     }
 
+    record Binding(String status,String provider,String label) {}
+
+    Binding binding(UserAccount user) {
+        return db.query("SELECT issuer,source_version,departed,manual_hold FROM external_identity WHERE user_id=?",(rs,n)->{
+            String issuer=rs.getString(1);
+            var source=config.choices().stream().filter(choice->config.source(choice.id())
+                    .map(entry->entry.issuer().toString().equals(issuer)).orElse(false)).findFirst().orElse(null);
+            String status=user.role()!=PlatformRole.USER ? "privileged" : config.requireOidc() ? "required"
+                    : rs.getLong(2)>0 || rs.getBoolean(3) || rs.getBoolean(4) ? "directory"
+                    : source==null ? "unavailable" : "allowed";
+            return new Binding(status,source==null?"":source.id(),source==null?"":source.label());
+        },user.id()).stream().findFirst().orElse(new Binding("none","",""));
+    }
+
+    @Transactional
+    public void unlink(UserAccount caller,TokenRecord device,String provider,LoginRequest credentials) {
+        lock();
+        var current=users.lockById(caller.id()).filter(user->!user.disabled() && user.role()==PlatformRole.USER
+                && user.username().equals(credentials.username())).orElseThrow(EnterpriseAccounts::invalid);
+        var selected=binding(current);
+        if (!"allowed".equals(selected.status()) || !provider.equals(selected.provider())
+                || tokens.findBrowser(device.tokenHash()).filter(token->current.id().equals(token.userId())).isEmpty()) throw invalid();
+        // This is the same password, account policy and MFA check used by a fresh local sign-in.
+        auth.confirm(credentials);
+        String issuer=config.source(provider).orElseThrow(EnterpriseAccounts::invalid).issuer().toString();
+        if (db.update("""
+                DELETE FROM external_identity WHERE user_id=? AND issuer=?
+                AND source_version=0 AND departed=false AND manual_hold=false
+                """,current.id(),issuer)!=1) throw conflict();
+        access.directoryMemberships(current,current.id(),Map.of());
+        db.update("UPDATE users SET state_revision=state_revision+1 WHERE id=?",current.id());
+        tokens.revokeAllByUser(current.id(),TokenRepo.Revocation.IDENTITY_CHANGED);
+        events.publishEvent(new IdentityAudit(current.id(),current.id(),"identity-unlinked","oidc","success"));
+    }
+
     Optional<EnterpriseIdentity> sourceOf(long user) {
         return db.query("SELECT issuer FROM external_identity WHERE user_id=? AND departed=false AND manual_hold=false",
                 (rs,i)->rs.getString(1),user).stream().findFirst().flatMap(config::byIssuer);

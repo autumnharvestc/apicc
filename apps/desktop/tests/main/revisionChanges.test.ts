@@ -159,3 +159,19 @@ it("ignores arbitrary workflow inputs but tracks the invoked flow and lifecycle"
   after.stressPlans=[];
   expect(()=>revisionDraft(after,before,target.key,"plan")).not.toThrow();
 });
+
+it("only exposes bounded, masked API description differences when explicitly requested", () => {
+  const { before, after, api } = setup();
+  const prefix = "shared paragraph ".repeat(200);
+  before.collections[0]!.apis[0]!.contract.metadata.description = prefix + "V-169-A\nAuthorization: Bearer old-private";
+  api.contract.metadata.description = prefix + "V-169-B\ntoken=next-private";
+  const field = (showDescriptions: boolean) => revisionChanges(before, after, { showDescriptions })
+    .find(item => item.asset === "api")!.fields.find(item => item.path === "metadata.description")!;
+  expect(field(false)).toMatchObject({ before:"•", after:"•" });
+  const compared = field(true);
+  expect(compared.before).toContain("V-169-A");
+  expect(compared.after).toContain("V-169-B");
+  expect(compared.description).toMatchObject({ omitted:true, masked:true });
+  expect(compared.before.length).toBeLessThan(430);
+  expect(JSON.stringify(compared)).not.toContain("private");
+});

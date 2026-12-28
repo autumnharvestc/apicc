@@ -28,11 +28,11 @@ public class IdentityController {
     private final AuthAttempts attempts;
     private final ApplicationEventPublisher events;
     private static final String PREFIX="/api/v1/auth/oidc/";
-    private static final String BINDING="apicc_oidc";
+    private static final String BINDING="apicc_oidc_";
     private record Desktop(String challenge,String state,int port) {
         URI callback(String result) {return URI.create("http://127.0.0.1:"+port+"/callback?state="+state+"&"+result);}
     }
-    private record Pending(String binding,String nonce,String verifier,Desktop desktop,String link,String issuer) {}
+    private record Pending(String binding,String nonce,String verifier,Desktop desktop,String link,String issuer,String browser) {}
     private record Ticket(EnterpriseAccounts.Subject identity,String challenge,String issuer) {}
     private final LoginExchanges exchanges;
 
@@ -84,6 +84,16 @@ public class IdentityController {
         return redirect(begin(req,resp,new Desktop(challenge,state,port),null));
     }
 
+    private String browserSession(HttpServletRequest req) {
+        String session=web.cookie(req);
+        return session==null ? null : secrets.sha256Hex(session);
+    }
+
+    private void bindingCookie(HttpServletRequest req,HttpServletResponse resp,String state,String value,int age) {
+        resp.addHeader("Set-Cookie",ResponseCookie.from(BINDING+state,value).httpOnly(true)
+                .secure(web.secure(req)).path(PREFIX+"callback").maxAge(age).sameSite("Lax").build().toString());
+    }
+
     private URI begin(HttpServletRequest req,HttpServletResponse resp,Desktop desktop,String link) {
         String source=Optional.ofNullable(req.getParameter("provider")).orElse("default");
         var selected=config.source(source).orElseThrow(IdentityController::denied);
@@ -91,24 +101,26 @@ public class IdentityController {
         var state=new State();
         var nonce=new Nonce();
         var verifier=new CodeVerifier();
-        var flow=new Pending(secrets.issue(),nonce.getValue(),verifier.getValue(),desktop,link,selected.issuer().toString());
+        var flow=new Pending(secrets.issue(),nonce.getValue(),verifier.getValue(),desktop,link,selected.issuer().toString(),desktop==null?browserSession(req):null);
         var url=provider.authorize(state,nonce,verifier);
         exchanges.put("pending",state.getValue(),flow,300);
         resp.setHeader("Cache-Control","no-store");
-        resp.addHeader("Set-Cookie",ResponseCookie.from(BINDING,flow.binding()).httpOnly(true)
-                .secure(web.secure(req)).path(PREFIX+"callback").maxAge(300).sameSite("Lax").build().toString());
+        bindingCookie(req,resp,state.getValue(),flow.binding(),300);
         return url;
     }
 
     @GetMapping({PREFIX+"callback",PREFIX+"callback/{source}"})
     public ResponseEntity<Void> callback(@PathVariable(required=false)String source,@RequestParam(required=false)String state,@RequestParam(required=false)String code,
             HttpServletRequest req,HttpServletResponse resp) {
+        if (state==null || !state.matches("[A-Za-z0-9_-]{1,256}")) return failure(null,false);
+        Cookie cookie=WebUtils.getCookie(req,BINDING+state);
+        if (cookie==null) return failure(null,false);
+        bindingCookie(req,resp,state,"",0);
         Pending flow=exchanges.take("pending",state,Pending.class);
-        Cookie cookie=WebUtils.getCookie(req,BINDING);
         var selected=config.source(source);
         if(flow==null || "default".equals(source) || selected.isEmpty()
                 || !flow.issuer().equals(selected.get().issuer().toString())
-                || (req.getParameter("iss")!=null && !flow.issuer().equals(req.getParameter("iss"))) || cookie==null || !cookie.getValue().equals(flow.binding()))
+                || (req.getParameter("iss")!=null && !flow.issuer().equals(req.getParameter("iss"))) || !cookie.getValue().equals(flow.binding()))
             return failure(null,false);
         try {
             if(code==null || code.length()>4096 || req.getParameter("error")!=null) throw denied();
@@ -118,7 +130,10 @@ public class IdentityController {
                 exchanges.put("desktop",ticket,new Ticket(identity,flow.desktop().challenge(),flow.issuer()),60);
                 return redirect(flow.desktop().callback("code="+ticket));
             }
-            if(flow.link()!=null && (web.cookie(req)==null || !flow.link().equals(secrets.sha256Hex(web.cookie(req))))) throw denied();
+            String browser=browserSession(req);
+            if (!Objects.equals(flow.browser(),browser) || flow.link()!=null && !flow.link().equals(browser)) throw denied();
+            var siblings=Arrays.stream(req.getCookies()).filter(c->c.getName().startsWith(BINDING)).map(Cookie::getValue).toList();
+            if (!exchanges.claimBrowser(flow.binding(),siblings)) throw denied();
             web.begin(accounts.login(flow.issuer(),identity,"web",flow.link()),req,resp);
             return redirect(URI.create("/login?identity=success"));
         } catch(Exception error) {
@@ -141,6 +156,35 @@ public class IdentityController {
             throw denied();
         resp.setHeader("Cache-Control","no-store");
         return accounts.login(ticket.issuer(),ticket.identity(),"desktop",null);
+    }
+
+    @GetMapping(PREFIX+"binding")
+    public ResponseEntity<EnterpriseAccounts.Binding> binding(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device,
+            @RequestAttribute(AuthFilter.ATTR_USER)UserAccount user,HttpServletRequest req) {
+        web.require(req);
+        if (!"web".equals(device.device())) throw denied();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(accounts.binding(user));
+    }
+
+    public record Unlink(@NotBlank @Size(max=32)String provider,@AssertTrue boolean confirmed,
+                         @Valid @NotNull LoginRequest credentials) {}
+
+    @PostMapping(PREFIX+"unlink")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void unlink(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device,
+            @RequestAttribute(AuthFilter.ATTR_USER)UserAccount user,@Valid @RequestBody Unlink input,HttpServletRequest req) {
+        web.require(req);
+        if (!"web".equals(device.device()) || !user.username().equals(input.credentials().username())) throw denied();
+        try {
+            attempts.attempt(req.getRemoteAddr(),user.username(),()->{
+                accounts.unlink(user,device,input.provider(),input.credentials());
+                return null;
+            });
+        } catch (ApiException error) {
+            events.publishEvent(new IdentityAudit(user.id(),user.id(),"identity-unlinked","oidc","denied"));
+            if ("invalid_credentials".equals(error.getCode())) throw denied();
+            throw error;
+        }
     }
 
     @PostMapping(PREFIX+"logout")

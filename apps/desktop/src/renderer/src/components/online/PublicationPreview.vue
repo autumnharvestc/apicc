@@ -104,7 +104,8 @@ function mockBody(values: readonly number[]) {
     </template>
 
     <div class="preview-foot">
-      <button class="btn-secondary" data-testid="cancel-preview" @click="action(() => collaboration.cancelPreview())">{{ t('collaboration.cancelPreview') }}</button>
+      <p v-if="collaboration.publishing" role="status" data-testid="publication-in-flight">{{ t("publicationWrite.waiting") }}</p>
+      <button class="btn-secondary" data-testid="cancel-preview" :disabled="collaboration.publishing" @click="action(() => collaboration.cancelPreview())">{{ t('collaboration.cancelPreview') }}</button>
     </div>
   </section>
 

@@ -142,6 +142,20 @@ export function projectRevisions(root:string,locator:RevisionLocator,assertDirec
       const project=ContractProjectSchema.parse({id:projectId,name:"",globals:{},stressPlans:plans});
       return (await recordProjectRevision(root,locator,project,lease,source)).map(({bytes,file,...metadata})=>metadata);
     },
+    /** The caller has already verified the committed files under this workspace
+     * lease. Repair only this missing append, never a later or unrelated head. */
+    async recordRestore(project: ContractProject, lease: Lease, previous: string, source: string) {
+      const { entries } = await openIndex(root,key,lease);
+      const digest = createProjectSnapshot(project).definitionRevision;
+      const head = entries[0];
+      if (head?.manifestHash === digest && head.source === "restore" && head.sourceRef === source) return head.version;
+      if (project.id !== projectId || !head?.checkpoint || head.version !== previous || head.manifestHash === digest)
+        throw Error("revision-conflict");
+      const [entry] = await recordProjectRevision(root,locator,project,lease,"restore",source);
+      if (!entry || entry.source !== "restore" || entry.sourceRef !== source || entry.manifestHash !== digest)
+        throw Error("revision-conflict");
+      return entry.version;
+    },
     // A full quota must not prevent releasing a previously pinned revision.
     // Never use this unobserved list as a write baseline.
     retained(){

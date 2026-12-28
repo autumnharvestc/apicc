@@ -7,6 +7,35 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it.each(['zh-CN', 'en'] as const)('shows distinct schedule and check identities when following an earlier check in %s', async language => {
+    const f = await mountSyncPanel(language, { transport(input) {
+      if (input.operation === 'checkStatus') return Promise.resolve({ formatVersion: 1, checkId: input.checkId, sourceId: source.id,
+        state: 'failed', candidateId: null, createdAtMs: 1793956009510, completedAtMs: 1793956009759, reasonCode: 'source-read-failed' });
+    } });
+    try {
+      f.store.activate(onlineScope);
+      await f.store.load();
+      await f.flush();
+      await f.store.readCheck(id(81));
+      await f.flush();
+      const earlier = f.wrapper.get('.sync-last-occurrence');
+      expect(earlier.text()).toContain(language === 'en' ? 'Occurrence ID' : '调度事件编号');
+      expect(earlier.text()).toContain(id(70));
+      expect(earlier.text()).toContain(id(71));
+      const current = () => f.wrapper.get('.sync-check-status').text();
+      expect(current()).toContain(language === 'en' ? 'Check ID' : '检查编号');
+      expect(current()).toContain(id(81));
+      expect(current()).not.toContain(id(71));
+      await earlier.get('button').trigger('click');
+      await f.flush();
+      expect(current()).toContain(id(71));
+      expect(current()).not.toContain(id(81));
+      await f.switchProject('other');
+      expect(f.wrapper.text()).not.toContain(id(71));
+      expect(f.wrapper.text()).not.toContain(id(70));
+    } finally { f.unmount(); }
+  });
+
   it('discards previous material metadata and never queries it after revocation', async () => {
     let reads=0, permitted=true;
     const panel=await mountSyncPanel('zh-CN',{transport(input) {
@@ -390,6 +419,29 @@ describe('readable synchronization panel', () => {
       expect(f.wrapper.text()).toContain('Unavailable'); const input = f.wrapper.get('input[type="url"]'); await input.setValue('https://source.test/revised.yaml'); await f.wrapper.get('form').trigger('submit'); await f.flush();
       expect(f.savedSources()).toHaveLength(1); expect(f.savedSources()[0]).toMatchObject({ operation: 'saveSource', expectedRevision: '1', source: { revision: '2', url: 'https://source.test/revised.yaml', schedule: { enabled: false } } });
       expect(f.store.selectedSource?.kind === 'url' && f.store.selectedSource.url).toBe('https://source.test/revised.yaml');
+    } finally { f.unmount(); }
+  });
+  it.each(["", "0 0 9 * * *"])("disables and resumes the saved schedule without submitting draft %s",async expression=>{
+    const f=await mountSyncPanel("en");
+    try {
+      f.store.activate(onlineScope); await f.store.load(); await f.flush();
+      const expiry=f.wrapper.get<HTMLInputElement>('[data-testid=sync-until]');
+      const savedExpiry="2099-01-06T16:00:00Z";
+      await expiry.setValue(savedExpiry);
+      await f.wrapper.findAll('button').find(button=>button.text()==='Enable schedule')!.trigger('click');
+      await f.flush();
+      const saved = f.store.schedule!.rule.expression;
+      const input = f.wrapper.findAll('input').find(field=>field.element.value===saved)!;
+      await input.setValue(expression);
+      await expiry.setValue("2099-12-24T16:00:00Z");
+      await f.wrapper.get('[data-testid=sync-disable-saved]').trigger('click'); await f.flush();
+      expect(f.scheduleWrites()[1]).toMatchObject({enabled:false,rule:{expression:saved}});
+      expect(f.wrapper.get('[data-testid=sync-resume-saved]').text()).toContain("2099-01-06");
+      expect(input.element.value).toBe(expression);
+      await f.wrapper.get('[data-testid=sync-resume-saved]').trigger('click'); await f.flush();
+      expect(f.scheduleWrites()[2]).toMatchObject({enabled:true,rule:{expression:saved},validUntilUtc:savedExpiry});
+      expect(expiry.element.value).toBe("2099-12-24T16:00:00Z");
+      expect(input.element.value).toBe(expression);
     } finally { f.unmount(); }
   });
   it('consumes finite schedule facts and explicitly authorizes the current actor without guessing a next time', async () => {

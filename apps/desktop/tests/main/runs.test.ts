@@ -1,4 +1,5 @@
 import { rmSync, mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -124,6 +125,21 @@ const stressReport = {
 };
 
 describe("runs kind 判别", () => {
+  it("CO-06 indexes the same source as member upload even when the archive is indented, with verified scope only", () => {
+    const root=mkdtempSync(join(tmpdir(),"member-run-")),dir=join(root,".apicc","runs");
+    try {
+      const scope={workspaceId:IDS.workspace,groupId:IDS.groupOne,projectId:IDS.projectOne};
+      const value={...sample,projectId:scope.projectId};
+      mkdirSync(dir,{recursive:true});writeFileSync(join(dir,"run.json"),JSON.stringify(value,null,2));
+      expect(listRuns(dir)[0]).not.toHaveProperty("claimDigest");
+      expect(writeRunScope(root,"run.json",scope)).toBe(true);
+      const claimDigest=createHash("sha256").update(JSON.stringify(value)).digest("hex");
+      expect(listRuns(dir)[0]).toMatchObject({claimDigest,archiveProject:scope});
+      expect(listRuns(dir)[0]!.archiveDigest).not.toBe(claimDigest);
+      writeFileSync(join(dir,"run.json"),JSON.stringify({...value,total:3}));
+      expect(listRuns(dir)[0]).not.toHaveProperty("claimDigest");
+    } finally {rmSync(root,{recursive:true,force:true});}
+  });
   it.each(["collection", "stress"])("binds the listed %s detail to the exact group and unchanged report bytes", kind => {
     const root = mkdtempSync(join(tmpdir(), "record-proof-")), dir = join(root, ".apicc", "runs");
     mkdirSync(dir, { recursive: true });

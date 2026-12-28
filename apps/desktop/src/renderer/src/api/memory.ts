@@ -1230,6 +1230,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         projectId: result.projectId ?? result.suite?.projectId,
         archiveProject,
         archiveDigest: archiveProject ? onlineHash(JSON.stringify(result)) : undefined,
+        claimDigest: archiveProject ? onlineHash(JSON.stringify(result)) : undefined,
         file,
         collectionName: result.collectionName,
         startedAt: result.startedAt,

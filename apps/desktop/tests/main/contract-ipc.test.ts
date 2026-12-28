@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createProjectSnapshot, fileStorage, getSourceApiRevision, WorkflowSchema as CoreWorkflowSchema, type SecretStore } from "@apicc/core";
+import { createProjectSnapshot, projectRevisions, fileStorage, getSourceApiRevision, WorkflowSchema as CoreWorkflowSchema, type SecretStore } from "@apicc/core";
 import type { Importer } from "@apicc/core";
 import { parseIpcArgs } from "../../src/shared/ipc-contract.js";
 import type { OnlineClient } from "../../src/main/online/client.js";
@@ -1064,6 +1064,67 @@ describe("complete-locator IPC bridge", () => {
       expect((await deps.handle(IpcChannel.StressPlansGet,null,project,other.id))!.plan).toEqual(other.plan);
       expect((await session.localRevision({scope,operation:"list"})).entries).toHaveLength(5);
     } finally { await temporary.dispose(); }
+  });
+
+  it.each([
+    {copy:false,fail:false},{copy:false,fail:true},{copy:true,fail:false},{copy:true,fail:true},
+  ])("CO-12 keeps the committed library order when copying=$copy and retrying=$fail",async({copy,fail})=>{
+    const temporary=await makeTempRoot();
+    try{
+      await persistWorkspace(temporary.path,makeWorkspace());
+      let appends=0;
+      const session=createSession({revisionStore:(...args)=>{
+        const history=projectRevisions(...args);
+        return {...history,async recordRestore(...input:Parameters<typeof history.recordRestore>){
+          appends++;
+          if(fail && appends===1)throw new Error("synthetic history failure");
+          return history.recordRestore(...input);
+        }};
+      }});
+      await session.open(temporary.path);
+      const deps=createIpcDeps({session,pickDirectory:async()=>"",saveFile:async()=>""});
+      const project=locators().project;
+      const scope={kind:"local" as const,root:session.root!,locator:project,library:true as const};
+      const {StressPlanSchema}=await import("@apicc/core");
+      const plan=StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId:IDS.workflow},
+        load:{kind:"constant-vus",vus:1},termination:{maxIterations:1}});
+      const b=await deps.handle(IpcChannel.StressPlansSave,null,project,{name:"B",plan});
+      await new Promise(resolve=>setTimeout(resolve,20));
+      const a=await deps.handle(IpcChannel.StressPlansSave,null,project,{name:"A",plan});
+      const draft=(await session.localRevision({scope,operation:"read",version:"3"})).project!;
+      expect(draft.stressPlans?.map(row=>row.id)).toEqual([a.id,b.id]);
+      const changed={...b,name:copy?"C":"B restored",id:copy?uuid(864):b.id};
+      draft.stressPlans=copy?[a,b,changed]:[a,changed];
+      await new Promise(resolve=>setTimeout(resolve,20));
+      const response=await session.localRevision({scope,operation:"restore",version:"2",expectedVersion:"3",
+        ...(copy?{planCopySource:b.id}:{}),draft});
+      const readPlans=()=>deps.handle(IpcChannel.StressPlansList,null,project);
+      const saved=await readPlans();
+      expect(saved.map(plan=>plan.id)).toEqual(copy?[changed.id,a.id,b.id]:[b.id,a.id]);
+      expect(response.project!.stressPlans).toEqual(saved);
+      expect(saved.find(row=>row.id===a.id)).toEqual(a);
+      expect(saved[0]!.updatedAt).toBeGreaterThan(a.updatedAt);
+      if(fail){
+        expect(response.version).toBeUndefined();
+        expect(response.pendingRestore).toMatchObject({previous:"3",source:"2"});
+        const pending=await session.localRevision({scope,operation:"list"});
+        expect(pending.pendingRestore).toEqual(response.pendingRestore);
+        expect(pending.entries).toHaveLength(3);
+        const retry=await session.localRevision({scope,operation:"recordRestore",manifestHash:response.pendingRestore!.manifestHash});
+        expect(retry.version).toBe("4");
+        expect(retry.project!.stressPlans).toEqual(saved);
+      }else expect(response.version).toBe("4");
+      expect(appends).toBe(fail?2:1);
+      for(let i=0;i<2;i++){
+        const list=await session.localRevision({scope,operation:"list"});
+        expect(list.pendingRestore).toBeUndefined();
+        expect(list.entries?.map(entry=>entry.source)).toEqual(["restore","edit","edit","observed"]);
+        expect(list.entries?.[0]?.sourceRef).toBe("2");
+      }
+      const archive=await session.localRevision({scope,operation:"read",version:"4"});
+      expect(archive.project!.stressPlans).toEqual(saved);
+      expect(await readPlans()).toEqual(saved);
+    }finally{await temporary.dispose();}
   });
 
   it("protects local library references from workflow deletion through both the list and the directory", async () => {

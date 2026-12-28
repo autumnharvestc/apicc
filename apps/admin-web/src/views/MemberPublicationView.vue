@@ -62,6 +62,18 @@ onUnmounted(() => { ++generation; document.removeEventListener('visibilitychange
         <a data-testid="member-desktop-copy" :href="launch('copy')">{{locale==='en'?'Open copy in desktop':'在客户端查看副本'}}</a>
         <a v-if="copy.source.kind==='document'" data-testid="member-desktop-current" :href="launch('current')">{{locale==='en'?'Locate current APIs':'在客户端定位当前接口'}}</a>
       </nav>
+      <details v-if="launch('copy')" class="desktop-fallback" data-testid="desktop-link-help">
+        <summary>{{ locale==='en' ? 'Desktop did not open?' : '客户端没有打开？' }}</summary>
+        <p>{{ locale==='en'
+          ? 'You can keep reading here. To open the same item in the desktop app, copy a link below. Sign in to the same server and project with this account, press Ctrl+K and choose Open member link.'
+          : '可以继续在这里阅读。若要在客户端打开，复制下方链接，用同一账号连接同一服务器和项目，按 Ctrl+K 选择“打开成员链接”。' }}</p>
+        <label>{{ locale==='en' ? 'Published copy' : '发布副本' }}
+          <input readonly :value="launch('copy')" @focus="($event.target as HTMLInputElement).select()" />
+        </label>
+        <label v-if="copy.source.kind==='document'">{{ locale==='en' ? 'Current APIs' : '当前接口' }}
+          <input readonly :value="launch('current')" @focus="($event.target as HTMLInputElement).select()" />
+        </label>
+      </details>
       <PublicationOrigin v-if="!grantId" :api="api" :scope="scope" :copy="copy" />
       <PublicationContent :artifact="copy.artifact" />
     </template>
@@ -74,6 +86,10 @@ onUnmounted(() => { ++generation; document.removeEventListener('visibilitychange
 <style scoped>
 .member-launch{display:flex;gap:1rem;flex-wrap:wrap;margin:.75rem 0}
 .member-launch a{color:#244ebc;text-underline-offset:.2em}
+.desktop-fallback{margin:.75rem 0;color:#3b4e66}
+.desktop-fallback summary{cursor:pointer}
+.desktop-fallback label{display:grid;gap:.25rem;margin-top:.5rem}
+.desktop-fallback input{width:100%;min-width:0;box-sizing:border-box;padding:.5rem;user-select:all}
 .member-reader{margin:0 auto;padding:clamp(1rem,4vw,3rem);max-width:74rem;line-height:1.6;background:white;color:#22324a;overflow-wrap:anywhere}
 header{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
 h1{font-size:1.1rem;color:#3d526e;margin:0}

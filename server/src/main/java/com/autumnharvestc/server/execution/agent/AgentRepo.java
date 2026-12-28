@@ -53,6 +53,8 @@ public class AgentRepo {
     public List<String> associated(long project) { return jdbc.query("SELECT agent_id FROM execution_project_agents WHERE project_id=? ORDER BY agent_id",(r,n)->String.valueOf(r.getLong(1)),project); }
     public String defaultAgent(long project) { return jdbc.query("SELECT default_agent_id FROM execution_project_settings WHERE project_id=?",(r,n)->r.getString(1),project).stream().filter(Objects::nonNull).findFirst().orElse(null); }
     public long count(String sql,Object... values) { return Objects.requireNonNull(jdbc.queryForObject(sql,Long.class,values)); }
+    public long inFlight(long agent) { return count("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND state IN ('queued','preparing','running')",agent); }
+    public long pendingReports(long agent) { return count("SELECT COUNT(*) FROM execution_jobs WHERE agent_id=? AND state='ended' AND report_state='pending'",agent); }
     public Config config(String type,long scope) {
         return jdbc.query("SELECT version,config_json,applied_version,pending_fields_json,restart_fields_json FROM execution_configs WHERE scope_type=? AND scope_id=?",(r,n)->new Config(r.getLong(1),decode(r.getString(2),new TypeReference<Map<String,Object>>(){}),r.getLong(3),decode(r.getString(4),new TypeReference<List<String>>(){}),decode(r.getString(5),new TypeReference<List<String>>(){})),type,scope).stream().findFirst().orElse(new Config(0,Map.of(),0,List.of(),List.of()));
     }

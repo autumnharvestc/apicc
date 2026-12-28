@@ -22,7 +22,9 @@ class LocalIdentityController {
     }
     record Address(@NotBlank @Email @Size(max=254)String email) {}
     record Recovery(@NotBlank @Size(max=32)String username) {}
-    record Code(@NotBlank @Pattern(regexp="[0-9]{6}")String code) {}
+    record Attempt(@NotBlank @Pattern(regexp="[a-f0-9]{64}")String attemptId) {}
+    record Code(@NotBlank @Pattern(regexp="[a-f0-9]{64}")String attemptId,
+                @NotBlank @Pattern(regexp="[0-9]{6}")String code) {}
 
     @PostMapping("/admin/users/{id}/activation/email")
     @Transactional
@@ -51,25 +53,31 @@ class LocalIdentityController {
 
     @PostMapping("/auth/mfa/start")
     @Transactional
-    public Map<String,String> start(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount user,
+    public LocalFactors.Enrollment start(@RequestAttribute(AuthFilter.ATTR_USER)UserAccount user,
                 @RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device,@RequestBody @Valid LoginRequest input,HttpServletRequest req) {
         revalidate(user,device,input,req);
-        return Map.of("secret",factors.enroll(user.id(),device.sessionId()));
+        return factors.enroll(user.id(),device.sessionId());
     }
 
     @PostMapping("/auth/mfa/confirm")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void finish(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device,@RequestBody @Valid Code input,HttpServletRequest req) {
         attempts.attempt(req.getRemoteAddr(),"mfa:"+device.userId(),()->{
-            factors.finish(device.userId(),device.sessionId(),input.code());
+            factors.finish(device.userId(),device.sessionId(),input.attemptId(),input.code());
             return null;
         });
     }
 
+    @GetMapping("/auth/mfa/pending")
+    ResponseEntity<Map<String,String>> pending(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("attemptId",factors.pendingId(device.userId(),device.sessionId())));
+    }
+
     @PostMapping("/auth/mfa/cancel")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void cancel(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device) {
-        factors.cancel(device.userId(),device.sessionId());
+    void cancel(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device,@RequestBody @Valid Attempt input) {
+        factors.cancel(device.userId(),device.sessionId(),input.attemptId());
     }
 
     @PostMapping("/admin/users/{id}/mfa/recover")

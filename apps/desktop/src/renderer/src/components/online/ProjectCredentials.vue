@@ -26,6 +26,9 @@ defineExpose({ back, dirty: computed(() => !!editor.value?.dirty), saving: compu
 <template>
   <section class="project-credentials">
     <h3>{{ t("onlineMaterials.credential") }}</h3>
+    <p v-if="!edited && (rows.some(row => row.status === 'unavailable') || !readOnly)" role="note">
+      {{ t(rows.some(row => row.status === "unavailable") ? "onlineMaterials.serverKeyUnavailable" : "onlineMaterials.serverKey") }}
+    </p>
     <template v-if="edited">
       <header><strong>{{ edited.refId }}</strong><button class="ghost" type="button" :disabled="editor?.saving" @click="back">{{ t("onlineMaterials.back") }}</button></header>
       <CredentialEditor ref="editor" :api="adapter.projectCredentials" :locator="adapter.locator()" :project-credential="edited"

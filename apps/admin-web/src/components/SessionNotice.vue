@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import { consumeMemberTarget, loginTarget } from '../router/memberPublication.js';
 import type {SessionStore} from '../stores/session.js';
 const props=defineProps<{session:SessionStore}>();
 const router=useRouter();
@@ -9,8 +10,11 @@ const { t }=useI18n({useScope:'local',messages:{
  en:{retry:'Session verification failed. Access is paused.',switched:'The account changed or signed out in another tab.',localOnly:'Signed out here. Server revocation could not be confirmed.',signedOut:'Signed out',check:'Check session'}
 }});
 async function resume(){
+ const from = router.currentRoute.value;
  await props.session.initialize();
- if(props.session.isAuthenticated) await router.replace({name:'workspaces'});
+ if (!props.session.isAuthenticated || from !== router.currentRoute.value) return;
+ consumeMemberTarget();
+ await router.replace(loginTarget(router, from.name === 'login' ? from.query.redirect : from.fullPath));
 }
 </script>
 <template>

@@ -48,7 +48,7 @@ class ArtifactApiTest extends ArtifactHttpFixture {
         var f=fixture();reportControl(f);
         rejects("source_scope_mismatch",()->sources.report(f.owner().account(),f.workspace(),f.other(),f.job(),SOURCE_LIMIT));
     }
-    @ParameterizedTest @CsvSource({"pending,source_report_pending","expired,source_report_expired"})
+    @ParameterizedTest @CsvSource({"pending,source_report_pending","expired,source_report_expired","none,source_report_missing"})
     void reportStateRejectsUnavailableSource(String state,String code)throws Exception {
         var f=fixture();reportControl(f);jdbc.update("UPDATE execution_jobs SET report_state=? WHERE id=?",state,Long.valueOf(f.job()));
         rejects(code,()->sources.report(f.owner().account(),f.workspace(),f.project(),f.job(),SOURCE_LIMIT));

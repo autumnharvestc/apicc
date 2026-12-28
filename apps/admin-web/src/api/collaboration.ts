@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AdminClient } from './client.js';
 import {
   PublicationOriginSchema, PublicationSnapshotSchema, PublicationAssetsSchema, CollaborationPolicySchema, CollaborationPublicationsSchema, CollaborationPublicationSchema,
-  CollaborationGrantsSchema, CollaborationGrantSchema, CollaborationAuditSchema,
+  CollaborationGrantsSchema, CollaborationGrantSchema, CollaborationAuditSchema, CollaborationHistoryBodySchema,
   CollaborationMockLogsSchema, ProjectCollaborationAccessSchema, CollaborationCapabilitySchema,
   CollaborationCreateGrantSchema,GrantOperationSchema,
 } from '@apicc/execution/client/collaboration';
@@ -60,6 +60,7 @@ export function createCollaborationApi(client:AdminClient){
     projectUsage:(s:AccessScope)=>request('GET',project(s)+'/usage',usage),
     publications:(s:AccessScope,q:MetadataQuery={})=>request('GET',`${project(s)}/publications`,CollaborationPublicationsSchema,undefined,{...q,summary:"1"}),
     publicationOrigin:(s:AccessScope,id:string) => request('GET', project(s)+'/publications/'+e(id)+'/origin', PublicationOriginSchema),
+    memberUpload:(s:AccessScope,id:string) => request('GET', project(s)+'/history/'+e(id), CollaborationHistoryBodySchema, undefined, {source:'member-history'}),
     publicationSnapshot:(s:AccessScope,id:string) => request('GET', accessPath(s)+'/execution-snapshots/'+e(id), PublicationSnapshotSchema),
     sourceAssets:(s: AccessScope, version?: string) => {
       const suffix = version === undefined ? '/assets' : '/revisions/' + z.string().regex(/^[1-9][0-9]{0,18}$/).parse(version);

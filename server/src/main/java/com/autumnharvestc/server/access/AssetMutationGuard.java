@@ -33,7 +33,7 @@ public class AssetMutationGuard {
     public void requireCommit(UserAccount caller,long ws,long project,Classification classification) {
         var current=access.resolve(caller.id(),ws,project);
         if(current.effectiveRole().isEmpty()||current.effectiveRole().get()==Role.VIEWER)throw denied("当前账号、成员或项目编辑权限已失效");
-        if(!classification.summary().equals("script-unchanged")&&!current.capabilities().contains(Capability.SCRIPT_EDIT))throw denied("当前脚本编辑权限已失效，无法提交本次资产变更");
+        if(!classification.summary().equals("script-unchanged")&&!current.capabilities().contains(Capability.SCRIPT_EDIT))throw new ApiException.EditDenied("script-edit-required","当前脚本编辑权限已失效，无法提交本次资产变更");
     }
     public Classification classify(UserAccount caller,long ws,long project,JsonNode beforeFiles,JsonNode afterFiles,List<String> changedPaths) {
         return classify(caller,ws,project,beforeFiles,afterFiles,changedPaths,null);
@@ -41,7 +41,7 @@ public class AssetMutationGuard {
     public Classification classify(UserAccount caller,long ws,long project,JsonNode beforeFiles,JsonNode afterFiles,List<String> changedPaths,String initialContractProjectId) {
         boolean scripts=access.resolve(caller.id(),ws,project).capabilities().contains(Capability.SCRIPT_EDIT);
         if(!properties.isEnabled()) {
-            if(!scripts)throw denied("脚本分类服务未启用，无法确认本次资产变更不含脚本");
+            if(!scripts)throw new ApiException.EditDenied("script-classification-disabled","脚本分类服务未启用。当前账号不能编辑脚本，普通变更也需要先由分类服务核对。");
             WorkflowWriteGuard.check(beforeFiles, afterFiles);
             return new Classification("classification-disabled",List.copyOf(changedPaths));
         }
@@ -50,14 +50,14 @@ public class AssetMutationGuard {
         try {
             var result=runtime.call("classify-asset-mutation",payload,System.currentTimeMillis()+10_000,1_048_576);
             boolean changed=result.path("scriptChanged").booleanValue();
-            if(changed&&!scripts)throw denied("本次变更修改或删除脚本，需要业务权限：script.edit");
+            if(changed&&!scripts)throw new ApiException.EditDenied("script-edit-required","本次变更修改或删除脚本，需要业务权限：script.edit");
             var locations=new ArrayList<String>();result.path("locations").forEach(location->locations.add(location.textValue()));
             return new Classification(changed?"script-changed":"script-unchanged",List.copyOf(locations));
         } catch(CollaborationRuntimeClient.Failure failure) {
             if ("WORKFLOW_CHANGE_INVALID".equals(failure.code())) throw WorkflowWriteGuard.invalid();
             if(initialContractProjectId!=null&&"PUBLICATION_SOURCE_INVALID".equals(failure.code()))
                 throw new ApiException(HttpStatus.BAD_REQUEST,"invalid_project_assets","首次保存需要完整、有效的项目资产");
-            if(!scripts)throw denied("脚本分类不可用或项目布局无法解析，无法确认本次变更不含脚本");
+            if(!scripts)throw new ApiException.EditDenied("script-classification-unavailable","脚本分类不可用或项目布局无法解析，无法确认本次变更不含脚本");
             WorkflowWriteGuard.check(beforeFiles, afterFiles);
             return new Classification("classification-unavailable",List.copyOf(changedPaths));
         }

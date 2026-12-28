@@ -16,21 +16,29 @@ const props=defineProps<{
   blocked:boolean;
 }>();
 const emit=defineEmits<{locate:[id:string]}>();
-const {locale}=useI18n();
+const {locale,t}=useI18n();
 const text=(zh:string,en:string)=>locale.value.startsWith("zh")?zh:en;
 const target=shallowRef<ReturnType<typeof parseMemberTarget>>();
 const ready=computed(()=>!!target.value&&!!props.context&&!props.blocked&&matchesMemberTarget(target.value,props.context));
 const publication=shallowRef<CollaborationPublication>();
 const matches=shallowRef<{id:string;name:string;current?:string;location?:string}[]>([]);
 const busy=ref(false),issue=ref("");
+const editing=ref(false),input=ref(""),invalid=ref(false);
 let generation=0;
 function clear(){
   generation++;busy.value=false;publication.value=undefined;matches.value=[];issue.value="";
 }
-function close(){clear();target.value=undefined;}
+function close(){clear();target.value=undefined;editing.value=false;input.value="";invalid.value=false;}
+function pasteLink(){close(); editing.value=true;}
+function acceptLink(){
+  const parsed=parseMemberTarget(input.value.trim());
+  if(!parsed){invalid.value=true;return;}
+  close();target.value=parsed;
+}
+defineExpose({pasteLink});
 const stop=props.api.onMemberTarget?.(arg=>{
   const parsed=parseMemberTarget(arg);
-  if(parsed){clear();target.value=parsed;}
+  if(parsed){close();target.value=parsed;}
 });
 onBeforeUnmount(()=>{stop?.();clear();});
 watch(()=>[ready.value,props.version,props.context?.scope.groupId],clear,{flush:"sync"});
@@ -59,7 +67,9 @@ async function open(){
     if(!snapshot.project)throw Error("unavailable");
     const latest=OnlineProjectViewSchema.parse(await props.api.onlineExecution({operation:"assets",context}));
     if(ticket!==generation)return;
-    if(!latest.project||snapshot.project.id!==latest.project.id)throw Error("unavailable");
+    if(!latest.project || latest.assets.workspaceId!==context.scope.workspaceId || latest.assets.groupId!==context.scope.groupId
+      || latest.assets.projectId!==context.scope.projectId || latest.assets.contractProjectId!==latest.project.id
+      || snapshot.project.id!==latest.project.id)throw Error("unavailable");
     if(latest.assets.version!==props.version){
       issue.value=text("当前项目已有更新，请先刷新再定位。","Refresh this project before locating the latest API.");
       return;
@@ -81,9 +91,20 @@ function locate(id:string){
 }
 </script>
 <template>
+  <a-modal v-if="editing" open :title="t('memberLink.open')" :footer="null" @cancel="close">
+    <form class="member-link-form" @submit.prevent="acceptLink">
+      <label for="member-url">{{ t("memberLink.input") }}</label>
+      <input id="member-url" v-model="input" autofocus autocomplete="off" :spellcheck="false" placeholder="apicc://member/…"
+        :aria-invalid="invalid" @input="invalid=false" />
+      <p v-if="invalid" role="alert">{{ t("memberLink.invalid") }}</p>
+      <div><a-button @click="close">{{ text("取消","Cancel") }}</a-button>
+        <a-button type="primary" html-type="submit" :disabled="!input.trim()">{{ t("memberLink.check") }}</a-button></div>
+    </form>
+  </a-modal>
   <aside v-if="target&&!publication&&!blocked" data-testid="member-target" class="jump" role="status">
     <span v-if="issue">{{issue}}</span>
     <span v-else-if="!ready">{{text("请使用成员页的账号和服务器打开对应项目","Open the same project with the member account and server")}} · {{target.workspaceId}} / {{target.projectId}}</span>
+    <span v-else>{{ text("项目","Project") }} #{{ target.projectId }} · {{ text("发布副本","Publication") }} #{{ target.publicationId }}</span>
     <a-button v-if="ready" type="primary" data-testid="member-open" :loading="busy" @click="open">
       {{target.destination==="copy"?text("查看成员副本","View member copy"):text("定位当前接口","Find current APIs")}}
     </a-button>
@@ -107,6 +128,9 @@ function locate(id:string){
   </a-modal>
 </template>
 <style scoped>
+.member-link-form{display:grid;gap:10px}
+.member-link-form input{padding:8px;min-width:0;border:1px solid var(--border);color:inherit;background:transparent}
+.member-link-form div{display:flex;gap:8px;justify-content:flex-end}
 .jump{position:fixed;bottom:42px;right:18px;z-index:1050;display:flex;align-items:center;gap:10px;padding:12px;background:var(--panel,#fff);box-shadow:0 3px 14px #16335022;border:1px solid var(--border);border-radius:8px}
 .reader{max-height:66vh;overflow:auto;overflow-wrap:anywhere}
 .match{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:10px;border-bottom:1px solid var(--border);align-items:center}

@@ -606,11 +606,13 @@ ALTER TABLE execution_debug_sessions ADD COLUMN IF NOT EXISTS server_id VARCHAR(
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS runtime_session_id VARCHAR(512);
 -- Result transfer is independent of execution release; no hash is not proof of no pending result.
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS report_state VARCHAR(16) NOT NULL DEFAULT 'none';
+-- An isolated runner's completion digest remains evidence. It must not reopen the transfer at restart.
+ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS report_abandoned BOOLEAN NOT NULL DEFAULT FALSE;
 -- Unknown historical archive times are conservatively anchored by the bounded cleanup consumer.
 ALTER TABLE execution_jobs ADD COLUMN IF NOT EXISTS report_retained_at TIMESTAMP WITH TIME ZONE;
 CREATE INDEX IF NOT EXISTS execution_result_retention ON execution_jobs(report_state,project_id,report_retained_at);
 UPDATE execution_jobs SET report_state='archived' WHERE report_content IS NOT NULL AND report_state<>'archived';
-UPDATE execution_jobs SET report_state='pending' WHERE report_content IS NULL AND report_state='none'
+UPDATE execution_jobs SET report_state='pending' WHERE report_content IS NULL AND report_state='none' AND report_abandoned=FALSE
     AND (state IN ('preparing','running') OR report_hash IS NOT NULL);
 
 -- F7g synchronization side tables. CREATE IF NOT EXISTS is additive and preserves old projects/ACL/assets.

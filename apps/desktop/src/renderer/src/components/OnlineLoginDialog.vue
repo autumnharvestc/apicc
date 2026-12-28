@@ -244,19 +244,24 @@ function factorOwner(){
 }
 async function startFactor(password:string,otp?:string){
   const response=await props.apicc.onlineIdentity({...factorOwner(),action:"enroll",username:props.online.user!.username,password,otp});
-  if(Array.isArray(response))throw Error("identity-operation-failed");
-  return response.secret;
+  if(Array.isArray(response) || !response.secret)throw Error("identity-operation-failed");
+  return {secret:response.secret,attemptId:response.attemptId};
 }
-async function confirmFactor(code:string){
+async function pendingFactor(){
+  const response=await props.apicc.onlineIdentity({...factorOwner(),action:"pending"});
+  if(Array.isArray(response))throw Error("identity-operation-failed");
+  return response.attemptId;
+}
+async function confirmFactor(code:string,attemptId:string){
   if(props.tabs.tabs.some(tab=>tab.workspaceRef.kind==="online" && props.tabs.projectHasDrafts(tab.tabId))){
     formError.value=t("identity.drafts");throw Error("drafts");
   }
   const generation=formGeneration,owner=props.online.user;
-  await props.apicc.onlineIdentity({...factorOwner(),action:"confirm",code});
+  await props.apicc.onlineIdentity({...factorOwner(),action:"confirm",code,attemptId});
   if(generation===formGeneration && props.online.user===owner)await doLogout();
 }
-async function cancelFactor(){
-  if(props.online.user)await props.apicc.onlineIdentity({...factorOwner(),action:"abandon"});
+async function cancelFactor(attemptId:string){
+  if(props.online.user)await props.apicc.onlineIdentity({...factorOwner(),action:"abandon",attemptId});
 }
 async function updatePassword() {
   const action=secretAction.value;
@@ -462,7 +467,7 @@ function onLogoutCancel() {
           <a-button danger :disabled="securityBusy" @click="deviceAction={kind:'all',label:''}">{{t("identity.all")}}</a-button>
           <a-button v-if="currentDevice?.method==='oidc' && (currentDevice.providerLogout??providerLogout)" @click="deviceAction={kind:'provider',label:''}">{{t("identity.provider")}}</a-button>
         </div>
-        <FactorPanel v-if="showFactor" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" @close="showFactor=false"/>
+        <FactorPanel v-if="showFactor" :start="startFactor" :confirm="confirmFactor" :cancel="cancelFactor" :pending="pendingFactor" @close="showFactor=false"/>
         <div v-if="deviceAction">
           <p>{{t('identity.'+deviceAction.kind+'Help',{target:deviceAction.label})}}</p>
           <a-button danger :disabled="savingOnline || securityBusy" @click="confirmDevice">{{t('identity.'+deviceAction.kind)}}</a-button>

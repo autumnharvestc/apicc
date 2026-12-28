@@ -6,8 +6,371 @@ import { createCollaborationStore } from '../../../src/renderer/src/stores/colla
 import { context, port, publication, grant, server, source } from './collaboration-fixtures.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 enableAutoUnmount(afterEach);
+const receiptIntent = '40000000-0000-4000-8000-000000000312';
+async function pendingPublication(path: 'confirm' | 'auto' | 'reconcile' | 'directory', refusedByHost = false) {
+  const api = port(), store = createCollaborationStore(api);
+  await store.activate(context);
+  if (path === 'reconcile') {
+    store.pending = [{ command: 'publication', intentId: receiptIntent, target: 'b'.repeat(64), startedAt: 1970000000000 }];
+  } else {
+    await store.selectOnline({ title: 'Test', includeEvidence: false, source: { kind: 'server-report', jobId: '40' } });
+  }
+  const operation = path === 'reconcile' ? 'reconcile-publication' : 'confirm-publication';
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  api.override(async input => {
+    if (input.operation === (path === 'directory' ? 'publications' : operation)) {
+      await waiting;
+      if (refusedByHost) throw new Error('collaboration-source-changed');
+      if (path === 'auto' || path === 'reconcile') {
+        return { stage: 'publication-reconciled', receipt: { publicationIntentId: receiptIntent,
+          state: 'committed', publicationId: '41', candidateDigest: 'b'.repeat(64) } };
+      }
+    }
+    if (input.operation === 'read-publication') throw new Error('forbidden');
+  });
+  const pending = path === 'reconcile' ? store.reconcile('publication', receiptIntent) : store.confirmPublication();
+  await flushPromises();
+  expect(store.publishing).toBe(true);
+  expect(api.calls.at(-1)?.operation).toBe(path === 'directory' ? 'publications' : operation);
+  return { api, store, pending, finish, operation };
+}
+it.each([
+  ['confirm', 'visible'], ['auto', 'visible'], ['reconcile', 'visible'], ['directory', 'visible'],
+  ['confirm', 'hidden'], ['auto', 'hidden'], ['reconcile', 'hidden'],
+  ['confirm', 'host'], ['reconcile', 'host'],
+] as const)('CO-14 delayed %s cannot restore a forbidden receipt or body (%s)', async (path, mode) => {
+  const { api, store, pending, finish, operation } = await pendingPublication(path, mode === 'host');
+  await expect(store.readPublication('41')).rejects.toThrow('forbidden');
+  if (mode === 'hidden') await store.close();
+  finish();
+  if (mode === 'host') await expect(pending).rejects.toThrow('collaboration-source-changed');
+  else await pending;
+  await flushPromises();
+  expect.soft(store.result).toBeNull();
+  expect.soft(store.publication).toBeNull();
+  expect.soft(store.error).toBe('forbidden');
+  expect(store.publishing).toBe(false);
+  expect(store.busy).toBe(false);
+  if (mode === 'hidden') {
+    api.override(() => undefined);
+    await store.activate(context);
+    expect.soft(api.calls.filter(input => input.operation === 'read-publication')).toHaveLength(1);
+    expect.soft(store.result).toBeNull();
+  }
+  expect(api.calls.filter(input => input.operation === operation)).toHaveLength(1);
+});
+it.each(['confirm', 'reconcile'] as const)('CO-14 delayed %s keeps a receipt when only an unrelated publication is denied', async path => {
+  const { store, pending, finish } = await pendingPublication(path);
+  store.publications.push({ ...store.publications[0]!, id: '43' });
+  await expect(store.readPublication('43')).rejects.toThrow('forbidden');
+  finish(); await pending;
+  expect(store.result).toMatchObject(path === 'confirm'
+    ? { stage: 'published', publication: { id: '41' } }
+    : { stage: 'publication-reconciled', receipt: { publicationId: '41' } });
+});
+it.each(['confirm', 'reconcile'] as const)('CO-14 delayed %s cannot cross project activation even with the same publication number', async path => {
+  const { store, pending, finish } = await pendingPublication(path);
+  const other = { ...context, scope: { ...context.scope, projectId: '57' } };
+  await store.activate(other);
+  finish(); await pending;
+  expect(store.context).toEqual(other);
+  expect(store.result).toBeNull();
+  expect(store.publication).toBeNull();
+  expect(store.publications[0]?.id).toBe('41');
+});
+async function publishedPanel(withGrant: boolean) {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.selectLocal(context, source, 'Test');
+  await store.confirmUpload(); await store.confirmPublication();
+  expect(store.result?.stage).toBe('published');
+  if (withGrant) {
+    await store.loadGrants('41');
+    await store.createGrant('external', 60000, false);
+    expect(store.availableGrantId).toBe('42');
+  }
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('Selected safe report');
+  const click = async (id: string) => { await view.get('[data-testid=' + id + ']').trigger('click'); await flushPromises(); };
+  return { api, store, view, click };
+}
+it.each(['copy-member', 'read-publication'] as const)('CO-07 denies the displayed grant and fixed content after a forbidden %s', async operation => {
+  const { api, store, view, click } = await publishedPanel(true);
+  const row = store.grants[0]!;
+  expect(view.get('[data-testid=copy-grant]').attributes('disabled')).toBeUndefined();
+  api.override(input => { if (input.operation === operation) throw new Error('forbidden'); });
+  await click(operation);
+  expect(api.calls.at(-1)).toMatchObject({ operation, input: { publicationId: '41' } });
+  expect(store.error).toBe('forbidden');
+  expect.soft(view.find('[data-testid=fixed-content]').exists()).toBe(false);
+  expect.soft(store.publication).toBeNull();
+  expect.soft(store.result).toBeNull();
+  expect.soft(store.availableGrantId).toBe('');
+  expect.soft(store.grants).toHaveLength(0);
+  expect.soft(view.find('[data-testid=copy-grant]:enabled').exists()).toBe(false);
+  await store.grantCommand('copy', row);
+  expect(api.calls.filter(input => input.operation === 'copy-grant')).toHaveLength(0);
+});
+it.each(['copy-member', 'read-publication'] as const)('CO-14 removes the just-published receipt after a forbidden %s', async operation => {
+  const { api, store, view, click } = await publishedPanel(false);
+  expect(view.get('header .notice .mono').text()).toContain('41');
+  api.override(input => { if (input.operation === operation) throw new Error('forbidden'); });
+  await click(operation);
+  expect(store.error).toBe('forbidden');
+  expect.soft(store.publication).toBeNull();
+  expect.soft(view.find('header .notice .mono').exists()).toBe(false);
+  expect(store.result).toBeNull();
+});
+it('CO-07 does not restore a denied publication from its delayed grants request', async () => {
+  const { api, store, click } = await publishedPanel(false);
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  api.override(input => {
+    if (input.operation === 'grants') return pending;
+    if (input.operation === 'read-publication') throw new Error('forbidden');
+  });
+  await click('manage-grants');
+  expect(api.calls.slice(-2).map(input => input.operation)).toEqual(['grants', 'read-publication']);
+  expect(store.error).toBe('forbidden');
+  finish(); await flushPromises();
+  expect(store.grants).toHaveLength(0);
+  expect(store.grantConstraints).toBeNull();
+  expect(store.result).toBeNull();
+});
+it('CO-07 drops a late same-copy read after a member link denial and permits a new authorized read', async () => {
+  const { api, store, view, click } = await publishedPanel(true);
+  let reject!: (reason: Error) => void, finish!: () => void;
+  const denial = new Promise<void>((_, no) => { reject = no; });
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  api.override(input => input.operation === 'copy-member' ? denial : input.operation === 'read-publication' ? pending : undefined);
+  await click('copy-member');
+  await click('read-publication');
+  reject(new Error('forbidden')); await flushPromises();
+  finish(); await flushPromises();
+  expect(store.availableGrantId).toBe('');
+  expect(view.find('[data-testid=fixed-content]').exists()).toBe(false);
+  api.override(() => undefined);
+  await click('read-publication');
+  expect(store.publication?.id).toBe('41');
+  expect(store.availableGrantId).toBe('');
+});
+it('CO-07 does not clear a different publication or its key on a delayed member link refusal', async () => {
+  const { api, store, click } = await publishedPanel(false);
+  let reject!: (reason: Error) => void;
+  const denial = new Promise<void>((_, no) => { reject = no; });
+  api.override(input => {
+    if (input.operation === 'copy-member') return denial;
+    if (input.operation === 'read-publication') return { stage: 'publication', publication: { ...publication(), id: '43' } };
+    if (input.operation === 'create-grant') return { stage: 'grant', grant: { ...grant(), publicationId: '43', id: '44' }, keyAvailable: true };
+  });
+  await click('copy-member');
+  store.publications.push({ ...store.publications[0]!, id: '43' });
+  await store.readPublication('43'); await store.loadGrants('43'); await store.createGrant('external', 60000, false);
+  expect(store.availableGrantId).toBe('44');
+  reject(new Error('forbidden')); await flushPromises();
+  expect(store.publication?.id).toBe('43');
+  expect(store.availableGrantId).toBe('44');
+  expect(store.result).toMatchObject({ stage: 'grant', grant: { id: '44' } });
+  expect(store.error).toBe('');
+});
+async function memberUploadPanel() {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  i18n.global.locale.value = 'zh-CN';
+  await store.activate(context);
+  const copy = publication();
+  store.publication = { ...copy, source: { ...copy.source, kind: 'member-history', uploadId: '122' } };
+  const view = mount(CollaborationPanel, { attachTo: document.body, props: { collaboration: store }, global: { plugins: [i18n] } });
+  const click = async (id: string) => { await view.get('[data-testid=' + id + ']').trigger('click'); await flushPromises(); };
+  return { api, store, view, click };
+}
+it.each([
+  ['run', 'b'.repeat(64), true], ['run', 'short', false], ['stress', 'b'.repeat(64), false],
+] as const)('CO-06 exposes a local lookup only for a run with a complete digest (%s, %s)', async (category, digest, expected) => {
+  const { api, store, view, click } = await memberUploadPanel();
+  const copy = publication(), artifact = copy.artifact;
+  if (artifact.kind !== 'report') throw new Error('fixture');
+  artifact.source.digest = digest;
+  artifact.report.sourceCategory = category;
+  if (category === 'run') delete artifact.report.stress;
+  store.publication = copy;
+  api.override(input => input.operation === 'read-history' ? { stage: 'history-body', history: { ...input.input, artifact } } : undefined);
+  await click('origin-upload');
+  const lookup = view.get('[data-testid=member-upload]').find('input[readonly]');
+  expect(lookup.exists()).toBe(expected);
+  if (expected) expect((lookup.element as HTMLInputElement).value).toBe('apicc-run:' + digest);
+});
+it.each(['open', 'pending'] as const)('CO-06 clears member upload (%s) after the history filter is forbidden', async state => {
+  const { api, store, view, click } = await memberUploadPanel();
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  api.override(input => {
+    if (input.operation === 'read-history' && state === 'pending') return waiting;
+    if (input.operation === 'history') throw new Error('forbidden');
+  });
+  await click('origin-upload');
+  expect(api.calls.at(-1)).toMatchObject({ operation: 'read-history', input: { id: '122' } });
+  if (state === 'open') expect(view.get('[data-testid=member-upload]').text()).toContain('122');
+  await click('history-filter');
+  expect(store.historyState).toBe('denied');
+  finish(); await flushPromises();
+  expect(view.find('[data-testid=member-upload]').exists()).toBe(false);
+  expect(store.history).toEqual([]);
+  expect(store.historyBody).toBeNull();
+  expect(store.historyCursor).toBeNull();
+  expect(store.publication?.id).toBe('41');
+});
+it.each(['open', 'pending'] as const)('CO-06 clears shared detail (%s) when reading the member upload is forbidden', async state => {
+  const { api, store, view, click } = await memberUploadPanel();
+  await click('history-next');
+  expect(store.historyParents).toHaveLength(1);
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  api.override(input => {
+    if (input.operation !== 'read-history') return;
+    if (input.input.id === '122') throw new Error('forbidden');
+    if (state === 'pending') return waiting;
+  });
+  await click('history-read');
+  expect(api.calls.at(-1)).toMatchObject({ operation: 'read-history', input: { id: '40' } });
+  if (state === 'open') expect(view.get('.history-detail').text()).toContain('Selected safe report');
+  await click('origin-upload');
+  finish(); await flushPromises();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('无权');
+  expect.soft(view.find('.history-detail').exists()).toBe(false);
+  expect.soft(store.historyBody).toBeNull();
+  expect.soft(store.history).toHaveLength(0);
+  expect.soft(store.historyParents).toEqual([]);
+  expect.soft(store.historyCursor).toBeNull();
+  expect(store.historyState).toBe('denied');
+});
+it('CO-06 drops the open upload when a history row is forbidden and allows a fresh history read', async () => {
+  const { api, store, view, click } = await memberUploadPanel();
+  await click('origin-upload');
+  expect(view.get('[data-testid=member-upload]').text()).toContain('122');
+  api.override(input => { if (input.operation === 'read-history') throw new Error('forbidden'); });
+  await click('history-read');
+  expect(view.find('[data-testid=member-upload]').exists()).toBe(false);
+  expect(store.historyState).toBe('denied');
+  expect(store.history).toEqual([]);
+  api.override(() => undefined);
+  await click('history-filter');
+  expect(store.historyState).toBe('loaded');
+  await click('history-read');
+  expect(view.get('.history-detail').text()).toContain('Selected safe report');
+  expect(view.find('[data-testid=member-upload]').exists()).toBe(false);
+});
+it.each(['revoke', 'rotate'] as const)('C14 disables grant copy after a forbidden %s', async command => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.activate(context);
+  await store.loadGrants('41');
+  await store.createGrant('external', 60000, false);
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  const copy = view.get('[data-testid=copy-grant]');
+  expect(copy.attributes('disabled')).toBeUndefined();
+  expect(store.availableGrantId).toBe('42');
+  api.override(input => { if (input.operation === command + '-grant') throw new Error('forbidden'); });
+  await view.get('[data-testid=' + command + '-grant]').trigger('click'); await flushPromises();
+  document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises();
+  expect(api.calls.at(-1)).toMatchObject({ operation: command + '-grant', input: { grantId: '42' } });
+  expect(store.error).toBe('forbidden');
+  expect.soft(store.availableGrantId).toBe('');
+  expect.soft(copy.attributes('disabled')).toBeDefined();
+  await copy.trigger('click'); await flushPromises();
+  await store.grantCommand('copy', store.grants[0]!);
+  expect(api.calls.filter(row => row.operation === 'copy-grant')).toHaveLength(0);
+});
+it('CO-14 removes a restored receipt when the next directory read is forbidden', async () => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.activate(context);
+  await store.selectOnline({ title: 'Test', includeEvidence: false, source: { kind: 'server-report', jobId: '40' } });
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  api.override(input => input.operation === 'confirm-publication' ? waiting : undefined);
+  const submitting = store.confirmPublication();
+  await store.close(); finish(); await submitting;
+  expect(store.result).toBeNull();
+  await store.activate(context);
+  expect(api.calls.filter(row => row.operation === 'read-publication')).toHaveLength(1);
+  expect(store.result?.stage).toBe('published');
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  expect(view.get('header .notice .mono').text()).toContain('41');
+  api.override(input => { if (input.operation === 'publications') throw new Error('forbidden'); });
+  await view.get('[data-testid=load-publications]').trigger('click'); await flushPromises();
+  expect(store.publicationState).toBe('denied');
+  expect.soft(view.find('header .notice .mono').exists()).toBe(false);
+  expect(store.result).toBeNull();
+});
+it('CO-14 clears the receipt when the first access check after a local publication is forbidden', async () => {
+  const api = port(), store = createCollaborationStore(api);
+  await store.selectLocal(context, source, 'Test');
+  await store.confirmUpload();
+  api.override(input => { if (input.operation === 'access') throw new Error('forbidden'); });
+  await store.confirmPublication();
+  expect(store.error).toBe('forbidden');
+  expect(store.result).toBeNull();
+  expect(store.publication).toBeNull();
+  expect(api.calls.map(row => row.operation)).toEqual(['preview-local', 'confirm-upload', 'confirm-publication', 'access']);
+});
+it.each(['access', 'publications', 'downgrade'] as const)('CO-14 removes the published copy and receipt after %s refusal or permission change', async reason => {
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  store.visible = true;
+  await store.selectLocal(context, source, 'Test');
+  await store.confirmUpload(); await store.confirmPublication();
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } });
+  expect(store.result?.stage).toBe('published');
+  expect(view.get('header .notice .mono').text()).toContain('41');
+  api.override(input => {
+    if (input.operation === reason) throw new Error('forbidden');
+    if (reason === 'downgrade' && input.operation === 'access') {
+      return { stage: 'access', access: { ...store.access!, effectiveRole: 'VIEWER', capabilities: ['history.read'] } };
+    }
+  });
+  await view.get('[data-testid=load-publications]').trigger('click'); await flushPromises();
+  expect(store.publication).toBeNull();
+  expect.soft(view.find('header .notice .mono').exists()).toBe(false);
+  expect(store.result).toBeNull();
+  expect(api.calls.filter(row => row.operation === 'confirm-publication')).toHaveLength(1);
+});
+it('CO-06 reopens a member upload outside the current history page and keeps the list unchanged', async () => {
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();
+  i18n.global.locale.value = 'zh-CN';
+  await store.activate(context);await store.loadHistory();
+  const copy=publication();
+  store.publication={...copy,source:{...copy.source,kind:'member-history',uploadId:'122'}};
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  const open=async()=>{await view.get('[data-testid=origin-upload]').trigger('click');await flushPromises();};
+  await open();
+  expect(api.calls.at(-1)).toEqual({operation:'read-history',context,input:{source:'member-history',id:'122'}});
+  expect(view.get('[data-testid=member-upload]').text()).toContain('122');
+  expect(store.history.some(row=>row.id==='122')).toBe(false);expect(store.historyCursor).toBe('next');
+  await view.get('[data-testid=upload-back]').trigger('click');
+  expect(view.find('[data-testid=member-upload]').exists()).toBe(false);
+  api.override(input=>{if(input.operation==='read-history')throw new Error('forbidden');});
+  await open();
+  expect(view.get('[data-testid=fixed-content]').text()).toContain('无权');
+  expect(view.find('[data-testid=member-upload]').exists()).toBe(false);
+});
+it('rechecks selected grant download constraints and ends one-time copying when publications refresh',async()=>{
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();i18n.global.locale.value="zh-CN";
+  await store.activate(context); await store.loadPublications();
+  const result=await api.onlineCollaboration({operation:'grants',context,input:{publicationId:'41'}});
+  if(result.stage!=='grants')throw Error('fixture');
+  let allowed=true;
+  api.override(input=>input.operation==='grants'?{...result,page:{...result.page,
+    items:result.page.items.map(item=>({...item,downloadAllowed:true})),
+    constraints:{...result.page.constraints,externalDownloadAllowed:{source:'project',value:allowed}}}}:undefined);
+  await store.loadGrants("41");store.availableGrantId="42";
+  const view=mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
+  expect(view.get('[data-testid="grant-download-state"]').text()).toContain("当前策略允许下载");
+  allowed=false;await view.get('[data-testid="load-publications"]').trigger('click');await flushPromises();
+  const facts=view.get('[data-testid="grant-download-state"]').text();
+  expect(facts).toContain("授权原值允许下载");expect(facts).toContain("当前策略禁止下载");
+  expect(store.availableGrantId).toBe("");expect(store.grants[0]?.state).toBe("active");
+  i18n.global.locale.value="en";await flushPromises();
+  expect(view.get('[data-testid="grant-download-state"]').text()).toContain("Current policy prohibits downloads");
+});
 it.each([['create','online'],['rotate','local']] as const)('addendum N01 original %s pending survives same-context %s preview selection and can reconcile',async(command,selection)=>{
-  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();store.context=context;await store.loadPublications();await store.loadGrants('41');
+  const api=port(),store=createCollaborationStore(api),{i18n}=createI18nInstance();await store.activate(context);await store.loadGrants('41');
   let reject!:(error:Error)=>void;const waiting=new Promise<any>((_,no)=>{reject=no;});api.override(input=>input.operation===`${command}-grant`?waiting:undefined);
   const original=(command==='create'?store.createGrant('members',60000,false):store.grantCommand('rotate',store.grants[0]!)).catch(()=>{});
   await flushPromises();expect(store.grantBusy).toBe(true);expect(api.calls.filter(row=>row.operation===`${command}-grant`)).toHaveLength(1);
@@ -205,7 +568,11 @@ it('C13 shows individual queries for unresolved operations only and uses the sel
   expect(view.findAll('[data-testid=reconcile-publication]')).toHaveLength(1);
 });
 it('shows the publication operation receipt after a lost return without replaying publication', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.preview = server() as any; const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('Selected safe report');
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  await store.activate(context);
+  await store.selectOnline({ title: 'Test', includeEvidence: false, source: { kind: 'server-report', jobId: '40' } });
+  api.calls.length = 0;
+  const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('Selected safe report');
   api.override(input => input.operation === 'confirm-publication' ? { stage: 'publication-reconciled', receipt: { publicationIntentId: 'saved-intent', publicationId: '41', state: 'committed', candidateDigest: 'b'.repeat(64) } } : undefined); await store.confirmPublication(); await flushPromises(); expect(view.text()).toContain('Fixed copy committed'); expect(view.text()).toContain('41'); expect(api.calls.map(call => call.operation)).toEqual(['confirm-publication']);
 });
 it.each([['zh-CN', '版本', '报告副本', '外部可用开关'], ['en', 'Version', 'Report copy', 'External availability']] as const)('keeps %s saved publication metadata readable rather than raw enum rows', async (locale, version, kind, state) => {
@@ -232,7 +599,9 @@ it.each(['publications', 'grants'] as const)('offers bounded next-page managemen
   await view.get(`[data-testid="${kind}-next"]`).trigger('click'); await flushPromises(); expect(api.calls.at(-1)).toEqual({ operation: kind, context, input: { ...(kind === 'grants' ? { publicationId: '41' } : {}), cursor: 'next-management' } });
 });
 it('shows an explicit key-unavailable remedy after a real successful copy without exposing or retrying a secret', async () => {
-  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; await store.loadGrants('41'); const row = store.grants[0]!; await store.grantCommand('copy', row); expect(store.result?.stage).toBe('copied');
+  const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
+  store.context = context; await store.loadPublications(); await store.loadGrants('41'); await store.createGrant('external', 60000, false);
+  const row = store.grants[0]!; await store.grantCommand('copy', row); expect(store.result?.stage).toBe('copied');
   api.override(input => { if (input.operation === 'copy-grant') throw new Error('collaboration-key-unavailable'); }); await expect(store.grantCommand('copy', row)).rejects.toThrow('collaboration-key-unavailable');
   const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('42'); expect(view.text()).toContain('The key is not available; explicitly rotate to obtain a new key'); expect(api.calls.filter(call => call.operation === 'rotate-grant')).toEqual([]);
 });

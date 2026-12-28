@@ -3,6 +3,7 @@ import type { CollaborationStore } from '../../stores/collaboration.js';
 import { useI18n } from 'vue-i18n';
 import { ref, computed, watch, shallowRef, nextTick } from 'vue';
 import ConfirmDialog from '../ConfirmDialog.vue';
+import { grantDownloadFacts, describeGrantDownload } from '@apicc/execution/client/collaboration';
 import { FileTextOutlined, KeyOutlined, SafetyCertificateOutlined } from '@ant-design/icons-vue';
 import { collaborationTime as time, collaborationDuration as formatDuration } from './collaborationPresentation.js';
 import type { ContractProject } from '@apicc/core';
@@ -124,6 +125,40 @@ watch([() => props.collaboration.publication, () => props.saved?.revision], asyn
   if (active) currentRevision.value = latest ?? null;
 }, {immediate:true});
 const originError = ref(false);
+const upload = shallowRef<CollaborationStore['historyBody']>(null);
+const uploadLookup = computed(() => {
+  const artifact = upload.value?.artifact;
+  if (!artifact || !('report' in artifact) || artifact.report.sourceCategory !== 'run') return '';
+  return /^[a-f0-9]{64}$/.test(artifact.source.digest) ? 'apicc-run:' + artifact.source.digest : '';
+});
+const uploadStatus = ref<''|'busy'|'denied'|'unavailable'>('');
+let uploadRead = 0;
+function leaveUpload() {
+  ++uploadRead;
+  upload.value = null;
+  uploadStatus.value = '';
+}
+watch(() => [props.collaboration.publication, props.collaboration.context,
+  props.collaboration.access?.capabilities.includes('history.read')], leaveUpload, {flush:'sync'});
+watch(() => props.collaboration.historyGeneration, () => {
+  const showDenial = props.collaboration.historyState === 'denied' && (upload.value || uploadStatus.value);
+  leaveUpload();
+  if (showDenial) uploadStatus.value = 'denied';
+}, {flush:'sync'});
+async function readMemberUpload() {
+  if (uploadStatus.value === 'busy') return;
+  leaveUpload();
+  const token = uploadRead;
+  uploadStatus.value = 'busy';
+  try {
+    const result = await props.collaboration.readMemberUpload();
+    if (token !== uploadRead) return;
+    upload.value = result;
+    uploadStatus.value = result ? '' : 'unavailable';
+  } catch (error) {
+    if (token === uploadRead) uploadStatus.value = error instanceof Error && error.message === 'forbidden' ? 'denied' : 'unavailable';
+  }
+}
 watch(() => props.collaboration.publication, () => { originError.value = false; });
 async function inspectDefinition() {
   const copy = props.collaboration.publication;
@@ -266,7 +301,8 @@ function confirmGrantChange() {
           <template v-if="saved">
             <button v-for="kind in (['document','mock'] as const)" v-show="kind !== 'document' || !editingScope || !canManageKind(kind)" :disabled="!canManageKind(kind) || kind === 'document' && !project" :key="kind" class="btn-secondary" :data-testid="'preview-' + kind" @click="action(() => previewSaved(kind))">{{ t(kind === 'document' ? 'collaboration.chooseScope' : 'collaboration.previewKinds.' + kind) }}</button>
           </template>
-          <button v-if="collaboration.publications.length" data-testid="load-publications" class="btn-primary" @click="refreshCopies">{{ t('collaboration.publications') }}</button>
+          <button v-if="collaboration.publications.length" data-testid="load-publications" class="btn-primary" :disabled="collaboration.grantBusy" @click="refreshCopies">{{ t('collaboration.publications') }}</button>
+          <span v-if="collaboration.availableGrantId" role="status">{{ locale.startsWith("en") ? "Refreshing ends one-time link copying." : "刷新后将无法再次复制本次的一次性链接。" }}</span>
         </div>
       </div>
       <div v-if="collaboration.publications.length" class="table-scroll">
@@ -322,7 +358,21 @@ function confirmGrantChange() {
       <p v-else>{{ t('collaboration.origin.report') }}</p>
       <p v-if="originError" role="alert">{{ t('collaboration.origin.unavailable') }}</p>
       <button v-if="['document','server-report'].includes(collaboration.publication.source.kind)" type="button" data-testid="origin-saved" class="btn-secondary" @click="inspectDefinition">{{ t('collaboration.origin.saved') }}</button>
-      <CollaborationArtifact :artifact="collaboration.publication.artifact" />
+      <template v-if="['member-history','member-upload'].includes(collaboration.publication.source.kind)">
+        <button data-testid="origin-upload" type="button" class="btn-secondary" :disabled="uploadStatus==='busy'" @click="readMemberUpload">{{ t('collaboration.uploadOrigin.open') }}</button>
+        <button v-if="upload || uploadStatus" data-testid="upload-back" type="button" class="btn-ghost" @click="leaveUpload">{{ t('collaboration.origin.close') }}</button>
+        <p v-if="uploadStatus && uploadStatus!=='busy'" role="status">{{ t('collaboration.uploadOrigin.' + uploadStatus) }}</p>
+      </template>
+      <section v-if="upload" data-testid="member-upload">
+        <h4>{{ t('collaboration.uploadOrigin.title',{project:collaboration.context?.scope.projectId,id:upload.id}) }}</h4>
+        <p>{{ t('collaboration.uploadOrigin.scope') }}</p>
+        <label v-if="uploadLookup">
+          {{ t('collaboration.uploadOrigin.lookup') }}
+          <input readonly :value="uploadLookup" @focus="($event.target as HTMLInputElement).select()">
+        </label>
+        <CollaborationArtifact :artifact="upload.artifact" />
+      </section>
+      <CollaborationArtifact v-else :artifact="collaboration.publication.artifact" />
       <div class="card-tools">
         <button class="btn-secondary" data-testid="copy-member" @click="action(() => collaboration.copyMember())">{{ t('collaboration.copyMember') }}</button>
         <span v-if="collaboration.memberCopied" role="status">{{ t('collaboration.copiedMember') }}</span>
@@ -387,7 +437,12 @@ function confirmGrantChange() {
                 <p v-if="row.state !== 'active'" class="row-note">{{ t('collaboration.inactiveGrant') }}</p>
               </td>
               <td class="num">{{ time(row.expiresAt, locale) }}</td>
-              <td>{{ t(row.downloadAllowed ? 'collaboration.allowed' : 'collaboration.notAllowed') }}</td>
+              <td data-testid="grant-download-state">
+                {{ describeGrantDownload(grantDownloadFacts(row,!!selectedPublication?.enabled,collaboration.grantConstraints),locale.startsWith('en')) }}
+                <span v-if="grantDownloadFacts(row,!!selectedPublication?.enabled,collaboration.grantConstraints).source" class="row-note">
+                  {{ t('collaboration.sources.'+grantDownloadFacts(row,!!selectedPublication?.enabled,collaboration.grantConstraints).source) }}
+                </span>
+              </td>
               <td class="num-cell">{{ row.revision }}</td>
               <td class="action-cell">
                 <div class="row-actions">

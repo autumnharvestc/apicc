@@ -10,7 +10,7 @@ import type { OnlineSchedulePreparation } from '../../../shared/online/schedulin
 import { OnlineOriginalJobIdentitySchema } from '../../../shared/online/scheduling.js';
 export type OnlineRunPane = 'launch' | 'records' | 'schedules' | 'notifications';
 export type NotificationPosition = { eventId: string; scrollTop: number; pages: number; unavailable?: boolean };
-export type ScheduleEditorDraft = { context: OnlineExecutionContext; id: string; version: string | null; baseline: string; baselineValues?: Record<string, unknown>; values: Record<string, unknown>; rebase?: boolean; needsPreview?: boolean };
+export type ScheduleEditorDraft = { context: OnlineExecutionContext; id: string; version: string | null; baseline: string; baselineValues?: Record<string, unknown>; values: Record<string, unknown>; defaultsOnly?: boolean; rebase?: boolean; needsPreview?: boolean };
 type ProjectOwner = { baseUrl?: string; ownerId?: string; workspaceId: string; projectId: string };
 
 export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
@@ -20,7 +20,8 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
   let notificationGeneration = 0;
   let listSequence = 0;
   let optionsSequence = 0;
-  const mutations = new Map<string, object>();
+  type Mutation = { defaultsDraft?: string };
+  const mutations = new Map<string, Mutation>();
   const acknowledgedReads = new Set<string>();
   const editorDrafts = shallowReactive(new Map<string, ScheduleEditorDraft>());
   const key = (context: OnlineExecutionContext | null) => JSON.stringify(context);
@@ -31,6 +32,8 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
     writeEditorDraft(draft: ScheduleEditorDraft, dirty: boolean) {
       if (!store.visible || key(draft.context) !== key(store.context)) return;
       const id = JSON.stringify([draft.context, draft.id]);
+      // A later off/on is a new choice, even if it ends up checked again.
+      if (!dirty || draft.values.useProjectAttachments !== true) detachDefaults(draft.context, id);
       if (dirty) editorDrafts.set(id, plain({ ...draft, needsPreview: editorDrafts.get(id)?.needsPreview }));
       else editorDrafts.delete(id);
     },
@@ -52,10 +55,14 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       store.invalidatePreview();
     },
     recheckOptions: false,
-    discardEditorDraft(context: OnlineExecutionContext, id: string) { editorDrafts.delete(JSON.stringify([context, id])); },
+    discardEditorDraft(context: OnlineExecutionContext, id: string) {
+      const draftKey = JSON.stringify([context, id]);
+      detachDefaults(context, draftKey);
+      editorDrafts.delete(draftKey);
+    },
     draftNames(owner: ProjectOwner) { return [...editorDrafts.values()].filter(row => owns(row,owner)).map(row=>String(row.values.name || "")); },
     hasProjectDrafts(owner: ProjectOwner) { return [...editorDrafts.values()].some(row => owns(row, owner)); },
-    evictProjectDrafts(owner: ProjectOwner) { for (const [id, row] of editorDrafts) if (owns(row, owner)) editorDrafts.delete(id); },
+    evictProjectDrafts(owner: ProjectOwner) { for (const row of editorDrafts.values()) if (owns(row, owner)) store.discardEditorDraft(row.context, row.id); },
     clearEditorDrafts(preserveDrafts = false) { if (!preserveDrafts) editorDrafts.clear(); mutations.clear(); generation++; listSequence++; store.context = null; store.visible = false; store.selected = null; store.options = null; store.busy = false; },
     context: null as OnlineExecutionContext | null, visible: false, options: null as ScheduleOptions | null, items: [] as ScheduleView[], selected: null as ScheduleView | null, busy: false, error: '',
     previewResult: null as import('zod').z.infer<typeof SchedulePreviewSchema> | null,
@@ -246,14 +253,28 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       const token = generation; if (!current(token, context)) return;
       if (!store.options?.canManageSchedules) { store.error = 'schedule-permission-denied'; return; }
       const operation = beginMutation(context); if (!operation) return;
+      const draftKey = JSON.stringify([context, row.id]);
+      const submitted = editorDrafts.get(draftKey);
+      if (patch.refreshExecution && patch.execution && patch.execution === store.refreshCandidate?.preparation.execution &&
+          submitted?.version === row.version && submitted.values.useProjectAttachments === true) {
+        operation.defaultsDraft = draftKey;
+      }
       store.error = '';
       try {
         const result = ScheduleViewSchema.parse(await api.onlineScheduling({ operation: 'update', context, id: row.id, input: { ...plain(patch), expectedVersion: row.version } }));
         if (!mutationCurrent(context, operation)) return;
-        const draftKey = JSON.stringify([context, row.id]);
+        if (result.id !== row.id || result.workspaceId !== context.scope.workspaceId || result.projectId !== context.scope.projectId) throw Error('fixed-input-mismatch');
         const draft = editorDrafts.get(draftKey);
         if (commitForm) store.discardEditorDraft(context, row.id);
-        else if (draft && draft.version === row.version) editorDrafts.set(draftKey, { ...draft, version: result.version, rebase: true });
+        else if (draft && draft.version === row.version) {
+          // Refresh commits this attachment source only. Rebase unrelated edits onto the returned snapshot.
+          const consumed = operation.defaultsDraft === draftKey;
+          if (consumed && draft.defaultsOnly) store.discardEditorDraft(context, row.id);
+          else {
+            const values = consumed ? { ...draft.values, useProjectAttachments: false } : draft.values;
+            editorDrafts.set(draftKey, { ...draft, values, version: result.version, rebase: true });
+          }
+        }
         if (key(context) === key(store.context) && store.visible && store.selected?.id === row.id && store.selected.version === row.version) { listSequence++; store.selected = result; store.items = store.items.map(item => item.id === result.id ? result : item); store.refreshCandidate = null; }
       } catch (error) { if (current(token, context)) store.error = error instanceof Error ? error.message : String(error); }
       finally { finishMutation(context, operation); }
@@ -282,7 +303,8 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       const candidate = store.refreshCandidate; if (!candidate || candidate.id !== store.selected?.id || candidate.version !== store.selected.version) return;
       await store.update({ execution: candidate.preparation.execution, refreshExecution: true, enabled: false });
     },
-    async create(input: Omit<ScheduleSave, 'execution'>, preparation: OnlineSchedulePreparationInput) {
+    async create(input: Omit<ScheduleSave, 'execution'>, preparation: OnlineSchedulePreparationInput,
+      review?: (materials: ScheduleSave['execution']['materials']) => boolean) {
       if (store.requiresPreview) return;
       const context = plain(preparation.context); const token = generation;
       if (!current(token, context)) return;
@@ -293,6 +315,7 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
         const { context: _, ...prepareInput } = preparation;
         const prepared = OnlineSchedulePreparationSchema.parse(await api.onlineScheduling({ operation: 'prepare', context, input: prepareInput }));
         if (!current(token, context) || !mutationCurrent(context, operation)) return;
+        if (!store.options?.canManageSchedules || (review ? !review(prepared.execution.materials) : prepared.execution.materials.attachments.length > 0)) return;
         const result = ScheduleViewSchema.parse(await api.onlineScheduling({ operation: 'save', context, input: { ...input, execution: prepared.execution } }));
         if (!mutationCurrent(context, operation)) return;
         store.discardEditorDraft(context, '');
@@ -301,7 +324,11 @@ export function createOnlineSchedulesStore(api: OnlineSchedulingPort) {
       finally { finishMutation(context, operation); }
     },
   });
-  function beginMutation(context: OnlineExecutionContext) { const id = key(context); if (mutations.has(id)) return null; const operation = {}; mutations.set(id, operation); if (key(store.context) === id) store.busy = true; return operation; }
+  function detachDefaults(context: OnlineExecutionContext, draftKey: string) {
+    const operation = mutations.get(key(context));
+    if (operation?.defaultsDraft === draftKey) delete operation.defaultsDraft;
+  }
+  function beginMutation(context: OnlineExecutionContext) { const id = key(context); if (mutations.has(id)) return null; const operation: Mutation = {}; mutations.set(id, operation); if (key(store.context) === id) store.busy = true; return operation; }
   function mutationCurrent(context: OnlineExecutionContext, operation: object) { return mutations.get(key(context)) === operation; }
   function finishMutation(context: OnlineExecutionContext, operation: object) { if (mutationCurrent(context, operation)) mutations.delete(key(context)); if (key(context) === key(store.context)) store.busy = mutations.has(key(context)); }
   function owns(row: ScheduleEditorDraft, owner: ProjectOwner) {

@@ -53,6 +53,35 @@ class SyncScheduleLifecycleTest extends SyncScheduleHttpFixture {
         if(variant.equals("rotate"))credentials.put(actor,f.workspace(),f.project(),"headers",new CredentialWrite("1",value));else credentials.remove(actor,f.workspace(),f.project(),"headers","1");
         at("2026-11-05T02:00:00Z");assertThatCode(driver::tick).doesNotThrowAnyException();sourceRequest("GET",scheduleRoute(source),f.owner(),null).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false)).andExpect(jsonPath("$.pausedReasonCode").value("material-changed"));assertThat(sourceHostCalls()).isEqualTo(starts);
     }
+    @Test void disablingDoesNotDiscardTheLastAuthorizedExpiry() throws Exception {
+        var source=createUrlSource("/fast");
+        String deadline="2026-11-05T01:30:00Z";
+        sourceRequest("PUT",scheduleRoute(source),f.owner(),scheduleBody(source,"0",true).put("validUntilUtc",deadline))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.validUntilUtc").value(deadline));
+        var current=readSourceAsAdmin(source.path("id").asText());
+        sourceRequest("PUT",scheduleRoute(current),f.owner(),scheduleBody(current,"1",false))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
+            .andExpect(jsonPath("$.validUntilUtc").value(deadline));
+        sourceRequest("GET",scheduleRoute(current),f.owner(),null)
+            .andExpect(status().isOk()).andExpect(jsonPath("$.validUntilUtc").value(deadline));
+    }
+    @Test void disablingPreservesTheSavedRuleAndIgnoresUnsubmittedEdits() throws Exception {
+        var source=enabledHourlySource();
+        var disable=scheduleBody(source,"1",false);
+        var draft=source.path("schedule").path("rule").deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode)draft).put("expression","");
+        disable.set("rule",draft);
+        sourceRequest("PUT",scheduleRoute(source),f.owner(),disable)
+            .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
+            .andExpect(jsonPath("$.generation").value("2"));
+        var saved=readSourceAsAdmin(source.path("id").asText());
+        assertThat(saved.path("schedule").path("rule")).isEqualTo(source.path("schedule").path("rule"));
+        int calls=sourceHostCalls();
+        at("2026-11-05T01:00:00Z"); driver.tick();
+        assertThat(sourceHostCalls()).isEqualTo(calls);
+        var restored=authorize(saved,"2",f.owner());
+        assertThat(restored.path("rule")).isEqualTo(source.path("schedule").path("rule"));
+    }
     @Test void pausingCancelsOnlyTheScheduledCheckOwnedByThatGeneration() throws Exception {
         checkToCandidate(createUrlSource("/fast"));String barrier=java.util.UUID.randomUUID().toString();var source=createUrlSource("/blocked/"+barrier);authorize(source,"0",f.owner());source=readSourceAsAdmin(source.path("id").asText());at("2026-11-05T01:00:00Z");driver.tick();awaitNode("received-"+barrier);
         String id=jdbc.queryForObject("SELECT check_id FROM sync_occurrences WHERE project_id=?",String.class,Long.parseLong(f.project()));

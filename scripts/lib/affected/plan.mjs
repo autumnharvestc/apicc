@@ -68,7 +68,7 @@ function interactionPriorities(root, hosts, reserved) {
 }
 
 const infrastructure = /^(?:pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|Dockerfile.*|server\/pom\.xml|deploy\/)/;
-const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/docker-compose.yml',
+const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/docker-compose.yml','deploy/docker-compose.materials.yml',
   'deploy/k8s/secret.yaml', 'server/src/main/resources/application.yml']);
 
 // Project documentation can be read by packaged examples. Keep it in the plan.
@@ -210,6 +210,12 @@ export function jobs(p,preparationOnly=false) {
   const pnpm = (pkg, cmd) => step('pnpm', '-C', pkg, cmd);
   if (p.reviewed && p.changes.some(f => deployment.has(f) && f !== 'server/pom.xml')) {
     step('node', 'scripts/lib/affected/deployment.mjs');
+    if(p.changes.some(file=>['deploy/docker-compose.materials.yml','deploy/docker-compose.yml','deploy/.env.example'].includes(file))){
+      result.push({tool:'docker',args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml',
+        '-f','deploy/docker-compose.materials.yml','config','--quiet'],
+        env:{APICC_SERVER_ENV_FILE:'.env.example',APICC_MASTER_KEY_FILE:'/review/unused-dummy-path'}});
+      step('node','scripts/lib/affected/materials-compose.mjs');
+    }
     if (p.changes.some(f => f === 'deploy/.env.example' || f === 'deploy/docker-compose.yml')) {
       result.push({tool:'docker', args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml','config','--quiet'],
         env:{APICC_SERVER_ENV_FILE:'.env.example'}});

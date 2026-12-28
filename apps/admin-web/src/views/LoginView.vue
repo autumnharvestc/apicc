@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SessionNotice from '../components/SessionNotice.vue';
 import PasswordForm from "../components/PasswordForm.vue";
-import { rememberMemberTarget, consumeMemberTarget } from '../router/memberPublication.js';
+import { rememberMemberTarget, consumeMemberTarget, loginTarget } from '../router/memberPublication.js';
 import { identityRedirect } from "../api/identity.js";
 import { validNewPassword } from '../api/password.js';
 /**
@@ -101,9 +101,7 @@ const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{3,32}$/;
 
 /** 登录成功回跳目标：仅接受站内相对路径（防开放重定向），否则回 /。 */
 function redirectTarget(): string {
-  const raw = route.query.redirect;
-  const first = Array.isArray(raw) ? raw[0] : raw;
-  return typeof first === "string" && first.startsWith("/") && !first.startsWith("//") ? first : "/";
+  return loginTarget(router, route.query.redirect);
 }
 
 async function onLogin() {
@@ -130,7 +128,7 @@ async function onLogin() {
   if (props.session.isAuthenticated) {
     password.value = ""; // 登录成功清密码输入，不在表单残留凭据（desktop 同）
     consumeMemberTarget();
-    await router.push(redirectTarget());
+    await router.replace(redirectTarget());
   }
 }
 

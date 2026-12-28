@@ -5,6 +5,7 @@
 // 工厂隔离（先例：每调用独立 Pinia 实例）、init/resume 恢复链路（裁定 A 渲染侧）。
 // api 用 memory 替身 + 按用例覆写（既有先例）；storage 注入内存替身保证隔离与断言。
 import { describe, expect, it } from "vitest";
+import { onlineTreeToDto } from "../../../src/shared/online/tree.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore, readPersisted, STORAGE_KEY } from "../../../src/renderer/src/stores/online.js";
 import type { OnlineResumeOutput } from "../../../src/shared/online/types.js";
@@ -401,4 +402,101 @@ it("原地重新登录只接受同一服务器、同一主体，不重复弹窗�
   expect(store.sessionLocked).toBe(false);
   expect(store.loggedIn).toBe(true);
   expect(store.dialogOpen).toBe(false);
+});
+
+it.each(["missing", "moved", "downgraded"] as const)("CO-01 rechecks each project separately when B is %s", async change => {
+  const { store, api } = setup();
+  const ws = {id:"1", name:"team", myRole:"EDITOR" as const, createdAt:""};
+  const a = {id:"2", name:"A", groupId:"4", myRole:"EDITOR" as const};
+  const b = {...a, id:"3", name:"B"};
+  const makeBuffer = (path:string) => ({path, kind:"file" as const, raw:"draft", snapshot:"saved", version:7, problems:[], api:null, loading:false});
+  let writes = 0;
+  api.onlineFilePut = async()=>{ writes++; throw new Error('unexpected write'); };
+  api.onlineLogin = async()=>({expiresAt:"",user:{...USER,id:"9"}});
+  api.onlineWorkspaceList = async()=>[ws];
+  api.onlineTreeGet = async()=>({workspaceId:ws.id, projects:[a, ...(change==="missing" ? [] :
+    [change==="moved" ? {...b,groupId:"5"} : {...b,myRole:"VIEWER" as const}])], rootVersion:2, files:[]});
+  store.addProfile(SERVER_A,"A");
+  await store.login("alice","password8");
+  store.activeWorkspaceId = ws.id;
+  store.sessions[ws.id] = {workspace:ws,baseUrl:SERVER_A,ownerId:"9",projects:[a,b],tree:null,
+    buffers:{"2/draft":makeBuffer("2/draft"),"3/draft":makeBuffer("3/draft")}, activeEditorPath:"2/draft"};
+  const draft = store.sessions[ws.id]!.buffers["2/draft"];
+  store.expireSession({baseUrl:SERVER_A,userId:"9"});
+  await store.login("alice","password8");
+  expect(store.sessionLocked).toBe(false);
+  expect(store.executionContext("2")?.scope.projectId).toBe("2");
+  expect(store.canEdit("2/draft")).toBe(true);
+  expect(store.sessions[ws.id]!.buffers["2/draft"]).toBe(draft);
+  expect(store.editorRaw).toBe("draft");
+  expect(store.editorVersion).toBe(7);
+  expect(store.executionContext("3")).toBeNull();
+  expect(store.canEdit("3/draft")).toBe(false);
+  await store.selectNode("file","3/draft");
+  expect(store.editorPath).toBe("2/draft");
+  expect(store.sessions[ws.id]!.buffers["3/draft"]?.raw).toBe("draft");
+  expect(writes).toBe(0);
+});
+
+it.each(["unopened", "tab", "buffer", "refresh-failed", "unknown"] as const)("CO-01 retains only resident project origins after loss and a group move · %s", async mode=>{
+  const api = createMemoryApi();
+  const ws = {id:"1", name:"team", myRole:"EDITOR" as const, createdAt:""};
+  const a = {id:"2", name:"A", groupId:"4", myRole:"EDITOR" as const};
+  const b = {...a, id:"3", name:"B"};
+  const moved = {...b, groupId:"5"};
+  const tabs = mode==="tab" ? [a.id,b.id] : [a.id];
+  const store = createOnlineStore({ api, storage:memStorage(), residentProjects:()=>tabs });
+  const makeBuffer = (path:string) => ({path, kind:"file" as const, raw:"draft", snapshot:"saved", version:7, problems:[], api:null, loading:false});
+  const tree = {workspaceId:ws.id, projects:[a,moved], rootVersion:2, files:[]};
+  const view = {workspaceId:ws.id, name:ws.name, myRole:ws.myRole, projects:tree.projects, tree:onlineTreeToDto(tree,ws.name)};
+  api.onlineLogin = async()=>({expiresAt:"",user:{...USER,id:"9"}});
+  api.onlineWorkspaceList = async()=>[ws];
+  api.onlineTreeGet = async()=>tree;
+  api.onlineWorkspaceOpen = async()=>view;
+  api.onlineTreeView = async()=>{
+    if(mode==="refresh-failed") throw new Error("offline");
+    return {...view,projects:[a]};
+  };
+  let reads=0;
+  api.onlineFilesGet = async({paths})=>{
+    reads++;
+    return {files:paths.map(path=>({path,version:8,hash:"h",content:"fresh"})),missing:[]};
+  };
+  store.addProfile(SERVER_A,"A");
+  await store.login("alice","password8");
+  store.activeWorkspaceId = ws.id;
+  store.sessions[ws.id] = {workspace:ws,baseUrl:SERVER_A,ownerId:"9",projects:[a,b],tree:null,
+    buffers:{"2/draft":makeBuffer("2/draft")},activeEditorPath:"2/draft"};
+  const session=store.sessions[ws.id]!;
+  if(mode!=="tab" && mode!=="unopened")session.buffers["3/draft"]=makeBuffer("3/draft");
+  if(mode==="tab")store.removeUnavailableProject(ws.id,b.id);
+  if(mode==="buffer" || mode==="refresh-failed")await store.refreshTreeView(true);
+  if(mode==="unknown")session.projects=[a]; // Legacy buffer with no trusted origin.
+  if(mode!=="unopened"){
+    expect(store.canEdit("3/draft")).toBe(false);
+    await store.selectNode("file","3/draft");
+    expect(reads).toBe(0);
+    expect(session.activeEditorPath).toBe("2/draft");
+  }
+  store.expireSession({baseUrl:SERVER_A,userId:"9"});
+  await store.login("alice","password8");
+  await store.openWorkspace(ws);
+  expect(store.canEdit("2/draft")).toBe(true);
+  expect(store.canEdit("99/draft")).toBe(false);
+  await store.selectNode("file","99/draft");
+  expect(reads).toBe(0);
+  if(mode!=="unopened"){
+    expect(store.sessions[ws.id]!.recovery).toMatchObject([{previous:{id:"3"},reason:mode==="unknown"?"unverified":"moved"}]);
+    expect(store.executionContext("3")).toBeNull();
+    await store.selectNode("file","3/draft");
+    expect(reads).toBe(0);
+    expect(store.editorPath).toBe("2/draft");
+    if(mode!=="tab")expect(store.sessions[ws.id]!.buffers["3/draft"]?.raw).toBe("draft");
+    if(mode==="tab")tabs.pop();
+    store.evictProjectBuffers(ws.id,"3");
+  }
+  expect(store.executionContext("3")?.scope.groupId).toBe("5");
+  await store.selectNode("file","3/draft");
+  expect(reads).toBe(1);
+  expect(store.editorRaw).toBe("fresh");
 });

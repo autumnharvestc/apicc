@@ -7,6 +7,23 @@ import CredentialEditor from "../../../src/renderer/src/components/CredentialEdi
 import { mountSyncPanel, onlineScope } from "./sync/fixtures.js";
 
 describe("project credential version pinning", () => {
+  it("explains the server key prerequisite before saving and strips private IPC details", async () => {
+    const api = createMemoryApi(), { i18n } = createI18nInstance();
+    api.credentialPut = async () => { throw new Error("private path (credential_unavailable)"); };
+    const wrapper = mount(CredentialEditor, { props: {
+      api, locator: { workspaceId:"11", groupId:"22", projectId:"33" },
+      projectCredential: { refId:"shared", status:"missing", version:"0" },
+    }, global: { plugins: [i18n] } });
+    try {
+      expect(wrapper.text()).toContain("32");
+      await wrapper.get("[data-testid=credential-value]").setValue("dummy");
+      await wrapper.get("[data-testid=credential-save]").trigger("click");
+      await flushPromises();
+      expect(wrapper.get("[data-testid=credential-error]").text()).toMatch(/主密钥|master key/i);
+      expect(wrapper.text()).not.toContain("private path");
+      expect(wrapper.find("[data-testid=credential-saved]").exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
   it.each(["save", "remove"])("requires an explicit refresh after stale %s and never retries automatically", async action => {
     const api = createMemoryApi(), { i18n } = createI18nInstance();
     const ref = { id: "shared", policy: "test-auto" as const };

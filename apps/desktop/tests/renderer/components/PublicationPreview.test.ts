@@ -5,7 +5,7 @@ import { reactive } from 'vue';
 import PublicationPreview from '../../../src/renderer/src/components/online/PublicationPreview.vue';
 import { createCollaborationStore } from '../../../src/renderer/src/stores/collaboration.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
-import { context, source, port, local, server } from './collaboration-fixtures.js';
+import { context, source, port, local, server, publication } from './collaboration-fixtures.js';
 import { safeDocument } from '../../../../../packages/core/tests/collaboration/fixtures.js';
 import { CollaborationResultSchema } from '../../../src/shared/online/collaboration.js';
 enableAutoUnmount(afterEach);
@@ -111,6 +111,97 @@ it('uploads only on the first explicit confirmation and publishes only on the se
   expect(api.calls.map(call => call.operation)).toEqual(['preview-local', 'confirm-upload']);
   expect(api.calls[1]).toEqual({ operation: 'confirm-upload', context, candidateId: '40000000-0000-4000-8000-000000000001' });
   expect(store.preview?.stage).toBe('server');
+});
+it('hides but cannot cancel or replace a submitted publication, then adopts its one receipt', async () => {
+  const api=port(), store=createCollaborationStore(api), {i18n}=createI18nInstance();
+  await store.activate(context); store.preview=server() as typeof store.preview;
+  let finish!:()=>void; const pending=new Promise<void>(resolve=>{finish=resolve;});
+  api.override(async input=>{
+    if(input.operation==='confirm-publication') {await pending;return {stage:'published',publication:publication()};}
+  });
+  const view=mount(PublicationPreview,{props:{collaboration:store},global:{plugins:[i18n]}});
+  await view.get('[data-testid="confirm-publication"]').trigger("click"); await flushPromises();
+  expect(view.find('[data-testid="publication-in-flight"]').exists()).toBe(true);
+  expect(view.get('[data-testid="cancel-preview"]').attributes("disabled")).toBeDefined();
+  await store.cancelPreview();await store.close();
+  expect(store.visible).toBe(false); expect(store.busy).toBe(true);
+  await store.activate(context); await store.confirmPublication();
+  await store.selectLocal(context,source,"Other report");
+  expect(store.preview?.stage).toBe('server');
+  expect(api.calls.filter(item=>item.operation==='confirm-publication')).toHaveLength(1);
+  expect(api.calls.some(item=>item.operation==='cancel-preview'||item.operation==='preview-local')).toBe(false);
+  finish(); await flushPromises();
+  expect(store.result).toMatchObject({stage:'published',publication:{id:'41'}});
+  expect(store.publication?.id).toBe('41');
+  expect(store.publishing).toBe(false);expect(store.preview).toBeNull();
+});
+it.each(['local','archive'] as const)('CO-14 waits for fresh access before reopening hidden publication from %s',async path=>{
+  const api=port(),store=createCollaborationStore(api);
+  await store.activate(context);store.preview=server() as typeof store.preview;
+  const oldAccess=store.access!;
+  let release!:()=>void,verify!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;}), checking=new Promise<void>(resolve=>{verify=resolve;});
+  api.override(async input=>{
+    if(input.operation==='confirm-publication'){await pending;return {stage:'published',publication:publication()};}
+    if(input.operation==='access'){await checking;return {stage:'access',access:{...oldAccess,capabilities:['publication.manage']}};}
+  });
+  const submitting=store.confirmPublication();await store.close();
+  const opening=path==='local'?store.selectLocal(context,source,'Other',oldAccess):store.selectArchive(context,'90','Other');
+  await flushPromises();
+  expect(store.visible).toBe(false);
+  verify();await opening;
+  expect(store.visible).toBe(true);expect(store.error).toBe('forbidden');
+  expect(store.preview).toBeNull();expect(store.history).toEqual([]);expect(store.publications).toEqual([]);
+  release();await submitting;
+  expect(store.result).toBeNull();expect(api.calls.some(item=>item.operation.startsWith('preview-'))).toBe(false);
+});
+it.each(['confirm','reconcile'] as const)('CO-14 restores the exact authorized receipt when hidden %s resolves first',async stage=>{
+  const api=port(),store=createCollaborationStore(api);
+  await store.activate(context);
+  let release!:()=>void;const pending=new Promise<void>(resolve=>{release=resolve;});
+  api.override(async input=>{
+    if(input.operation==='confirm-publication'){await pending;return {stage:'published',publication:publication()};}
+    if(input.operation==='reconcile-publication'){
+      await pending;return {stage:'publication-reconciled',receipt:{publicationIntentId:'intent',state:'committed',publicationId:'41',candidateDigest:publication().digest}};
+    }
+    if(input.operation==='publications')return {stage:'publications',page:{items:[],nextCursor:'next'}};
+  });
+  if(stage==='confirm')store.preview=server() as typeof store.preview;
+  const submitting=stage==='confirm'?store.confirmPublication():store.reconcile('publication');
+  await store.close();release();await submitting;expect(store.visible).toBe(false);
+  await store.activate(context);
+  expect(store.result).toMatchObject(stage==='confirm'?{stage:'published',publication:{id:'41'}}:{stage:'publication-reconciled',receipt:{publicationId:'41'}});
+  expect(api.calls.filter(item=>item.operation==='read-publication')).toEqual([{operation:'read-publication',context,input:{publicationId:'41'}}]);
+  expect(api.calls.filter(item=>item.operation==='confirm-publication')).toHaveLength(stage==='confirm'?1:0);
+  await store.activate({...context,ownerId:'8'});expect(store.result).toBeNull();
+});
+it('CO-14 never restores a hidden receipt across membership replacement',async()=>{
+  const api=port(),store=createCollaborationStore(api);
+  await store.activate(context);
+  const oldAccess=store.access!;
+  store.preview=server() as typeof store.preview;
+  const submitting=store.confirmPublication();await store.close();await submitting;
+  api.override(input=>input.operation==='access'?{stage:'access',access:{...oldAccess,membershipEpoch:oldAccess.membershipEpoch+1}}:undefined);
+  await store.selectArchive(context,'90','Other');
+  expect(store.error).toBe('forbidden');expect(store.result).toBeNull();
+  expect(store.history).toEqual([]);expect(store.publications).toEqual([]);
+  expect(api.calls.some(item=>item.operation==='read-publication'||item.operation==='preview-online')).toBe(false);
+});
+it('keeps an uncertain intent for reconciliation and prevents a second publication of the same digest',async()=>{
+  const api=port(), store=createCollaborationStore(api), candidate=server();
+  if(candidate.stage!=='server')throw Error('fixture');
+  const intentId='40000000-0000-4000-8000-000000000123';
+  const item={command:'publication' as const,intentId,target:candidate.preview.candidateDigest,startedAt:1970000000000};
+  api.override(input=>{
+    if(input.operation==='confirm-publication')throw Error('collaboration-publication-pending');
+    if(input.operation==='pending-operations'||input.operation==='activate')return {stage:'idle',pending:[item]};
+  });
+  store.context=context;store.preview=candidate;
+  await expect(store.confirmPublication()).rejects.toThrow('collaboration-publication-pending');
+  await store.close();await store.activate(context);store.preview=candidate;
+  await store.confirmPublication();
+  expect(api.calls.filter(row=>row.operation==='confirm-publication')).toHaveLength(1);
+  expect(store.pending).toMatchObject([{intentId}]);
 });
 it('submits only the opaque server candidate on explicit publication confirmation', async () => {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance(); store.context = context; store.preview = server() as typeof store.preview;

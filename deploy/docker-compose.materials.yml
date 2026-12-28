@@ -1,0 +1,13 @@
+# Optional overlay for the control server. Use the original key when restoring a database.
+services:
+  server:
+    environment:
+      APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE: /run/apicc/materials-key
+      APICC_EXECUTION_MATERIALS_KEY_ID: ${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}
+    volumes:
+      - type: bind
+        source: ${APICC_MASTER_KEY_FILE:?Set an absolute path to the independent 32-byte key}
+        target: /run/apicc/materials-key
+        read_only: true
+        bind:
+          create_host_path: false

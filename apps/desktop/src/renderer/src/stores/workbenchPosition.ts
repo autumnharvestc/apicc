@@ -24,6 +24,10 @@ export function newWorkbenchPosition(pendingLocalLaunch: Ref<PendingLocalLaunch 
     workflowUsages: "",
     workflowListScroll: 0,
     workflowReport: "",
+    revisionCandidate: null as null | {
+      version: string; head: string; mode: "draft" | "copy"; target: string; library: boolean;
+      name: string; apiFields?: {version: string; description: string};
+    },
     reportJump: false,
     environmentPane: "",
     environmentHeader: null as { index: number; key: string } | null,

@@ -1,8 +1,9 @@
 import {z} from 'zod';
 import {EntityIdSchema,ScheduleHistoryPageSchema,SchedulePageSchema} from '@apicc/execution/contract';
 import {createAgentsApi} from './agents.js';
-import {AdminApiError,type AdminClient} from './client.js';
+import {AdminApiError,AdminProtocolError,type AdminClient} from './client.js';
 import {accessPath,createCollaborationApi} from './collaboration.js';
+import {grantDownloadFacts} from '@apicc/execution/client/collaboration';
 import {createSynchronizationApi} from './synchronization.js';
 
 const DeliverySchema=z.object({
@@ -50,7 +51,7 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
       project();
       try{ rows.push(await read(item)); }
       catch(e){
-        if(e instanceof AdminApiError && [401,403].includes(e.status))throw e;
+        if((e instanceof AdminApiError || e instanceof AdminProtocolError) && [401,403].includes(e.status))throw e;
         missing++;
       }
     }
@@ -119,15 +120,51 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
     },
     async external(){
       const scope=project();
+      const allowed=async()=>{
+        project();
+        const access=await sharing.access(scope);
+        const kinds=new Set(access.capabilities.filter(code=>code==='publication.manage'||code==='mock.manage'));
+        if(!access.accountEnabled||!access.member||!access.effectiveRole||!kinds.size)
+          throw new AdminApiError(403,'sharing_access_denied','sharing-access-unavailable');
+        return {kinds,epoch:access.membershipEpoch};
+      };
+      const before=await allowed();
       const publications=await collectPages(current,cursor=>sharing.publications(scope,cursor?{cursor}:{}),pub=>pub.id);
-      return inspect(publications,async pub=>{
-        const data=await collectPages(current,cursor=>sharing.grants(scope,pub.id,cursor?{cursor}:{}),g=>g.id);
+      const capability=(pub:typeof publications[number])=>pub.kind==='mock'?'mock.manage' as const:'publication.manage' as const;
+      const denied=new Set<ReturnType<typeof capability>>();
+      const visible=publications.filter(pub=>before.kinds.has(capability(pub)));
+      const scan=await inspect(visible,async pub=>{
+        const kind=capability(pub);
+        if(denied.has(kind))return;
+        type Page=Awaited<ReturnType<typeof sharing.grants>>;
+        let constraints:Page['constraints']|undefined;
+        const data=await collectPages<Page['items'][number]>(current,async cursor=>{
+          try{
+            const page=await sharing.grants(scope,pub.id,cursor?{cursor}:{});
+            if(constraints&&JSON.stringify(constraints)!==JSON.stringify(page.constraints))throw Error('sharing-policy-changed');
+            constraints=page.constraints;
+            return page;
+          }
+          catch(error){
+            if(!(error instanceof AdminApiError)||error.status!==403)throw error;
+            // Management rights may differ between documents and Mock. Drop all earlier pages for this kind.
+            denied.add(kind);
+            return {items:[],nextCursor:null};
+          }
+        },g=>g.id);
+        if(denied.has(kind))return;
         if(data.some(g=>g.publicationId!==pub.id))throw Error('invalid-grant-scope');
         const grants=data.filter(g=>g.audience==='external'&&g.state==='active').map(g=>({
-          id:g.id,expiry:g.expiresAt,owner:g.responsibleId,download:g.downloadAllowed,purpose:g.purpose
+          id:g.id,expiry:g.expiresAt,owner:g.responsibleId,download:grantDownloadFacts(g,pub.enabled,constraints),purpose:g.purpose
         }));
-        return {id:pub.id,enabled:pub.enabled,grants};
+        return {id:pub.id,enabled:pub.enabled,grants,kind};
       });
+      const after=await allowed();
+      project();
+      if(before.epoch!==after.epoch)throw Error('sharing-membership-changed');
+      const rows=scan.rows.filter(row=>row!==undefined).filter(row=>after.kinds.has(row.kind)&&!denied.has(row.kind));
+      if(denied.size && !rows.length)throw new AdminApiError(403,'sharing_access_denied','sharing-access-unavailable');
+      return {rows,missing:scan.missing,limited:before.kinds.size<2||after.kinds.size<2||denied.size>0};
     },
     async deliveries(){
       const path=accessPath(project())+'/notification-deliveries';
@@ -143,7 +180,7 @@ export function createOperations(client:AdminClient,workspaceId:string,projectId
           .map(({id,actorId,action,time,objectId,objectKind})=>({id,domain,actorId,action,time,objectId,objectKind})));
         return {items,nextCursor:page.nextCursor};
       },row=>row.domain+row.id);
-      return events.sort((a,b)=>b.time.localeCompare(a.time));
+      return events.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time) || a.domain.localeCompare(b.domain) || b.id.localeCompare(a.id,'en',{numeric:true}));
     }
   };
 }

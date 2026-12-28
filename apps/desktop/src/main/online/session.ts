@@ -345,11 +345,14 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         throw Error("identity-session-expired");
       }
       if(!response.ok)throw Error("identity-operation-failed");
-      if(input.action==="enroll"){
-        const value=await response.json() as {secret?:unknown};
+      if(input.action==="enroll" || input.action==="pending"){
+        const value=await response.json() as {secret?:unknown;attemptId?:unknown};
         checkOwner();
+        if(input.action==="pending" && value?.attemptId==="")return {attemptId:""};
+        if(typeof value?.attemptId!=="string" || !/^[a-f0-9]{64}$/.test(value.attemptId))throw Error("identity-operation-failed");
+        if(input.action==="pending")return {attemptId:value.attemptId};
         if(typeof value?.secret!=="string" || !/^[A-Z2-7]{32}$/.test(value.secret))throw Error("identity-operation-failed");
-        return {secret:value.secret};
+        return {secret:value.secret,attemptId:value.attemptId};
       }
       if(input.action==="devices" || input.action==="activity"){
         const rows=await readDevices(response);

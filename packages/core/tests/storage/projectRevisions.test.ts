@@ -6,6 +6,7 @@ import { workspaceFixture } from "../helpers/contractFixtures.js";
 import { ContractWorkspaceSchema } from "../../src/contract/workspace.js";
 import { encodeContractWorkspace } from "../../src/storage/contractFiles.js";
 import { fileStorage } from "../../src/storage/fileStorage.js";
+import { withWorkspaceSnapshotLock } from "../../src/storage/writeJournal.js";
 import { projectRevisions } from "../../src/storage/projectRevisions.js";
 import { projectMetadataFilePath } from "../../src/storage/paths.js";
 
@@ -120,4 +121,27 @@ it("groups imports, distinguishes deletion and preserves before-images after reo
     expect((await open().read("2")).collections[0]!.apis[0]!.contract.metadata.name).toBe("Imported");
     expect((await open().read("3")).collections[0]!.apis.some(api=>api.contract.id===original.contract.id)).toBe(false);
   }finally{await rm(root,{recursive:true,force:true});}
+});
+
+it("repairs only a missing recovery append under the lease without writing the committed files twice",async()=>{
+  const root = await mkdtemp(join(tmpdir(), "apicc-restore-record-"));
+  try {
+    const workspace = ContractWorkspaceSchema.parse(workspaceFixture());
+    const group = workspace.groups[0]!, project = group.projects[0]!;
+    await fileStorage.save(root,workspace,{expectedRevision:"empty",deletions:[]});
+    const history = projectRevisions(root,{ workspaceId:workspace.id, groupId:group.id, projectId:project.id });
+    const [first] = await history.list();
+    await history.pin(first!.version,"protected");
+    const path = join(root,projectMetadataFilePath(group.id,project.id));
+    const content = await readFile(path,"utf8");
+    const updated = content.replace(project.name,"restored");
+    await writeFile(path,updated);
+    project.name = "restored";
+    const recover = (source:string)=>withWorkspaceSnapshotLock(root,lease=>history.recordRestore(project,lease,first!.version,source));
+    expect(await recover(first!.version)).toBe("2");
+    expect(await recover(first!.version)).toBe("2");
+    await expect(recover("other")).rejects.toThrow("revision-conflict");
+    expect((await history.retained()).map(row=>[row.source,row.sourceRef])).toEqual([["restore",first!.version],["import",null]]);
+    expect(await readFile(path,"utf8")).toBe(updated);
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

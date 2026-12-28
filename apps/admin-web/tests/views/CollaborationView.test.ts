@@ -290,7 +290,10 @@ describe('publication and grant management',()=>{
     }
     expect.soft(wrapper.get('[role=alert]').text()).toContain(reason);expect.soft(wrapper.get('[role=alert]').text()).toMatch(/Reload|adjust|administrator|new grant/);expect.soft(wrapper.get('[role=alert]').text()).toContain(code);expect(calls.filter(call=>call.method==='POST')).toHaveLength(1);
   });
-  it.each(['next','logs','mock','revoke','refresh'] as const)('late %s response stays bound to its original publication selection',async(command)=>{
+  it.each([
+    ['next',false],['logs',false],['mock',false],['revoke',false],['refresh',false],
+    ['logs',true],['revoke',true]
+  ] as const)('late %s response stays bound to its original publication selection (denied=%s)',async(command,denied)=>{
     let release!:(response:Response)=>void;const gate=new Promise<Response>(resolve=>{release=resolve;});
     const second={...publication,id:'43',version:3,revision:7,enabled:true};const secondGrant={...activeGrant,id:'44',publicationId:'43',version:3};
     const {wrapper,calls}=await sharingHarness(call=>{
@@ -328,7 +331,10 @@ describe('publication and grant management',()=>{
     if(command==='logs'){await wrapper.get('[data-testid=mock-logs-load]').trigger('click');await flushPromises();expect(wrapper.text()).toContain('/B-visible');}
     if(command==='revoke'){await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();expect(wrapper.text()).toContain('B-current-secret');}
     const before=calls.length;
-    release(command==='revoke'?new Response(null,{status:204}):Response.json(command==='next'?grants:command==='logs'?{...logs,items:[{...logs.items[0],routeTemplate:'/A-late'}]}:{...publicationBody,revision:4,enabled:false}));await flushPromises();
+    if(denied)release(Response.json({code:'forbidden',message:'A denied'},{status:403}));
+    else release(command==='revoke'?new Response(null,{status:204}):Response.json(command==='next'?grants:command==='logs'?{...logs,items:[{...logs.items[0],routeTemplate:'/A-late'}]}:{...publicationBody,revision:4,enabled:false}));
+    await flushPromises();
+    if(denied)expect(wrapper.find('[role=alert]').exists()).toBe(false);
     if(command==='next')expect(wrapper.find('[data-testid=grant-44]').exists()).toBe(true);
     if(command==='logs'){expect.soft(wrapper.text()).toContain('/B-visible');expect(wrapper.text()).not.toContain('/A-late');}
     if(command==='mock'||command==='refresh')expect.soft(wrapper.get('[data-testid=selected-publication]').text()).toContain('当前修订 7');
@@ -662,6 +668,104 @@ it('C01 reviews the selected fixed copy, copies its member URL without a grant a
     await wrapper.get('[data-testid=confirm-content]').setValue(true);
     expect(wrapper.get('[data-testid=grant-create]').attributes('disabled')).toBeUndefined();
   } finally { if(saved) Object.defineProperty(navigator,'clipboard',saved); else Reflect.deleteProperty(navigator,'clipboard'); }
+});
+
+it.each(['grants-refresh','publications-load'] as const)('CO-07 rechecks an existing grant on %s and permits issuing a read-only link after download is disabled',async action=>{
+  const {policyRevision,...base}=publication;
+  const copy={...base,enabled:true,kind:'document',source:{...base.source,kind:'document'},artifact:safeDocument()};
+  const readable={...activeGrant,purpose:'view',downloadAllowed:true,publicUrl:'https://public.test/s/example'};
+  let download=true;
+  const {wrapper,calls}=await sharingHarness(call=>{
+    if(call.path.includes('/publications?'))return Response.json({items:[{...publication,enabled:true,kind:'document',source:copy.source}],nextCursor:null});
+    if(call.path.endsWith('/publications/41'))return Response.json(copy);
+    if(call.path.includes('/grants?'))return Response.json({...grants,items:[readable],constraints:{...grants.constraints,externalDownloadAllowed:{value:download,source:'project'}}});
+    if(call.method==='POST')return Response.json({...readable,downloadAllowed:false});
+  });
+  await wrapper.get('[data-testid=grant-audience]').setValue('external');
+  await wrapper.get('[data-testid=grant-download]').setValue(true);
+  download=false;await wrapper.get('[data-testid='+action+']').trigger('click');await flushPromises();
+  expect(wrapper.text()).toContain('公开示例');
+  expect(wrapper.get('[data-testid=grant-download-state]').text()).toContain('授权原值允许下载 · 当前策略禁止下载');
+  const box=wrapper.get('[data-testid=grant-download]').element as HTMLInputElement;
+  expect(box.checked).toBe(false);expect(box.disabled).toBe(true);
+  await wrapper.get('[data-testid=confirm-content]').setValue(true);
+  await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
+  expect(calls.find(call=>call.method==='POST')?.body).toMatchObject({purpose:'view',downloadAllowed:false});
+});
+
+it.each([403,404])('CO-07 forgets the one-time key and content on a second authorization check that returns %d',async status=>{
+  const {policyRevision,...base}=publication;
+  const copy={...base,enabled:true,kind:'document',source:{...base.source,kind:'document'},artifact:safeDocument()};
+  let denied=false;
+  const {wrapper}=await sharingHarness(call=>{
+    if(call.path.includes('/publications?'))return Response.json({items:[{...publication,enabled:true,kind:'document',source:copy.source}],nextCursor:null});
+    if(call.path.endsWith('/publications/41'))return denied?Response.json({code:'forbidden',message:'Unavailable'},{status}):Response.json(copy);
+    if(call.method==='POST')return Response.json({...activeGrant,purpose:'view',publicUrl:'https://public.test/s/example',key:'a'.repeat(43)});
+  });
+  await wrapper.get('[data-testid=grant-audience]').setValue('external');
+  await wrapper.get('[data-testid=confirm-content]').setValue(true);
+  await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
+  expect(wrapper.find('[data-testid=copy-grant]').exists()).toBe(true);
+  denied=true;await wrapper.get('[data-testid=grants-refresh]').trigger('click');await flushPromises();
+  expect(wrapper.text()).not.toContain('公开示例');
+  for(const id of ['grant-reply','copy-grant','copy-member','selected-publication','grant-42'])expect(wrapper.find('[data-testid='+id+']').exists()).toBe(false);
+});
+
+it.each(['create','rotate'] as const)('CO-07 clears the selected copy and one-time key when revocation after %s is denied',async command=>{
+  const {policyRevision,...base}=publication;
+  const copy={...base,enabled:true,kind:'document',source:{...base.source,kind:'document'},artifact:safeDocument()};
+  const readable={...activeGrant,purpose:'view',publicUrl:'https://public.test/s/example'};
+  const key='q'.repeat(43);
+  let issued=false;
+  const {wrapper,calls}=await sharingHarness(call=>{
+    const active=issued||command==='rotate';
+    if(call.path.includes('/publications?'))return Response.json({items:[{...publication,enabled:true,kind:'document',
+      source:copy.source,activeExternalGrants:active?1:0}],nextCursor:null});
+    if(call.path.endsWith('/publications/41'))return Response.json(copy);
+    if(call.path.includes('/grants?'))return Response.json({...grants,items:active?[{...readable,revision:issued?3:2}]:[]});
+    if(call.method==='POST'){issued=true;return Response.json({...readable,key,revision:3});}
+    if(call.method==='DELETE')return Response.json({code:'content_unreadable',message:'Access denied'},{status:403});
+  });
+  if(command==='create'){
+    await wrapper.get('[data-testid=grant-audience]').setValue('external');
+    await wrapper.get('[data-testid=confirm-content]').setValue(true);
+    await wrapper.get('[data-testid=grant-create]').trigger('click');
+  }else{
+    await wrapper.get('[data-testid=grant-rotate-42]').trigger('click');await flushPromises();
+    document.querySelector<HTMLButtonElement>('[data-testid=grant-rotate-confirm]')!.click();
+  }
+  await flushPromises();
+  expect(calls.filter(call=>call.path.includes('/publications/41/grants?'))).toHaveLength(2);
+  expect(wrapper.get('[data-testid=grant-reply]').text()).toContain(key);
+  expect(wrapper.find('[data-testid=copy-grant]').exists()).toBe(true);
+  expect(wrapper.text()).toContain('公开示例');
+  await wrapper.get('[data-testid=grant-revoke-42]').trigger('click');await flushPromises();
+  document.querySelector<HTMLButtonElement>('[data-testid=grant-revoke-confirm]')!.click();await flushPromises();
+  expect(calls.filter(call=>call.method!=='GET').map(call=>call.method)).toEqual(['POST','DELETE']);
+  expect(calls.at(-1)).toMatchObject({path:expect.stringMatching(/\/grants\/42$/),body:{expectedRevision:3}});
+  expect(wrapper.get('[role=alert]').text()).toContain('不可读内容');
+  for(const id of ['grant-reply','copy-grant','copy-member','selected-publication','grant-42'])
+    expect(wrapper.find('[data-testid='+id+']').exists(),id).toBe(false);
+  expect(wrapper.text()).not.toContain('公开示例');
+  expect(wrapper.text()).not.toContain(key);
+});
+
+it.each(['mock-logs-load','logs-next'])('CO-07 drops previously readable Mock logs after %s is denied',async action=>{
+  let reads=0;
+  const {wrapper,calls}=await sharingHarness(call=>{
+    if(call.path.includes('/mock-logs')&&++reads===2)
+      return Response.json({code:'logs_not_allowed',message:'Access denied'},{status:403});
+  });
+  await wrapper.get('[data-testid=mock-logs-load]').trigger('click');await flushPromises();
+  expect(wrapper.get('[data-testid=logs-visible]').text()).toContain('/orders/:id');
+  await wrapper.get('[data-testid='+action+']').trigger('click');await flushPromises();
+  expect(reads).toBe(2);
+  expect(calls.at(-1)?.path.includes('cursor=logs-next')).toBe(action==='logs-next');
+  expect(wrapper.get('[role=alert]').text()).toContain('Mock 日志');
+  expect(wrapper.find('[data-testid=logs-visible]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('/orders/:id');
+  expect(wrapper.find('[data-testid=grant-42]').exists()).toBe(true);
+  expect(wrapper.find('[data-testid=mock-logs-load]').exists()).toBe(true);
 });
 
 it('C07 clears management when the selected copy leaves the page, supports previous on an empty next page', async()=>{

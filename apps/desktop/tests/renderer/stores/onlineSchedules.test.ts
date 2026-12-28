@@ -9,6 +9,26 @@ import { resolve } from 'node:path';
 import { NotificationPageSchema } from '@apicc/execution/contract';
 const other = { ...context, ownerId: '8', scope: { ...context.scope, projectId: '44' } };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
+it('does not save prepared attachment versions without an explicit review', async () => {
+  let writes = 0;
+  const file = {refId:"input",version:"1",hash:"c".repeat(64)};
+  const store = createOnlineSchedulesStore({onlineScheduling:async input=>{
+    if (input.operation==="options") return scheduleOptions();
+    if (input.operation==="list") return {items:[],nextBeforeId:null};
+    if (input.operation==="prepare") {
+      const prepared=schedulePreparation();
+      prepared.execution.materials={...prepared.execution.materials,attachments:[file],attachmentPaths:{"input.csv":file}};
+      return prepared;
+    }
+    if (input.operation==="save") { writes++; return scheduleView(); }
+    throw Error("unexpected");
+  }});
+  await store.load(context);
+  const { name,rule,policies,notifications,execution }=scheduleView();
+  await store.create({name,rule,policies,notifications},{context,expectedVersion:"1",agentId:"5",target:execution.target,runConfig:{},
+    materials:{projectId:"33",attachments:[file],attachmentPaths:{"input.csv":file}}});
+  expect(writes).toBe(0); expect(store.busy).toBe(false); expect(store.error).toBe("");
+});
 it('audit review retains remount authority when create completes before the latest options read', async () => {
   let reads = 0; const save = deferred<unknown>(), options = deferred<unknown>();
   const store = createOnlineSchedulesStore({ onlineScheduling: async input => {

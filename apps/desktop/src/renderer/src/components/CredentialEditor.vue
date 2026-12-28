@@ -192,6 +192,9 @@ async function removeCredential() {
   <section class="credentials" data-testid="credential-editor">
     <template v-if="refValue">
       <div class="credential-notes">
+        <p v-if="projectCredential || expectedVersion && status === 'unavailable'" class="credential-note" role="note">
+          {{ t(status === "unavailable" ? "onlineMaterials.serverKeyUnavailable" : "onlineMaterials.serverKey") }}
+        </p>
         <p v-if="!statusOnly" class="credential-warning" role="note" data-testid="credential-warning">{{ t('contract.credentialWarning') }}</p>
         <p v-if="managedState === 'managed'" role="note" class="credential-note" data-testid="credential-oauth-managed">{{ t('contract.credentialOAuthManaged') }}</p>
         <p v-else-if="managedState === 'unknown'" role="status" class="credential-note" data-testid="credential-oauth-unknown">{{ t('contract.credentialOAuthUnknown') }}</p>

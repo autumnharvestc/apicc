@@ -239,6 +239,7 @@ class AccessEntryPointsTest extends ScheduleFixture {
             case "delete" -> member(f,delete(url).param("baseVersion","1"),Map.of());
             default -> member(f,post("/api/v1/workspaces/"+f.ws()+"/files/batch"),Map.of("files",List.of(Map.of("path",f.project()+"/old.yaml","baseVersion",1,"content","changed"))));
         };
+        if(route.equals("atomic"))response.andExpect(jsonPath("$.reason").value("script-classification-disabled"));
         assertAll(()->{if(route.equals("batch"))response.andExpect(status().isOk()).andExpect(jsonPath("$.results[0].status").value("forbidden"));else response.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("forbidden"));},()->assertThat(entryFiles.listByProject(Long.valueOf(f.ws()),Long.valueOf(f.project()))).isEqualTo(saved),()->assertThat(jdbc.queryForObject("SELECT asset_version FROM projects WHERE id=?",Long.class,Long.valueOf(f.project()))).isEqualTo(revision));
     }
     @ParameterizedTest @ValueSource(strings={"atomic","legacy"})
