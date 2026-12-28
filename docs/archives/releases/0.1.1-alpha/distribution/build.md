@@ -6,9 +6,9 @@
 
 ## 组装
 
-1. 在全新、干净的 Windows x64 检出使用固定提交。安装与 CI 一致的 Node 22.19.0、pnpm、PowerShell 7，准备 tar 和空闲的 Linux 容器构建环境。使用同一份 Node 发行目录的 node.exe 和 LICENSE。执行 `pnpm install --frozen-lockfile` 和 `pnpm -C apps/desktop prepare:electron`，核对实际运行时版本、平台与架构。缺二进制时的镜像与离线缓存见[桌面首装](../../../../../README.md#从源码构建桌面目录版)。先核对生产数据库、服务及代理的独立部署要求。
+1. 在全新、干净的 Windows x64 检出使用固定提交。安装 Node 22.19.0、pnpm、PowerShell 7（当前 CI 使用 pnpm 11.21.0，Windows 冷装复验另用 12.8.1），准备 tar 和空闲的 Linux 容器构建环境。使用同一份 Node 发行目录的 node.exe 和 LICENSE。执行 `pnpm install --frozen-lockfile` 和 `pnpm -C apps/desktop prepare:electron`，核对实际运行时版本、平台与架构。缺二进制时的镜像与离线缓存见[桌面首装](../../../../../README.md#从源码构建桌面目录版)。先核对生产数据库、服务及代理的独立部署要求。
 2. 运行 `node scripts/release-inventory.mjs --source` 检查版本和随附声明。在构建前保存提交号。项目发布方需要在可信的干净环境完成组装，不在个人工作区拼入旧 dist，不对已有标签覆盖写入。
-3. 使用 `pwsh -NoProfile -File scripts/assemble-release.ps1 -NodeLicense <Node发行目录的LICENSE路径>`。可用 `-OutputRoot` 指向仓库外的新目录。读取命令输出末尾的候选路径。输出树上层的 deployed 和 packed 是中间结果，不分发。若步骤失败应保留失败证据，在新的隔离环境重做。
+3. 使用 `pwsh -NoProfile -File scripts/assemble-release.ps1 -NodeLicense <Node发行目录的LICENSE路径>`。可用 `-OutputRoot` 指向仓库外的新目录。便携 CLI 从本次按锁安装的 pnpm 工作区提取运行依赖，要求默认的隔离布局。此步不重新解析版本、不需要额外的仓库元数据。读取命令输出末尾的候选路径。上层的 packed 是中间结果，不分发。若步骤失败应保留失败证据，在新的隔离环境重做。
 4. 记录 RELEASE.json 的 SHA-256，和发布提交一起通过独立可信渠道留存。复验前先按独立摘要核对清单，再在同一提交的干净检出调用 `node scripts/release-inventory.mjs --verify <候选目录>`。摘要核对与真实安装、升级和回退是分开的判据。不要用重建清单的方式处理不匹配。
 
 ## 部署模板

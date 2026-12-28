@@ -38,9 +38,8 @@ try {
     Invoke-ReleaseCommand pnpm @('-C',"packages/$name",'pack','--pack-destination',$npm)
   }
   Invoke-ReleaseCommand node @('packages/cli/scripts/pack-platform.mjs',$npm)
-  $deployed = Join-Path $work 'deployed'
-  Invoke-ReleaseCommand pnpm @('--filter','@apicc/cli','deploy','--prod','--legacy','--offline',$deployed)
-  Invoke-ReleaseCommand node @('scripts/package-cli.mjs',$deployed,(Join-Path $windows 'cli'),$license)
+  # Legacy deploy resolves semver ranges again, even in offline mode.
+  Invoke-ReleaseCommand node @('scripts/package-cli.mjs','--workspace',(Join-Path $windows 'cli'),$license)
   Invoke-ReleaseCommand pnpm @('-C','apps/share-viewer','build')
   Invoke-ReleaseCommand pnpm @('-C','apps/desktop','prepare:electron')
   Invoke-ReleaseCommand pnpm @('-C','apps/desktop','build')

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { inspect, verifyLayer, verifyImageLayers, checkPortable, stageDeployment } from '../release-inventory.mjs';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync, lstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSourceSet, hashFiles, compareFiles, assertPackage, readImageIdentity,checkPaths,checkEntrypoints,checkExecutable,checkLayers } from '../release-inventory.mjs';
@@ -180,6 +180,72 @@ test('Windows CLI keeps the production closure and refuses an incomplete deploym
   assert(existsSync(join(to,'node_modules/@apicc/core/LICENSE')));
   assert(!existsSync(join(to,'manual-check.mjs')));
   assert.throws(()=>assembleCli(from,to,process.execPath,license),/new output/);
+});
+test('portable CLI uses the frozen workspace graph offline without root fallbacks or escaping links',
+  {skip:process.platform!=='win32'||process.arch!=='x64'||process.versions.node!=='22.19.0'}, t=>{
+  const dir=mkdtempSync(join(tmpdir(),'apicc-frozen-cli-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const ws=join(dir,'clean checkout'), store=join(ws,'node_modules/.pnpm');
+  const cli=join(ws,'packages/cli'), core=join(ws,'packages/core');
+  const pkg=join(store,'dep@1.0.0/node_modules/dep'), nested=join(store,'leaf@2.0.0/node_modules/leaf');
+  const license=join(dir,'license'), {version}=checkSourceSet();
+  writeFileSync(license,'Node.js is licensed for use (synthetic fixture)');
+  function stage(path,name,deps={},v=version){
+    mkdirSync(join(path,'dist'),{recursive:true});
+    writeFileSync(join(path,'dist/bin.js'),'export {};');
+    writeFileSync(join(path,'package.json'),JSON.stringify({name,version:v,dependencies:deps,devDependencies:{unrelated:'1'}}));
+  }
+  function link(parent,name,path){
+    const modules=join(parent,'node_modules');
+    mkdirSync(join(modules,name.startsWith('@')?name.split('/')[0]:''),{recursive:true});
+    symlinkSync(path,join(modules,name),'junction');
+  }
+  const pack=name=>assembleCli(ws,join(dir,name),process.execPath,license,{workspace:true});
+  stage(cli,'@apicc/cli',{'@apicc/core':'workspace:*'});
+  stage(core,'@apicc/core',{dep:'^1'});
+  stage(pkg,'dep',{leaf:'^2'},'1.0.0');stage(nested,'leaf',{},'2.0.0');
+  stage(join(ws,'node_modules/leaf'),'leaf',{},'9.0.0');
+  stage(join(cli,'node_modules/unrelated'),'unrelated');
+  link(cli,'@apicc/core',core);link(core,'dep',pkg);
+  assert.throws(()=>pack('missing'),/Missing dependency leaf/);
+  link(join(store,'dep@1.0.0'),'leaf',nested);
+  assert.equal(pack('ok').instances,4);
+  const out=join(dir,'ok'), closure=JSON.parse(readFileSync(join(out,'dependencies.json')));
+  assert.deepEqual(closure.packages.map(p=>p.name),['@apicc/cli','@apicc/core','dep','leaf']);
+  assert.equal(closure.packages.at(-1).version,'2.0.0');
+  for(const pkg of closure.packages)assert(!lstatSync(join(out,pkg.path)).isSymbolicLink());
+  assert.equal(JSON.parse(readFileSync(join(out,'package.json'))).dependencies['@apicc/core'],version);
+  assert(!Object.hasOwn(JSON.parse(readFileSync(join(out,'package.json'))),'devDependencies'));
+  assert(!existsSync(join(out,'node_modules/unrelated')));
+  symlinkSync(join(cli,'dist'),join(dir,'redirect'),'junction');
+  assert.throws(()=>pack('redirect/nested/delivery'),/new output/);
+  assert(!existsSync(join(cli,'dist/nested')));
+  const foreign=join(dir,'foreign');stage(foreign,'dep');
+  const wrong=join(core,'node_modules/dep');
+  rmSync(wrong);link(core,'dep',foreign);
+  assert.throws(()=>pack('escape'),/outside frozen workspace/);
+  rmSync(wrong);link(core,'dep',nested);
+  assert.throws(()=>pack('wrong'),/outside frozen workspace|identity/);
+  rmSync(wrong);link(core,'dep',pkg);
+  writeFileSync(join(pkg,'package.json'),JSON.stringify({name:'other',version:'1.0.0'}));
+  assert.throws(()=>pack('manifest'),/identity/);
+  const keyring=join(store,'@napi-rs+keyring@2.1.0/node_modules/@napi-rs/keyring');
+  stage(core,'@apicc/core',{'@napi-rs/keyring':'2.1.0'});
+  stage(keyring,'@napi-rs/keyring',{},'2.1.0');link(core,'@napi-rs/keyring',keyring);
+  const binding='@napi-rs/keyring-win32-x64-msvc';
+  writeFileSync(join(keyring,'package.json'),JSON.stringify({name:'@napi-rs/keyring',version:'2.1.0',
+    optionalDependencies:{'@napi-rs/keyring-darwin-arm64':'2.1.0',[binding]:'2.1.0'}}));
+  assert.throws(()=>pack('absent-native'),/Missing dependency @napi-rs\/keyring-win32-x64-msvc/);
+  const bin=join(store,'keyring-native/node_modules',binding);
+  stage(bin,binding,{},'2.0.0');link(join(store,'@napi-rs+keyring@2.1.0'),binding,bin);
+  assert.throws(()=>pack('wrong-native'),/version mismatch/);
+  writeFileSync(join(bin,'package.json'),JSON.stringify({name:binding,version:'2.1.0',main:'keyring.win32-x64-msvc.node'}));
+  assert.throws(()=>pack('missing-binary'),/native binding/);
+  writeFileSync(join(bin,'keyring.win32-x64-msvc.node'),'fixture');
+  assert.equal(pack('native').instances,4);
+  const assembly=readFileSync(new URL('../assemble-release.ps1',import.meta.url),'utf8');
+  assert.match(assembly,/package-cli\.mjs','--workspace'/);
+  assert.doesNotMatch(assembly,/'deploy'.*'--legacy'/);
 });
 test('delivery fingerprints include file names, empty files and bytes, excluding only the inventory itself',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'apicc-distribution-'));

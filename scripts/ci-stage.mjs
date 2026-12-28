@@ -56,6 +56,7 @@ const stages = {
   'windows-package': [
     pnpm('install', '--frozen-lockfile'),
     node('--test', 'scripts/tests/pre-push-ci.test.mjs'),
+    node('--test', 'scripts/tests/release-inventory.test.mjs'),
     { ...node('node_modules/electron/install.js'), cwd: resolve(root, 'apps/desktop'), env: { ELECTRON_MIRROR: 'https://github.com/electron/electron/releases/download/' } },
     build('packages/plugin-sdk'), typecheck('packages/plugin-sdk'),
     build('packages/core'), build('packages/execution'),
