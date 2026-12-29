@@ -16,8 +16,1863 @@ trademark rights are granted. Statutory rights and third-party licenses are
 unaffected. These terms place no additional conditions on the MIT code.
 
 Third-party components retain their own copyrights and license terms.
-For Node packages consult the installed package manifests and license
-files. Desktop distributions also retain the Electron license and
-Chromium notices. Java dependencies retain their notices under
-BOOT-INF/lib in the application JAR. Operating system and runtime
-components in container images retain their upstream licensing files.
+ApiTern 0.1.1-alpha — Third-party software notices
+
+This is a consolidated index across distributions. A row does not mean
+that every product ships that component. Keep this file, LICENSE and all
+applicable upstream texts together. The MIT grant above covers project
+code only. License labels below summarize the underlying texts. A list of
+alternative licenses preserves upstream options.
+
+  MAIN   Windows desktop application archive (external Node packages)
+  UI     desktop renderer                         PRE   desktop preload
+  ADMIN  management web application               SHARE read-only web viewer
+  CLI    Windows portable CLI, SDK and MCP host   SERVER service archive
+  AC     Linux x64 runner agent and collaboration runtime (both include
+         development packages in their installed tree)
+  +      precautionary attribution for resolved modules or vendored code;
+         final output may contain only part or none of such a module
+
+Keys following the last vertical bar identify the texts below. Shared
+texts appear once. package/ paths are relative to the package directory
+in node_modules (including the .pnpm store). The suffix after # is the
+first 16 hex digits of SHA-256 of normalized license text, for drift
+detection. CLI paths are also indexed
+in dependencies.json. jar/ paths are relative to the component JAR inside
+BOOT-INF/lib. Keep all of a component's accompanying notices, including
+notices not listed separately. npm library distributions have their own
+dependency manifests and install third-party modules separately.
+
+Runtime notices and source availability
+
+* Windows desktop: Electron 44.1.0 and Chromium notices are supplied as
+  LICENSE.electron.txt and LICENSES.chromium.html next to the executable.
+  For the portable CLI, retain LICENSE.node.txt for Node.js 22.19.0.
+* Spring Boot loader 3.5.5 (Apache-2.0, c274f80372d90c01): see also the Spring
+  Boot license and notice inside spring-boot-3.5.5.jar.
+* H2 Database Engine, Copyright 2004-2024 H2 Group. Dual licensed under
+  MPL 2.0 or EPL 1.0. https://h2database.com/html/license.html
+  Logback 1.5.18, Copyright QOS.ch. EPL 1.0 or LGPL 2.1 as recorded
+  in the distributed versions. The EPL 1.0 terms are included here for
+  H2 and Logback. For Jakarta components see their individual license
+  and notice files, including secondary license conditions.
+* Upstream source for the unmodified libraries is available from the
+  following version-specific source archives. Redistributors must keep
+  applicable source available with their distributions as required by
+  each license. This notice alone is not a substitute for that duty.
+  https://repo.maven.apache.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232-sources.jar
+  SHA-256 8de73d362ee52d3b97bf0f61dd99f2003757f27d41bae12b725d30658a504a51
+  https://repo.maven.apache.org/maven2/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1-sources.jar
+  SHA-256 4b8abc5d33e33ad0cc53588532dafece90135cc83629429534af1c0900747094
+  https://repo.maven.apache.org/maven2/org/eclipse/angus/jakarta.mail/2.0.4/jakarta.mail-2.0.4-sources.jar
+  SHA-256 defedebc258f5c27ff8a2b7d79b90e87f636e1336160c72d12c80d131fac5fdf
+  https://repo.maven.apache.org/maven2/ch/qos/logback/logback-classic/1.5.18/logback-classic-1.5.18-sources.jar
+  SHA-256 56bc4cc1eb147a7c172463b706f1cd521e83d5a659d1360018cb55dfe008ba20
+  https://repo.maven.apache.org/maven2/ch/qos/logback/logback-core/1.5.18/logback-core-1.5.18-sources.jar
+  SHA-256 cd66a21d2c396b9afd1fac8e27ca2660883903783ab104009b34be4c50db6b16
+
+* Lightning CSS 1.33.0 and its native module (MPL 2.0) in the Node
+  images: https://github.com/parcel-bundler/lightningcss/tree/1d680fa14e9a089c92dc0929f869d6757ae91c30
+  Source archive SHA-256 ab377f42f5aa2f7f85058408ab45dbd03caa65fe6c00f4fdc32b9611c4e51bb4.
+  The distributed packages contain their own MPL terms.
+* Container bases and tools remain under their own licenses. See the
+  installed Debian /usr/share/doc/<package>/copyright and common licenses,
+  Node /usr/local/LICENSE, Eclipse Temurin $JAVA_HOME/legal, and the Alpine
+  installed package database (/lib/apk/db/installed). The package database
+  identifies licenses, not their full texts. OS packages and compiler-
+  linked native dependencies are not enumerated in this application index.
+  Source, build materials and additional upstream notices may be required
+  for redistribution of the specific container or native binaries.
+
+Additional embedded components (not counted again as top-level JARs)
+
+* nimbus-jose-jwt includes com.google.code.gson:gson:2.14.0 and
+  com.github.stephenc.jcip:jcip-annotations:1.0-1 (Apache-2.0, c274f80372d90c01).
+  Gson sources include Copyright (C) 2008-2015, 2018, 2020-2022, 2024
+  Google Inc., Copyright (C) 2010 The Android Open Source Project and
+  Copyright (C) 2017, 2018 The Gson authors.
+* The H2 source file CompressLZF.java preserves an earlier LZF attribution,
+  reproduced as a precaution (b9a86d3fff91605b). This does not relicense H2.
+* jackson-core retains FastDoubleParser notices, bigint BSD terms and
+  MIT attribution to the fast_float authors. See the three additional files in its row.
+* jakarta.mail includes jakarta.mail-api 2.1.3 and Angus 2.0.4 modules
+  angus-core, angus-mail, imap, logging-mailhandler, pop3 and smtp. Keep
+  their source and declarations together with the Jakarta Mail notices.
+* Spring Core's META-INF/license.txt lists ASM 9.1, CGLIB 3.3, JavaPoet
+  1.13.0 and Objenesis 3.4. Spring AOP includes AOP Alliance.
+  Tomcat bundles Jakarta APIs, see its LICENSE and NOTICE.
+* SnakeYAML includes Google GData escaping utilities, Copyright (c) 2008
+  Google Inc. The NetworkNT validator includes Apache Commons Validator
+  routines. The Apache-2.0 text is provided below (c274f80372d90c01).
+* Vue Flow incorporates vendor code. The UI+ entries include VueUse and
+  D3 family notices for the versions resolved in this workspace.
+* stackback bundles V8 code in formatstack.js. The original notice and
+  disclaimer are reproduced below in addition to its package license.
+
+Ecosystem | Component | License | Distribution | Text or location
+npm | @ant-design/colors@6.0.0 | MIT | ADMIN,UI | a00104af602c87cb
+npm | @ant-design/icons-svg@4.6.0 | MIT | ADMIN,UI | a00104af602c87cb
+npm | @ant-design/icons-vue@7.0.1 | MIT | ADMIN,UI | a00104af602c87cb
+npm | @asamuzakjp/css-color@6.0.7 | MIT | AC | package/LICENSE#d1d289fa0bc1bd01
+npm | @asamuzakjp/dom-selector@8.3.2 | MIT | AC | package/LICENSE#dfdcec4b87236077
+npm | @babel/helper-string-parser@7.29.7 | MIT | AC | package/LICENSE#8f08c824b2bb54ed
+npm | @babel/helper-validator-identifier@7.29.7 | MIT | AC | package/LICENSE#8f08c824b2bb54ed
+npm | @babel/parser@7.29.8 | MIT | AC | package/LICENSE#5937a76954e9322b
+npm | @babel/runtime@7.29.7 | MIT | ADMIN,UI | 8f08c824b2bb54ed
+npm | @babel/types@7.29.8 | MIT | AC | package/LICENSE#8f08c824b2bb54ed
+npm | @bcoe/v8-coverage@1.0.2 | MIT | AC | package/LICENSE.md#26534d6beb490623,LICENSE.txt#be3a7174b2792e00
+npm | @bramus/specificity@2.4.2 | MIT | AC | package/LICENSE#8301ea332a066909
+npm | @csstools/color-helpers@6.1.1 | MIT-0 | AC | package/LICENSE.md#bfcd4c64ffbf7cef
+npm | @csstools/css-calc@3.3.0 | MIT | AC | package/LICENSE.md#e74bb0fbc94c7fb0
+npm | @csstools/css-color-parser@4.2.2 | MIT | AC | package/LICENSE.md#e74bb0fbc94c7fb0
+npm | @csstools/css-parser-algorithms@4.0.0 | MIT | AC | package/LICENSE.md#e74bb0fbc94c7fb0
+npm | @csstools/css-syntax-patches-for-csstree@1.1.12 | MIT-0 | AC | package/LICENSE.md#bfcd4c64ffbf7cef
+npm | @csstools/css-tokenizer@4.0.0 | MIT | AC | package/LICENSE.md#e74bb0fbc94c7fb0
+npm | @ctrl/tinycolor@3.6.1 | MIT | ADMIN,UI | eed2808fbe00db84
+npm | @emotion/hash@0.9.2 | MIT | ADMIN,UI | 719058ae8dbdba06
+npm | @emotion/unitless@0.8.1 | MIT | ADMIN,UI | 719058ae8dbdba06
+npm | @exodus/bytes@1.15.1 | MIT | AC | package/LICENSE#bae0ff6b3f0ec4e0
+npm | @hono/node-server@2.1.1 | MIT | CLI | package/LICENSE#35d16fc259cf9402
+npm | @intlify/core-base@11.4.10 | MIT | ADMIN,UI | 885c72fb035d12c9
+npm | @intlify/message-compiler@11.4.10 | MIT | ADMIN,UI | 885c72fb035d12c9
+npm | @intlify/shared@11.4.10 | MIT | ADMIN,UI | 885c72fb035d12c9
+npm | @jridgewell/resolve-uri@3.1.2 | MIT | AC | package/LICENSE#b8778b155bfde5a2
+npm | @jridgewell/sourcemap-codec@1.6.0 | MIT | AC | package/LICENSE#928e59141142e3b9
+npm | @jridgewell/trace-mapping@0.3.31 | MIT | AC | package/LICENSE#928e59141142e3b9
+npm | @jsep-plugin/assignment@1.3.0 | MIT | AC,CLI,MAIN | b6a79aabc539dce5
+npm | @jsep-plugin/regex@1.0.4 | MIT | AC,CLI,MAIN | b6a79aabc539dce5
+npm | @modelcontextprotocol/sdk@1.30.0 | MIT | CLI | package/LICENSE#8694aa57bec3f3e9
+npm | @napi-rs/keyring-linux-x64-gnu@2.1.0 | MIT | AC | b5692baa448dff60
+npm | @napi-rs/keyring-win32-x64-msvc@2.1.0 | MIT | CLI,MAIN | b5692baa448dff60
+npm | @napi-rs/keyring@2.1.0 | MIT | AC,CLI,MAIN | b5692baa448dff60
+npm | @noble/hashes@2.4.0 | MIT | AC,ADMIN+,CLI,MAIN,PRE+,UI | 4f221aee6e072336
+npm | @oxc-project/types@0.147.0 | MIT | AC | package/LICENSE#5b0650b078309ba2
+npm | @rolldown/binding-linux-x64-gnu@1.2.6 | MIT | AC | 93a675c915fd5846
+npm | @rolldown/pluginutils@1.0.1 | MIT | AC | package/LICENSE#3a2bf91a2d9811ef
+npm | @standard-schema/spec@1.1.0 | MIT | AC | package/LICENSE#653b779005a3a4d6
+npm | @types/better-sqlite3@9.6.0 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @types/chai@5.2.3 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @types/deep-eql@4.0.2 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @types/estree@1.0.9 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @types/node@26.4.0 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @types/ws@8.18.1 | MIT | AC | package/LICENSE#ff82c90f84945c60
+npm | @vitest/coverage-v8@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/expect@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/mocker@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/pretty-format@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/runner@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/snapshot@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/spy@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vitest/utils@4.1.11 | MIT | AC | package/LICENSE#c7d2b1c2fc0202ec
+npm | @vue-flow/core@1.48.2 | MIT | UI | 8201ee36048d5153
+npm | @vue/devtools-api@6.5.0 | MIT | ADMIN+,UI+ | 1ffbeb92fe8c768e
+npm | @vue/devtools-api@6.6.4 | MIT | ADMIN+ | 1ffbeb92fe8c768e
+npm | @vue/devtools-api@8.2.1 | MIT | ADMIN+,UI+ | 1fc447763fdfdc55
+npm | @vue/devtools-kit@8.2.1 | MIT | ADMIN+,UI+ | 1fc447763fdfdc55
+npm | @vue/devtools-shared@8.2.1 | MIT | ADMIN+,UI+ | 1fc447763fdfdc55
+npm | @vue/reactivity@3.5.42 | MIT | ADMIN,SHARE,UI | 10aeeaa8da381d0b
+npm | @vue/runtime-core@3.5.42 | MIT | ADMIN,SHARE,UI | 10aeeaa8da381d0b
+npm | @vue/runtime-dom@3.5.42 | MIT | ADMIN,SHARE,UI | 10aeeaa8da381d0b
+npm | @vue/shared@3.5.42 | MIT | ADMIN,SHARE,UI | 10aeeaa8da381d0b
+npm | @vueuse/core@10.5.0 | MIT | UI+ | 59c8d7b4ea957d43
+npm | @vueuse/metadata@10.5.0 | MIT | UI+ | 59c8d7b4ea957d43
+npm | @vueuse/shared@10.5.0 | MIT | UI+ | 59c8d7b4ea957d43
+npm | @xmldom/xmldom@0.9.12 | MIT | AC,ADMIN,CLI,MAIN,PRE,UI | 61057b4f2bed7f24
+npm | accepts@2.0.0 | MIT | CLI | package/LICENSE#a3fb4c94aaf6d3f8
+npm | ajv-formats@3.0.1 | MIT | CLI | package/LICENSE#0eb7e0538bf86bad
+npm | ajv@8.20.0 | MIT | CLI | package/LICENSE#f2fde84e6c1f1776
+npm | ant-design-vue@4.2.6 | MIT | ADMIN,UI | 8f4b8eefd7327506
+npm | assertion-error@2.0.1 | MIT | AC | package/LICENSE#20d86910993ea456
+npm | ast-v8-to-istanbul@1.0.5 | MIT | AC | package/LICENSE#402d82a7bd4ac097
+npm | async-validator@4.2.5 | MIT | ADMIN+,UI | 509eabacb9ef4e7b
+npm | better-sqlite3@13.0.3 | MIT | AC,CLI,MAIN | 490ab72226a23a37
+npm | bidi-js@1.0.3 | MIT | AC | package/LICENSE.txt#52bdba9bf5fac525
+npm | birpc@2.6.1 | MIT | ADMIN+,UI+ | 665f7d320f283fea
+npm | body-parser@2.3.0 | MIT | CLI | package/LICENSE#7cb4d976f1c892a7
+npm | bytes@3.1.2 | MIT | CLI | package/LICENSE#811223f2d33910a9
+npm | call-bind-apply-helpers@1.0.2 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | call-bound@1.0.4 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | chai@6.2.2 | MIT | AC | package/LICENSE#61a961d71ad33bfc
+npm | commander@15.0.0 | MIT | CLI | package/LICENSE#4cc9c2af4eb0056c
+npm | compute-scroll-into-view@1.0.20 | MIT | ADMIN+,UI | 18a685acaee7eb42
+npm | content-disposition@1.1.0 | MIT | CLI | package/LICENSE#0696190d4967590d
+npm | content-type@1.0.5 | MIT | CLI | package/LICENSE#fb06d5b872e5eac1
+npm | content-type@2.1.0 | MIT | CLI | package/LICENSE#fb06d5b872e5eac1
+npm | convert-source-map@2.0.0 | MIT | AC | package/LICENSE#e66591b0b1530a83
+npm | cookie-signature@1.2.2 | MIT | CLI | package/LICENSE#bdbe1c003ac6addf
+npm | cookie@0.7.1 | MIT | CLI | package/LICENSE#b970cfe4a7f34ca7
+npm | cors@2.8.6 | MIT | CLI | package/LICENSE#6efa74cb6d21cebb
+npm | cross-spawn@7.0.6 | MIT | CLI | package/LICENSE#5e7b89989b946961
+npm | css-tree@3.2.1 | MIT | AC | package/LICENSE#2a9c6ba313153eb3
+npm | csv-parse@7.0.2 | MIT | AC,CLI,MAIN | f2562ed90a1ee200
+npm | d3-color@3.1.0 | ISC | UI+ | 4f4f9997e3d96636
+npm | d3-dispatch@3.0.1 | ISC | UI+ | 6019bf3451952141
+npm | d3-drag@3.0.0 | ISC | UI+ | 6019bf3451952141
+npm | d3-ease@3.0.1 | BSD-3-Clause | UI+ | 69af84a0cb486bc9
+npm | d3-interpolate@3.0.1 | ISC | UI+ | 6019bf3451952141
+npm | d3-selection@3.0.0 | ISC | UI+ | 6019bf3451952141
+npm | d3-timer@3.0.1 | ISC | UI+ | 6019bf3451952141
+npm | d3-transition@3.0.1 | ISC | UI+ | 6019bf3451952141
+npm | d3-zoom@3.0.0 | ISC | UI+ | 6019bf3451952141
+npm | data-urls@7.0.0 | MIT | AC | package/LICENSE.txt#745f4ee4c28f6ddd
+npm | dayjs@1.11.23 | MIT | ADMIN+,UI+ | 16e34a46fa584c2c
+npm | debug@4.4.3 | MIT | CLI | package/LICENSE#d9e5aa2747f30eae
+npm | decimal.js@10.6.0 | MIT | AC | package/LICENCE.md#fa4b628d145370cc
+npm | depd@2.0.0 | MIT | CLI | package/LICENSE#f889cb863a1fba9a
+npm | detect-libc@2.1.2 | Apache-2.0 | AC | package/LICENSE#6dc0e068dcf3a5bc
+npm | dom-align@1.12.4 | MIT | ADMIN,UI | 509eabacb9ef4e7b
+npm | dunder-proto@1.0.1 | MIT | CLI | package/LICENSE#42fbee6b9cc2d44b
+npm | ee-first@1.1.1 | MIT | CLI | package/LICENSE#d68cfda21300d012
+npm | encodeurl@2.0.0 | MIT | CLI | package/LICENSE#b4d257dd0d1cd522
+npm | entities@8.0.0 | BSD-2-Clause | AC | package/LICENSE#0e57eeaccc07eade
+npm | es-define-property@1.0.1 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | es-errors@1.3.0 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | es-module-lexer@2.3.2 | MIT | AC | package/LICENSE#4b48a6b2bcf727a2
+npm | es-object-atoms@1.1.2 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | escape-html@1.0.3 | MIT | CLI | package/LICENSE#b2bf1d8ed89e2f6d
+npm | estree-walker@3.0.3 | MIT | AC | package/LICENSE#8a6dcbabe7179f9c
+npm | etag@1.8.1 | MIT | CLI | package/LICENSE#49fa72ab1de52693
+npm | eventsource-parser@3.1.1 | MIT | CLI | package/LICENSE#39813fa23b196064
+npm | eventsource@3.0.2 | MIT | CLI | package/LICENSE#e4f413b3ca5e13fb
+npm | expect-type@1.4.0 | Apache-2.0 | AC | package/LICENSE#e8e79a87a86a7070
+npm | express-rate-limit@8.7.0 | MIT | CLI | package/license#339875e6494e5121
+npm | express@5.2.1 | MIT | CLI | package/LICENSE#93321073ebe5acc4
+npm | fast-deep-equal@3.1.3 | MIT | CLI | package/LICENSE#aa407ee69b3f6462
+npm | fast-uri@3.1.6 | BSD-3-Clause | CLI | package/LICENSE#b010b0dfdfdb23d7
+npm | fdir@6.5.0 | MIT | AC | package/LICENSE#15e7786c7e686826
+npm | finalhandler@2.1.1 | MIT | CLI | package/LICENSE#887ee21f80fdb756
+npm | forwarded@0.2.0 | MIT | CLI | package/LICENSE#0696190d4967590d
+npm | fresh@2.0.0 | MIT | CLI | package/LICENSE#72bb6356e9efb494
+npm | function-bind@1.1.2 | MIT | CLI | package/LICENSE#741668cc22140f4a
+npm | get-intrinsic@1.3.0 | MIT | CLI | package/LICENSE#006a2e42087fe238
+npm | get-proto@1.0.1 | MIT | CLI | package/LICENSE#c09860913a77771e
+npm | gopd@1.2.0 | MIT | CLI | package/LICENSE#3f7cd27a6e506293
+npm | graphql@16.11.0 | MIT | AC,ADMIN+,CLI,MAIN,PRE+,UI | 0a76605191713ca2
+npm | has-flag@4.0.0 | MIT | AC | package/license#c9808a775260db56
+npm | has-symbols@1.1.0 | MIT | CLI | package/LICENSE#fdb3f0dc5ffa977d
+npm | hasown@2.0.4 | MIT | CLI | package/LICENSE#928a86b1d2984fd8
+npm | hono@4.13.5 | MIT | CLI | package/LICENSE#2e0a854a11062f91
+npm | hookable@5.5.3 | MIT | ADMIN+,UI+ | 386bbb22f7eb04a0
+npm | html-encoding-sniffer@6.0.0 | MIT | AC | package/LICENSE.txt#745f4ee4c28f6ddd
+npm | html-escaper@2.0.2 | MIT | AC | package/LICENSE.txt#1654157f49c8f221
+npm | http-errors@2.0.0 | MIT | CLI | package/LICENSE#b279be1458cd102a
+npm | http-errors@2.0.1 | MIT | CLI | package/LICENSE#b279be1458cd102a
+npm | iconv-lite@0.6.3 | MIT | CLI | package/LICENSE#48186f5950f28caa
+npm | iconv-lite@0.7.3 | MIT | CLI | package/LICENSE#48186f5950f28caa
+npm | inherits@2.0.4 | ISC | CLI | package/LICENSE#3a395674c5c917a5
+npm | ip-address@10.7.0 | MIT | CLI | package/LICENSE#02d42589c6442c04
+npm | ipaddr.js@1.9.1 | MIT | CLI | package/LICENSE#ad66ea5b7919ff9e
+npm | is-potential-custom-element-name@1.0.1 | MIT | AC | package/LICENSE-MIT.txt#e7f14c40a4fc6bcd
+npm | is-promise@4.0.0 | MIT | CLI | package/LICENSE#44191656d296391e
+npm | isexe@2.0.0 | ISC | CLI | package/LICENSE#0ae52fe329ccfd23
+npm | istanbul-lib-coverage@3.2.2 | BSD-3-Clause | AC | package/LICENSE#90c71d6bc9653341
+npm | istanbul-lib-report@3.0.1 | BSD-3-Clause | AC | package/LICENSE#90c71d6bc9653341
+npm | istanbul-reports@3.2.0 | BSD-3-Clause | AC | package/LICENSE#90c71d6bc9653341
+npm | jiti@2.7.0 | MIT | AC | package/LICENSE#f7673e959327e93e
+npm | jose@6.2.11 | MIT | CLI | package/LICENSE.md#d6f4fc856b9900ac
+npm | js-tokens@10.0.0 | MIT | AC | package/LICENSE#9f4423d21b5727fc
+npm | jsep@1.4.0 | MIT | AC,CLI,MAIN | b6a79aabc539dce5
+npm | json-schema-traverse@1.0.0 | MIT | CLI | package/LICENSE#aa407ee69b3f6462
+npm | json-schema-typed@8.0.2 | BSD-2-Clause | CLI | package/LICENSE.md#ff750f6d635d1ef5
+npm | jsonpath-plus@10.4.0 | MIT | AC,CLI,MAIN | f6daefc5b5cdfe08
+npm | lightningcss-linux-x64-gnu@1.33.0 | MPL-2.0 | AC | package/LICENSE#5c8fb0796b67b431
+npm | lightningcss@1.33.0 | MPL-2.0 | AC | package/LICENSE#5c8fb0796b67b431
+npm | lodash-es@4.18.1 | MIT | ADMIN,UI | 2314aa0e2bae2fcb
+npm | lru-cache@11.5.2 | BlueOak-1.0.0 | AC | package/LICENSE.md#1a9975c75cfc205b
+npm | magic-string@0.30.21 | MIT | AC | package/LICENSE#cda0745d0629e426
+npm | magicast@0.5.4 | MIT | AC | package/LICENSE#0b3a20ded830e5ba
+npm | make-dir@4.0.0 | MIT | AC | package/license#1529f88b36750950
+npm | math-intrinsics@1.1.0 | MIT | CLI | package/LICENSE#42fbee6b9cc2d44b
+npm | mdn-data@2.27.1 | CC0-1.0 | AC | package/LICENSE#5537d4d10b76b81b
+npm | media-typer@1.1.1 | MIT | CLI | package/LICENSE#0696190d4967590d
+npm | merge-descriptors@2.0.0 | MIT | CLI | package/license#d48d15a12e71c008
+npm | mime-db@1.54.0 | MIT | CLI | package/LICENSE#9116bd6246349c54
+npm | mime-types@3.0.2 | MIT | CLI | package/LICENSE#a3fb4c94aaf6d3f8
+npm | ms@2.1.3 | MIT | CLI | package/license.md#e91069c31b4e4dae
+npm | nanoid@3.3.18 | MIT | AC | package/LICENSE#33dc6a453e22e1f8
+npm | negotiator@1.1.0 | MIT | CLI | package/LICENSE#8a160f8ccc7b896c
+npm | node-addon-api@8.9.2 | MIT | AC,CLI,MAIN | 1d660eff8965d6aa
+npm | nostics@1.2.0 | MIT | ADMIN+,UI+ | 64b59ead27bd6297
+npm | object-assign@4.1.1 | MIT | CLI | package/license#2bc4beb49d4852de
+npm | object-inspect@1.13.4 | MIT | CLI | package/LICENSE#dd58f6060d93276d
+npm | obug@2.1.4 | MIT | AC | package/LICENSE#e200d5c2b112f030
+npm | on-finished@2.4.1 | MIT | CLI | package/LICENSE#5de22a7021a0f929
+npm | once@1.4.0 | ISC | CLI | package/LICENSE#0ae52fe329ccfd23
+npm | parse5@8.0.1 | MIT | AC | package/LICENSE#2c01a01133de3c6d
+npm | parseurl@1.3.3 | MIT | CLI | package/LICENSE#9179082f29f0ea77
+npm | path-key@3.1.1 | MIT | CLI | package/license#c9808a775260db56
+npm | path-to-regexp@8.4.2 | MIT | CLI | package/LICENSE#e257f36bcf5eed05
+npm | pathe@2.0.3 | MIT | AC | package/LICENSE#d785edfd5a8ff557
+npm | perfect-debounce@2.1.0 | MIT | ADMIN+,UI+ | f7673e959327e93e
+npm | picocolors@1.1.1 | ISC | AC | package/LICENSE#fa11af88c78d3b5a
+npm | picomatch@4.0.7 | MIT | AC | package/LICENSE#9219a3ebed1d1e1b
+npm | pinia@4.0.3 | MIT | ADMIN,UI | 921f3677fcdf38cf
+npm | pkce-challenge@5.0.0 | MIT | CLI | package/LICENSE#64c4e54df59cc651
+npm | postcss@8.5.26 | MIT | AC | package/LICENSE#a2764f26c5041bac
+npm | proxy-addr@2.0.7 | MIT | CLI | package/LICENSE#49fa72ab1de52693
+npm | punycode@2.3.1 | MIT | AC | package/LICENSE-MIT.txt#e7f14c40a4fc6bcd
+npm | qs@6.16.0 | BSD-3-Clause | CLI | package/LICENSE.md#14d069c68fe75baa
+npm | range-parser@1.3.0 | MIT | CLI | package/LICENSE#98a2c20072962eab
+npm | raw-body@3.0.0 | MIT | CLI | package/LICENSE#b5954f59305d917a
+npm | raw-body@3.0.2 | MIT | CLI | package/LICENSE#b5954f59305d917a
+npm | re2js@2.8.8 | MIT | AC,ADMIN,CLI,MAIN,PRE,UI | 1848c80d54b649d0
+npm | require-from-string@2.0.2 | MIT | AC,CLI | package/license#937e8ea6d28e259c
+npm | resize-observer-polyfill@1.5.1 | MIT | ADMIN,UI | ed9d31ab88a49256
+npm | rolldown@1.2.6 | MIT | AC | package/LICENSE#93a675c915fd5846
+npm | router@2.2.0 | MIT | CLI | package/LICENSE#59ebe0cf27c449a5
+npm | safer-buffer@2.1.2 | MIT | CLI | package/LICENSE#aa72fb6117e42379
+npm | saxes@6.0.0 | ISC | AC | 29f03bc214f25a56
+npm | scroll-into-view-if-needed@2.2.31 | MIT | ADMIN+,UI | 18a685acaee7eb42
+npm | semver@7.8.5 | ISC | AC,CLI,MAIN | 0ae52fe329ccfd23
+npm | send@1.2.1 | MIT | CLI | package/LICENSE#f4b733956caae262
+npm | serve-static@2.2.1 | MIT | CLI | package/LICENSE#d80ea12109c5d9ae
+npm | setprototypeof@1.2.0 | ISC | CLI | package/LICENSE#db05b3b0f72f996b
+npm | shebang-command@2.0.0 | MIT | CLI | package/license#1407925f61282a6b
+npm | shebang-regex@3.0.0 | MIT | CLI | package/license#c9808a775260db56
+npm | side-channel-list@1.0.1 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | side-channel-map@1.0.1 | MIT | CLI | package/LICENSE#3df72862fb6dc141
+npm | side-channel-weakmap@1.0.2 | MIT | CLI | package/LICENSE#7ae85337f5499c23
+npm | side-channel@1.1.1 | MIT | CLI | package/LICENSE#7ae85337f5499c23
+npm | siginfo@2.0.0 | ISC | AC | package/LICENSE#56973401b8722091
+npm | source-map-js@1.2.1 | BSD-3-Clause | AC | package/LICENSE#6ead954f96723337
+npm | stackback@0.0.2 | MIT | AC | d1e9703ced16dfc5
+npm | statuses@2.0.1 | MIT | CLI | package/LICENSE#bc11a2b203c77ed6
+npm | statuses@2.0.2 | MIT | CLI | package/LICENSE#bc11a2b203c77ed6
+npm | std-env@4.2.0 | MIT | AC | package/LICENCE#f7673e959327e93e
+npm | stylis@4.4.0 | MIT | ADMIN,UI | 6821b85df4724cdd
+npm | supports-color@7.1.0 | MIT | AC | package/license#c9808a775260db56
+npm | symbol-tree@3.2.4 | MIT | AC | package/LICENSE#9b9cc83d4d227e40
+npm | throttle-debounce@5.0.2 | MIT | ADMIN,UI | 7c6cea49d80c4c20
+npm | tinybench@2.9.0 | MIT | AC | package/LICENSE#551dde9639240832
+npm | tinyexec@1.3.0 | MIT | AC | package/LICENSE#1b5f37fd06c10b0f
+npm | tinyglobby@0.2.17 | MIT | AC | package/LICENSE#4918b99deb04bad7
+npm | tinyrainbow@3.1.1 | MIT | AC | package/LICENCE#551dde9639240832
+npm | tldts-core@7.4.11 | MIT | AC,CLI,MAIN | 417c6c9f11c44a2e
+npm | tldts@7.4.11 | MIT | AC,CLI,MAIN | 417c6c9f11c44a2e
+npm | toidentifier@1.0.1 | MIT | CLI | package/LICENSE#8d512baec1ac13c1
+npm | tough-cookie@6.0.2 | BSD-3-Clause | AC,CLI,MAIN | 0b3ed4872179a84c
+npm | tr46@6.0.0 | MIT | AC | package/LICENSE.md#85455827a2fca8d9
+npm | type-is@2.1.0 | MIT | CLI | package/LICENSE#7cb4d976f1c892a7
+npm | typescript@5.9.2 | Apache-2.0 | AC | package/LICENSE.txt#d446a8c73d7bbe48
+npm | ulid@3.0.2 | MIT | AC,ADMIN,CLI,MAIN,PRE,UI | 80bd96afc27c33ef
+npm | undici-types@8.3.0 | MIT | AC | package/LICENSE#fe64958bfaef10b1
+npm | undici@8.10.1 | MIT | AC,CLI,MAIN | fe64958bfaef10b1
+npm | unpipe@1.0.0 | MIT | CLI | package/LICENSE#072fb4ea37f0b4a7
+npm | vary@1.1.2 | MIT | CLI | package/LICENSE#0696190d4967590d
+npm | vite@8.2.2 | MIT | AC | package/LICENSE.md#f9340566fc1a7502
+npm | vitest@4.1.11 | MIT | AC | package/LICENSE.md#ddf26045289f0893
+npm | vue-demi@0.14.10 | MIT | UI+ | f19ca776456f065e
+npm | vue-i18n@11.4.10 | MIT | ADMIN,UI | 885c72fb035d12c9
+npm | vue-router@4.6.4 | MIT | ADMIN | 921f3677fcdf38cf
+npm | vue-types@3.0.0 | MIT | ADMIN,UI | 93190b1f8ebe2fa7
+npm | vue@3.5.42 | MIT | ADMIN+,SHARE+,UI+ | 10aeeaa8da381d0b
+npm | w3c-xmlserializer@5.0.0 | MIT | AC | package/LICENSE.md#4399cbf27f44bcd4
+npm | webidl-conversions@8.0.1 | BSD-2-Clause | AC | package/LICENSE.md#cc645a131c9430f0
+npm | whatwg-mimetype@5.0.0 | MIT | AC | package/LICENSE.txt#745f4ee4c28f6ddd
+npm | whatwg-url@16.0.1 | MIT | AC | package/LICENSE.txt#abf630135f66e3a3
+npm | whatwg-url@17.1.0 | MIT | AC | package/LICENSE.txt#abf630135f66e3a3
+npm | which@2.0.1 | ISC | CLI | package/LICENSE#0ae52fe329ccfd23
+npm | why-is-node-running@2.3.0 | MIT | AC | package/LICENSE#a6147f68efd39af9
+npm | wrappy@1.0.2 | ISC | CLI | package/LICENSE#0ae52fe329ccfd23
+npm | ws@8.21.3 | MIT | AC,CLI,MAIN | 7adebaeee45b60d9
+npm | xml-name-validator@5.0.0 | Apache-2.0 | AC | package/LICENSE.txt#4bf96504d6e83ce5
+npm | xmlchars@2.2.0 | MIT | AC | package/LICENSE#700e990091f60c6a
+npm | xpath@0.0.34 | MIT | AC,ADMIN,CLI,MAIN,PRE,UI | 6a10a188c90cdaa9
+npm | yaml@2.9.0 | ISC | AC,ADMIN,CLI,MAIN,PRE,UI | cf12d35c36bad4b2
+npm | zod-to-json-schema@3.25.2 | ISC | CLI | package/LICENSE#80d3168ad2f70f6f
+npm | zod@4.5.4 | MIT | AC,ADMIN,CLI,MAIN,PRE,SHARE,UI | f61cacc2acb8b71a
+maven | com.zaxxer:HikariCP:6.3.2 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | net.minidev:accessors-smart:2.5.2 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.eclipse.angus:angus-activation:2.0.2 | EDL-1.0 | SERVER | jar/META-INF/LICENSE.md,META-INF/NOTICE.md
+maven | org.ow2.asm:asm:9.7.1 | BSD-3-Clause | SERVER | abd4a08b28ff09c0
+maven | com.fasterxml:classmate:1.7.0 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | commons-codec:commons-codec:1.18.0 | Apache-2.0 | SERVER | jar/META-INF/LICENSE.txt,META-INF/NOTICE.txt
+maven | com.nimbusds:content-type:2.3 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | com.h2database:h2:2.3.232 | MPL-2.0 OR EPL-1.0 | SERVER | 992e7bc9367913db
+maven | org.hibernate.validator:hibernate-validator:8.0.3.Final | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.apache.httpcomponents.client5:httpclient5:5.6.5 | Apache-2.0 | SERVER | jar/META-INF/DEPENDENCIES,META-INF/LICENSE,META-INF/NOTICE
+maven | org.apache.httpcomponents.core5:httpcore5:5.4.4 | Apache-2.0 | SERVER | jar/META-INF/DEPENDENCIES,META-INF/LICENSE,META-INF/NOTICE
+maven | org.apache.httpcomponents.core5:httpcore5-h2:5.4.4 | Apache-2.0 | SERVER | jar/META-INF/DEPENDENCIES,META-INF/LICENSE,META-INF/NOTICE
+maven | com.ethlo.time:itu:1.14.0 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | com.fasterxml.jackson.core:jackson-annotations:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.fasterxml.jackson.core:jackson-core:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE,META-INF/FastDoubleParser-LICENSE,META-INF/FastDoubleParser-NOTICE,META-INF/thirdparty-LICENSE
+maven | com.fasterxml.jackson.core:jackson-databind:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.fasterxml.jackson.module:jackson-module-parameter-names:2.19.2 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | jakarta.activation:jakarta.activation-api:2.1.3 | EDL-1.0 | SERVER | jar/META-INF/LICENSE.md,META-INF/NOTICE.md
+maven | jakarta.annotation:jakarta.annotation-api:2.1.1 | EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 | SERVER | jar/META-INF/LICENSE.md,META-INF/NOTICE.md
+maven | org.eclipse.angus:jakarta.mail:2.0.4 | EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0 (also contains EDL-1.0 components) | SERVER | jar/META-INF/LICENSE.md,META-INF/NOTICE.md
+maven | jakarta.validation:jakarta.validation-api:3.0.2 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.jboss.logging:jboss-logging:3.6.1.Final | Apache-2.0 | SERVER | c274f80372d90c01
+maven | com.github.stephenc.jcip:jcip-annotations:1.0-1 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | com.networknt:json-schema-validator:1.5.9 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | net.minidev:json-smart:2.5.2 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.slf4j:jul-to-slf4j:2.0.17 | MIT | SERVER | jar/META-INF/LICENSE.txt
+maven | com.nimbusds:lang-tag:1.7 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.apache.logging.log4j:log4j-api:2.24.3 | Apache-2.0 | SERVER | jar/META-INF/DEPENDENCIES,META-INF/LICENSE,META-INF/NOTICE
+maven | org.apache.logging.log4j:log4j-to-slf4j:2.24.3 | Apache-2.0 | SERVER | jar/META-INF/DEPENDENCIES,META-INF/LICENSE,META-INF/NOTICE
+maven | ch.qos.logback:logback-classic:1.5.18 | EPL-1.0 OR LGPL-2.1-only | SERVER | 992e7bc9367913db
+maven | ch.qos.logback:logback-core:1.5.18 | EPL-1.0 OR LGPL-2.1-only | SERVER | 992e7bc9367913db
+maven | io.micrometer:micrometer-commons:1.15.3 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | io.micrometer:micrometer-observation:1.15.3 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | com.nimbusds:nimbus-jose-jwt:10.11 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | com.nimbusds:oauth2-oidc-sdk:11.39.1 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.slf4j:slf4j-api:2.0.17 | MIT | SERVER | jar/META-INF/LICENSE.txt
+maven | org.yaml:snakeyaml:2.4 | Apache-2.0 | SERVER | c274f80372d90c01
+maven | org.springframework:spring-aop:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-beans:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework.boot:spring-boot:3.5.5 | Apache-2.0 | SERVER | jar/META-INF/LICENSE.txt,META-INF/NOTICE.txt
+maven | org.springframework.boot:spring-boot-autoconfigure:3.5.5 | Apache-2.0 | SERVER | jar/META-INF/LICENSE.txt,META-INF/NOTICE.txt
+maven | org.springframework.boot:spring-boot-jarmode-tools:3.5.5 | Apache-2.0 | SERVER | jar/META-INF/LICENSE.txt,META-INF/NOTICE.txt
+maven | org.springframework:spring-context:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-context-support:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-core:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-expression:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-jcl:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-jdbc:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework.security:spring-security-crypto:6.5.3 | Apache-2.0 | SERVER | jar/META-INF/LICENSE.txt
+maven | org.springframework:spring-tx:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-web:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.springframework:spring-webmvc:6.2.10 | Apache-2.0 | SERVER | jar/META-INF/license.txt,META-INF/notice.txt
+maven | org.apache.tomcat.embed:tomcat-embed-core:10.1.44 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | org.apache.tomcat.embed:tomcat-embed-el:10.1.44 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+maven | org.apache.tomcat.embed:tomcat-embed-websocket:10.1.44 | Apache-2.0 | SERVER | jar/META-INF/LICENSE,META-INF/NOTICE
+
+License texts and attributions
+
+====== 0a76605191713ca2 ======
+MIT License
+
+Copyright (c) GraphQL Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 0ae52fe329ccfd23 ======
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+====== 0b3ed4872179a84c ======
+Copyright (c) 2015, Salesforce.com, Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of Salesforce.com nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+====== 10aeeaa8da381d0b ======
+The MIT License (MIT)
+
+Copyright (c) 2018-present, Yuxi (Evan) You
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+====== 16e34a46fa584c2c ======
+MIT License
+
+Copyright (c) 2018-present, iamkun
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 1848c80d54b649d0 ======
+MIT License
+
+Copyright (c) 2023 Oleksii Vasyliev
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 18a685acaee7eb42 ======
+MIT License
+
+Copyright (c) 2022 Cody Olsen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 1d660eff8965d6aa ======
+The MIT License (MIT)
+
+Copyright (c) 2017 [Node.js API collaborators](https://github.com/nodejs/node-addon-api#collaborators)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 1fc447763fdfdc55 ======
+MIT License
+
+Copyright (c) 2023 webfansplz
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 1ffbeb92fe8c768e ======
+The MIT License (MIT)
+
+Copyright (c) 2014-present Evan You
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+====== 2314aa0e2bae2fcb ======
+Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+
+Based on Underscore.js, copyright Jeremy Ashkenas,
+DocumentCloud and Investigative Reporters & Editors <http://underscorejs.org/>
+
+This software consists of voluntary contributions made by many
+individuals. For exact contribution history, see the revision history
+available at https://github.com/lodash/lodash
+
+The following license applies to all parts of this software except as
+documented below:
+
+====
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====
+
+Copyright and related rights for sample code are waived via CC0. Sample
+code is defined as all source code displayed within the prose of the
+documentation.
+
+CC0: http://creativecommons.org/publicdomain/zero/1.0/
+
+====
+
+Files located in the node_modules and vendor directories are externally
+maintained libraries used by this software which have their own
+licenses; we recommend you read them, as their terms may differ from the
+terms above.
+
+====== 29f03bc214f25a56 ======
+The ISC License
+
+Copyright (c) Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+====
+
+The following license is the one that governed sax, from which saxes
+was forked. Isaac Schlueter is not *directly* involved with saxes so
+don't go bugging him for saxes issues.
+
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+====
+
+`String.fromCodePoint` by Mathias Bynens is no longer used, but it can
+still be found in old commits. It was once used according to terms of
+MIT License, as follows:
+
+    Copyright Mathias Bynens <https://mathiasbynens.be/>
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+    LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+    WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 386bbb22f7eb04a0 ======
+The MIT License (MIT)
+
+Copyright (c) Pooya Parsa <pooya@pi0.io>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 417c6c9f11c44a2e ======
+Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 490ab72226a23a37 ======
+The MIT License (MIT)
+
+Copyright (c) 2017 Joshua Wise
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 4f221aee6e072336 ======
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+====== 4f4f9997e3d96636 ======
+Copyright 2010-2022 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+====== 509eabacb9ef4e7b ======
+The MIT License (MIT)
+
+Copyright (c) 2014-present yiminghe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 59c8d7b4ea957d43 ======
+MIT License
+
+Copyright (c) 2019-PRESENT Anthony Fu<https://github.com/antfu>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 6019bf3451952141 ======
+Copyright 2010-2021 Mike Bostock
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+====== 61057b4f2bed7f24 ======
+Copyright 2019 - present Christopher J. Brody and other contributors, as listed in: https://github.com/xmldom/xmldom/graphs/contributors
+Copyright 2012 - 2017 @jindw <jindw@xidea.org> and other contributors, as listed in: https://github.com/jindw/xmldom/graphs/contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 64b59ead27bd6297 ======
+The MIT License (MIT)
+
+Copyright (c) 2026-present Vercel Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 665f7d320f283fea ======
+MIT License
+
+Copyright (c) 2021 Anthony Fu <https://github.com/antfu>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 6821b85df4724cdd ======
+MIT License
+
+Copyright (c) 2016-present Sultan Tarimo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 69af84a0cb486bc9 ======
+Copyright 2010-2021 Mike Bostock
+Copyright 2001 Robert Penner
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the author nor the names of contributors may be used to
+  endorse or promote products derived from this software without specific prior
+  written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+====== 6a10a188c90cdaa9 ======
+MIT License
+
+Copyright (c) 2018 Cameron McCormack
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 719058ae8dbdba06 ======
+MIT License
+
+Copyright (c) Emotion team and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 7adebaeee45b60d9 ======
+Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
+Copyright (c) 2013 Arnout Kazemier and contributors
+Copyright (c) 2016 Luigi Pinca and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 7c6cea49d80c4c20 ======
+Copyright (c) Ivan Nikolić <http://ivannikolic.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+---
+
+Copyright (c) 2010 "Cowboy" Ben Alman
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+====== 80bd96afc27c33ef ======
+The MIT License (MIT)
+
+Copyright (c) 2017 Alizain Feerasta
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 8201ee36048d5153 ======
+Copyright (c) 2019-2025 webkid GmbH
+Copyright (c) 2021-2025 Burak Cakmakoglu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 885c72fb035d12c9 ======
+The MIT License (MIT)
+
+Copyright (c) 2020 kazuya kawaguchi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 8f08c824b2bb54ed ======
+MIT License
+
+Copyright (c) 2014-present Sebastian McKenzie and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== 8f4b8eefd7327506 ======
+MIT License
+
+Copyright (c) 2017-present ant-design-vue
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+MIT LICENSE
+
+Copyright (c) 2015-present Alipay.com, https://www.alipay.com/
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+MIT License
+
+Copyright (c) 2019-PRESENT Anthony Fu<https://github.com/antfu>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 921f3677fcdf38cf ======
+The MIT License (MIT)
+
+Copyright (c) 2019-present Eduardo San Martin Morote
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 93190b1f8ebe2fa7 ======
+The MIT License (MIT)
+
+Copyright (c) 2016-2017 Marco Solazzi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== 93a675c915fd5846 ======
+MIT License
+
+Copyright (c) 2024-present VoidZero Inc. & Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+end of terms and conditions
+
+The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
+
+====== 992e7bc9367913db ======
+Eclipse Public License - v 1.0
+
+THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS ECLIPSE PUBLIC LICENSE ("AGREEMENT"). ANY USE, REPRODUCTION OR DISTRIBUTION OF THE PROGRAM CONSTITUTES RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
+
+1. DEFINITIONS
+
+"Contribution" means:
+     a) in the case of the initial Contributor, the initial code and documentation distributed under this Agreement, and
+     b) in the case of each subsequent Contributor:
+          i) changes to the Program, and
+          ii) additions to the Program;
+
+where such changes and/or additions to the Program originate from and are distributed by that particular Contributor. A Contribution 'originates' from a Contributor if it was added to the Program by such Contributor itself or anyone acting on such Contributor's behalf. Contributions do not include additions to the Program which: (i) are separate modules of software distributed in conjunction with the Program under their own license agreement, and (ii) are not derivative works of the Program.
+"Contributor" means any person or entity that distributes the Program.
+
+"Licensed Patents" mean patent claims licensable by a Contributor which are necessarily infringed by the use or sale of its Contribution alone or when combined with the Program.
+
+"Program" means the Contributions distributed in accordance with this Agreement.
+
+"Recipient" means anyone who receives the Program under this Agreement, including all Contributors.
+
+2. GRANT OF RIGHTS
+
+     a) Subject to the terms of this Agreement, each Contributor hereby grants Recipient a non-exclusive, worldwide, royalty-free copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, distribute and sublicense the Contribution of such Contributor, if any, and such derivative works, in source code and object code form.
+
+     b) Subject to the terms of this Agreement, each Contributor hereby grants Recipient a non-exclusive, worldwide, royalty-free patent license under Licensed Patents to make, use, sell, offer to sell, import and otherwise transfer the Contribution of such Contributor, if any, in source code and object code form. This patent license shall apply to the combination of the Contribution and the Program if, at the time the Contribution is added by the Contributor, such addition of the Contribution causes such combination to be covered by the Licensed Patents. The patent license shall not apply to any other combinations which include the Contribution. No hardware per se is licensed hereunder.
+
+     c) Recipient understands that although each Contributor grants the licenses to its Contributions set forth herein, no assurances are provided by any Contributor that the Program does not infringe the patent or other intellectual property rights of any other entity. Each Contributor disclaims any liability to Recipient for claims brought by any other entity based on infringement of intellectual property rights or otherwise. As a condition to exercising the rights and licenses granted hereunder, each Recipient hereby assumes sole responsibility to secure any other intellectual property rights needed, if any. For example, if a third party patent license is required to allow Recipient to distribute the Program, it is Recipient's responsibility to acquire that license before distributing the Program.
+
+     d) Each Contributor represents that to its knowledge it has sufficient copyright rights in its Contribution, if any, to grant the copyright license set forth in this Agreement.
+
+3. REQUIREMENTS
+A Contributor may choose to distribute the Program in object code form under its own license agreement, provided that:
+
+     a) it complies with the terms and conditions of this Agreement; and
+
+     b) its license agreement:
+          i) effectively disclaims on behalf of all Contributors all warranties and conditions, express and implied, including warranties or conditions of title and non-infringement, and implied warranties or conditions of merchantability and fitness for a particular purpose;
+          ii) effectively excludes on behalf of all Contributors all liability for damages, including direct, indirect, special, incidental and consequential damages, such as lost profits;
+          iii) states that any provisions which differ from this Agreement are offered by that Contributor alone and not by any other party; and
+          iv) states that source code for the Program is available from such Contributor, and informs licensees how to obtain it in a reasonable manner on or through a medium customarily used for software exchange.
+
+When the Program is made available in source code form:
+
+     a) it must be made available under this Agreement; and
+
+     b) a copy of this Agreement must be included with each copy of the Program.
+Contributors may not remove or alter any copyright notices contained within the Program.
+
+Each Contributor must identify itself as the originator of its Contribution, if any, in a manner that reasonably allows subsequent Recipients to identify the originator of the Contribution.
+
+4. COMMERCIAL DISTRIBUTION
+Commercial distributors of software may accept certain responsibilities with respect to end users, business partners and the like. While this license is intended to facilitate the commercial use of the Program, the Contributor who includes the Program in a commercial product offering should do so in a manner which does not create potential liability for other Contributors. Therefore, if a Contributor includes the Program in a commercial product offering, such Contributor ("Commercial Contributor") hereby agrees to defend and indemnify every other Contributor ("Indemnified Contributor") against any losses, damages and costs (collectively "Losses") arising from claims, lawsuits and other legal actions brought by a third party against the Indemnified Contributor to the extent caused by the acts or omissions of such Commercial Contributor in connection with its distribution of the Program in a commercial product offering. The obligations in this section do not apply to any claims or Losses relating to any actual or alleged intellectual property infringement. In order to qualify, an Indemnified Contributor must: a) promptly notify the Commercial Contributor in writing of such claim, and b) allow the Commercial Contributor to control, and cooperate with the Commercial Contributor in, the defense and any related settlement negotiations. The Indemnified Contributor may participate in any such claim at its own expense.
+
+For example, a Contributor might include the Program in a commercial product offering, Product X. That Contributor is then a Commercial Contributor. If that Commercial Contributor then makes performance claims, or offers warranties related to Product X, those performance claims and warranties are such Commercial Contributor's responsibility alone. Under this section, the Commercial Contributor would have to defend claims against the other Contributors related to those performance claims and warranties, and if a court requires any other Contributor to pay any damages as a result, the Commercial Contributor must pay those damages.
+
+5. NO WARRANTY
+EXCEPT AS EXPRESSLY SET FORTH IN THIS AGREEMENT, THE PROGRAM IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE, NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE. Each Recipient is solely responsible for determining the appropriateness of using and distributing the Program and assumes all risks associated with its exercise of rights under this Agreement , including but not limited to the risks and costs of program errors, compliance with applicable laws, damage to or loss of data, programs or equipment, and unavailability or interruption of operations.
+
+6. DISCLAIMER OF LIABILITY
+EXCEPT AS EXPRESSLY SET FORTH IN THIS AGREEMENT, NEITHER RECIPIENT NOR ANY CONTRIBUTORS SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OR DISTRIBUTION OF THE PROGRAM OR THE EXERCISE OF ANY RIGHTS GRANTED HEREUNDER, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+7. GENERAL
+
+If any provision of this Agreement is invalid or unenforceable under applicable law, it shall not affect the validity or enforceability of the remainder of the terms of this Agreement, and without further action by the parties hereto, such provision shall be reformed to the minimum extent necessary to make such provision valid and enforceable.
+
+If Recipient institutes patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the Program itself (excluding combinations of the Program with other software or hardware) infringes such Recipient's patent(s), then such Recipient's rights granted under Section 2(b) shall terminate as of the date such litigation is filed.
+
+All Recipient's rights under this Agreement shall terminate if it fails to comply with any of the material terms or conditions of this Agreement and does not cure such failure in a reasonable period of time after becoming aware of such noncompliance. If all Recipient's rights under this Agreement terminate, Recipient agrees to cease use and distribution of the Program as soon as reasonably practicable. However, Recipient's obligations under this Agreement and any licenses granted by Recipient relating to the Program shall continue and survive.
+
+Everyone is permitted to copy and distribute copies of this Agreement, but in order to avoid inconsistency the Agreement is copyrighted and may only be modified in the following manner. The Agreement Steward reserves the right to publish new versions (including revisions) of this Agreement from time to time. No one other than the Agreement Steward has the right to modify this Agreement. The Eclipse Foundation is the initial Agreement Steward. The Eclipse Foundation may assign the responsibility to serve as the Agreement Steward to a suitable separate entity. Each new version of the Agreement will be given a distinguishing version number. The Program (including Contributions) may always be distributed subject to the version of the Agreement under which it was received. In addition, after a new version of the Agreement is published, Contributor may elect to distribute the Program (including its Contributions) under the new version. Except as expressly stated in Sections 2(a) and 2(b) above, Recipient receives no rights or licenses to the intellectual property of any Contributor under this Agreement, whether expressly, by implication, estoppel or otherwise. All rights in the Program not expressly granted under this Agreement are reserved.
+
+This Agreement is governed by the laws of the State of New York and the intellectual property laws of the United States of America. No party to this Agreement will bring a legal action under this Agreement more than one year after the cause of action arose. Each party waives its rights to a jury trial in any resulting litigation.
+
+====== a00104af602c87cb ======
+MIT LICENSE
+
+Copyright (c) 2018-present Ant UED, https://xtech.antfin.com/
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== abd4a08b28ff09c0 ======
+ASM: a very small and fast Java bytecode manipulation framework
+Copyright (c) 2000-2011 INRIA, France Telecom
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holders nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+
+====== b5692baa448dff60 ======
+MIT License
+
+Copyright (c) 2020 N-API for Rust
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== b6a79aabc539dce5 ======
+Copyright (c) 2013 Stephen Oney, https://ericsmekens.github.io/jsep/
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== b9a86d3fff91605b ======
+Copyright (c) 2000-2005 Marc Alexander Lehmann <schmorp@schmorp.de>
+Copyright (c) 2005 Oren J. Maurice <oymaurice@hazorea.org.il>
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  1.  Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+  2.  Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+
+  3.  The name of the author may not be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ''AS IS'' AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+====== c274f80372d90c01 ======
+Apache License
+Version 2.0, January 2004
+http://www.apache.org/licenses/
+
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+1. Definitions.
+
+"License" shall mean the terms and conditions for use, reproduction, and distribution as defined by Sections 1 through 9 of this document.
+
+"Licensor" shall mean the copyright owner or entity authorized by the copyright owner that is granting the License.
+
+"Legal Entity" shall mean the union of the acting entity and all other entities that control, are controlled by, or are under common control with that entity. For the purposes of this definition, "control" means (i) the power, direct or indirect, to cause the direction or management of such entity, whether by contract or otherwise, or (ii) ownership of fifty percent (50%) or more of the outstanding shares, or (iii) beneficial ownership of such entity.
+
+"You" (or "Your") shall mean an individual or Legal Entity exercising permissions granted by this License.
+
+"Source" form shall mean the preferred form for making modifications, including but not limited to software source code, documentation source, and configuration files.
+
+"Object" form shall mean any form resulting from mechanical transformation or translation of a Source form, including but not limited to compiled object code, generated documentation, and conversions to other media types.
+
+"Work" shall mean the work of authorship, whether in Source or Object form, made available under the License, as indicated by a copyright notice that is included in or attached to the work (an example is provided in the Appendix below).
+
+"Derivative Works" shall mean any work, whether in Source or Object form, that is based on (or derived from) the Work and for which the editorial revisions, annotations, elaborations, or other modifications represent, as a whole, an original work of authorship. For the purposes of this License, Derivative Works shall not include works that remain separable from, or merely link (or bind by name) to the interfaces of, the Work and Derivative Works thereof.
+
+"Contribution" shall mean any work of authorship, including the original version of the Work and any modifications or additions to that Work or Derivative Works thereof, that is intentionally submitted to Licensor for inclusion in the Work by the copyright owner or by an individual or Legal Entity authorized to submit on behalf of the copyright owner. For the purposes of this definition, "submitted" means any form of electronic, verbal, or written communication sent to the Licensor or its representatives, including but not limited to communication on electronic mailing lists, source code control systems, and issue tracking systems that are managed by, or on behalf of, the Licensor for the purpose of discussing and improving the Work, but excluding communication that is conspicuously marked or otherwise designated in writing by the copyright owner as "Not a Contribution."
+
+"Contributor" shall mean Licensor and any individual or Legal Entity on behalf of whom a Contribution has been received by Licensor and subsequently incorporated within the Work.
+
+2. Grant of Copyright License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable copyright license to reproduce, prepare Derivative Works of, publicly display, publicly perform, sublicense, and distribute the Work and such Derivative Works in Source or Object form.
+
+3. Grant of Patent License. Subject to the terms and conditions of this License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable (except as stated in this section) patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer the Work, where such license applies only to those patent claims licensable by such Contributor that are necessarily infringed by their Contribution(s) alone or by combination of their Contribution(s) with the Work to which such Contribution(s) was submitted. If You institute patent litigation against any entity (including a cross-claim or counterclaim in a lawsuit) alleging that the Work or a Contribution incorporated within the Work constitutes direct or contributory patent infringement, then any patent licenses granted to You under this License for that Work shall terminate as of the date such litigation is filed.
+
+4. Redistribution. You may reproduce and distribute copies of the Work or Derivative Works thereof in any medium, with or without modifications, and in Source or Object form, provided that You meet the following conditions:
+
+     (a) You must give any other recipients of the Work or Derivative Works a copy of this License; and
+
+     (b) You must cause any modified files to carry prominent notices stating that You changed the files; and
+
+     (c) You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work, excluding those notices that do not pertain to any part of the Derivative Works; and
+
+     (d) If the Work includes a "NOTICE" text file as part of its distribution, then any Derivative Works that You distribute must include a readable copy of the attribution notices contained within such NOTICE file, excluding those notices that do not pertain to any part of the Derivative Works, in at least one of the following places: within a NOTICE text file distributed as part of the Derivative Works; within the Source form or documentation, if provided along with the Derivative Works; or, within a display generated by the Derivative Works, if and wherever such third-party notices normally appear. The contents of the NOTICE file are for informational purposes only and do not modify the License. You may add Your own attribution notices within Derivative Works that You distribute, alongside or as an addendum to the NOTICE text from the Work, provided that such additional attribution notices cannot be construed as modifying the License.
+
+     You may add Your own copyright statement to Your modifications and may provide additional or different license terms and conditions for use, reproduction, or distribution of Your modifications, or for any such Derivative Works as a whole, provided Your use, reproduction, and distribution of the Work otherwise complies with the conditions stated in this License.
+
+5. Submission of Contributions. Unless You explicitly state otherwise, any Contribution intentionally submitted for inclusion in the Work by You to the Licensor shall be under the terms and conditions of this License, without any additional terms or conditions. Notwithstanding the above, nothing herein shall supersede or modify the terms of any separate license agreement you may have executed with Licensor regarding such Contributions.
+
+6. Trademarks. This License does not grant permission to use the trade names, trademarks, service marks, or product names of the Licensor, except as required for reasonable and customary use in describing the origin of the Work and reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or agreed to in writing, Licensor provides the Work (and each Contributor provides its Contributions) on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied, including, without limitation, any warranties or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A PARTICULAR PURPOSE. You are solely responsible for determining the appropriateness of using or redistributing the Work and assume any risks associated with Your exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory, whether in tort (including negligence), contract, or otherwise, unless required by applicable law (such as deliberate and grossly negligent acts) or agreed to in writing, shall any Contributor be liable to You for damages, including any direct, indirect, special, incidental, or consequential damages of any character arising as a result of this License or out of the use or inability to use the Work (including but not limited to damages for loss of goodwill, work stoppage, computer failure or malfunction, or any and all other commercial damages or losses), even if such Contributor has been advised of the possibility of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing the Work or Derivative Works thereof, You may choose to offer, and charge a fee for, acceptance of support, warranty, indemnity, or other liability obligations and/or rights consistent with this License. However, in accepting such obligations, You may act only on Your own behalf and on Your sole responsibility, not on behalf of any other Contributor, and only if You agree to indemnify, defend, and hold each Contributor harmless for any liability incurred by, or claims asserted against, such Contributor by reason of your accepting any such warranty or additional liability.
+
+END OF TERMS AND CONDITIONS
+
+APPENDIX: How to apply the Apache License to your work.
+
+To apply the Apache License to your work, attach the following boilerplate notice, with the fields enclosed by brackets "[]" replaced with your own identifying information. (Don't include the brackets!)  The text should be enclosed in the appropriate comment syntax for the file format. We also recommend that a file or class name and description of purpose be included on the same "printed page" as the copyright notice for easier identification within third-party archives.
+
+Copyright [yyyy] [name of copyright owner]
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+====== cf12d35c36bad4b2 ======
+Copyright Eemeli Aro <eemeli@gmail.com>
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+====== d1e9703ced16dfc5 ======
+stackback: Roman Shtylman (package author). Package declares MIT.
+No separate upstream copyright line supplied for stackback.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+formatstack.js:
+Copyright 2012 the V8 project authors. All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+      copyright notice, this list of conditions and the following
+      disclaimer in the documentation and/or other materials provided
+      with the distribution.
+    * Neither the name of Google Inc. nor the names of its
+      contributors may be used to endorse or promote products derived
+      from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+====== ed9d31ab88a49256 ======
+The MIT License (MIT)
+
+Copyright (c) 2016 Denis Rul
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== eed2808fbe00db84 ======
+Copyright (c) Scott Cooper <scttcper@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+====== f19ca776456f065e ======
+MIT License
+
+Copyright (c) 2020-present, Anthony Fu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== f2562ed90a1ee200 ======
+The MIT License (MIT)
+
+Copyright (c) 2010 Adaltas
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== f61cacc2acb8b71a ======
+MIT License
+
+Copyright (c) 2025 Colin McDonnell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== f6daefc5b5cdfe08 ======
+MIT License
+
+Copyright (c) 2011-2019 Stefan Goessner, Subbu Allamaraju, Mike Brevoort,
+Robert Krahn, Brett Zamir, Richard Schneider
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== f7673e959327e93e ======
+MIT License
+
+Copyright (c) Pooya Parsa <pooya@pi0.io>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+====== fe64958bfaef10b1 ======
+MIT License
+
+Copyright (c) Matteo Collina and Undici contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -41,6 +41,7 @@ test('CI stage plans execute their required observable checks', async () => {
     'linux-server': ['pnpm install --frozen-lockfile', 'node apps/collaboration-runtime/scripts/generate-java-boundary.mjs --check', 'mvn -s server/.mvn/settings.xml -f server/pom.xml test'],
     brand: ['node scripts/check-brand-neutral.mjs --self-check', 'node scripts/check-brand-neutral.mjs --include-untracked'],
     'windows-package': ['pnpm install --frozen-lockfile', 'node --test scripts/tests/release-inventory.test.mjs',
+      'node --test scripts/tests/brand-assets.test.mjs scripts/tests/distribution-notices.test.mjs',
       'pnpm -C apps/desktop dist:dir',
       'pnpm -C apps/desktop exec vitest run tests/source-host-package-probe.test.ts tests/smoke-dir.test.ts --maxWorkers=2',
       'pnpm -C apps/desktop smoke:dir'],

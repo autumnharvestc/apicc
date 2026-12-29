@@ -124,4 +124,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-all.ps1
 
 ## 许可证
 
-项目代码采用 [MIT](LICENSE)。**ApiTern 燕鸥图标不在 MIT 授权范围内**，详见 [NOTICE](NOTICE) 和[品牌图标说明](apps/brand/README.md)。第三方组件保留各自的许可和署名。
+项目代码采用 [MIT](LICENSE)。**ApiTern 燕鸥图标不在 MIT 授权范围内**，详见[品牌图标说明](apps/brand/README.md)。分发时请保留 [NOTICE](NOTICE) 和各组件的原始许可及署名。参阅[第三方依赖审计与再分发注意事项](docs/archives/releases/0.1.1-alpha/brand/dependency-licenses.md)。

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDeliveryEntry, verifyDeliveryLayout } from './release-deployment.mjs';
 import { archiveIdentities } from './acceptance/image-identity.mjs';
 import { checkImageConfig } from './lib/affected/release-images.mjs';
+import { parseNotices, verifyPackage } from '../apps/brand/notices.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const read = (...path) => readFileSync(join(...path),'utf8');
@@ -26,6 +27,7 @@ function checkText(name,text) {
   assert.equal(normalize(text),normalize(read(root,name)),name+' differs from repository');
 }
 export function checkSourceSet() {
+  parseNotices(read(root,'NOTICE'));
   const modules=manifests.map(dir=>JSON.parse(read(root,dir,'package.json')));
   const version=modules[0].version;
   assert.match(version,/^\d+\.\d+\.\d+-alpha$/);
@@ -177,6 +179,7 @@ export function checkEntrypoints(pkg,names) {
   metadata.forEach(visit);
 }
 export function checkPortable(dir,closure,packages) {
+  const catalog=parseNotices(read(root,'NOTICE'));
   assert.equal(closure.platform,'win32-x64');assert.equal(closure.version,packages[0].version);
   assert.equal(closure.node,'22.19.0');
   const all=new Map();
@@ -192,6 +195,12 @@ export function checkPortable(dir,closure,packages) {
       assertPackage(pkg,expected);
       for(const name of notices)checkText(name,read(folder,name));
       checkEntrypoints(pkg,{has:path=>{required(folder,path.slice('package/'.length));return true;}});
+    } else {
+      assert.equal(item.license,pkg.license,'Dependency license mismatch: '+item.path);
+      verifyPackage(catalog,'CLI',pkg,file=>{
+        const entry=lstatSync(join(folder,file),{throwIfNoEntry:false});
+        return entry?.isFile() && entry.size>0 ? read(folder,file) : undefined;
+      });
     }
     all.set(item.path,pkg);
   }
