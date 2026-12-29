@@ -2,7 +2,7 @@
 
 2026-12-27 · [冻结范围](../freeze/README.md) · [原始分工](../continuation/README.md) · [复验条件](../retest.md)
 
-审查样本为 CI169 的 `5ca09483`，实施从已推送的 `ec16d359` 开始。原始问题、实测差异和风险各自保留。以下记录开发过程中的局部实测。最终安装包、整体验收和放行仍待复核。
+审查样本为 CI169 的 `5ca09483`，实施从已推送的 `ec16d359` 开始。原始问题、实测差异和风险各自保留。截至 2026-12-29，产品候选为 `9c7c317a`。查看[候选结论及未关条件](candidate-review.md)、[260 项核对索引](operations-260.md)和[最终实包复核](distribution-c3.md)。当前暂缓发布。以下记录保留各自版本与复核边界。
 
 ## 第一阶段
 
@@ -354,3 +354,7 @@ WQ-08、RA-25 联动复核。第一阶段 1280 × 800 实机截图中，定时�
 [在线验收包的归档读取](release-asar/requirements.md)及[复验记录](release-asar/evidence.md)补充 ZQ-06 在 Windows 打包宿主中的实测。
 
 [客户端冷启动的成员链接](release-member-cold/requirements.md)及[复验记录](release-member-cold/evidence.md)补充 RA-26 在退出后首次启动的检查。
+
+[第二次实包审查与逐项复核](distribution-c2.md)
+
+[冷启动修复和交付复核](distribution-c3.md)
