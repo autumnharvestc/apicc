@@ -1,3 +1,4 @@
+export const PRODUCT_NAME: string;
 export interface RendererDocument {
   url: string;
   readyState: string;

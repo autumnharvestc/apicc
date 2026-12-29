@@ -1,8 +1,8 @@
 <!-- 徽章：远端仓库建立后启用 [![CI](<repo>/actions/workflows/ci.yml/badge.svg)](<repo>/actions) -->
 
-# apicc
+# ApiTern
 
-apicc 是一个开源（MIT）的、**本地优先**的 API 全生命周期平台：接口定义、调试、自动化测试、工作流编排、压测一站式覆盖。数据以 Git 友好的文本文件存于本地，免登录的本地模式功能完备——下载即用，数据不出本机。
+ApiTern 是一个**本地优先**的开源 API 测试平台，支持接口定义、调试、自动化测试、工作流编排、压测与设计导出。数据以 Git 友好的文本文件存于本地。本地模式无需登录。命令、包名、协议和已有数据目录沿用 `apicc`。
 
 ## 特性
 
@@ -124,4 +124,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-all.ps1
 
 ## 许可证
 
-[MIT](LICENSE)
+项目代码采用 [MIT](LICENSE)。**ApiTern 燕鸥图标不在 MIT 授权范围内**，详见 [NOTICE](NOTICE) 和[品牌图标说明](apps/brand/README.md)。第三方组件保留各自的许可和署名。

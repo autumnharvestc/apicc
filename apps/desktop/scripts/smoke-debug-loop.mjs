@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createSmokeRoot } from "./smoke-cleanup.mjs";
+import { PRODUCT_NAME } from "./smoke-readiness.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -121,7 +122,7 @@ async function waitForRendererMount(renderer, timeoutMs = 15_000) {
     try {
       const serialized = await renderer.evaluate("JSON.stringify({title:document.title,readyState:document.readyState,mounted:(document.querySelector('#app')?.children.length ?? 0)})");
       lastState = JSON.parse(serialized);
-      if (lastState.title.toLowerCase().includes("apicc") && lastState.mounted >= 1) return lastState;
+      if (lastState.title === PRODUCT_NAME && lastState.mounted >= 1) return lastState;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
     }

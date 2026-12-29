@@ -1,8 +1,19 @@
-apicc
+ApiTern (apicc)
 Copyright (c) 2026 autumnharvestc
 
-The apicc code in this distribution is provided under the MIT License.
+The project code, including the icon conversion script, is under the MIT License.
 See LICENSE in this distribution for the full text.
+
+The ApiTern tern artwork (apps/brand/ApiTern.png, icon-64.png, desktop
+build/icon.png and icon.ico, and copies embedded in bundles, executables
+or documentation) is expressly excluded from the MIT grant. To the extent
+the project can grant such rights, the icon may accompany use, local builds,
+source mirrors and redistribution of unmodified ApiTern, and may appear in
+truthful references or screenshots. This does not authorize use as the
+brand of a fork, modified distribution or unrelated product. Replace the
+artwork or obtain separate permission for such branding. No endorsement or
+trademark rights are granted. Statutory rights and third-party licenses are
+unaffected. These terms place no additional conditions on the MIT code.
 
 Third-party components retain their own copyrights and license terms.
 For Node packages consult the installed package manifests and license

@@ -636,7 +636,7 @@
     "loading": "Loading agent data…"
   },
   "app": {
-    "title": "Admin Console"
+    "title": "ApiTern Admin Console"
   },
   "common": {
     "cancel": "Cancel",

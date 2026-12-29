@@ -17,7 +17,7 @@ import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Alert as AAlert, Button as AButton, Card as ACard, Input as AInput, Tabs as ATabs } from "ant-design-vue";
-import { ApiOutlined } from "@ant-design/icons-vue";
+import brandIcon from "../../../brand/icon-64.png";
 import type { SessionStore } from "../stores/session.js";
 
 const ATabPane = ATabs.TabPane;
@@ -164,7 +164,7 @@ async function onRegister() {
     <a-card class="login-card" data-testid="login-card">
       <template #title>
         <div class="login-brand">
-          <span class="login-mark" aria-hidden="true"><ApiOutlined /></span>
+          <img :src="brandIcon" width="28" height="28" alt="" />
           <span class="login-title">{{ t("app.title") }}</span>
         </div>
       </template>
@@ -288,19 +288,6 @@ async function onRegister() {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.login-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 16px;
 }
 
 .login-title {

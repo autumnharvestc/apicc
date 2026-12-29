@@ -233,12 +233,15 @@ describe("TopBar network settings scope", () => {
     await flushPromises();
     expect(bodyFind("network-settings")).toBeNull();
     expect(wrapper.get('[data-testid="workspace-name"]').attributes("title")).toBe("本地工作区");
+    const logo = wrapper.get('img[alt="ApiTern"]').attributes("src");
+    expect(logo).toBeTruthy();
     const onlineTab = fixture.tabs.tabs.find((tab) => tab.workspaceRef.kind === "online");
     if (!onlineTab) throw new Error("Fixture is missing an online project tab");
     await fixture.tabs.activateTab(onlineTab.tabId);
     await flushPromises();
     expect(bodyFind("network-settings")).toBeNull();
     expect(wrapper.get('[data-testid="workspace-name"]').attributes("title")).toBe("在线一");
+    expect(wrapper.get('img[alt="ApiTern"]').attributes("src")).toBe(logo);
   });
 });
 

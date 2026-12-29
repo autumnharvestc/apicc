@@ -118,7 +118,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
 
 <template>
   <header class="topbar" :class="{ 'titlebar-overlay': nativeOverlay }" data-testid="topbar">
-    <img class="app-icon" :src="appIcon" alt="" width="28" height="28" draggable="false" />
+    <img class="app-icon" :src="appIcon" alt="ApiTern" width="24" height="24" draggable="false" />
     <span class="workspace-name" data-testid="workspace-name" tabindex="0" :title="workspaceName">
       {{ workspaceName }}
       <span class="workspace-full-name" aria-hidden="true">{{ workspaceName }}</span>
@@ -220,7 +220,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
   color: var(--text);
 }
 .topbar.titlebar-overlay { app-region: drag; -webkit-app-region: drag; }
-.app-icon { display: block; flex: none; width: 24px; height: 24px; border-radius: 6px; }
+.app-icon { display: block; flex: none; width: 24px; height: 24px; }
 .workspace-name {
   flex: 0 1 152px;
   min-width: 0;

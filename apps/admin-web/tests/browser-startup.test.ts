@@ -18,6 +18,9 @@ it("unmounts the previous administrator on a browser identity change",async()=>{
   try{
     await import('../src/main.js');
     await vi.waitFor(()=>expect(root.textContent).toContain(user.displayName),{timeout:5000});
+    const icon=document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    expect(icon?.href).toBeTruthy();
+    expect(icon?.href).toBe(root.querySelector<HTMLImageElement>('[data-testid="layout-brand"] img')?.src);
     localStorage.setItem('apicc.admin.token','next');
     localStorage.setItem('apicc.admin.browser','next');
     window.dispatchEvent(new StorageEvent('storage',{key:null}));

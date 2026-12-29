@@ -1,7 +1,7 @@
 // 打包冒烟脚本（任务 9 五级冒烟的入库简化版，宽审查修复 4）：
 //   1. 存活：spawn release/win-unpacked/apicc.exe，8 秒后探活（未退出 = 存活）
 //   2. 输出：stderr/stdout 扫 FATAL / Cannot find module / ERR_MODULE_NOT_FOUND
-//   3. 加载标题：CDP /json/list 轮询，断言 renderer 页 title=apicc 且 url 指向 asar 内 dist-renderer
+//   3. 加载标题：CDP 轮询，断言 renderer 产品标题且 url 指向 asar 内 dist-renderer
 // 取舍：原临时脚本的层级 4（Runtime.evaluate 读 window.apicc 桥接频道）与层级 5
 // （wsOpen/treeGet E2E IPC）依赖 CDP 长连接驱动，属一次性深检，不入库；
 // 本脚本覆盖打包产物「能起、无致命错、renderer 加载成功」三道底线，日常回归够用。
@@ -13,7 +13,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { waitForRendererReady } from "./smoke-readiness.mjs";
+import { PRODUCT_NAME, waitForRendererReady } from "./smoke-readiness.mjs";
 import { createSmokeRoot, trackSmokeProcess } from "./smoke-cleanup.mjs";
 import { packagedSourceHostProbe } from './source-host-package-probe.mjs';
 
@@ -32,7 +32,6 @@ const exePath = explicitExe
   : packageDir
     ? join(packageDir, "apicc.exe")
     : join(desktopDir, "release", "win-unpacked", "apicc.exe");
-const PRODUCT_NAME = "apicc";
 const ALIVE_WAIT_MS = 8_000;
 const CDP_TIMEOUT_MS = 20_000;
 
@@ -163,6 +162,7 @@ try {
     };
     const documentExpression = `({ url: location.href, readyState: document.readyState,
       title: document.title, children: document.querySelector('#app')?.children.length ?? -1,
+      icon: document.querySelector('[data-testid=topbar] img.app-icon')?.naturalWidth,
       memberPending: document.querySelectorAll('[data-testid=member-target]').length === 1 &&
         !document.querySelector('[data-testid=member-open],[data-testid=member-destination]'),
       collaboration: typeof window.apicc?.onlineCollaboration })`;
@@ -233,13 +233,15 @@ try {
           returnByValue: true,
         });
         const finalDocument = r.result?.result?.value;
+        if (finalDocument?.icon > 0) ok("窗口品牌图标已加载");
+        else fail("窗口品牌图标未加载");
         if (finalDocument?.memberPending) ok("冷启动保留一个成员链接，未连接时不可打开");
         else fail("冷启动成员链接未保留或在未连接时允许打开");
         const documentTitle = finalDocument?.title;
-        if (typeof documentTitle === "string" && documentTitle.toLowerCase().includes(PRODUCT_NAME.toLowerCase())) {
+        if (documentTitle === PRODUCT_NAME) {
           ok(`renderer 加载成功：document.title="${documentTitle}" url=${finalDocument.url}`);
         } else {
-          fail(`renderer document.title="${String(documentTitle ?? "")}" 不含 "${PRODUCT_NAME}"`);
+          fail(`renderer document.title="${String(documentTitle ?? "")}" 应为 "${PRODUCT_NAME}"`);
         }
         const children = finalDocument?.children;
         if (typeof children === "number" && children > 0) {

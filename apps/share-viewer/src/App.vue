@@ -1,9 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { computed, ref, reactive, onMounted, onBeforeUnmount, nextTick, watchEffect } from 'vue';
 import type { PublicArtifactDto } from '@apicc/core/collaboration/shared';
 import { publicSections, renderPublicArtifactHtml, type PublicLanguage } from '@apicc/core/collaboration/presentation';
 import { readFragment, sectionFragment } from './fragment.js';
 import { readPublic, type ReadResult } from './client.js';
+import brandIcon from '../../brand/icon-64.png?inline';
+// The public viewer cannot load images (default-src 'none'). Decode only the
+// fixed asset shipped inside viewer.js, never an image from shared content.
+const mark = ref<HTMLCanvasElement>();
+async function paintMark() {
+  if (!globalThis.createImageBitmap || !brandIcon.startsWith('data:image/png;base64,')) {
+    mark.value?.setAttribute('hidden','');
+    return;
+  }
+  const bytes = Uint8Array.from(atob(brandIcon.split(',')[1]), c => c.charCodeAt(0));
+  const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+  try { mark.value?.getContext('2d')?.drawImage(image, 0, 0); }
+  finally { image.close(); }
+}
 const props = defineProps<{ artifact?: PublicArtifactDto }>();
 const loaded=ref<PublicArtifactDto>();
 const artifact=computed(()=>props.artifact??loaded.value);
@@ -15,6 +29,11 @@ const copied=ref(false);
 const copyFailed=ref(false);
 let generation=0;
 const language=ref<PublicLanguage>('zh-CN');
+const viewerTitle=computed(()=>language.value==='en'?'ApiTern · Read-only publication':'ApiTern · 只读发布内容');
+watchEffect(()=>{
+  document.title=viewerTitle.value;
+  document.documentElement.lang=language.value;
+});
 const search=ref('');
 const searchInput=ref<HTMLInputElement>();
 function clearSearch(){search.value='';searchInput.value?.focus();}
@@ -136,6 +155,7 @@ function visibility() {
   else suspend();
 }
 onMounted(()=>{
+  void paintMark().catch(() => mark.value?.setAttribute('hidden',''));
   window.addEventListener("popstate",revisit);
   if(props.artifact)return;
   window.addEventListener('hashchange',onFragment);
@@ -157,9 +177,9 @@ onBeforeUnmount(()=>{
   <div class="reader">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
+        <canvas ref="mark" class="brand-mark" aria-hidden="true" width="64" height="64"></canvas>
         <span class="brand-text">
-          <strong>{{ language==='en'?'Read-only publication':'只读发布内容' }}</strong>
+          <strong>{{ viewerTitle }}</strong>
           <span class="brand-sub">{{ artifact ? artifact.title : (language==='en'?'Shared content':'共享内容') }}</span>
         </span>
       </div>
@@ -340,9 +360,6 @@ button, input { font: inherit; color: inherit; }
   width: 28px;
   height: 28px;
   flex: none;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #8290fb, #4b55e6 55%, #3b42c2);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
 }
 .brand-text { display: grid; min-width: 0; }
 .brand-text strong { font-size: 13px; font-weight: 600; }

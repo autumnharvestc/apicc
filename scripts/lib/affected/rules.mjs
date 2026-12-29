@@ -21,6 +21,9 @@ export const deploymentTemplates = Object.freeze([
 ]);
 const templatePattern = new RegExp('^(?:' + deploymentTemplates.map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
 export const rules = [
+  rule('桌面实际文档就绪', /^apps\/desktop\/(?:src\/renderer\/index\.html|scripts\/smoke-(?:dir|debug-loop|readiness)\.(?:mjs|d\.mts))$/,desktop('smoke-readiness')),
+  rule('产品图标、桌面与浏览器入口', /^(?:apps\/brand\/|apps\/desktop\/(?:scripts\/gen-icon\.mjs|build\/icon\.(?:png|ico)|src\/renderer\/index\.html)|apps\/(?:admin-web|share-viewer)\/index\.html|apps\/share-viewer\/src\/main\.ts)/,
+    'scripts/tests/brand-assets.test.mjs', panel('topBar'), admin('views/LoginView'),admin('views/LayoutView'),'apps/share-viewer/tests/views.test.ts'),
   { ...rule('执行代理子进程和宿主消息边界', /^apps\/runner-agent\/src\/(?:taskChild|debugWorker)\.ts$/,
     agent('stress'), agent('supervisor'), agent('recovery'), agent('e2e-server')), quickPriority: true },
   { ...rule('Webhook 超时取消、试发与投递', /^server\/src\/(?:main\/java\/com\/autumnharvestc\/server\/execution\/notifications\/ApacheWebhookTransport|test\/java\/com\/autumnharvestc\/server\/execution\/notifications\/WebhookCancellationTest)\.java$/,

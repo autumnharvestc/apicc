@@ -56,6 +56,7 @@ it.each([0, 2])('shows only actual %s trend buckets with honest limits', points 
 });
 it('renders contract body/schema/examples and malicious markup literally without active elements', () => {
   const wrapper = mount(App, {props:{artifact:documentFixture()}, attachTo:document.body});
+  expect(wrapper.get('.brand').text()).toContain('ApiTern');
   expect.soft(wrapper.text()).toContain(xss); expect.soft(wrapper.text()).toContain('公开示例'); expect.soft(wrapper.text()).toContain('模型'); expect.soft(wrapper.text()).toContain('{"example":"literal"}');
   expect.soft(wrapper.findAll('img,script,iframe,form').length).toBe(0);
   expect.soft(wrapper.findAll('button').some(b=>b.text().includes('发送'))).toBe(false);
@@ -188,6 +189,8 @@ it('offers an explicit bilingual empty state and clears only publication search 
   expect(wrapper.findAll('main section')).toHaveLength(0);
   expect(wrapper.get('[data-testid="search-empty"]').text()).toContain('没有匹配章节');
   await wrapper.get('[data-language="en"]').trigger('click');
+  expect(document.title).toBe('ApiTern · Read-only publication');
+  expect(document.documentElement.lang).toBe('en');
   expect(wrapper.get('[data-language="en"]').attributes('aria-pressed')).toBe('true');
   expect(wrapper.get('[data-testid="search-empty"]').text()).toContain('No matching sections');
   await wrapper.get('[data-action="clear-search"]').trigger('click');

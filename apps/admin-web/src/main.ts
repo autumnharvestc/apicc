@@ -1,4 +1,5 @@
 import { createApp } from "vue";
+import brandIcon from "../../brand/icon-64.png";
 import App from "./App.vue";
 import { createAdminI18n } from "./i18n/index.js";
 import { createAdminClient } from "./api/client.js";
@@ -15,6 +16,11 @@ const { i18n } = createAdminI18n();
 // 文档标题/语言随 i18n 初始语言（终审顺手⑥：index.html 静态默认值保留，启动即按语言覆盖）
 document.title = i18n.global.t("app.title");
 document.documentElement.lang = i18n.global.locale.value;
+const favicon = document.createElement("link");
+favicon.rel = "icon";
+favicon.type = "image/png";
+favicon.href = brandIcon;
+document.head.append(favicon);
 
 const client = createAdminClient({
   webSession: true,

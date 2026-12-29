@@ -5,7 +5,7 @@ import { waitForRendererReady } from "../scripts/smoke-readiness.mjs";
 const ready = {
   url: "file:///fixture/resources/app.asar/dist-renderer/index.html",
   readyState: "complete",
-  title: "apicc",
+  title: "ApiTern",
   children: 1,
 };
 
@@ -28,6 +28,12 @@ function fixture(stateAt: (time: number) => typeof ready | null, start = 0, dead
     budgets,
   };
 }
+
+test("rejects a stale or unrelated renderer even if it has mounted", async () => {
+  for (const title of ["apicc", "not ApiTern"]) {
+    await assert.rejects(fixture(() => ({ ...ready, title })).run(), /就绪超时/);
+  }
+});
 
 test("target may exist before the document title and mount are ready", async () => {
   const f = fixture((time) => time < 500
@@ -108,5 +114,6 @@ test('collaboration package readiness refuses a mounted page without the new IPC
 });
 test('the actual collaboration bridge completes package readiness', async () => {
   const state={...ready,collaboration:'function'};
-  assert.equal(await waitForRendererReady({deadline:1000,now:()=>0,isAlive:()=>true,requireCollaboration:true,observe:async()=>state}), state);
+  let time = 0;
+  assert.equal(await waitForRendererReady({deadline:1000,now:()=>time,sleep:async(ms:number)=>{time+=ms;},isAlive:()=>true,requireCollaboration:true,observe:async()=>state}), state);
 });

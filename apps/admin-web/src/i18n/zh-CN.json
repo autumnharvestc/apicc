@@ -636,7 +636,7 @@
     "loading": "正在读取代理数据…"
   },
   "app": {
-    "title": "管理控制台"
+    "title": "ApiTern 管理控制台"
   },
   "common": {
     "cancel": "取消",

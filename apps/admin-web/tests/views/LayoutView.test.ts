@@ -129,7 +129,10 @@ describe("LayoutView 布局壳（裁定 A）", () => {
     expect(first.wrapper.find("[data-testid=ws-table]").text()).toContain("还没有工作区");
     expect(localStorage.getItem("apicc.admin.locale")).toBe("zh-CN");
     expect(document.documentElement.lang).toBe("zh-CN");
-    expect(document.title).toBe("管理控制台");
+    expect(document.title).toBe("ApiTern 管理控制台");
+    const icon = first.wrapper.get("[data-testid=layout-brand] img").attributes("src");
+    expect(icon).toBeTruthy();
+    expect(first.wrapper.get(".mobile-nav img").attributes("src")).toBe(icon);
     first.wrapper.unmount();
     const reopened = await mountLayout(emptyWorkspaces, false);
     expect(reopened.wrapper.find("[data-testid=menu-workspaces]").text()).toBe("工作区");
@@ -140,6 +143,7 @@ describe("LayoutView 布局壳（裁定 A）", () => {
     expect(reopened.wrapper.find("[data-testid=ws-table]").text()).toContain("No workspaces yet");
     expect(localStorage.getItem("apicc.admin.locale")).toBe("en");
     expect(document.documentElement.lang).toBe("en");
+    expect(document.title).toBe("ApiTern Admin Console");
   });
 
   it("已登录渲染：顶栏当前用户 + 工作区菜单项；默认落在工作区列表；未选中时成员/ACL 入口隐藏（防闪烁）", async () => {

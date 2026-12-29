@@ -12,12 +12,12 @@ import { provideAccessGuard } from "../composables/accessGuard.js";
  * 组件内零工厂调用：session/workspaces 经路由 props 注入。
  */
 import { computed, h, watch, ref } from "vue";
+import brandIcon from "../../../brand/icon-64.png";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { Button as AButton, Layout as ALayout, Menu as AMenu, MenuItem as AMenuItem, MenuItemGroup as AMenuItemGroup } from "ant-design-vue";
 import {
   ApartmentOutlined,
-  ApiOutlined,
   AppstoreOutlined,
   BellOutlined,
   ClusterOutlined,
@@ -155,11 +155,12 @@ function onLocaleChange(event: Event): void {
 <template>
   <a-layout class="layout" data-testid="layout-view" @keydown.esc="menuOpen && closeMenu()">
     <button class="mobile-nav" ref="toggle" :aria-expanded="menuOpen" aria-controls="admin-sidebar" @click="menuOpen=!menuOpen">
-      <span aria-hidden="true">{{ menuOpen ? '×' : '☰' }}</span> {{ t("app.title") }}
+      <span aria-hidden="true">{{ menuOpen ? '×' : '☰' }}</span>
+      <img :src="brandIcon" width="24" height="24" alt="" /> {{ t("app.title") }}
     </button>
     <a-layout-sider theme="light" id="admin-sidebar" class="sider" :class="{'mobile-open':menuOpen}" :width="232">
       <div class="brand" data-testid="layout-brand">
-        <span class="brand-mark" aria-hidden="true"><ApiOutlined /></span>
+        <img :src="brandIcon" width="26" height="26" alt="" />
         <span class="brand-name">{{ t("app.title") }}</span>
       </div>
       <a-menu mode="inline" :selected-keys="selectedKeys" data-testid="layout-menu">
@@ -279,24 +280,10 @@ function onLocaleChange(event: Event): void {
   color: var(--text);
 }
 
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 15px;
-}
-
 .brand-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  line-height: 1.25;
 }
 
 .sider :deep(.ant-menu) {

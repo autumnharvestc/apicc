@@ -123,6 +123,8 @@ describe("LoginView 登录流", () => {
   it("登录成功 → 回跳 redirect 目标（守卫带来的原路径）", async () => {
     const { wrapper, router, session, calls } = await mountApp();
     // 根路由先解析到工作区列表，守卫再保留该地址。
+    expect(wrapper.get(".login-brand").text()).toContain("ApiTern");
+    expect(wrapper.get(".login-brand img").attributes("src")).toBeTruthy();
     expect(router.currentRoute.value.name).toBe("login");
     expect(router.currentRoute.value.query.redirect).toBe("/workspaces");
     await fillLogin(wrapper, "alice", "password8");
