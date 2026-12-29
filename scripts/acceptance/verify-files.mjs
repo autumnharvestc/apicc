@@ -68,7 +68,7 @@ export const requiredKitFiles=Object.freeze([
   'workspace-template/groups/82000000-0000-4000-8000-000000000002/projects/82000000-0000-4000-8000-000000000071/project.yaml',
   'fixtures/openapi-v1.json','fixtures/openapi-v2.json','fixtures/contract-orders.json','fixtures/sample-curl.txt',
   'fixtures/upload-sample.txt','fixtures/rows.csv','fixtures/extra-rows.csv','fixtures/missing-column.csv',
-  'win-unpacked/apicc.exe','win-unpacked/resources/app.asar','sdk/apicc-platform-sdk-0.1.1-alpha.tgz',
+  'win-unpacked/ApiTern-Desktop.exe','win-unpacked/resources/app.asar','sdk/apicc-platform-sdk-0.1.1-alpha.tgz',
   'apicc-cli.cmd','cli-portable/node.exe','cli-portable/package.json','cli-portable/dist/bin.js',
   'cli-portable/cli-launch.mjs','cli-portable/portable-dependencies.json','cli-portable/read-mcp.mjs',
   'cli-portable/read-guards.mjs','cli-portable/read-selection.mjs','cli-portable/run-sample.mjs',

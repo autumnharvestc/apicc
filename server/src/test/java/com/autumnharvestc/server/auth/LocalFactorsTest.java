@@ -56,6 +56,7 @@ class LocalFactorsTest {
     String mailCode() {
         var captor=ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(sender,timeout(4000)).send(captor.capture());
+        assertThat(captor.getValue().getSubject()).startsWith("ApiTern · ");
         String content=captor.getValue().getText();
         clearInvocations(sender);
         return content.split("\n")[1];

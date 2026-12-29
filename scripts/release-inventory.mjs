@@ -120,7 +120,30 @@ function tarFile(archive,name) {
   return execFileSync('tar',['-xOf',archive,name],{windowsHide:true,maxBuffer:8*1024*1024});
 }
 // Read package.json without launching an unchecked app or evaluating its JS.
-function desktopMetadata(file) {
+export function checkDesktopEntries(entries, referenced) {
+  let icons=0;
+  for(const path of entries) {
+    assert(!/\/(?:dist-renderer|dist-electron)\//i.test(path),'Unexpected nested desktop output: '+path);
+    if(path.startsWith('dist-electron/') && path!=='dist-electron/preload.cjs'){
+      const host=/^dist-electron\/((?:main|shared)\/[\w./-]+)\.js$/.exec(path);
+      assert(host && !path.includes('..') && lstatSync(join(root,'apps/desktop/src',host[1]+'.ts'),{throwIfNoEntry:false})?.isFile(),
+        'Unexpected or stale desktop host file: '+path);
+    }
+    if(path.startsWith('dist-renderer/') && path!=='dist-renderer/index.html'){
+      assert(referenced.has(path),'Unexpected unreferenced renderer asset: '+path);
+      assert(/^dist-renderer\/assets\/[\w.-]+\.(?:js|css|svg|png)$/.test(path),'Unexpected renderer asset: '+path);
+      if(path.endsWith('.png')) {
+        assert(referenced.has(path),'Unexpected unreferenced renderer asset: '+path);
+      assert(/^dist-renderer\/assets\/icon-[\w-]+\.png$/.test(path) && ++icons===1,'Unexpected or duplicate icon: '+path);
+      }
+      if(path.endsWith('.svg')) assert(/^dist-renderer\/assets\/select-arrow-[\w-]+\.svg$/.test(path),'Unexpected SVG: '+path);
+    }
+  }
+  assert.equal(icons,1,'Missing application icon');
+  assert(entries.includes('dist-electron/preload.cjs'),'Missing sandboxed preload');
+}
+
+export function desktopMetadata(file) {
   const fd=openSync(file,'r');
   function bytes(offset,count) {
     assert(Number.isSafeInteger(count)&&count>0&&count<=32*1024*1024);
@@ -132,18 +155,45 @@ function desktopMetadata(file) {
     const header=bytes(0,16);
     const start=8+header.readUInt32LE(4);
     const index=JSON.parse(bytes(16,header.readUInt32LE(12))).files;
+    const packed=[], renderer=new Map();
     const inspectEntries=(children,prefix='')=>{
       for(const [name,child] of Object.entries(children)){
         const path=prefix+name;
         checkPaths([path]);
         if(child.files)inspectEntries(child.files,path+'/');
+        else {
+          packed.push(path);
+          if(path.startsWith('dist-renderer/')){
+            assert(!child.unpacked && /^\d+$/.test(child.offset),'Unexpected unpacked renderer file');
+            renderer.set(path,child);
+          }
+          if(path.startsWith('dist-renderer/') && path.endsWith('.png')){
+            assert(bytes(start+Number(child.offset),child.size)
+              .equals(readFileSync(join(root,'apps/desktop/build/icon.png'))),'Unexpected renderer icon');
+          }
+        }
       }
     };
     inspectEntries(index);
+    // Only follow assets reachable from this build's HTML and its JS/CSS.
+    // Never accept a complete second renderer left by an old test fixture.
+    const reached=new Set(['dist-renderer/index.html']);
+    for(const path of reached){
+      if(!/\.(html|js|css)$/.test(path)) continue;
+      const item=renderer.get(path);
+      assert(item,'Missing renderer file: '+path);
+      const source=bytes(start+Number(item.offset),item.size).toString('utf8');
+      for (const [file] of source.matchAll(/[\w.-]+\.(?:css|js|png|svg)\b/g)){
+        const target='dist-renderer/assets/'+file;
+        if(renderer.has(target)) reached.add(target);
+      }
+    }
+    checkDesktopEntries(packed,reached);
     const entry=index['package.json'];
     assert(entry&&!entry.unpacked&&/^\d+$/.test(entry.offset));
     const pkg=JSON.parse(bytes(start+Number(entry.offset),entry.size));
     assert.equal(pkg.main,'dist-electron/main/main.js');
+    assert.equal(pkg.productName,'ApiTern');
     assert(index['dist-electron']?.files.main?.files['main.js']?.size>0);
     assert(index['dist-renderer']?.files['index.html']?.size>0);
     return pkg;
@@ -429,10 +479,10 @@ export function inspect(dir,revision) {
   }
   const desktop=join(dir,'windows-x64/desktop'),cli=join(dir,'windows-x64/cli');
   assert.deepEqual(sorted(readdirSync(join(dir,'windows-x64'))),['cli','desktop']);
-  required(desktop,'apicc.exe');required(desktop,'LICENSE.electron.txt');required(desktop,'LICENSES.chromium.html');
+  required(desktop,'ApiTern-Desktop.exe');required(desktop,'LICENSE.electron.txt');required(desktop,'LICENSES.chromium.html');
   required(cli,'node.exe');required(cli,'dist/bin.js');required(cli,'LICENSE.node.txt');
   required(cli,'apicc.cmd');required(cli,'dependencies.json');
-  checkExecutable(join(desktop,'apicc.exe'));checkExecutable(join(cli,'node.exe'));
+  checkExecutable(join(desktop,'ApiTern-Desktop.exe'));checkExecutable(join(cli,'node.exe'));
   const closure=JSON.parse(read(cli,'dependencies.json'));
   checkPortable(cli,closure,packages);
   const app=desktopMetadata(join(desktop,'resources/app.asar'));

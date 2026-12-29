@@ -78,7 +78,7 @@ pnpm install --frozen-lockfile
 pnpm -C apps/desktop dist:dir
 ```
 
-Windows 在 `apps/desktop/release/win-unpacked/` 中运行 `apicc.exe`，保留同目录资源。需要开发模式时使用 `pnpm -C apps/desktop dev`。
+Windows 在 `apps/desktop/release/win-unpacked/` 中运行 `ApiTern-Desktop.exe`，保留同目录资源。创建快捷方式时可将其命名为 `ApiTern`。只有命令行目录需要加入 PATH。需要开发模式时使用 `pnpm -C apps/desktop dev`。
 
 遇到运行时下载失败时，先检查网络和仓库 `.npmrc` 的镜像设置，执行 `pnpm -C apps/desktop prepare:electron` 确认版本、平台和架构，再重试打包。如果切换了架构，使用目标机器对应的 Node.js 重新安装依赖。离线构建前在同平台、同架构的环境准备锁文件所需依赖、已安装的 Electron 运行时和打包工具缓存。仅有 pnpm 缓存不能保证离线打包成功。
 

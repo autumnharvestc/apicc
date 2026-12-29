@@ -1,6 +1,7 @@
 appId: com.autumnharvestc.apicc
-# Keep the existing executable and Electron profile identifiers stable across the rebrand.
-productName: apicc
+# Keep appId stable for existing desktop installations.
+productName: ApiTern
+afterPack: scripts/check-packed.mjs
 protocols:
   - name: apicc member publications
     schemes: [apicc]
@@ -11,7 +12,9 @@ protocols:
 directories:
   output: release
 files:
-  - dist-electron/**/*
+  - dist-electron/main/**/*.js
+  - dist-electron/shared/**/*.js
+  - dist-electron/preload.cjs
   - dist-renderer/**/*
   - package.json
   # pnpm workspace symlinks are not all collected by the dependency walk.
@@ -55,4 +58,5 @@ npmRebuild: false
 # ElectronDownloadCacheMode 导出，下载分支必崩（上游 app-builder-lib 版本错配，见任务 9 报告）。
 electronDist: node_modules/electron/dist
 win:
+  executableName: ApiTern-Desktop
   target: dir

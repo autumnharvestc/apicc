@@ -166,7 +166,7 @@ class LocalFactors {
         var message=new SimpleMailMessage();
         message.setFrom(from);
         message.setTo(address);
-        message.setSubject("APICC · "+action);
+        message.setSubject("ApiTern · "+action);
         String link=identity.publicOrigin()==null?"":"\n"+identity.publicOrigin()+"/login#activate="+code;
         message.setText(action+"\n"+code+"\n"+minutes+" 分钟内有效，仅可使用一次。请勿转发。\nValid once for "+minutes+" minutes. Do not forward."+link);
         try {mail.send(message);}

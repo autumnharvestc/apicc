@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { selectDesktopProfile } from "./desktopProfile.js";
 import { parseMemberTarget } from "../shared/memberTarget.js";
 import { IpcChannel, IpcEvent } from "../shared/channels.js";
 import { createIpcDeps } from "./ipc.js";
@@ -368,6 +369,14 @@ async function startDesktop() {
 
 // Electron applies --user-data-dir before loading this entry. Its lock uses the
 // same effective profile as the renderer and existing userData services.
+const originalProfile = app.getPath("userData");
+const profile = selectDesktopProfile(app.getPath("appData"), originalProfile,
+  app.commandLine?.hasSwitch("user-data-dir") ?? false, existsSync);
+if (profile !== originalProfile) {
+  const sessionFollowsProfile = app.getPath("sessionData") === originalProfile;
+  app.setPath("userData", profile);
+  if (sessionFollowsProfile) app.setPath("sessionData", profile);
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {

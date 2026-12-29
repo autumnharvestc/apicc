@@ -67,8 +67,8 @@ test('ZQ-06 fails if required deliverables are absent from both the trusted list
     await assert.rejects(verifyKit(root,{anchor,afterUse:true}),/必需文件/);
     write(name,content(name));
   }
-  write('win-unpacked/apicc.exe','');
-  const empty=full.map(row=>row.endsWith('  win-unpacked/apicc.exe')?digest('')+'  win-unpacked/apicc.exe':row);
+  write('win-unpacked/ApiTern-Desktop.exe','');
+  const empty=full.map(row=>row.endsWith('  win-unpacked/ApiTern-Desktop.exe')?digest('')+'  win-unpacked/ApiTern-Desktop.exe':row);
   await assert.rejects(verifyKit(root,{anchor:manifest(empty)}),/必需文件/);
   await assert.rejects(identities.verifyImages(root,()=>assert.fail('查镜像前必须核包'),{},manifest(full)),/摘要|文件/);
 });

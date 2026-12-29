@@ -1,5 +1,6 @@
 {
   "name": "@apicc/desktop",
+  "productName": "ApiTern",
   "license": "MIT",
   "version": "0.1.1-alpha",
   "private": true,

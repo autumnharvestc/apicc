@@ -41,7 +41,7 @@ try{
     await run('java-package','D:/ide/JetBrains/IntelliJ IDEA 2026.2.3/plugins/maven-plugin/lib/maven3/bin/mvn.cmd',['-s',join(repo,'server/.mvn/settings.xml'),'-f',join(repo,'server/pom.xml'),`-Dapicc.build.directory=${join(root,'maven')}`,'-DskipTests','package']);
     index.jar=join(root,'maven',readdirSync(join(root,'maven')).find(name=>/^apicc-server-.+\.jar$/.test(name)));artifact(index.jar);
     await run('windows-directory',pnpm,['--config.verify-deps-before-run=false','-C','apps/desktop','dist:dir','--config.directories.output='+join(root,'windows')]);
-    index.executable=join(root,'windows/win-unpacked/apicc.exe');artifact(join(root,'windows/win-unpacked'));
+    index.executable=join(root,'windows/win-unpacked/ApiTern-Desktop.exe');artifact(join(root,'windows/win-unpacked'));
     index.agentImage='apicc-f7d-agent:'+relative(parent,root).toLowerCase();index.serverImage='apicc-f7d-server:'+relative(parent,root).toLowerCase();persist();
     await run('docker-agent','docker',['build','-f','Dockerfile.agent','-t',index.agentImage,'.']);
     await run('docker-server','docker',['build','-f','Dockerfile','-t',index.serverImage,'.']);
@@ -64,7 +64,7 @@ try{
     artifact(index.jar);persist();
     await run('reused-docker-identities','docker',['image','inspect',index.agentImage,index.serverImage]);
     await run('windows-directory',join(repo,'local/f7b-t11/pnpm-shim/pnpm.cmd'),['--config.verify-deps-before-run=false','-C','apps/desktop','dist:dir','--config.directories.output='+join(root,'windows')]);
-    index.executable=join(root,'windows/win-unpacked/apicc.exe');artifact(join(root,'windows/win-unpacked'));
+    index.executable=join(root,'windows/win-unpacked/ApiTern-Desktop.exe');artifact(join(root,'windows/win-unpacked'));
     await run('windows-smoke',process.execPath,['apps/desktop/scripts/smoke-dir.mjs','--exe',index.executable]);
     index.phase='built';persist();console.log(`F7D_CANDIDATE ${indexFile}`);
   }else if(phase==='profile-smoke'){

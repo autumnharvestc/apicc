@@ -25,7 +25,7 @@ for (let index = 0; index < args.length; index += 1) {
   else throw new Error(`未知或缺少参数: ${args[index]}`);
 }
 if (packageDir && executable) throw new Error("--package-dir 与 --exe 不能同时使用");
-executable = resolve(executable ?? (packageDir ? join(packageDir, "apicc.exe") : join(desktopDir, "release", "win-unpacked", "apicc.exe")));
+executable = resolve(executable ?? (packageDir ? join(packageDir, "ApiTern-Desktop.exe") : join(desktopDir, "release", "win-unpacked", "ApiTern-Desktop.exe")));
 if (process.platform !== "win32" || !existsSync(executable)) throw new Error(`Windows 打包应用不存在: ${executable}`);
 
 const failures = [];

@@ -167,7 +167,7 @@ export function createOAuthAuthorizationSessionManager(options: OAuthAuthorizati
         || (errorValues.length === 1 && errorValues[0]!.length > 0 && codeValues.length === 0));
     if (!valid) {
       response.writeHead(400, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
-      response.end("OAuth callback rejected. Return to APICC.");
+      response.end("OAuth callback rejected. Return to ApiTern.");
       return;
     }
 
@@ -180,7 +180,7 @@ export function createOAuthAuthorizationSessionManager(options: OAuthAuthorizati
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     });
-    response.end(errorValues.length === 1 ? "Authorization was not completed. Return to APICC." : "Authorization received. Return to APICC.");
+    response.end(errorValues.length === 1 ? "Authorization was not completed. Return to ApiTern." : "Authorization received. Return to ApiTern.");
     if (errorValues.length === 1) {
       finish(session, "failed", "OAUTH_TOKEN_ENDPOINT_REJECTED");
       return;

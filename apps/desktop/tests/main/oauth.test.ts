@@ -129,7 +129,7 @@ describe("desktop OAuth authorization callback", () => {
     const manager = createOAuthAuthorizationSessionManager({
       openExternal: async (url) => {
         const result = await fetch(url);
-        await result.text();
+        expect(await result.text()).toBe("Authorization received. Return to ApiTern.");
       },
     });
     try {
@@ -226,12 +226,23 @@ describe("desktop OAuth authorization callback", () => {
       callback.searchParams.set("state", "wrong-state");
       const rejected = await fetch(callback);
       expect(rejected.status).toBe(400);
+      expect(await rejected.text()).toBe("OAuth callback rejected. Return to ApiTern.");
       expect(manager.status(otherOwner, session.sessionId)).toBeUndefined();
       expect(manager.cancel(otherOwner, session.sessionId)).toBeUndefined();
       expect(manager.cancel(owner, session.sessionId)?.status).toBe("cancelled");
       expect(manager.status(owner, session.sessionId)?.status).toBe("cancelled");
       await expect(manager.wait(owner, session.sessionId)).resolves.toMatchObject({ status: "cancelled" });
       await expect(fetch(callback)).rejects.toBeTruthy();
+
+      const denied = await manager.begin(owner, data.host, "synthetic-profile", { network: data.network });
+      const auth = new URL(opened);
+      const denial = new URL(auth.searchParams.get("redirect_uri")!);
+      denial.searchParams.set("error", "access_denied");
+      denial.searchParams.set("state",auth.searchParams.get("state")!);
+      const failed=await fetch(denial);
+      expect(failed.status).toBe(400);
+      expect(await failed.text()).toBe("Authorization was not completed. Return to ApiTern.");
+      expect((await manager.wait(owner,denied.sessionId))?.status).toBe("failed");
 
       const expiringManager = createOAuthAuthorizationSessionManager({ openExternal: async (url) => { opened = url; }, lifetimeMs: 10 });
       const expiring = await expiringManager.begin(owner, data.host, "synthetic-profile", { network: data.network });

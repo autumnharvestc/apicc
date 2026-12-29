@@ -1,5 +1,5 @@
 // 打包冒烟脚本（任务 9 五级冒烟的入库简化版，宽审查修复 4）：
-//   1. 存活：spawn release/win-unpacked/apicc.exe，8 秒后探活（未退出 = 存活）
+//   1. 存活：spawn release/win-unpacked/ApiTern-Desktop.exe，8 秒后探活（未退出 = 存活）
 //   2. 输出：stderr/stdout 扫 FATAL / Cannot find module / ERR_MODULE_NOT_FOUND
 //   3. 加载标题：CDP 轮询，断言 renderer 产品标题且 url 指向 asar 内 dist-renderer
 // 取舍：原临时脚本的层级 4（Runtime.evaluate 读 window.apicc 桥接频道）与层级 5
@@ -30,8 +30,8 @@ if (packageDir && explicitExe) throw new Error("--package-dir 与 --exe 不能�
 const exePath = explicitExe
   ? explicitExe
   : packageDir
-    ? join(packageDir, "apicc.exe")
-    : join(desktopDir, "release", "win-unpacked", "apicc.exe");
+    ? join(packageDir, "ApiTern-Desktop.exe")
+    : join(desktopDir, "release", "win-unpacked", "ApiTern-Desktop.exe");
 const ALIVE_WAIT_MS = 8_000;
 const CDP_TIMEOUT_MS = 20_000;
 

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -23,6 +23,14 @@ const sample: RunResult = {
     { apiId: "a1", apiName: "get-ok", caseId: "t2", caseName: "bad", passed: false, durationMs: 30, assertions: [{ pass: false, message: "eq 失败" }], error: "请求失败（timeout）" },
   ],
 };
+
+it("brands offline reports without rewriting an existing user collection name", async () => {
+  const out = mkdtempSync(join(tmpdir(), "apitern-report-"));
+  try {
+    const html = readFileSync(await htmlReporter.render({ ...sample, collectionName: "apicc & <order>" }, out), "utf8");
+    expect(html).toContain("<title>ApiTern 报告 - apicc &amp; &lt;order&gt;</title>");
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 
 describe("C1 final evidence boundary", () => {
   it("reapplies new private markers to every report and node alias without rewriting the source", () => {

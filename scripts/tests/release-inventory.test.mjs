@@ -116,11 +116,27 @@ test('a matching manifest alone cannot admit missing types, a missing layer, pri
   checkPaths(['package/node_modules/vendor/fixtures/example.js']);
   const dir=mkdtempSync(join(tmpdir(),'apicc-pe-check-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const exe=join(dir,'apicc.exe');
+  const exe=join(dir,'ApiTern-Desktop.exe');
   writeFileSync(exe,'abc');assert.throws(()=>checkExecutable(exe),/Truncated/);
   const data=Buffer.alloc(128);data.write('MZ');data.writeUInt32LE(64,60);data.write('PE',64);
   data.writeUInt16LE(0xaa64,68);data.writeUInt16LE(0x20b,88);
   writeFileSync(exe,data);assert.throws(()=>checkExecutable(exe),/Windows x64/);
+});
+
+test('packed desktop refuses stale renderer trees, obsolete logos and unexpected host files',async()=>{
+  const {checkDesktopEntries}=await import('../release-inventory.mjs');
+  const expected=['dist-electron/main/main.js','dist-electron/shared/channels.js','dist-electron/preload.cjs',
+    'dist-renderer/index.html','dist-renderer/assets/icon-Approved.png','dist-renderer/assets/index-abc.js'];
+  checkDesktopEntries(expected, new Set(expected));
+  const {default: afterPack}=await import('../../apps/desktop/scripts/check-packed.mjs');
+  assert.throws(()=>afterPack({appOutDir:join(tmpdir(),'apitern-missing-archive'),electronPlatformName:'win32'}),/ENOENT/);
+  for(const stale of ['dist-electron/old/dist-renderer/index.html','dist-electron/main/secret.json',
+    'dist-electron/main/old/dist-renderer/assets/index-a.js','dist-renderer/assets/icon-legacy.png',
+    'dist-renderer/old/index.html','dist-electron/main/obsolete.js','prior/dist-renderer/index.html',
+    'dist-renderer/assets/select-arrow-legacy.svg','dist-renderer/assets/stale.js','dist-renderer/assets/abc.js','dist-renderer/assets/extra.css']){
+    assert.throws(()=>checkDesktopEntries([...expected,stale],new Set(expected)),/unexpected|duplicate|stale/i,stale);
+  }
+  assert.throws(()=>checkDesktopEntries(expected.filter(f=>!f.endsWith('.png')),new Set(expected)),/icon/i);
 });
 
 test('RA-18/ZQ-11 release input versions, image declarations and shipped notices agree', () => {

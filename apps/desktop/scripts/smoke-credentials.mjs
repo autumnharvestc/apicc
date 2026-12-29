@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const desktopDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(desktopDirectory, "../..");
-const executable = join(desktopDirectory, "release", "win-unpacked", "apicc.exe");
+const executable = join(desktopDirectory, "release", "win-unpacked", "ApiTern-Desktop.exe");
 const appDirectory = dirname(executable);
 const resourcesDirectory = join(appDirectory, "resources");
 const unpackedDirectory = join(resourcesDirectory, "app.asar.unpacked");

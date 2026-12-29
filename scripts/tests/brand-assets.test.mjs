@@ -4,6 +4,17 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 
+test('published desktop name is distinct from the CLI and includes only runtime outputs', () => {
+  const { parse }=createRequire(new URL('../../apps/desktop/package.json',import.meta.url))('yaml');
+  const cfg=parse(read('electron-builder.yml').toString());
+  assert.equal(cfg.productName,'ApiTern');
+  assert.equal(cfg.appId,'com.autumnharvestc.apicc');
+  assert.equal(cfg.win.executableName,'ApiTern-Desktop');
+  assert.equal(JSON.parse(read('package.json')).productName,'ApiTern');
+  assert.deepEqual(cfg.files.filter(x=>typeof x==='string'&&x.startsWith('dist-electron/')).sort(),
+    ['dist-electron/main/**/*.js','dist-electron/preload.cjs','dist-electron/shared/**/*.js']);
+});
+
 const desktop = new URL('../../apps/desktop/', import.meta.url);
 const {PNG} = createRequire(new URL('package.json',desktop))('pngjs');
 const read = path => readFileSync(new URL(path,desktop));
