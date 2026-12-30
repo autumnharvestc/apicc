@@ -129,7 +129,7 @@ const upload = shallowRef<CollaborationStore['historyBody']>(null);
 const uploadLookup = computed(() => {
   const artifact = upload.value?.artifact;
   if (!artifact || !('report' in artifact) || artifact.report.sourceCategory !== 'run') return '';
-  return /^[a-f0-9]{64}$/.test(artifact.source.digest) ? 'apicc-run:' + artifact.source.digest : '';
+  return /^[a-f0-9]{64}$/.test(artifact.source.digest) ? 'apitern-run:' + artifact.source.digest : '';
 });
 const uploadStatus = ref<''|'busy'|'denied'|'unavailable'>('');
 let uploadRead = 0;

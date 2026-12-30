@@ -173,7 +173,7 @@ export const publicationOperations:Operation[]=[
       path:z.string().max(2048).regex(/^\/(?!\/)[^\s#\\]*$/),body:z.string().max(8192).optional(),
       headers:z.record(z.string(),z.string().max(256)).optional()}),
     async execute(ctx,{publicationId,...request}){
-      if(Object.keys(request.headers??{}).some(k=>/authorization|cookie|token|secret|key|password|^x-apicc-/i.test(k))||
+      if(Object.keys(request.headers??{}).some(k=>/authorization|cookie|token|secret|key|password|^x-(?:apitern|apicc)-/i.test(k))||
         [request.path,request.body??"",...Object.values(request.headers??{}) as string[]].some(value=>redactAiText(value)!==value))
         throw new Error("mock-invalid");
       const c=await team(ctx);

@@ -43,9 +43,15 @@ export async function startCollaborationRuntime(options: RuntimeLimits & {
       response.writeHead(status, { "Content-Type": "application/json", "Connection": "close" });
       response.end(JSON.stringify({ code, requestId, retryable: false }));
     };
-    const provided = request.headers["x-apicc-collaboration-key"];
-    const candidate = createHash("sha256").update(typeof provided === "string" ? provided : "").digest();
-    if (!timingSafeEqual(secretHash, candidate)) { sendError(401, "RPC_UNAUTHORIZED"); return; }
+    // Do not let Node join repeated credentials into one apparently valid key.
+    const current = request.headersDistinct["x-apitern-collaboration-key"] ?? [];
+    const legacy = request.headersDistinct["x-apicc-collaboration-key"] ?? [];
+    const provided = current[0] ?? legacy[0];
+    if (current.length > 1 || legacy.length > 1 || provided === undefined ||
+        (current.length && legacy.length && current[0] !== legacy[0]) ||
+        !timingSafeEqual(secretHash, createHash("sha256").update(provided).digest())) {
+      sendError(401, "RPC_UNAUTHORIZED"); return;
+    }
     if (request.url !== "/rpc") { sendError(404, "RPC_NOT_FOUND"); return; }
     if (request.method !== "POST") { sendError(405, "RPC_METHOD_NOT_ALLOWED"); return; }
     if (active >= (options.maxInFlight ?? 64) || (inFlightBytes !== undefined && reservation > inFlightBytes - reservedBytes)) { sendError(429, "RPC_BUSY"); return; }

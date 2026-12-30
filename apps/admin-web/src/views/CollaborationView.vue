@@ -137,7 +137,7 @@ watch(oneTime, () => { copyFeedback.value = ''; });
 async function copyGrant() {
   const grant = oneTime.value;
   if (!grant?.key || grant.state !== 'active' || grant.expiresAt <= Date.now() || grant.publicationId !== selected.value?.id) return;
-  const text = grant.purpose === 'call' && grant.baseUrl ? grant.baseUrl + '\nX-Apicc-Mock-Key: ' + grant.key
+  const text = grant.purpose === 'call' && grant.baseUrl ? grant.baseUrl + '\nX-ApiTern-Mock-Key: ' + grant.key
     : grant.publicUrl ? grant.publicUrl + '#key=' + encodeURIComponent(grant.key) : '';
   if (!text) return;
   try {

@@ -96,13 +96,19 @@ const items = computed<Item[]>(()=>{
   return [...current.value,...cases].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
 });
 const facet = (row:Item) => ({kind:kind(row),location:t("onlineExecution.local"), state:"",verdict:verdict(row),time:row.startedAt});
-const uploadLookup = computed(() => position.value.recordQuery.trim().toLowerCase().startsWith("apicc-run:"));
+// Reserve either prefix even for malformed digests. A title must never stand in for a verified upload.
+const uploadLookup = computed(() => {
+  const query = position.value.recordQuery.trim();
+  const prefix = /^(?:apitern|apicc)-run:/i.exec(query);
+  return prefix ? { query, digest: query.slice(prefix[0].length).toLowerCase() } : undefined;
+});
 const visible = computed(() => items.value.filter(row=>{
-  if (uploadLookup.value) {
+  const lookup = uploadLookup.value;
+  if (lookup) {
     return row.kind !== "case" && row.kind !== "stress" && !!row.archiveProject && !!row.archiveDigest
       && !!row.claimDigest && /^[a-f0-9]{64}$/.test(row.claimDigest)
-      && position.value.recordQuery.trim().toLowerCase() === "apicc-run:" + row.claimDigest
-      && matchesRecord(position.value, facet(row), ["apicc-run:" + row.claimDigest]);
+      && lookup.digest === row.claimDigest
+      && matchesRecord(position.value, facet(row), [lookup.query]);
   }
   return matchesRecord(position.value,facet(row),[title(row),row.file,row.kind === "stress" ? row.targetLabel : undefined]);
 }));

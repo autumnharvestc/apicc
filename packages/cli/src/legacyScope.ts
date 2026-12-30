@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import {closeSync,existsSync,fstatSync,lstatSync,openSync,readFileSync,realpathSync} from "node:fs";
 import {dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
-import {SavedStressPlanSchema,StressPlanSchema,type Workspace} from "@apitern/core";
+import {findWorkspaceFile,SavedStressPlanSchema,StressPlanSchema,type Workspace} from "@apitern/core";
 import {projectReference} from "./automation/scope.js";
 import {CliInputError} from "./machineOutput.js";
 import {localSourceIdentity} from "./mcp/localSource.js";
@@ -80,7 +80,7 @@ function inputFile(root:string, name:string, kind:"request"|"plan"){
   try{
     if(relative(file,realpathSync(file)))throw problem();
     for(let dir=dirname(file);relative(base,dir);dir=dirname(dir)){
-      if(existsSync(join(dir,"apicc.workspace.yaml")))throw problem();
+      if(findWorkspaceFile(dir))throw problem();
     }
     const stat=lstatSync(file);
     if(!stat.isFile()||stat.nlink!==1||kind==="plan"&&stat.size>1024*1024)throw problem();

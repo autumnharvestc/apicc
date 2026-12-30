@@ -93,7 +93,7 @@ class SharedMockLifecycleTest extends SharedMockFixture {
     }
     private static Object ownedField(Object owner,String name)throws Exception {var field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);}
     void deploymentDefaults(java.util.Map<String,Object> changes){var original=deployment.getDefaults();com.fasterxml.jackson.databind.node.ObjectNode copy=original==null?json.createObjectNode():json.valueToTree(original);changes.forEach((key,value)->copy.set(key,json.valueToTree(value)));deployment.setDefaults(json.convertValue(copy,com.autumnharvestc.server.collaboration.policy.DeploymentPolicyProperties.Defaults.class));}
-    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"Set-Cookie","Location","Connection","Content-Security-Policy","Access-Control-Allow-Origin"})
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings={"Set-Cookie","Location","Connection","Content-Security-Policy","Access-Control-Allow-Origin","X-ApiTern-Internal","X-Apicc-Internal"})
     void javaConstrainsActualRpcResponseControlHeaders(String name)throws Exception {
         var f=fixture();var grant=grant(f,mock(f));assertThat(call(grant,"/items/item-7").statusCode()).isEqualTo(200);
         var response=http.send(java.net.http.HttpRequest.newBuilder(URI.create(grant.path("baseUrl").asText()+"/items/item-7")).timeout(java.time.Duration.ofSeconds(3)).header("X-Apicc-Mock-Key",grant.path("key").asText()).header("X-Business","present").header("X-Synthetic-Response-Header",name).GET().build(),java.net.http.HttpResponse.BodyHandlers.ofString());assertThat(response.statusCode()).isEqualTo(503);

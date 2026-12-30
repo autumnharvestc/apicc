@@ -29,6 +29,22 @@ class FileVersionRepoTest {
     @Autowired
     private FileVersionRepo repo;
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    private void seedWorkspace(long ws) {
+        jdbc.update("INSERT INTO workspaces(id,name,created_by,created_at) VALUES(?, 'file-version-test', 1, CURRENT_TIMESTAMP)", ws);
+    }
+
+    @Test
+    void secondWorkspaceConfigNameCannotCreateASeparateRow() {
+        seedWorkspace(11L);
+        repo.insertNew(11L, "apicc.workspace.yaml", "existing", "hash", 1L);
+        assertThatThrownBy(() -> repo.insertNew(11L, "apitern.workspace.yaml", "second", "hash-2", 1L))
+                .isInstanceOf(com.autumnharvestc.server.core.ApiException.class);
+        assertThat(repo.listByWorkspace(11L)).extracting(FileVersionRecord::path).containsExactly("apicc.workspace.yaml");
+    }
+
     /** 首写落版本：version=1，content/hash/by 记录正确。 */
     @Test
     void insertNewStartsAtVersionOne() {
@@ -81,6 +97,7 @@ class FileVersionRepoTest {
     @Test
     void duplicatePathInsertRejectedByUniqueConstraint() {
         long ws = 11L;
+        seedWorkspace(ws);
         repo.insertNew(ws, "apicc.workspace.yaml", "a", "hash-1", 1L);
         assertThatThrownBy(() -> repo.insertNew(ws, "apicc.workspace.yaml", "b", "hash-2", 2L))
                 .isInstanceOf(DuplicateKeyException.class);
@@ -125,6 +142,7 @@ class FileVersionRepoTest {
     @Test
     void listByWorkspaceCarriesByteSizeWithoutContentSortedByPath() {
         long ws = 11L;
+        seedWorkspace(ws);
         long other = 22L;
         repo.insertNew(ws, "b.yaml", "正文b", "h-b", 1L);
         repo.insertNew(ws, "groups/g/projects/p/a.yaml", "正文a", "h-a", 1L);

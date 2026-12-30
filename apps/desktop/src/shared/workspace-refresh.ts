@@ -26,7 +26,7 @@ export const LocalWorkspaceFailureSchema = z.object({
   localWorkspaceFailure: z.literal(true),
   reason: z.enum([
     "revision-conflict", "busy", "read-only", "unstable", "directory-changed",
-    "directory-unavailable", "workspace-unreadable", "project-missing",
+    "directory-unavailable", "workspace-unreadable", "workspace-config-conflict", "project-missing",
     "context-changed", "workspace-replaced", "asset-changed", "asset-missing", "dependency-changed", "failed",
   ]),
   root: z.string().optional(),

@@ -1,4 +1,5 @@
 package com.autumnharvestc.server.execution.notifications;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.autumnharvestc.server.execution.scheduling.NotificationProperties;
 import java.net.*;
 import java.time.*;
@@ -101,9 +102,12 @@ public class ApacheWebhookTransport implements NotificationTransport,AutoCloseab
             Runnable fence=()->{call.check();if(!authorized.test(channel))throw new Denied("channel-changed");if(!permitted(uri)||Arrays.stream(addresses).anyMatch(a->!addressAllowed(a)))throw new Denied("outbound-denied");call.check();};fence.run();
             var resolver=new org.apache.hc.client5.http.DnsResolver(){public InetAddress[] resolve(String host)throws UnknownHostException{fence.run();if(!host.equals(uri.getHost()))throw new UnknownHostException("Rejected endpoint");return addresses.clone();}public String resolveCanonicalHostname(String host){return host;}};
             var timeout=Timeout.ofMilliseconds(limits.requestTimeoutMs());
-            var request=new HttpPost(uri);request.setEntity(new ByteArrayEntity(fixedBody,ContentType.APPLICATION_JSON));request.setHeader("Connection","close");request.setHeader("Accept-Encoding","identity");request.setHeader("X-Apicc-Event-Id",eventId);request.setHeader("X-Apicc-Timestamp",deliveryTimestamp.toString());
+            var request=new HttpPost(uri);request.setEntity(new ByteArrayEntity(fixedBody,ContentType.APPLICATION_JSON));request.setHeader("Connection","close");request.setHeader("Accept-Encoding","identity");
+            ProtocolHeaders.write(request::setHeader,"Event-Id",eventId);
+            ProtocolHeaders.write(request::setHeader,"Timestamp",deliveryTimestamp.toString());
             call.check();
-            var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(new javax.crypto.spec.SecretKeySpec(channel.hmacSecret(),"HmacSHA256"));mac.update((deliveryTimestamp.toString()+".").getBytes(StandardCharsets.UTF_8));request.setHeader("X-Apicc-Signature","sha256="+HexFormat.of().formatHex(mac.doFinal(fixedBody)));
+            var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(new javax.crypto.spec.SecretKeySpec(channel.hmacSecret(),"HmacSHA256"));mac.update((deliveryTimestamp.toString()+".").getBytes(StandardCharsets.UTF_8));
+            ProtocolHeaders.write(request::setHeader,"Signature","sha256="+HexFormat.of().formatHex(mac.doFinal(fixedBody)));
             var manager=PoolingHttpClientConnectionManagerBuilder.create().setTlsSocketStrategy(deploymentTls==null?org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy.createSystemDefault():new org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy(deploymentTls)).setDnsResolver(resolver).setMaxConnTotal(1).setMaxConnPerRoute(1).setDefaultConnectionConfig(ConnectionConfig.custom().setConnectTimeout(timeout).setSocketTimeout(timeout).build()).build();
             var client=HttpClients.custom().setConnectionManager(manager).setRoutePlanner(new DefaultRoutePlanner(DefaultSchemePortResolver.INSTANCE)).setConnectionReuseStrategy((a,b,c)->false).addRequestInterceptorFirst((r,e,c)->fence.run()).disableAutomaticRetries().disableRedirectHandling().disableAuthCaching().disableCookieManagement().disableConnectionState().disableContentCompression().setDefaultRequestConfig(RequestConfig.custom().setAuthenticationEnabled(false).setRedirectsEnabled(false).setContentCompressionEnabled(false).setHardCancellationEnabled(true).setResponseTimeout(timeout).setConnectionRequestTimeout(timeout).build()).build();
             org.apache.hc.core5.http.ClassicHttpResponse response=null;

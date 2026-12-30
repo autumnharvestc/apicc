@@ -1383,14 +1383,20 @@ it('requires a saved timing rule and fresh consent before enabling', async () =>
   } finally { f.execution.setVisible(false); }
 });
 
-it.each(['local','agent'] as const)('locates the plan and occurrence from %s without resubmitting or changing the quick selection',async location=>{
+it.each([
+  ['local','apitern-recovery'],['agent','apitern-recovery'],
+  ['local','apicc-recovery'],['agent','apicc-recovery'],
+] as const)('locates the plan and occurrence from %s without resubmitting or changing the quick selection (%s)',async (location,prefix)=>{
   const f=projectFixture(true,false,'history','final-history-failed');
   try{
     f.execution.selectLocation(location==='local'?{kind:'local'}:{kind:'agent',agentId:'5'});
     await openSchedules(f);
-    const row=scheduleView(),base=f.context.serverId+'#apicc-recovery/1/11/33/schedule/'+row.id+'/';
+    const row=scheduleView(),base=f.context.serverId+'#'+prefix+'/1/11/33/schedule/'+row.id+'/';
     await f.view.get('[data-testid=ops-toggle]').trigger('click');
-    for(const text of [base.replace('control.test','other.test')+row.version+'/12/1/1',base+'992/12/1/1',base+row.version+'/12/1/99']){
+    const valid=base+row.version+'/12/1/1';
+    for(const text of [valid.replace('control.test','other.test'),valid.replace('/11/33/','/99/33/'),
+      valid.replace('/11/33/','/11/99/'),valid.replace(prefix,prefix+'x'),valid.replace('/1/11/','/2/11/'),
+      base+'992/12/1/1',base+row.version+'/12/1/99']){
       await f.view.get('[data-testid=ops-location]').setValue(text);
       await f.view.get('[data-testid=ops-open]').trigger('click');await flushPromises();
       expect(f.online.schedules.selected).toBeNull();

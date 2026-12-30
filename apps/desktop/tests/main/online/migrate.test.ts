@@ -3,7 +3,7 @@
 // 拉取 = 服务端 tree 与本地目录按 hash 比对（同 hash 跳过）；推送 = 本地文件与服务端 tree
 // 比对（新文件 baseVersion=0、已存在带服务端 version，同 hash 跳过——D8 从不盲目覆盖）。
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -166,6 +166,93 @@ describe("planPush（推送差异：D8 从不盲目覆盖）", () => {
   });
 });
 
+describe("workspace root migration", () => {
+  const current = "apitern.workspace.yaml", legacy = "apicc.workspace.yaml";
+  const local = (path: string) => ({ path, content: "original", hash: hashContent("original") });
+
+  it.each([[current, legacy], [legacy, current]])("compares %s to %s without appending a second root", (from, to) => {
+    const source = [local(from!)];
+    const original = [serverFile(to!, "original", 4)];
+    expect(planPush(source, original)).toEqual({ entries: [], skipped: [to] });
+    expect(planPull(original, source)).toEqual({ toFetch: [], details: [{ path: from, action: "skipped" }] });
+    const changed = [serverFile(to!, "changed", 7)];
+    expect(planPush(source, changed).entries).toEqual([{ path: to, content: "original", baseVersion: 7 }]);
+    expect(planPull(changed, source)).toEqual({ toFetch: [to], details: [{ path: from, action: "updated" }] });
+  });
+
+  it("rejects dual inventories and mixed writes before processing any destination", () => {
+    const source = [local(current), local(legacy)];
+    const remote = [serverFile(current, "x"), serverFile(legacy, "x")];
+    expect(() => planPush(source, [])).toThrow(/配置冲突/);
+    expect(() => planPush([], remote)).toThrow(/配置冲突/);
+    expect(() => planPull([], source)).toThrow(/配置冲突/);
+    expect(() => planPull(remote, [])).toThrow(/配置冲突/);
+    const root = mkdtempSync(join(tmpdir(), "apitern-roots-"));
+    try {
+      expect(() => writeFiles(root, [local("first.yaml"), ...source])).toThrow(/配置冲突/);
+      expect(existsSync(join(root, "first.yaml"))).toBe(false);
+      writeFileSync(join(root, legacy), "original");
+      expect(() => writeFiles(root, [local(current)])).toThrow(/配置冲突/);
+      expect(existsSync(join(root, current))).toBe(false);
+      writeFileSync(join(root, current), "other");
+      expect(() => scanDirFiles(root)).toThrow(/配置冲突/);
+      expect(() => writeFiles(root, [local("first.yaml")])).toThrow(/配置冲突/);
+      expect(readFileSync(join(root, legacy), "utf8")).toBe("original");
+      expect(readFileSync(join(root, current), "utf8")).toBe("other");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("keeps private directories, nested workspaces, junctions and hard links out of migration", () => {
+    const root = mkdtempSync(join(tmpdir(), "apitern-migrate-"));
+    const external = mkdtempSync(join(tmpdir(), "apitern-external-"));
+    try {
+      mkdirSync(join(root, ".APICC"));
+      writeFileSync(join(root, ".APICC", "profile.json"), "private");
+      expect(scanDirFiles(root)).toEqual([]);
+      for (const path of [".apicc/profile.json", ".git/config", "nested/.APICC/config", current + ":x", current + ".", "alias/" + current]) {
+        expect(() => writeFiles(root, [local(path)])).toThrow();
+      }
+      const inner = join(root, "inner");
+      mkdirSync(inner);
+      writeFileSync(join(inner, legacy), "metadata");
+      expect(() => scanDirFiles(root)).toThrow();
+      expect(() => writeFiles(root, [local("inner/request.json")])).toThrow();
+      expect(existsSync(join(inner, "request.json"))).toBe(false);
+      unlinkSync(join(inner, legacy));
+      const outside = join(external, "project.yaml");
+      writeFileSync(outside, "external");
+      symlinkSync(external, join(root, "junction"), "junction");
+      expect(() => scanDirFiles(root)).toThrow();
+      expect(() => writeFiles(root, [local("junction/project.yaml")])).toThrow();
+      rmSync(join(root, "junction"), { recursive: true, force: true });
+      linkSync(outside, join(root, current));
+      expect(() => scanDirFiles(root)).toThrow();
+      expect(() => writeFiles(root, [local(current)])).toThrow();
+      expect(readFileSync(outside, "utf8")).toBe("external");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(external, { recursive: true, force: true });
+    }
+  });
+
+  it("does not transfer external synchronization metadata or rollback snapshots as ordinary project assets", () => {
+    const root = mkdtempSync(join(tmpdir(), "apitern-sync-"));
+    try {
+      const project = "groups/g/projects/p";
+      const index = project + "/synchronization.yaml";
+      const content = project + "/synchronization/content/snapshot.json";
+      mkdirSync(join(root, project, "synchronization", "content"), { recursive: true });
+      writeFileSync(join(root, project, "project.yaml"), "name: p");
+      writeFileSync(join(root, index), "private index");
+      writeFileSync(join(root, content), "private snapshot");
+      expect(scanDirFiles(root).map(file => file.path)).toEqual([project + "/project.yaml"]);
+      for (const path of [index, content]) expect(() => writeFiles(root, [local(path)])).toThrow();
+      expect(readFileSync(join(root, index), "utf8")).toBe("private index");
+      expect(readFileSync(join(root, content), "utf8")).toBe("private snapshot");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 describe("chunk（≤200/批 的分批，§3.4 files 批量上限）", () => {
   it("按 size 切分且保序；size≥1 钳制；空输入 → 空批", () => {
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
@@ -236,6 +323,30 @@ describe("writeFiles（main 侧落盘：相对路径护栏 + 逐文件写入）"
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("直接选择私有根和子目录时读写均拒绝",()=>{
+    const root=mkdtempSync(join(tmpdir(),"apitern-private-"));
+    try {
+      for(const sub of [".apicc",".GIT/objects","groups/G/projects/P/synchronization/items","31/synchronization"]){
+        const dir=join(root,sub);
+        mkdirSync(dir,{recursive:true});
+        writeFileSync(join(dir,"private.txt"),"local");
+        expect(()=>scanDirFiles(dir)).toThrow(/私有目录/);
+        expect(()=>writeFiles(dir,[{path:"file.yaml",content:"x"}])).toThrow(/私有目录/);
+        expect(existsSync(join(dir,"file.yaml"))).toBe(false);
+      }
+    }finally{rmSync(root,{recursive:true,force:true});}
+  });
+
+  it("同批目录与文件冲突在写入第一项前拒绝",()=>{
+    const root=mkdtempSync(join(tmpdir(),"apitern-dir-"));
+    try {
+      for(const paths of [["A","a/x"],["A/x","a"]]){
+        expect(()=>writeFiles(root,paths.map(path=>({path,content:"x"})))).toThrow(/路径冲突/);
+        expect(existsSync(join(root,"A"))).toBe(false);
+      }
+    }finally{rmSync(root,{recursive:true,force:true});}
   });
 
   it("越界路径拒绝（.. 绝对路径 反斜杠），不落盘不部分写入", () => {

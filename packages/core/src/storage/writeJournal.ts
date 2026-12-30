@@ -21,7 +21,8 @@ import {
   validateSerializedWorkspaceFile,
   type WorkspaceWritePlan,
 } from "./contractFiles.js";
-import { validateRelativeFilePath, writerLockFilePath, writeJournalDirectoryPath } from "./paths.js";
+import { findWorkspaceFile, validateRelativeFilePath, workspaceFilePath, writerLockFilePath, writeJournalDirectoryPath } from "./paths.js";
+import { isWorkspaceFilePath, selectWorkspaceFile } from "../domain/workspaceMetadata.js";
 import { WorkspaceStorageError } from "./workspaceErrors.js";
 
 export type WriteFaultStage =
@@ -292,6 +293,7 @@ export async function withWorkspaceSnapshotLock<T>(root: string, read: (assertLe
   await assertDirectory?.();
   const stats = await lstat(base);
   if (!stats.isDirectory() || stats.isSymbolicLink()) throw new TypeError("Workspace root is not a regular directory");
+  findWorkspaceFile(base);
   await assertWorkspaceWriterIdle(base);
   const problems = await recoverPendingWriteJournal(base, undefined, assertDirectory);
   if (problems.length) {
@@ -371,6 +373,10 @@ async function readManifest(root: string, operationId: string): Promise<WriteJou
       if (paths.has(safePath)) return undefined;
       paths.add(safePath);
     }
+    // An interrupted write must not overwrite a different root or create a second one.
+    const target = selectWorkspaceFile(paths);
+    const existing = findWorkspaceFile(root);
+    if (target && existing && target !== existing) return undefined;
     return parsed.data;
   } catch {
     return undefined;
@@ -526,7 +532,7 @@ function assertPlan(plan: WorkspaceWritePlan, deletions: readonly string[]): Arr
   const foldedPaths = new Set<string>();
   for (const [untrustedPath, content] of plan.files) {
     const path = validateManagedWorkspaceFilePath(untrustedPath);
-    const folded = path.toLowerCase();
+    const folded = isWorkspaceFilePath(path) ? workspaceFilePath() : path.toLowerCase();
     if (foldedPaths.has(folded)) throw new TypeError("Write plan contains duplicate filesystem paths");
     foldedPaths.add(folded);
     if (typeof content !== "string") throw new TypeError("Write plan file content must be text");
@@ -536,7 +542,7 @@ function assertPlan(plan: WorkspaceWritePlan, deletions: readonly string[]): Arr
   const deletePaths = new Set<string>();
   for (const untrustedPath of deletions) {
     const path = validateManagedWorkspaceFilePath(untrustedPath);
-    const folded = path.toLowerCase();
+    const folded = isWorkspaceFilePath(path) ? workspaceFilePath() : path.toLowerCase();
     if (foldedPaths.has(folded) || deletePaths.has(folded)) throw new TypeError("Write plan contains duplicate or conflicting paths");
     foldedPaths.add(folded);
     deletePaths.add(folded);
@@ -587,6 +593,12 @@ export async function commitWritePlan(
   const prospectiveFiles = new Map<string, Buffer>();
   for (const file of await listWorkspaceFiles(base)) {
     prospectiveFiles.set(file.path, await readFile(file.absolute));
+  }
+  // The encoder emits one canonical name. Journal the actual destination of an
+  // existing workspace so backups, rollback, and revision hashes agree on disk.
+  const existing = selectWorkspaceFile(prospectiveFiles.keys());
+  if (existing) for (const action of actions) {
+    if (action.action === "replace" && action.path === workspaceFilePath()) action.path = existing;
   }
   const originalFiles = new Map(prospectiveFiles);
   const originalBytes = new Map(actions.map(action => [action.path, prospectiveFiles.get(action.path)]));
@@ -679,6 +691,7 @@ export async function commitWritePlan(
     await writeStagedFile(base, manifestPath(operationId), stringify(manifest));
     manifestWritten = true;
     await options.faultInjector?.("after-staging");
+    if (findWorkspaceFile(base) !== existing) assertRevision();
     if (options.assertDirectory && await calculateWorkspaceRevision(base) !== options.expectedRevision) {
       assertRevision();
     }
@@ -705,6 +718,7 @@ export async function commitWritePlan(
     await assertWriteLease();
     let revision = await calculateWorkspaceRevision(base);
     await options.faultInjector?.("before-committed-marker");
+    if (findWorkspaceFile(base) !== selectWorkspaceFile(prospectiveFiles.keys())) assertRevision();
     if (plannedRevision !== undefined) {
       if (options.faultInjector) revision = await calculateWorkspaceRevision(base);
       if (revision !== plannedRevision) assertRevision();

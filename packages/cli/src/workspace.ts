@@ -8,7 +8,8 @@ import type {
   Workspace,
   WorkspaceLoadState,
 } from "@apitern/core";
-import type { PluginRegistry } from "@apitern/core";
+import { WORKSPACE_FILE_CONFLICT, type PluginRegistry } from "@apitern/core";
+import { CliInputError } from "./machineOutput.js";
 
 export interface ApiLocation {
   api: ApiAsset;
@@ -46,6 +47,9 @@ export function workspaceProblemsMessage(problems: readonly LoadProblem[]): stri
 }
 
 export function assertWorkspaceUsable(state: LoadedWorkspace): void {
+  if (state.problems.some(problem => problem.code === "workspace-config-conflict")) {
+    throw new CliInputError("workspace-config-conflict", WORKSPACE_FILE_CONFLICT);
+  }
   if (state.readOnly || state.problems.length > 0) {
     const detail = workspaceProblemsMessage(state.problems);
     throw new Error(`工作区存在格式或资产问题，当前只读${detail ? `：${detail}` : ""}`);

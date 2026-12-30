@@ -130,7 +130,7 @@ for (const root of privateRoots) {
 const port = await pickFreePort();
 const environment = { ...process.env, APICC_SMOKE_DIR: privateRoots[1], APICC_SMOKE_ISOLATED_ROOT: safeTempRoot, APICC_SMOKE_HIDE_WINDOW: "1" };
 delete environment.ELECTRON_RUN_AS_NODE;
-const memberLink = "apicc://member/copy/1/2/41/5/" + "a".repeat(64) + "?server=https%3A%2F%2Fexample.test";
+const memberLink = "apitern://member/copy/1/2/41/5/" + "a".repeat(64) + "?server=https%3A%2F%2Fexample.test";
 const child = spawn(exePath, [`--remote-debugging-port=${port}`, `--user-data-dir=${privateRoots[0]}`, memberLink], { windowsHide: true, env: environment });
 const stop = trackSmokeProcess(child);
 child.once("error", error => fail(`冒烟进程错误：${error.message}`));

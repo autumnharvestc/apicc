@@ -57,6 +57,11 @@ class SharedMockApiTest extends SharedMockFixture {
         assertThat(result.toString()).doesNotContain("item-7","body","headers");
         request(f.owner().token(),post(path),args.deepCopy().put("path","https://business.invalid/path"))
                 .andExpect(status().isBadRequest());
+        for (String reserved : List.of("X-Apicc-Internal","X-ApiTern-Internal")) {
+            var trial=args.deepCopy();
+            trial.withObject("/headers").put(reserved,"private-trial");
+            request(f.owner().token(),post(path),trial).andExpect(status().isBadRequest());
+        }
         request(f.owner().token(),patch(collaboration(f)+"/publications/"+id),
                 Map.of("expectedRevision",publication.get("revision").asLong(),"enabled",false)).andExpect(status().isOk());
         request(f.owner().token(),post(path),args).andExpect(status().isForbidden());
@@ -75,6 +80,27 @@ class SharedMockApiTest extends SharedMockFixture {
         assertThat(names).doesNotContain("authorization","cookie","proxy-authorization","x-apicc-mock-key","x-apicc-agent-key");assertThat(recorded.at("/headers/x-business").asText()).isEqualTo("present");
         assertThat(records.at("/logs/0/ruleId").asText()).isEqualTo("10000000-0000-4000-8000-000000000015");
         assertThat(recorded.path("ruleId")).isEqualTo(records.at("/logs/0/ruleId"));
+    }
+    @Test void ambiguousMockKeysNeverReachTheEvaluatorAndBothPrivatePrefixesAreRemoved()throws Exception {
+        var f=fixture();var grant=grant(f,mock(f));int before=node.records(http,json).path("calls").size();
+        URI url=URI.create(grant.path("baseUrl").asText()+"/items/item-7?q=A&q=B");
+        var key=grant.path("key").asText();
+        for(String name:List.of("X-Apicc-Mock-Key","X-ApiTern-Mock-Key","Authorization")){
+            var request=HttpRequest.newBuilder(url).header("X-Apicc-Mock-Key",key).header("Authorization","Bearer synthetic")
+                .header(name,name.equals("X-Apicc-Mock-Key")?key:"private-conflict").GET().build();
+            var denied=http.send(request,HttpResponse.BodyHandlers.ofString());
+            assertThat(denied.statusCode()).isEqualTo(400);
+            assertThat(denied.body()).doesNotContain("private-conflict",key);
+        }
+        assertThat(node.records(http,json).path("calls").size()).isEqualTo(before);
+        var request=HttpRequest.newBuilder(url).header("X-ApiTern-Mock-Key",key)
+            .header("X-Apicc-Internal","private-old").header("X-ApiTern-Internal","private-new")
+            .header("X-Business","present").GET().build();
+        assertThat(http.send(request,HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        var calls=node.records(http,json).path("calls");
+        assertThat(calls.size()).isEqualTo(before+1);
+        assertThat(calls.get(before).path("headers").toString()).doesNotContain("x-apicc-","x-apitern-","private-old","private-new",key);
+        assertThat(calls.get(before).at("/headers/x-business").asText()).isEqualTo("present");
     }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"CONNECT /items/item-7","GET //absolute.invalid/path","GET /items/..","GET /items/%2e%2e","GET /items/a%2fb"})

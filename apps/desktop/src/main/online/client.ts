@@ -173,6 +173,14 @@ export interface OnlineClient {
 /** 默认超时 15s（计划任务 1 裁定）。 */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/** Ignore ambiguous renewal receipts, preserving the outcome of the original write. */
+export function activityReceipt(headers: Headers): string | null {
+  const current = headers.get("X-ApiTern-Activity-At"), legacy = headers.get("X-Apicc-Activity-At");
+  if (current !== null && legacy !== null && current !== legacy) return null;
+  const value = current ?? legacy;
+  return value && !value.includes(",") && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
 export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
   const baseUrl = deps.baseUrl.replace(/\/+$/, "");
   const doFetch = deps.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
@@ -214,6 +222,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     try {
       response = await doFetch(url.toString(), {
         method: opts.method,
+        redirect: "error",
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: (timeout = AbortSignal.timeout(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)),
@@ -224,7 +233,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     }
 
     if(response.ok&&tokenAttached&&epoch===authenticationEpoch&&!["GET","HEAD","OPTIONS"].includes(opts.method)){
-      const at=response.headers.get("X-Apicc-Activity-At");
+      const at=activityReceipt(response.headers);
       if(at)deps.onActivity?.(at,sent);
     }
     if (!response.ok) {

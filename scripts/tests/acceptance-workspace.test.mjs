@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,symlinkSync,writeFileSync } from 'node:fs';
+import { copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,renameSync,rmSync,symlinkSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -31,11 +31,14 @@ test('RC2-15 preserves the unbound control, both negative cases, suite identitie
   assert.equal(result.caseId,'row-current');
   assert.equal(result.datasetId,'82000000-0000-4000-8000-000000000041');
   assert.deepEqual(result.rows,['alpha','beta']);
+  assert.ok(!existsSync(join(source,'apitern.workspace.yaml')));
+  assert.ok(!existsSync(join(target,'apicc.workspace.yaml')));
   const previous=rowTemplate(true);
   for(const [name,text] of previous){
     const original=read(join(source,name));
     assert.equal(original,text.replaceAll('\n','\r\n'));
-    if(!name.endsWith('index.yaml')&&!name.endsWith(yaml('row-ok')))assert.equal(read(join(target,name)),original);
+    if(name==='apicc.workspace.yaml')assert.equal(read(join(target,'apitern.workspace.yaml')),original);
+    else if(!name.endsWith('index.yaml')&&!name.endsWith(yaml('row-ok')))assert.equal(read(join(target,name)),original);
   }
   const control=read(find(target,yaml('row-ok')));
   assert.match(control,/单行对照/);assert.doesNotMatch(control,/dataDriver|按当前数据行断言/);
@@ -47,6 +50,26 @@ test('RC2-15 preserves the unbound control, both negative cases, suite identitie
   assert.throws(()=>upgradeTemplate(source,target),/EEXIST/);
   assert.throws(()=>upgradeTemplate(source,join(source,'nested')),/之外/);
   assert.ok(!existsSync(join(source,'nested')));
+});
+
+test('RC2-15 only accepts the new root in the kit and upgrades old roots independently of the case revision',t=>{
+  const {root,source,target}=fixture(t);
+  renameSync(join(source,'apicc.workspace.yaml'),join(source,'apitern.workspace.yaml'));
+  const expected=upgradeTemplate(source,target);
+  const old=join(target,'apicc.workspace.yaml'), current=join(target,'apitern.workspace.yaml');
+  renameSync(current,old);
+  assert.throws(()=>verifyTemplate(target),/RC2-15/);
+  const migrated=join(root,'migrated');
+  assert.deepEqual(upgradeTemplate(target,migrated),expected);
+  assert.equal(read(join(migrated,'apitern.workspace.yaml')),read(old));
+  assert.ok(!existsSync(join(migrated,'apicc.workspace.yaml')));
+  assert.ok(!existsSync(current));
+  copyFileSync(old,current);
+  const blocked=join(root,'blocked');
+  assert.throws(()=>verifyTemplate(target),/RC2-15/);
+  assert.throws(()=>upgradeTemplate(target,blocked),/RC2-15/);
+  assert.ok(!existsSync(blocked));
+  assert.equal(read(current),read(old));
 });
 
 test('RC2-15 rejects a partial upgrade and a linked source before creating a destination',t=>{

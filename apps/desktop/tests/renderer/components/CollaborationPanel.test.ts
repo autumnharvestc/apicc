@@ -197,7 +197,7 @@ it.each([
   await click('origin-upload');
   const lookup = view.get('[data-testid=member-upload]').find('input[readonly]');
   expect(lookup.exists()).toBe(expected);
-  if (expected) expect((lookup.element as HTMLInputElement).value).toBe('apicc-run:' + digest);
+  if (expected) expect((lookup.element as HTMLInputElement).value).toBe('apitern-run:' + digest);
 });
 it.each(['open', 'pending'] as const)('CO-06 clears member upload (%s) after the history filter is forbidden', async state => {
   const { api, store, view, click } = await memberUploadPanel();

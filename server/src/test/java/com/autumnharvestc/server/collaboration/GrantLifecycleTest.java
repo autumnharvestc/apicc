@@ -16,6 +16,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "apicc.collaboration.public-access.enabled=true", "apicc.collaboration.public-access.port=0",
     "apicc.collaboration.public-access.base-url=http://127.0.0.1:18793"})
 class GrantLifecycleTest extends GrantHttpFixture {
+    @Test void aSingleShareKeySupportsBothHeaderNamesWithoutAmbiguousAccess()throws Exception {
+        var f=fixture();var publication=fixedDocument(f);var grant=createGrant(f,publication,grantCommand("view","external"));
+        var path="/share-api/"+grant.path("publicId").asText();String key=grant.path("key").asText();
+        var response=readPath(path,"X-ApiTern-Share-Key",key,null);
+        assertThat(response.statusCode()).isEqualTo(200);
+        for(var name:List.of("Download-Allowed","Publication-Version")){
+            var value=response.headers().firstValue("X-ApiTern-"+name);
+            assertThat(value).isPresent().isEqualTo(response.headers().firstValue("X-Apicc-"+name));
+        }
+        var publicUri=java.net.URI.create(listener.origin()+path);
+        for(String field:List.of("X-ApiTern-Share-Key","X-Apicc-Share-Key")){
+            var request=java.net.http.HttpRequest.newBuilder(publicUri).header("X-Apicc-Share-Key",key)
+                .header(field,field.equals("X-Apicc-Share-Key")?key:"private-conflict").GET().build();
+            var denied=http.send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertThat(denied.statusCode()).isEqualTo(400);
+            assertThat(denied.body()).doesNotContain(key,"private-conflict","Synthetic fixed document");
+        }
+        readable(grant);
+    }
     public static class HeldAccessAudit implements org.h2.api.Trigger {
         static volatile java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(0);
         static volatile java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(0);
@@ -78,7 +97,9 @@ class GrantLifecycleTest extends GrantHttpFixture {
         var f=fixture();var publication=fixedDocument(f);deployment.setDefaults(json.convertValue(Map.of("externalSharingAllowed",true,"externalDownloadAllowed",true),com.autumnharvestc.server.collaboration.policy.DeploymentPolicyProperties.Defaults.class));
         policy(f,true,Map.of("externalDownloadAllowed",true));policy(f,false,Map.of("externalDownloadAllowed",true));
         var grant=createGrant(f,publication,grantCommand("view","external").put("downloadAllowed",true));readable(grant);
-        assertThat(readPath("/share-api/"+grant.path("publicId").asText()+"/download","X-Apicc-Share-Key",grant.path("key").asText(),null).statusCode()).isEqualTo(200);
+        var download=readPath("/share-api/"+grant.path("publicId").asText()+"/download","X-Apicc-Share-Key",grant.path("key").asText(),null);
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Disposition")).contains("attachment; filename=\"apitern-publication-"+publication.path("version").asLong()+".json\"");
         var audit=body(request(f.owner().token(),get(collaboration(f)+"/audit"),Map.of()).andExpect(status().isOk()));
         var details=new ArrayList<com.fasterxml.jackson.databind.JsonNode>();for(var row:audit.path("collaboration"))if(row.path("action").asText().startsWith("PUBLIC_"))details.add(row);
         var softly=new org.assertj.core.api.SoftAssertions();softly.assertThat(details).hasSize(2);softly.assertThat(audit.at("/accessDetails/state").asText()).isEqualTo("bounded");

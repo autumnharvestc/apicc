@@ -609,6 +609,6 @@ describe("apitern mcp 命令注册", () => {
   it("--workspace 指向非工作区目录：连接前 fail-fast 报错（不吞进 stdio 静默）", async () => {
     const missing = join(tempRoots[0]!, "does-not-exist");
     await expect(runCli(["mcp", "--workspace", missing], createDefaultRegistry(), () => {}))
-      .rejects.toThrow(/未找到 apicc\.workspace\.yaml/);
+      .rejects.toThrow(/未找到 apitern\.workspace\.yaml/);
   });
 });

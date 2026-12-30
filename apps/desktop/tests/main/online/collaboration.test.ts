@@ -745,7 +745,7 @@ it('copies Mock access as base URL and dedicated header, never as a proxy or que
     f.intercept(r => { const { publicUrl, ...grant } = hostGrant(r.body.operationIntent); return Response.json({ ...grant, purpose: 'call', audience: 'members', baseUrl: 'https://public.test/mock/' + 'a'.repeat(22) }, { status: 201 }); });
     expect((await f.host.handle({ operation: 'create-grant', context: f.context, input: { publicationId: '41', purpose: 'call', audience: 'members', expectedRevision: 1 } }, f.owner)).stage).toBe('grant');
     expect(await f.host.handle({ operation: 'copy-grant', context: f.context, input: { grantId: '42' } }, f.owner)).toEqual({ stage: 'copied' });
-    expect(f.copied).toEqual(['https://public.test/mock/' + 'a'.repeat(22) + '\nX-Apicc-Mock-Key: ' + 's'.repeat(43)]);
+    expect(f.copied).toEqual(['https://public.test/mock/' + 'a'.repeat(22) + '\nX-ApiTern-Mock-Key: ' + 's'.repeat(43)]);
   } finally { f.close(); }
 });
 it('uses a saved grant operation for explicit reconciliation without retrying its write', async () => {

@@ -7,6 +7,7 @@ import { materializeBody, type RuntimeBody } from "./body.js";
 import { materializeParameters, RequestMaterializationError, type MaterializedParameter } from "./parameters.js";
 import { effectiveAuth, parameterLayers, pathPrefixes, withPathPrefixes } from "./containerSettings.js";
 import { protocolHeaders, type InstalledProtocol } from "../contract/enterprise.js";
+import { isControlHeader } from "../protocol/controlHeaders.js";
 
 export interface MaterializeInputs {
   approvedProtocol?: InstalledProtocol;
@@ -104,7 +105,7 @@ export function materializeRequest(
   switch (request.protocol) {
     case "http": {
       if (request.enterprise) {
-        if (Object.keys(headers).some(key => /^x-apicc-/i.test(key)))
+        if (Object.keys(headers).some(isControlHeader))
           throw new RequestMaterializationError("ENTERPRISE_PROTOCOL_CONFLICT", "请求头与企业协议保留字段冲突");
         Object.assign(headers, protocolHeaders(request.enterprise, inputs.approvedProtocol));
       }

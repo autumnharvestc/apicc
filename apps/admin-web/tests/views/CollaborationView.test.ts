@@ -796,7 +796,7 @@ it('C05 C06 shares a Mock call for one hour and explicitly copies the address an
     await wrapper.get('[data-testid=grant-create]').trigger('click');await flushPromises();
     expect(calls.find(call=>call.method==='POST')?.body).toMatchObject({durationMs:3600000,audience:'members',purpose:'call',downloadAllowed:false});
     await wrapper.get('[data-testid=copy-grant]').trigger('click');await flushPromises();
-    expect(writeText).toHaveBeenCalledWith('https://mock.test/base\nX-Apicc-Mock-Key: one-time-secret');
+    expect(writeText).toHaveBeenCalledWith('https://mock.test/base\nX-ApiTern-Mock-Key: one-time-secret');
     expect(wrapper.text()).toContain('登录');
     await wrapper.get('[data-testid=grants-refresh]').trigger('click');await flushPromises();
     expect(wrapper.find('[data-testid=copy-grant]').exists()).toBe(false);

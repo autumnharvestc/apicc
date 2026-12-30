@@ -375,6 +375,7 @@ const electronState = vi.hoisted(() => ({
   locale: vi.fn(() => "zh-CN"),
   beforeQuitListeners: [] as Array<(event: { preventDefault(): void }) => void>,
   secondInstance: undefined as undefined | ((argv?: string[]) => void),
+  openUrl: undefined as undefined | ((url: string, preventDefault: () => void) => void),
   ready: Promise.resolve(),
   claimLock: vi.fn(() => true),
   ipcHandlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
@@ -453,9 +454,10 @@ vi.mock("electron", () => {
       getLocale: electronState.locale,
       requestSingleInstanceLock: electronState.claimLock,
       getPath: () => "/tmp/apicc-main-quit-test-userdata",
-      on: (event: string, listener: (event: { preventDefault(): void }, argv?: string[]) => void) => {
+      on: (event: string, listener: (event: { preventDefault(): void }, argument?: string[] | string) => void) => {
         if (event === "before-quit") electronState.beforeQuitListeners.push(listener);
         if (event === "second-instance") electronState.secondInstance = argv => listener({ preventDefault() {} }, argv);
+        if (event === "open-url") electronState.openUrl = (url, preventDefault) => listener({ preventDefault }, url);
       },
       quit: () => {
         electronState.quitCalls += 1;
@@ -494,6 +496,38 @@ describe("main.ts 单实例启动", () => {
     expect(electronState.ipcHandlers.size).toBe(0);
   });
 
+  it.each(["apitern","apicc"])("%s 成员链接冷启动只投递一次，运行中仅接收有效的 open-url", async scheme => {
+    const argv = process.argv;
+    const link = scheme + "://member/copy/1/2/3/4/" + "e".repeat(64) + "?server=https%3A%2F%2Fexample.test";
+    const invalid = link + "&untrusted=1";
+    vi.resetModules();
+    try {
+      process.argv = ["ApiTern-Desktop.exe", invalid, link];
+      await import("../../src/main/main.js");
+      await settle();
+      const { webContents } = electronState.windows[0]!;
+      const delivered = () => webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget);
+      const loaded = webContents.on.mock.calls.find(([event]) => event === "did-finish-load")?.[1];
+      expect(delivered()).toEqual([]);
+      loaded();
+      loaded();
+      expect(delivered()).toEqual([[IpcEvent.MemberTarget, link]]);
+      const preventDefault = vi.fn();
+      electronState.openUrl?.(invalid, preventDefault);
+      expect(preventDefault).not.toHaveBeenCalled();
+      const current = link.replace("/copy/", "/current/");
+      electronState.openUrl?.(current, preventDefault);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(delivered()).toEqual([[IpcEvent.MemberTarget, link], [IpcEvent.MemberTarget, current]]);
+    } finally {
+      process.argv = argv;
+      electronState.windows.length = 0;
+      electronState.beforeQuitListeners.length = 0;
+      electronState.ipcHandlers.clear();
+      vi.resetModules();
+    }
+  });
+
   it("主窗口创建前和最小化时收到二次启动，均恢复同一个窗口", async () => {
     let ready!: () => void;
     electronState.ready = new Promise<void>((resolve) => { ready = resolve; });
@@ -505,7 +539,7 @@ describe("main.ts 单实例启动", () => {
       expect(electronState.secondInstance).toBeTypeOf("function");
       electronState.secondInstance?.();
       const link = "apicc://member/copy/1/2/3/4/" + "e".repeat(64) + "?server=https%3A%2F%2Fexample.test";
-      electronState.secondInstance?.(["apicc.exe", link]);
+      electronState.secondInstance?.(["ApiTern-Desktop.exe", link]);
       ready();
       await settle();
       expect(electronState.windows).toHaveLength(1);
@@ -520,16 +554,16 @@ describe("main.ts 单实例启动", () => {
       loaded();
       expect(window.webContents.send).toHaveBeenCalledWith(IpcEvent.MemberTarget, link);
       window.isMinimized.mockReturnValueOnce(true);
-      electronState.secondInstance?.(["apicc.exe", "apicc://member/invalid"]);
+      electronState.secondInstance?.(["ApiTern-Desktop.exe", "apicc://member/invalid", "apitern://member/invalid"]);
       expect(window.webContents.send.mock.calls.filter(([channel]) => channel === IpcEvent.MemberTarget)).toHaveLength(1);
       expect(window.restore).toHaveBeenCalledTimes(1);
       expect(window.focus).toHaveBeenCalledTimes(2);
-      const immediate = link.replace("/4/", "/5/");
-      electronState.secondInstance?.(["apicc.exe", immediate]);
+      const immediate = link.replace("apicc:", "apitern:").replace("/4/", "/5/");
+      electronState.secondInstance?.(["ApiTern-Desktop.exe", immediate]);
       expect(window.webContents.send).toHaveBeenCalledWith(IpcEvent.MemberTarget, immediate);
       const queued = link.replace("/4/", "/6/");
       window.webContents.isLoadingMainFrame.mockReturnValueOnce(true);
-      electronState.secondInstance?.(["apicc.exe", queued]);
+      electronState.secondInstance?.(["ApiTern-Desktop.exe", queued]);
       expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, queued);
       loaded();
       loaded();
@@ -539,9 +573,9 @@ describe("main.ts 单实例启动", () => {
       const stopped = window.webContents.on.mock.calls.find(([event]) => event === "did-stop-loading")?.[1];
       expect(navigate).toBeTypeOf("function");
       expect(stopped).toBeTypeOf("function");
-      const pending = link.replace("/4/", "/7/");
+      const pending = immediate.replace("/5/", "/7/");
       navigate({ isMainFrame: true, isSameDocument: false });
-      electronState.secondInstance?.(["apicc.exe", pending]);
+      electronState.secondInstance?.(["ApiTern-Desktop.exe", pending]);
       stopped(); // A failed navigation can stop without finishing.
       expect(window.webContents.send).not.toHaveBeenCalledWith(IpcEvent.MemberTarget, pending);
       navigate({ isMainFrame: true, isSameDocument: false });

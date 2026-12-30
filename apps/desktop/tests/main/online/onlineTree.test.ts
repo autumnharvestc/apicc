@@ -34,6 +34,13 @@ function child(node: TreeNodeDTO, kind: TreeNodeDTO["kind"], label: string): Tre
 }
 
 describe("onlineTreeToDto（裁定 A：path 集合 → 侧树层级，path 实体化形态）", () => {
+  it("exposes one exact root config and rejects a conflicting tree", () => {
+    const name = "apitern.workspace.yaml";
+    const tree = onlineTreeToDto(treeOf([name, `${P1}/${name}`, "other.workspace.yaml"]));
+    expect(tree.children?.map(node => node.id)).toEqual([name]);
+    expect(() => onlineTreeToDto(treeOf([name, "apicc.workspace.yaml"]))).toThrow(/配置冲突/);
+  });
+
   it("retains blank project rows and every nested folder with its original config and API paths", () => {
     const path = `${P1}/collections/module/folders/outer/folders/inner`;
     const dto = onlineTreeToDto(treeOf([`${path}/folder.yaml`, `${path}/apis/api/api.yaml`], [

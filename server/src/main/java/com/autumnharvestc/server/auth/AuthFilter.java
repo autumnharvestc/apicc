@@ -3,6 +3,7 @@ package com.autumnharvestc.server.auth;
 import com.autumnharvestc.server.core.GlobalExceptionHandler;
 import com.autumnharvestc.server.automation.AutomationAccess;
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.autumnharvestc.server.store.TokenRecord;
 import com.autumnharvestc.server.store.TokenRepo;
 import com.autumnharvestc.server.store.UserAccount;
@@ -121,12 +122,12 @@ public class AuthFilter extends OncePerRequestFilter {
                 token = browser ? tokens.findBrowser(tokenHash) : tokens.findActiveByHash(tokenHash);
                 if(token.isPresent() && browser) {
                     boolean resume="/api/v1/auth/web/session".equals(request.getRequestURI());
-                    if(!resume && !token.get().sessionId().equals(request.getHeader("X-APICC-Session"))) {
+                    if(!resume && !token.get().sessionId().equals(ProtocolHeaders.read(request,"Session"))) {
                         writeUnauthorized(response);
                         return;
                     }
                     if(!Set.of("GET","HEAD").contains(request.getMethod())
-                            && !web.csrf(plainToken).equals(request.getHeader("X-APICC-CSRF"))) {
+                            && !web.csrf(plainToken).equals(ProtocolHeaders.read(request,"CSRF"))) {
                         writeJson(response,403,"csrf_failed","安全校验失效，请刷新后重试");
                         return;
                     }
@@ -140,7 +141,7 @@ public class AuthFilter extends OncePerRequestFilter {
                     // Background reads, including device status and task lists, must not prolong a session.
                     if (!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod())) {
                         var touched=tokens.touch(tokenHash);
-                        if(touched!=null)response.setHeader("X-Apicc-Activity-At",touched.toString());
+                        if(touched!=null)ProtocolHeaders.write(response::setHeader,"Activity-At",touched.toString());
                     }
                 } else {
                     tokens.recordRejection(tokenHash,browser);

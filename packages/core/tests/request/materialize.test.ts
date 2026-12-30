@@ -86,6 +86,11 @@ function materialize(request: ApiRequest, options: Parameters<typeof inputs>[0] 
 const parameterSchema = { kind: "scalar", type: "string" } as const;
 
 describe("materializeRequest", () => {
+  it.each(["x-ApiTern-Operation", "X-APICC-Protocol"])("rejects a conflicting enterprise header %s", key => {
+    const request = httpRequest({ enterprise: { id: "orders.rpc", version: "1.0.0", digest: "0".repeat(64), operation: "find", parameters: {} } });
+    expect(() => materialize(request, { globals: { headers: [{ key, value: "replacement", enabled: true }] } }))
+      .toThrow(expect.objectContaining({ code: "ENTERPRISE_PROTOCOL_CONFLICT" }));
+  });
   it("resolves settings from entry defaults, then case, then explicit invocation values", () => {
     expect(resolveRequestSettings(
       { connectTimeoutMs: 100, headersTimeoutMs: 1200, followRedirects: true },

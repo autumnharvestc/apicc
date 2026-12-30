@@ -185,6 +185,17 @@ it('Web sessions keep only a public identity marker and enforce session binding 
  await client.me();
  await session.logout();
  const getHeaders=new Headers(requests[1]?.headers),writeHeaders=new Headers(requests[2]?.headers);
+ for (const request of requests) {
+   expect(request.redirect).toBe('error');
+   const headers = new Headers(request.headers);
+   expect(headers.get('X-ApiTern-Web')).toBe('1');
+   expect(headers.get('X-Apicc-Web')).toBe('1');
+   for (const suffix of ['Session','CSRF']) {
+     expect(headers.get('X-ApiTern-' + suffix)).toBe(headers.get('X-Apicc-' + suffix));
+   }
+ }
+ expect(new Headers(requests[0]?.headers).get('X-ApiTern-Session')).toBeNull();
+ expect(new Headers(requests[0]?.headers).get('X-ApiTern-CSRF')).toBeNull();
  expect(getHeaders.get('Authorization')).toBeNull();
  expect(getHeaders.get('X-APICC-Session')).toBe('one');
  expect(getHeaders.get('X-APICC-CSRF')).toBeNull();

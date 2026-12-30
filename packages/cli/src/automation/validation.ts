@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { z } from "zod";
-import { createProjectSnapshot, type PluginRegistry } from "@apitern/core";
+import { createProjectSnapshot, WORKSPACE_FILE_CONFLICT, type PluginRegistry } from "@apitern/core";
 import { loadWorkspace } from "../workspace.js";
 import { localSourceIdentity } from "../mcp/localSource.js";
 import { projectReference } from "./scope.js";
@@ -47,7 +47,11 @@ export async function inspectWorkspace(registry: PluginRegistry, root: string, s
     }
   }
   const workspaceProblems: string[] = [];
-  for (const { file } of state.problems) {
+  for (const { file, code } of state.problems) {
+    if (code === "workspace-config-conflict") {
+      workspaceProblems.push(WORKSPACE_FILE_CONFLICT);
+      continue;
+    }
     if (semantic.has(file)) continue;
     const [groups, groupId, projects, projectId, ...suffix] = file.replaceAll("\\", "/").split("/");
     if (groups === "groups" && projects === "projects" && groupId && projectId &&

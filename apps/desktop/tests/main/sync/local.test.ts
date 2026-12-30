@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cp, realpath, rename, stat, symlink, unlink } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createProjectSnapshot, projectRevisions, fileStorage } from "@apitern/core";
 import { decodeContractWorkspace, defaultSyncPolicyValues } from "@apitern/core/sync";
@@ -8,6 +9,27 @@ import { createLocalSyncAdmission, openLocalSync } from "../../../src/main/sync/
 import { createSession } from "../../../src/main/session.js";
 
 describe("main local synchronization authority and durable transactions", () => {
+  it("reads a legacy root's existing sync snapshots, applies and rolls back in place after reopening", async () => {
+    await withLocalSync(async f => {
+      const current = join(f.root, "apitern.workspace.yaml"), legacy = join(f.root, "apicc.workspace.yaml");
+      const original = readFileSync(current);
+      const baseline = createProjectSnapshot(f.readProject()).definitionRevision;
+      await rename(current, legacy);
+      await f.reopen();
+      const applied = await f.apply();
+      expect(createProjectSnapshot(f.readProject()).definitionRevision).not.toBe(baseline);
+      await f.reopen();
+      const preview = await f.client.previewRollback(f.location, applied.historyId);
+      await f.client.rollback(f.location, applied.historyId, f.newIntent(), preview.digest);
+      await f.reopen();
+      expect(createProjectSnapshot(f.readProject()).definitionRevision).toBe(baseline);
+      expect((await f.state()).history).toHaveLength(2);
+      expect(readFileSync(legacy)).toEqual(original);
+      expect(existsSync(current)).toBe(false);
+      expect(f.requests).toHaveLength(0);
+    });
+  });
+
   it("S01-2 rechecks an unrelated edit, rejects stale and absent consent, and preserves globals", async () => {
     await withLocalSync(async f => {
       const result = await f.apply();

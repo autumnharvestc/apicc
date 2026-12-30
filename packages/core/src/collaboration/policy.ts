@@ -3,9 +3,10 @@ import type { MockDiagnostic } from "../mock/config.js";
 import type { SharedMockPolicy } from "./types.js";
 import { CompiledMockPlanSchema, SharedMockPolicySchema } from "./shared.js";
 import { isCredentialFieldName } from "../import/schemaMapping.js";
+import { isControlHeader } from "../protocol/controlHeaders.js";
 import { redactKnownPrivatePaths } from "./privacy.js";
 
-const sensitiveHeaders = new Set(["authorization", "cookie", "proxy-authorization", "x-apicc-token", "x-apicc-mock-key", "x-apicc-share-key"]);
+const sensitiveHeaders = new Set(["authorization", "cookie", "proxy-authorization"]);
 const forbiddenHeaders = new Set(["set-cookie", "location", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "content-length",
   "content-security-policy", "strict-transport-security", "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy"]);
 
@@ -50,14 +51,14 @@ export function validateSharedMock(plan: CompiledMockPlan, policy: SharedMockPol
   plan.routes.forEach((route, routeIndex) => route.rules.forEach((rule, ruleIndex) => {
     const root = `routes[${routeIndex}].rules[${ruleIndex}]`;
     rule.conditions.forEach((condition, index) => {
-      const forbidden = condition.source === "header" ? sensitiveHeaders.has(condition.name.toLowerCase()) || additionalHeaders.has(condition.name.toLowerCase()) || isCredentialFieldName(condition.name)
+      const forbidden = condition.source === "header" ? isControlHeader(condition.name) || sensitiveHeaders.has(condition.name.toLowerCase()) || additionalHeaders.has(condition.name.toLowerCase()) || isCredentialFieldName(condition.name)
         : condition.source === "query" ? queryNames.has(condition.name.toLowerCase()) || isCredentialFieldName(condition.name)
           : condition.source === "body" ? sensitivePointer(condition.pointer) : false;
       if (forbidden) add("SHARED_MOCK_SENSITIVE_CONDITION", `${root}.conditions[${index}].${condition.source === "body" ? "pointer" : "name"}`, "规则依赖不会传入共享服务的敏感字段。", rule.id);
     });
     for (const name of [...Object.keys(rule.headers), ...(rule.excludedResponseHeaders ?? [])]) {
       const key = name.toLowerCase();
-      if (forbiddenHeaders.has(key) || key.startsWith("access-control-") || key.startsWith("cross-origin-") || rule.excludedResponseHeaders?.includes(name) || isCredentialFieldName(name) || additionalHeaders.has(key)) add("SHARED_MOCK_RESPONSE_HEADER_FORBIDDEN", `${root}.headers.${name}`, "共享 Mock 不允许覆盖此响应控制或平台安全头。", rule.id);
+      if (isControlHeader(key) || forbiddenHeaders.has(key) || key.startsWith("access-control-") || key.startsWith("cross-origin-") || rule.excludedResponseHeaders?.includes(name) || isCredentialFieldName(name) || additionalHeaders.has(key)) add("SHARED_MOCK_RESPONSE_HEADER_FORBIDDEN", `${root}.headers.${name}`, "共享 Mock 不允许覆盖此响应控制或平台安全头。", rule.id);
       if (rule.headers[name] !== undefined && sensitiveText(rule.headers[name]!)) add("SHARED_MOCK_SENSITIVE_MATERIAL", `${root}.headers.${name}`, "响应头包含敏感材料。", rule.id);
     }
     const body = new TextDecoder().decode(Uint8Array.from(rule.body));

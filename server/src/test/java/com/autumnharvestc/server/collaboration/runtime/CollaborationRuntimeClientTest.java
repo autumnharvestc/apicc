@@ -96,8 +96,11 @@ class CollaborationRuntimeClientTest {
     }
     @Test void validLoopbackHasActualSecretAndResponseIdentity() throws Exception {
         var p=properties();var calls=new AtomicInteger();
-        p.setBaseUrl(listen(exchange->{try{assertEquals(SECRET,exchange.getRequestHeaders().getFirst("X-Apicc-Collaboration-Key"));calls.incrementAndGet();var request=json.readTree(exchange.getRequestBody());assertTrue(protocol.validRequest(request));send(exchange,response(request));}catch(Exception error){throw new RuntimeException(error);}}));
+        var received=new java.util.concurrent.atomic.AtomicReference<com.sun.net.httpserver.Headers>();
+        p.setBaseUrl(listen(exchange->{try{received.set(exchange.getRequestHeaders());calls.incrementAndGet();var request=json.readTree(exchange.getRequestBody());assertTrue(protocol.validRequest(request));send(exchange,response(request));}catch(Exception error){throw new RuntimeException(error);}}));
         assertEquals(true,client(p).call("health",json.createObjectNode(),System.currentTimeMillis()+3000,4096).path("ready").asBoolean());assertEquals(1,calls.get());
+        assertEquals(List.of(SECRET),received.get().get("X-Apicc-Collaboration-Key"));
+        assertEquals(List.of(SECRET),received.get().get("X-ApiTern-Collaboration-Key"));
     }
     @ParameterizedTest @ValueSource(strings={"protocolVersion","operation","requestId","inputDigest","coreBuildIdentity","outputDigest","outputBytes","deadlineEpochMs","outputBudgetBytes","unknown"})
     void rejectsEveryResponseBindingBeforeReturningPayload(String field) throws Exception {

@@ -33,7 +33,7 @@ describe("memory 替身 onlineWorkspaceOpen/Close/TreeView（任务 3）", () =>
     expect(root.label).toBe(ws.name);
     // 分组层（计划 C 任务 3）：项目挂 group:<groupId> 合成组节点（label=种子组名）
     const labels = (root.children ?? []).map((c) => `${c.kind}:${c.label}`);
-    expect(labels).toEqual(["file:apicc.workspace.yaml", "group:示例分组"]);
+    expect(labels).toEqual(["file:apitern.workspace.yaml", "group:示例分组"]);
     const group = root.children!.find((c) => c.kind === "group")!;
     expect(group.id).toBe(`group:${ONLINE_SEED_GROUP_ID}`);
     const project = group.children!.find((c) => c.kind === "project")!;

@@ -24,6 +24,22 @@ const BASE = "http://127.0.0.1:8080";
 const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 
 describe("onlineClient 请求拼装", () => {
+  it("only accepts a single consistent activity time for authenticated writes", async () => {
+    const at = "2026-11-12T00:00:20Z";
+    const current = { "X-ApiTern-Activity-At": at }, legacy = { "X-Apicc-Activity-At": at };
+    const receipts: string[] = [];
+    for (const headers of [current, legacy, { ...current, ...legacy },
+      { ...legacy, "X-ApiTern-Activity-At": "2026-11-12T00:00:25Z" },
+      { "X-ApiTern-Activity-At": at + ", " + at }, { "X-Apicc-Activity-At": at + ", " + at }]) {
+      const client = createOnlineClient({ baseUrl: BASE, token: "synthetic", onActivity: value => receipts.push(value),
+        fetch: async (_url, init) => {
+          expect(init?.redirect).toBe("error");
+          return new Response(JSON.stringify({ path: "a", version: 1, hash: "h" }), { headers });
+        } });
+      await client.putFile("ws-1", { path: "a.yaml", content: "x", baseVersion: 0 });
+    }
+    expect(receipts).toEqual([at, at, at]);
+  });
   it("register：POST /api/v1/auth/register + JSON 体 + Content-Type（无 Authorization）", async () => {
     const { calls, impl } = fetchStub(() => json(201, USER));
     const client = createOnlineClient({ baseUrl: BASE + "/", fetch: impl });

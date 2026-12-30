@@ -16,6 +16,25 @@ import {
 } from "../../src/credentials/output.js";
 import { collectDefinedProjectCredentialRefs } from "../../src/assets/secretRefs.js";
 import { createContractExecutionProject } from "../helpers/contractExecutionFixtures.js";
+import { observeCredentialHeader } from "../../src/credentials/headerMarkers.js";
+import { redactCommonCredentialText, redactCredentialValue } from "../../src/import/schemaMapping.js";
+
+it.each(["ApiTern", "Apicc"])("protects %s control headers in evidence, structured input and pasted text", prefix => {
+  for (const field of ["Mock-Key","Share-Key","Collaboration-Key","Token","Source-Token","Session","CSRF","Gateway","Call","Signature"]) {
+    const name = "X-" + prefix + "-" + field;
+    const values: string[] = [];
+    observeCredentialHeader(name, "synthetic-private", value => values.push(value));
+    expect(values).toEqual(["synthetic-private"]);
+    expect(JSON.stringify(redactCredentialValue({ [name]: "synthetic-private" }))).not.toContain("synthetic-private");
+    expect(redactCommonCredentialText("Example\n" + name + ": synthetic-private\nX-Business: keep")).toBe("Example\n" + name + ": ****\nX-Business: keep");
+  }
+});
+
+it("preserves structured diagnostics when a public protocol field precedes a control credential", () => {
+  const object = { "X-APICC-Operation": "find", "X-ApiTern-Share-Key": "secret\"part", business: "keep" };
+  expect(redactCommonCredentialText(JSON.stringify(object))).toBe(JSON.stringify({ ...object, "X-ApiTern-Share-Key": "****" }));
+  expect(redactCommonCredentialText("X-APICC-Operation: find, X-ApiTern-Mock-Key: secret")).toBe("X-APICC-Operation: find, X-ApiTern-Mock-Key: ****");
+});
 import { createExecutionEvidenceCollector, redactExecutionOutput } from "../../src/report/evidence.js";
 import type { CaseExecutionResult } from "../../src/runner/caseExecutor.js";
 import { suiteToRunResult } from "../../src/report/suiteAdapter.js";

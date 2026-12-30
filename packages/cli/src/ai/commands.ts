@@ -162,7 +162,7 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
     const budget = AiBudgetOverridesSchema.safeParse(fields(opts.budget));
     if (!budget.success) throw new Error("AI 用途预算无效");
     if (opts.project) {
-      const root = deps.workspaceRoot(); if (!root) throw new Error("未找到 apicc.workspace.yaml");
+      const root = deps.workspaceRoot(); if (!root) throw new Error("未找到 apitern.workspace.yaml");
       const state = await loadWorkspace(deps.registry, root); assertWorkspaceUsable(state);
       const { project, group } = locateProject(state.workspace, opts.project);
       const projectKey = aiPersonalProjectKey({ kind: "local", root: realpathSync(root), workspaceId: state.workspace.id, groupId: group.id, projectId: project.id });
@@ -202,7 +202,7 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
     });
   ai.command("reports").argument("<projectPath>").option("--online-profile <id>", "固定在线成员来源")
     .action(async (projectPath: string, opts) => {
-    const root = deps.workspaceRoot(); if (!opts.onlineProfile && !root) throw new Error("未找到 apicc.workspace.yaml");
+    const root = opts.onlineProfile ? null : deps.workspaceRoot(); if (!opts.onlineProfile && !root) throw new Error("未找到 apitern.workspace.yaml");
     const source = await createMcpSource(opts.onlineProfile ? { onlineProfile: opts.onlineProfile, ...deps } : { workspace: root!, registry: deps.registry });
     try {
     const captured = await captureProject(source, projectPath, deps.aiSignal ?? new AbortController().signal);
@@ -240,8 +240,8 @@ export function registerAiCommands(program: Command, deps: AiCommandDeps): void 
   command.action(async (apiPath: string, opts) => {
       if (deps.aiSignal?.aborted) { deps.log("AI 操作已取消"); process.exitCode = 130; return; }
       if (opts.limit !== undefined && (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > 50)) throw new Error("limit 必须为正整数，范围 1–50");
-      const root = deps.workspaceRoot();
-      if (!opts.onlineProfile && !root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      const root = opts.onlineProfile ? null : deps.workspaceRoot();
+      if (!opts.onlineProfile && !root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const source = await createMcpSource(opts.onlineProfile ? { onlineProfile: opts.onlineProfile, ...deps } : { workspace: root!, registry: deps.registry });
       try {
       const captured = await captureProject(source, apiPath, deps.aiSignal ?? new AbortController().signal);

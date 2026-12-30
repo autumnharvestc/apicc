@@ -368,18 +368,27 @@ it.each(["empty", "old selection", "manual choice", "filter", "project", "detail
     } finally { view.unmount(); }
   });
 
-it("CO-06 limits a pasted member upload fingerprint to verified records in the current project", async () => {
+it.each(["apitern-run:", "apicc-run:"])("CO-06 limits a pasted member upload fingerprint to verified records in the current project (%s)", async prefix => {
   const project={workspaceId:"w",groupId:"g",projectId:"p"},claimDigest="a".repeat(64),archiveDigest="b".repeat(64);
   const summary={kind:"collection",file:"exact.json",collectionName:"Same name",startedAt:"2030-01-01T08:11:22.345Z",
     total:1,passed:1,failed:0,archiveProject:project,archiveDigest,projectId:"p",claimDigest};
   const readArchive=vi.fn(async()=>({...summary,cases:[]}));
   const rows=[summary,{...summary,file:"other.json",archiveProject:{...project,groupId:"other"}},
-    {...summary,file:"same-name.json",collectionName:"apicc-run:"+claimDigest,claimDigest:"c".repeat(64)}];
+    {...summary,file:"same-name.json",collectionName:prefix+claimDigest,claimDigest:"c".repeat(64)},
+    {...summary,file:"corrupt.json",collectionName:prefix+"bad",claimDigest:"bad"}];
   const {i18n}=createI18nInstance();
   const view=mount(LocalRunRecords,{props:{project,workspace:{root:"/fixture"} as never,run:{readArchiveList:async()=>rows,readArchive} as never,reportError:vi.fn()},global:{plugins:[i18n]}});
   try{
     await flushPromises();
-    await view.get('[data-testid=record-search]').setValue("apicc-run:"+claimDigest);
+    const search = view.get('[data-testid=record-search]');
+    for (const invalid of ["", "bad", claimDigest.slice(1), claimDigest+"0", claimDigest+" extra"]) {
+      await search.setValue(prefix+invalid);
+      expect(view.findAll("[data-file]")).toHaveLength(0);
+    }
+    expect(readArchive).not.toHaveBeenCalled();
+    await search.setValue("  "+(prefix+claimDigest).toUpperCase()+"  ");
+    expect(view.findAll("[data-file]").map(row=>row.attributes("data-file"))).toEqual(["exact.json"]);
+    await search.setValue(prefix+claimDigest);
     expect(view.findAll("[data-file]").map(row=>row.attributes("data-file"))).toEqual(["exact.json"]);
     await view.get('[data-file="exact.json"]').trigger("click");await flushPromises();
     expect(readArchive).toHaveBeenCalledWith("exact.json",{scope:project,digest:archiveDigest});

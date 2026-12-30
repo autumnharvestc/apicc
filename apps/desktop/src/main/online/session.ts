@@ -21,7 +21,7 @@
  */
 import type { OnlineClient } from "./client.js";
 import type { OnlineExecutionContext } from "../../shared/online/execution.js";
-import { OnlineConflictError } from "./client.js";
+import { activityReceipt, OnlineConflictError } from "./client.js";
 import type { TokenStore } from "./tokenStore.js";
 import { onlineTreeToDto } from "../../shared/online/tree.js";
 export { onlineTreeToDto } from "../../shared/online/tree.js";
@@ -147,7 +147,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
     const captured = current;
     const generation = authenticationGeneration;
     const sent=performance.now();
-    const response = await (deps.fetch ?? globalThis.fetch)(input,init);
+    const response = await (deps.fetch ?? globalThis.fetch)(input,{ ...init, redirect: "error" });
     if (captured && current === captured && (response.status === 401||response.ok) && captured.client.token) {
       const url = String(input instanceof Request ? input.url : input);
       const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
@@ -155,7 +155,7 @@ export function createOnlineSession(deps: OnlineSessionDeps) {
         if(response.ok) {
           const method=init?.method??(input instanceof Request?input.method:"GET");
           if(!["GET","HEAD","OPTIONS"].includes(method.toUpperCase())&&generation===authenticationGeneration)
-            rememberWrite(captured.client,response.headers.get("X-Apicc-Activity-At"),sent);
+            rememberWrite(captured.client,activityReceipt(response.headers),sent);
           return response;
         }
         const body = await response.clone().json().catch(() => null) as { code?:string } | null;

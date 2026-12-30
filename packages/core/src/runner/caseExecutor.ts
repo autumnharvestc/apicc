@@ -1,4 +1,5 @@
 import { observeCredentialHeader, observeCredentialQuery } from "../credentials/headerMarkers.js";
+import { isControlHeader } from "../protocol/controlHeaders.js";
 import { createExecutionConsole, scriptDiagnostic, type ExecutionConsole } from "../report/console.js";
 import type { ConsoleRecord } from "../report/consoleModel.js";
 import { compileCaseAssertions, evaluateCaseAssertions, type AssertionOutcome, type CompiledCaseAssertions } from "../assert/evaluate.js";
@@ -409,7 +410,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
       credentials: input.credentialBindings,
     }, effectiveRequest));
     request = materialize(); materialized = structuredClone(request);
-    const rpc = enterprise && Object.entries(request.headers).filter(([name]) => /^x-apicc-/i.test(name));
+    const rpc = enterprise && Object.entries(request.headers).filter(([name]) => isControlHeader(name));
     if (enterprise) capture?.write("request", "info", enterprise.id + "@" + enterprise.version + " · " + enterprise.operation);
     observeCredentialQuery(request.query, remember);
     // Rebind untouched fields on pre-script variable writes; direct edits retain precedence.
@@ -524,7 +525,7 @@ export async function executeCase(input: CaseExecutionInput, deps: CaseExecution
     const client = sdkClient ?? deps.resolveProtocol(request);
     if (!client) throw invalidRequest(`无可用协议客户端处理 ${request.url}`);
     if (rpc && (client.sdkProtocol || request.protocol !== "http" || rpc.some(([k,v]) => request.headers[k] !== v)
-      || Object.keys(request.headers).filter(k => /^x-apicc-/i.test(k)).length !== rpc.length))
+      || Object.keys(request.headers).filter(isControlHeader).length !== rpc.length))
       throw invalidRequest("企业协议不能叠加个人传输插件或改写保留字段");
     // Share the original gate/timing/release path between ordinary protocols and
     // the SDK's restored first hop. Nothing is admitted for the pre-rewrite URL.

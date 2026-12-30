@@ -39,11 +39,17 @@ class WebhookTransportTest {
     }
     @Test void permittedLocalEndpointReceivesOneSignedFixedBody()throws Exception{
         var count=new AtomicInteger();var body=new AtomicReference<byte[]>();var signature=new AtomicReference<String>();var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
-        server.createContext("/",e->{count.incrementAndGet();body.set(e.getRequestBody().readAllBytes());signature.set(e.getRequestHeaders().getFirst("X-Apicc-Signature"));e.sendResponseHeaders(204,-1);e.close();});server.start();
+        var received=new AtomicReference<com.sun.net.httpserver.Headers>();
+        server.createContext("/",e->{count.incrementAndGet();body.set(e.getRequestBody().readAllBytes());received.set(e.getRequestHeaders());signature.set(e.getRequestHeaders().getFirst("X-Apicc-Signature"));e.sendResponseHeaders(204,-1);e.close();});server.start();
         try{var p=new NotificationProperties();String origin="http://127.0.0.1:"+server.getAddress().getPort();p.setAllowedWebhookOrigins(List.of(origin));p.setAllowHttpOrigins(List.of(origin));p.setAllowedWebhookCidrs(List.of("127.0.0.1/32"));byte[] fixed="{\"id\":\"123\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);byte[] secret="synthetic-signature-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8);var timestamp=Instant.parse("2035-01-01T00:00:00Z");
             DeliveryResult result;try(var transport=new ApacheWebhookTransport(p)){result=transport.send(new DeliveryChannel("1","1",URI.create(origin+"/"),secret),fixed,"123",timestamp,limits);}
             assertThat(result.acknowledged()).isTrue();assertThat(result.status()).isEqualTo(204);assertThat(count).hasValue(1);assertThat(body.get()).isEqualTo(fixed);
             var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(new javax.crypto.spec.SecretKeySpec(secret,"HmacSHA256"));mac.update((timestamp.toString()+".").getBytes(java.nio.charset.StandardCharsets.UTF_8));assertThat(signature.get()).isEqualTo("sha256="+HexFormat.of().formatHex(mac.doFinal(fixed)));
+            for(String prefix:List.of("X-ApiTern-","X-Apicc-")){
+                assertThat(received.get().get(prefix+"Signature")).containsExactly(signature.get());
+                assertThat(received.get().get(prefix+"Timestamp")).containsExactly(timestamp.toString());
+                assertThat(received.get().get(prefix+"Event-Id")).containsExactly("123");
+            }
         }finally{server.stop(0);}
     }
     @Test void controlledDnsAddressesActuallyConnectWithoutASecondResolution()throws Exception{

@@ -206,7 +206,7 @@ it("rechecking the tree after reauthentication cannot transfer workspace ownersh
   expect(getSaved(SERVER_A)).toBe("tok-1");
 });
 
-it("coalesces only a confirmed activity receipt for this bearer and server", async () => {
+it.each(["X-ApiTern-Activity-At", "X-Apicc-Activity-At"])("coalesces only a confirmed %s receipt for this bearer and server", async activityHeader => {
   const {makeSession,calls,setHandler}=setup(route);
   const session=makeSession();
   await session.login({baseUrl:SERVER_A,username:"alice",password:"password8"});
@@ -215,7 +215,7 @@ it("coalesces only a confirmed activity receipt for this bearer and server", asy
     createdAt:"2026-11-12T00:00:00Z",lastUsedAt:"2026-11-12T00:00:00Z",idleMinutes:1,
     expiresAt:"2026-11-13T00:00:00Z",serverTime:"2026-11-12T00:00:15Z"};
   const receipt="2026-11-12T00:00:20Z";
-  setHandler(req=>req.url.endsWith("/assets")?new Response(null,{status:204,headers:{"X-Apicc-Activity-At":receipt}}):json(200,[device]));
+  setHandler(req=>req.url.endsWith("/assets")?new Response(null,{status:204,headers:{[activityHeader]:receipt}}):json(200,[device]));
   await session.identity({...identity,action:"devices"});
   const signed={method:"PUT",headers:{Authorization:"Bearer tok-1"}};
   await session.controlFetch(SERVER_B+"/api/v1/assets",signed);

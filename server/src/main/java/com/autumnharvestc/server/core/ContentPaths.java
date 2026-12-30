@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
  * 内容 path 校验与项目段解析（2026-09-08 内容 path 实体化；2026-09-09 BIGINT 化：项目 id 为数字）。
  *
  * <p>path 规则：首段必须是<b>存在的项目数字 id</b>（{@code <projectId>/...}，十进制正整数——
- * BIGINT 化后实体主键）；根级仅允许 {@link #WORKSPACE_CONFIG}（工作区配置，仅 ADMIN+ 可写）。
+ * BIGINT 化后实体主键）；根级仅允许新旧工作区配置名之一（仅 ADMIN+ 可写）。
  * 项目 id 为管理面创建的实体主键——旧「groups/&lt;组&gt;/projects/&lt;名&gt;/… 目录推导 +
  * 路径哈希 id」随实体化退役，项目名不再上盘。</p>
  *
@@ -20,8 +20,18 @@ import java.util.regex.Pattern;
  */
 public final class ContentPaths {
 
-    /** 工作区根配置文件（规格 §3.4：仅 ADMIN+ 可写；根级唯一放行的非项目路径）。 */
-    public static final String WORKSPACE_CONFIG = "apicc.workspace.yaml";
+    /** 工作区根配置沿用创建时的名称、内容和版本。 */
+    public static final String WORKSPACE_CONFIG = "apitern.workspace.yaml";
+    public static final String LEGACY_WORKSPACE_CONFIG = "apicc.workspace.yaml";
+
+    public static boolean isWorkspaceConfig(String path) {
+        return WORKSPACE_CONFIG.equals(path) || LEGACY_WORKSPACE_CONFIG.equals(path);
+    }
+
+    public static ApiException workspaceConfigConflict() {
+        return new ApiException(HttpStatus.CONFLICT, "workspace_config_conflict",
+                "同一工作区只能使用一个根配置文件，请检查 " + WORKSPACE_CONFIG + " 和 " + LEGACY_WORKSPACE_CONFIG);
+    }
 
     /**
      * 路径长度上限：与 schema.sql 的 path VARCHAR(512) 对齐（字符数口径，H2/Postgres 一致）。
@@ -118,9 +128,9 @@ public final class ContentPaths {
         validate(path);
         Optional<String> projectId = parseProject(path);
         if (projectId.isEmpty()) {
-            if (!WORKSPACE_CONFIG.equals(path)) {
+            if (!isWorkspaceConfig(path)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "path_invalid",
-                        "路径首段必须是项目 id（数字），根级仅允许 " + WORKSPACE_CONFIG);
+                        "路径首段必须是项目 id（数字），根级仅允许 " + WORKSPACE_CONFIG + " 或 " + LEGACY_WORKSPACE_CONFIG);
             }
             return;
         }

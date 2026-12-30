@@ -32,12 +32,17 @@ class IdentityUnlinkTest {
     }
     private MockHttpServletRequestBuilder web(MockHttpServletRequestBuilder builder,MvcResult session)throws Exception {
         var body=json.readTree(session.getResponse().getContentAsByteArray());
-        return builder.secure(true).header("X-APICC-Web","1").cookie(session.getResponse().getCookie(WebSessions.COOKIE))
+        // send supplies the legacy marker on POST. The web client sends each spelling once.
+        return builder.secure(true).header("X-ApiTern-Web","1").cookie(session.getResponse().getCookie(WebSessions.COOKIE))
                 .header("X-APICC-Session",body.get("sessionId").asText()).header("X-APICC-CSRF",body.get("csrfToken").asText());
     }
     private void unlink(MvcResult session,String username,String password,boolean confirmed,int expected)throws Exception {
         var data=Map.of("provider","default","confirmed",confirmed,"credentials",new LoginRequest(username,password));
-        mvc.perform(web(send("oidc/unlink",data),session)).andExpect(status().is(expected));
+        var result=mvc.perform(web(send("oidc/unlink",data),session)).andExpect(status().is(expected)).andReturn();
+        if(expected==400) {
+            var code=json.readTree(result.getResponse().getContentAsByteArray()).path("code").asText();
+            assertThat(code).isNotBlank().isNotEqualTo("ambiguous_header");
+        }
     }
     @Test void requiresExplicitConfirmationAndAnIndependentLoginThenRevokesAllDevices()throws Exception {
         String name="unlink-member",password="synthetic-password";
@@ -50,6 +55,11 @@ class IdentityUnlinkTest {
         var second=mvc.perform(send("web/login",credentials)).andExpect(status().isOk()).andReturn();
         var response=mvc.perform(web(get(AUTH+"oidc/binding"),first)).andExpect(status().isOk()).andReturn().getResponse();
         assertThat(json.readTree(response.getContentAsByteArray()).path("status").asText()).isEqualTo("allowed");
+        var confirmed=Map.of("provider","default","confirmed",true,"credentials",credentials);
+        var duplicate=web(send("oidc/unlink",confirmed),first).header("X-APICC-Web","1");
+        var rejected=mvc.perform(duplicate).andExpect(status().isBadRequest()).andReturn();
+        assertThat(json.readTree(rejected.getResponse().getContentAsByteArray()).path("code").asText())
+                .isEqualTo("ambiguous_header");
         unlink(first,name,password,false,400);
         unlink(first,name,"invalid-password",true,400);
         assertThat(db.queryForObject("SELECT COUNT(*) FROM external_identity WHERE user_id=?",Integer.class,id)).isEqualTo(1);

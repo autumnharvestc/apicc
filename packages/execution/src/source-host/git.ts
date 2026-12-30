@@ -123,9 +123,8 @@ export async function readGitSource(rawInput: SourceReadInput, lease: SourceMate
     if (!parsed.success || parsed.data.source.kind === "url") throw new SourceHostError("SYNC_INPUT_INVALID");
     const input = parsed.data; lifetime = readLifetime(input.deadlineAtMs, signal); lifetime.check();
     if (!options.git) throw new SourceHostError("SYNC_GIT_UNAVAILABLE");
-    const headers = sourceHeaders(input, lease);
+    sourceHeaders(input, lease);
     if (input.source.kind === "git-https" && input.source.authRef && !lease.httpHeaders?.length) throw new SourceHostError("SYNC_MATERIAL_MISSING");
-    if (Object.hasOwn(headers, "x-apicc-source-token")) throw new SourceHostError("SYNC_MATERIAL_INVALID");
     const owner = await options.git.createPrivateRead(lifetime.signal); handedOff = true;
     const result = await runPrivateSourceRead(owner, lease, () => readObjects(input, lease, options, owner, lifetime!)); lifetime.check(); return result;
   } catch (error) {

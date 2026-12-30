@@ -28,6 +28,9 @@ async function service(execution?:Awaited<ReturnType<typeof executionFixture>>,i
   let active: string | undefined;
   const control: typeof fetch = async (url, init) => {
     const headers = new Headers(init?.headers);
+    if (init?.redirect !== "error" || headers.get("x-apitern-gateway") !== gateway ||
+      headers.get("x-apitern-call") !== headers.get("x-apicc-call"))
+      return Response.json({ code: "unauthorized" }, { status: 401 });
     if (state.revoked || headers.get("authorization") !== "Bearer " + token || headers.get("x-apicc-gateway") !== gateway)
       return Response.json({ code: "unauthorized" }, { status: 401 });
     if (String(url).endsWith("/automation/identity")) return Response.json(identity);

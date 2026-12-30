@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ContractWorkspaceSchema } from "../../src/contract/workspace.js";
-import { decodeContractWorkspace, encodeContractWorkspace } from "../../src/storage/contractFiles.js";
+import { decodeContractWorkspace, encodeContractWorkspace, readStableContractWorkspace, validateProspectiveContractFiles } from "../../src/storage/contractFiles.js";
+import { fileStorage } from "../../src/storage/fileStorage.js";
 import { apiDesignFilePath, writerLockFilePath, writeJournalDirectoryPath } from "../../src/storage/paths.js";
 import { calculateWorkspaceRevision, commitWritePlan, recoverPendingWriteJournal } from "../../src/storage/writeJournal.js";
 import type { WorkspaceWritePlan } from "../../src/storage/contractFiles.js";
@@ -58,6 +59,102 @@ async function filesUnder(root: string, current = root): Promise<Map<string, str
 }
 
 describe("contract workspace write journal", () => {
+  const current = "apitern.workspace.yaml";
+  const legacy = "apicc.workspace.yaml";
+
+  it("does not ignore an empty directory occupying the other root name", async () => {
+    const root = await temporaryRoot();
+    const text = "formatVersion: 1\nid: 00000000-0000-4000-8000-000000000001\nname: original\ngroupOrder: []\n";
+    await writeFile(join(root, legacy), text);
+    await mkdir(join(root, current));
+    expect((await fileStorage.load(root)).readOnly).toBe(true);
+    await expect(readStableContractWorkspace(root)).rejects.toThrow();
+    expect(await readFile(join(root, legacy), "utf8")).toBe(text);
+  });
+
+  it("rejects a second marker appearing during a CLI save without replacing either file", async () => {
+    const root = await temporaryRoot();
+    const text = "formatVersion: 1\nid: 00000000-0000-4000-8000-000000000001\nname: original\ngroupOrder: []\n";
+    await writeFile(join(root, legacy), text);
+    const loaded = await fileStorage.load(root);
+    loaded.workspace.name = "save";
+    await expect(fileStorage.save(root, loaded.workspace, {
+      expectedRevision: loaded.revision, deletions: [],
+      faultInjector: async (stage) => { if (stage === "after-staging") await writeFile(join(root, current), "external"); },
+    })).rejects.toThrow();
+    expect(await readFile(join(root, legacy), "utf8")).toBe(text);
+    expect(await readFile(join(root, current), "utf8")).toBe("external");
+  });
+
+  it("creates one new root file and keeps the legacy name and exact unchanged bytes through snapshot saves", async () => {
+    const root = await temporaryRoot();
+    const workspace = ContractWorkspaceSchema.parse({
+      formatVersion: 1, id: randomUUID(), name: "workspace",
+      groups: [{ id: groupId, name: "original", projects: [] }],
+    });
+    const created = await fileStorage.save(root, workspace, { expectedRevision: "empty", deletions: [] });
+    expect(existsSync(join(root, current))).toBe(true);
+    expect(existsSync(join(root, legacy))).toBe(false);
+    expect((await readStableContractWorkspace(root)).revision).toBe(created.revision);
+    await rename(join(root, current), join(root, legacy));
+    const original = await readFile(join(root, legacy), "utf8") + "# original comment\n";
+    await writeFile(join(root, legacy), original);
+    const old = await readStableContractWorkspace(root);
+    expect(old.workspace).toEqual(workspace);
+    expect(old.revision).not.toBe(created.revision);
+    old.workspace.groups[0]!.name = "new group name";
+    const updated = await fileStorage.save(root, old.workspace, {
+      expectedRevision: old.revision, deletions: [], preserveUnchanged: true,
+    });
+    expect(await readFile(join(root, legacy), "utf8")).toBe(original);
+    old.workspace.name = "changed";
+    const saved = await fileStorage.save(root, old.workspace, { expectedRevision: updated.revision, deletions: [] });
+    expect(await fileStorage.load(root)).toMatchObject({ workspace: old.workspace, revision: saved.revision, readOnly: false });
+    expect(await readFile(join(root, legacy), "utf8")).toContain("changed");
+    expect(existsSync(join(root, current))).toBe(false);
+    expect(existsSync(join(root, ".apicc", "write-journal"))).toBe(true);
+    expect(existsSync(join(root, ".apitern"))).toBe(false);
+  });
+
+  it("rejects dual root files even when identical, without choosing an identity or restoring either journal target", async () => {
+    const root = await temporaryRoot();
+    const text = "formatVersion: 1\nid: 00000000-0000-4000-8000-000000000001\nname: test\ngroupOrder: []\n";
+    const files = new Map([[current, text], [legacy, text]]);
+    for (const [path, content] of files) await writeFile(join(root, path), content);
+    const operationId = randomUUID(), operation = join(root, writeJournalDirectoryPath(), operationId);
+    await mkdir(operation, { recursive: true });
+    await writeFile(join(operation, "manifest.yaml"), JSON.stringify({
+      version: 1, operationId, files: [{ path: legacy, action: "replace", existed: false }],
+    }));
+    const loaded = await fileStorage.load(root);
+    expect(loaded.readOnly).toBe(true);
+    expect(loaded.workspace.name).toBe("");
+    expect(loaded.problems.some(p => p.message.includes(legacy) && p.message.includes(current))).toBe(true);
+    expect((await validateProspectiveContractFiles(files)).readOnly).toBe(true);
+    await expect(commitWritePlan(root, plan(), { expectedRevision: loaded.revision, deletions: [] })).rejects.toThrow();
+    expect(existsSync(join(operation, "manifest.yaml"))).toBe(true);
+    for (const [path, content] of files) expect(await readFile(join(root, path), "utf8")).toBe(content);
+  });
+
+  it("refuses to rename a root through a mixed delete/replace plan and restores a legitimate old journal", async () => {
+    const root = await temporaryRoot();
+    const text = "formatVersion: 1\nid: 00000000-0000-4000-8000-000000000001\nname: original\ngroupOrder: []\n";
+    const operationId = randomUUID(), operation = join(root, writeJournalDirectoryPath(), operationId);
+    await mkdir(join(operation, "backups"), { recursive: true });
+    await writeFile(join(root, legacy), "interrupted");
+    await writeFile(join(operation, "backups", legacy), text);
+    await writeFile(join(operation, "manifest.yaml"), JSON.stringify({
+      version: 1, operationId, files: [{ path: legacy, action: "replace", existed: true }],
+    }));
+    const restored = await fileStorage.load(root);
+    expect(restored).toMatchObject({ readOnly: false, workspace: { name: "original" } });
+    expect(existsSync(operation)).toBe(false);
+    await expect(commitWritePlan(root, { files: new Map([[current, text]]) },
+      { expectedRevision: restored.revision, deletions: [legacy] })).rejects.toThrow(/conflicting/);
+    expect(await readFile(join(root, legacy), "utf8")).toBe(text);
+    expect(existsSync(join(root, current))).toBe(false);
+  });
+
   it("rejects unsafe or malformed plans before creating the workspace root", async () => {
     const root = join(tmpdir(), `apicc-invalid-plan-${randomUUID()}`);
     const unsafe: WorkspaceWritePlan = { files: new Map([["../outside.yaml", "name: unsafe\n"]]) };
@@ -194,7 +291,7 @@ describe("contract workspace write journal", () => {
     const entered = new Promise<void>((resolve) => { enter = resolve; });
     const hold = new Promise<void>((resolve) => { release = resolve; });
     const updatedPlan = plan();
-    updatedPlan.files.set("apicc.workspace.yaml", updatedPlan.files.get("apicc.workspace.yaml")! + "\n# disk change\n");
+    updatedPlan.files.set(current, updatedPlan.files.get(current)! + "\n# disk change\n");
     const writing = commit(root, updatedPlan, { expectedRevision: initial.revision, deletions: [], faultInjector: async (stage) => {
       if (stage === "after-staging") { enter(); await hold; }
     } });
@@ -214,7 +311,7 @@ describe("contract workspace write journal", () => {
     const initial = await commit(root, originalPlan, { expectedRevision: "empty", deletions: [] });
     const before = await filesUnder(root);
     const changedPlan = plan();
-    changedPlan.files.set("apicc.workspace.yaml", `${changedPlan.files.get("apicc.workspace.yaml")}\n`);
+    changedPlan.files.set(current, `${changedPlan.files.get(current)}\n`);
 
     await expect(commitWritePlan(root, changedPlan, {
       expectedRevision: initial.revision,
@@ -283,7 +380,7 @@ describe("contract workspace write journal", () => {
     project.datasets = [{ formatVersion: 1, id: "00000000-0000-4000-8000-000000000080", name: "typed", columns: ["v"], rows: [{ v: false }] }];
     project.suites = [{ formatVersion: 1, id: "00000000-0000-4000-8000-000000000081", name: "suite", tags: [], selection: { kind: "query" }, datasetId: project.datasets[0]!.id, failFast: false, reporters: ["html"] }];
     const changedPlan = encodeContractWorkspace(changedWorkspace);
-    changedPlan.files.set("apicc.workspace.yaml", `${changedPlan.files.get("apicc.workspace.yaml")}\n`);
+    changedPlan.files.set(current, `${changedPlan.files.get(current)}\n`);
 
     await expect(commitWritePlan(root, changedPlan, {
       expectedRevision: initial.revision,
@@ -300,7 +397,7 @@ describe("contract workspace write journal", () => {
     const initial = await commit(root, originalPlan, { expectedRevision: "empty", deletions: [] });
     const before = await filesUnder(root);
     const changedPlan = plan();
-    changedPlan.files.set("apicc.workspace.yaml", `${changedPlan.files.get("apicc.workspace.yaml")}\n`);
+    changedPlan.files.set(current, `${changedPlan.files.get(current)}\n`);
     let injected = false;
 
     await expect(commitWritePlan(root, changedPlan, {

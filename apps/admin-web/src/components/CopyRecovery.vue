@@ -9,7 +9,7 @@ const value=computed(()=>{
   if(!['https:','http:'].includes(base.protocol)||base.username||base.password||base.search||base.hash)return '';
   const path=[props.workspace,props.project,props.kind,...props.parts];
   if(path.some(part=>!/^[a-zA-Z0-9-]{1,64}$/.test(part)))return '';
-  base.hash='apicc-recovery/1/'+path.join('/');
+  base.hash='apitern-recovery/1/'+path.join('/');
   return base.href;
 });
 const copied=ref(false),fallback=ref(false);

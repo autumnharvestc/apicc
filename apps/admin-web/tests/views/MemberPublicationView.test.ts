@@ -22,7 +22,7 @@ it('C02 member with only reading rights can search the reviewed copy, changing u
   await flushPromises();
   expect(calls).toHaveLength(1);
   const launch=wrapper.get('[data-testid="member-desktop-copy"]').attributes("href")!;
-  expect(launch).toMatch(/^apicc:\/\/member\/copy\/1\/2\/41\/5\/[0-9a-f]{64}\?server=/);
+  expect(launch).toBe('apitern://member/copy/1/2/41/5/'+body.digest+'?server='+encodeURIComponent(window.location.origin));
   expect(launch).not.toContain("token");
   expect(wrapper.get('[data-testid="member-desktop-current"]').attributes("href")).toBe(launch.replace("/copy/","/current/"));
   const help = wrapper.get('[data-testid="desktop-link-help"]');
@@ -42,6 +42,19 @@ it('C02 member with only reading rights can search the reviewed copy, changing u
   expect(calls).toHaveLength(2);
   expect(wrapper.text()).toContain('项目管理员');
   expect(wrapper.text()).not.toContain('private');
+});
+
+it('C02 never turns a recipient grant into a member launch or a copyable link', async () => {
+  const { policyRevision, ...base } = publication;
+  const body = { ...base, kind: 'document', source: { ...base.source, kind: 'document' }, artifact: safeDocument() };
+  const api = createCollaborationApi(createAdminClient({ token: 'recipient', fetch: async () => Response.json(body) }));
+  const { i18n } = createAdminI18n(); i18n.global.locale.value = 'zh-CN';
+  const view = mount(MemberPublicationView, {props:{api, scope:{workspaceId:'1', projectId:'2'}, publicationId:'41', userId:'5', grantId:'9'}, global:{ plugins:[i18n] }});
+  await flushPromises();
+  expect(view.text()).toContain('公开示例');
+  for (const name of ['member-desktop-copy','member-desktop-current','desktop-link-help']) {
+    expect(view.find('[data-testid="'+name+'"]').exists()).toBe(false);
+  }
 });
 
 it.each(['removed','no-access','wrong-version','renamed'])('V02 reads the exact definition or stops before following the current asset (%s)', async outcome => {

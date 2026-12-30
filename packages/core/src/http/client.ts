@@ -1,4 +1,5 @@
 import { observeConnection } from "./connectionInfo.js";
+import { isPrivateControlHeader } from "../protocol/controlHeaders.js";
 import { randomUUID } from "node:crypto";
 import type { LookupFunction } from "node:net";
 import { request } from "undici";
@@ -199,6 +200,9 @@ function transformRedirect(request: HttpRequest, status: number, fromUrl: string
   next.url = to.href;
   next.query = [];
   if (originChanged) {
+    for (const name of Object.keys(next.headers)) {
+      if (isPrivateControlHeader(name)) delete next.headers[name];
+    }
     for (const name of ["authorization", "proxy-authorization", "cookie", "cookie2"]) {
       const key = headerKey(next.headers, name);
       if (key) delete next.headers[key];

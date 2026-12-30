@@ -34,7 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * 内容同步 API 契约测试（规格 m3 §3.4 逐条 + 2026-09-08 path 实体化修订 + 裁定 A–D）。
  * path 新规则：首段必须是**存在的项目数字 id**（{@code <projectId>/...}，BIGINT 化实体主键），
- * 根级仅允许 apicc.workspace.yaml——首段非数字 400 path_invalid；首段为数字但项目不存在 404
+ * 根级仅允许工作区配置——首段非数字 400 path_invalid；首段为数字但项目不存在 404
  * project_not_found（写面；读面不 404，按无权/missing 处理）。
  * 覆盖：tree（清单形状/hash/version/size、projects 来自实体表 {id,name,groupId,myRole}、
  * NONE 过滤）；files 批量取（missing 语义/≤200）；PUT（新文件 201/变更递增/同 hash 幂等 200/
@@ -173,7 +173,7 @@ class ContentApiContractTest {
     // ---- path 实体化规则 ----
 
     /**
-     * 新 path 规则：首段必须是存在的项目数字 id；根级仅允许 apicc.workspace.yaml。
+     * 新 path 规则：首段必须是存在的项目数字 id；根级仅允许工作区配置。
      * 首段非数字 → 400 path_invalid；首段为数字但项目不存在 → 404 project_not_found（写面，
      * DELETE 对称）；读面不 404（ghost 项目路径批量取进 missing，不泄露存在性）。
      */
@@ -189,7 +189,7 @@ class ContentApiContractTest {
         assertThat(badShape.getResponse().getStatus()).as("非数字首段应 400").isEqualTo(400);
         assertThat(JsonPath.<String>read(badShape.getResponse().getContentAsString(), "$.code"))
                 .isEqualTo("path_invalid");
-        // 单段根级文件亦不允许（根级仅 apicc.workspace.yaml）
+        // 其它单段根级文件亦不允许
         assertThat(putFile(owner[1], wsId, "a.yaml", "x", 0).getResponse().getStatus()).isEqualTo(400);
 
         // 首段为数字但项目不存在 → 404 project_not_found（PUT 与 DELETE 写面对称；
@@ -561,6 +561,53 @@ class ContentApiContractTest {
                     .as("path <%s> 应报 path_invalid", bad)
                     .isEqualTo("path_invalid");
         }
+    }
+
+    @Test
+    void workspaceConfigAliasesKeepOneVersionHistoryAndRequireAdmin() throws Exception {
+        String[] owner = newUser("c-alias-owner");
+        String[] editor = newUser("c-alias-editor");
+        String current = "apitern.workspace.yaml", legacy = "apicc.workspace.yaml";
+        for (String path : List.of(current, legacy)) {
+            String ws = createWorkspace(owner[1], "工作区-" + path);
+            putMember(owner[1], ws, editor[0], "EDITOR");
+            String other = path.equals(current) ? legacy : current;
+            assertThat(putFile(editor[1], ws, path, "forbidden", 0).getResponse().getStatus()).isEqualTo(403);
+            assertThat(putFile(owner[1], ws, path, "original", 0).getResponse().getStatus()).isEqualTo(201);
+            assertThat(putFile(editor[1], ws, other, "forbidden", 0).getResponse().getStatus()).isEqualTo(403);
+            mockMvc.perform(delete("/api/v1/workspaces/" + ws + "/files/" + path + "?baseVersion=1")
+                    .header("Authorization", "Bearer " + editor[1])).andExpect(status().isForbidden());
+            MvcResult duplicate = putFile(owner[1], ws, other, "original", 0);
+            assertThat(duplicate.getResponse().getStatus()).isEqualTo(409);
+            assertThat(JsonPath.<String>read(duplicate.getResponse().getContentAsString(), "$.code"))
+                    .isEqualTo("workspace_config_conflict");
+            assertThat(putFile(owner[1], ws, path, "update", 1).getResponse().getStatus()).isEqualTo(201);
+            String result = getFiles(owner[1], ws, current + "," + legacy).getResponse().getContentAsString();
+            assertThat(JsonPath.<List<String>>read(result, "$.files[*].path")).containsExactly(path);
+            assertThat(JsonPath.<List<String>>read(result, "$.missing")).containsExactly(other);
+            assertThat(JsonPath.<Integer>read(result, "$.files[0].version")).isEqualTo(2);
+            assertThat(JsonPath.<String>read(result, "$.files[0].content")).isEqualTo("update");
+        }
+    }
+
+    @Test
+    void workspaceConfigBatchAndConcurrentFirstWriteNeverCreateTwoRoots() throws Exception {
+        String token = newUser("c-alias-concurrent")[1];
+        String ws = createWorkspace(token, "并发根配置");
+        String batch = """
+                {"files":[{"path":"apicc.workspace.yaml","content":"old","baseVersion":0},
+                          {"path":"apitern.workspace.yaml","content":"new","baseVersion":0}]}
+                """;
+        mockMvc.perform(post("/api/v1/workspaces/" + ws + "/files/batch")
+                        .header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(batch))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("workspace_config_conflict"));
+        assertThat(JsonPath.<List<String>>read(getTree(token, ws).getResponse().getContentAsString(), "$.files")).isEmpty();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> putFile(token, ws, "apitern.workspace.yaml", "new", 0).getResponse().getStatus());
+            var second = pool.submit(() -> putFile(token, ws, "apicc.workspace.yaml", "old", 0).getResponse().getStatus());
+            assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(201, 409);
+        }
+        assertThat(JsonPath.<List<String>>read(getTree(token, ws).getResponse().getContentAsString(), "$.files")).hasSize(1);
     }
 
     /** apicc.workspace.yaml 仅 ADMIN+ 可写（EDITOR/VIEWER → 403）。 */

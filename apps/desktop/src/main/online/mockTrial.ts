@@ -23,7 +23,7 @@ export async function tryMock(grant: TrialGrant, key: string, session: Session,
   const response = await transport(grant.baseUrl + input.path, {
     method:input.method, redirect:'error', credentials:'omit', cache:'no-store',
     signal:AbortSignal.timeout(15000),
-    headers:{ 'X-Apicc-Mock-Key':key, ...(identity ? { Authorization:'Bearer ' + identity } : {}) },
+    headers:{ 'X-ApiTern-Mock-Key':key, 'X-Apicc-Mock-Key':key, ...(identity ? { Authorization:'Bearer ' + identity } : {}) },
   });
   const reader = response.body?.getReader();
   let body = '', count = 0;

@@ -1,6 +1,7 @@
 package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.autumnharvestc.server.store.TokenRecord;
 import com.autumnharvestc.server.store.TokenRepo;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,7 +10,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
-import org.springframework.web.util.WebUtils;
 
 import java.time.Instant;
 import java.util.Set;
@@ -30,7 +30,7 @@ class WebSessions {
     boolean allowed(HttpServletRequest req) {
         String site=req.getHeader("Sec-Fetch-Site");
         String from=req.getHeader("Origin");
-        return "1".equals(req.getHeader("X-APICC-Web")) && (site==null || "same-origin".equals(site))
+        return "1".equals(ProtocolHeaders.read(req,"Web")) && (site==null || "same-origin".equals(site))
                 && (origin.isBlank() || from==null || from.equals(origin))
                 && (secure(req) || Set.of("localhost","127.0.0.1","[::1]").contains(req.getServerName()));
     }
@@ -42,8 +42,7 @@ class WebSessions {
     boolean secure(HttpServletRequest req) { return req.isSecure() || origin.startsWith("https://"); }
 
     String cookie(HttpServletRequest req) {
-        var cookie=WebUtils.getCookie(req,COOKIE);
-        return cookie==null?null:cookie.getValue();
+        return ProtocolHeaders.cookie(req,COOKIE);
     }
 
     String csrf(String plain) { return secrets.sha256Hex("csrf/"+plain); }

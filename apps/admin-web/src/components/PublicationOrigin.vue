@@ -86,7 +86,7 @@ async function locate(current: boolean) {
       <p>{{ t('collaboration.uploadOrigin.scope') }}</p>
       <label v-if="'report' in upload.artifact && upload.artifact.report.sourceCategory==='run' && /^[a-f0-9]{64}$/.test(upload.artifact.source.digest)">
         {{ t('collaboration.uploadOrigin.lookup') }}
-        <input readonly :value="'apicc-run:'+upload.artifact.source.digest" @focus="($event.target as HTMLInputElement).select()">
+        <input readonly :value="'apitern-run:'+upload.artifact.source.digest" @focus="($event.target as HTMLInputElement).select()">
       </label>
       <PublicationContent :artifact="upload.artifact" />
     </div>

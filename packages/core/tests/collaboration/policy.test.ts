@@ -45,7 +45,7 @@ describe("shared Mock publication rejects unsafe dependencies without dropping r
     expect.soft(validateSharedMock(input, sharedPolicy)).toContainEqual(expect.objectContaining({ code: "SHARED_MOCK_SENSITIVE_CONDITION", path: "routes[0].rules[0].conditions[0].name", ownerId: rule.id }));
     expect.soft(input).toEqual(before);
   });
-  it.each(["X-Apicc-Mock-Key", "X-Apicc-Share-Key"])("rejects dedicated control key dependency %s", (name) => {
+  it.each(["X-Apicc-Mock-Key", "X-Apicc-Share-Key", "X-ApiTern-Mock-Key", "X-ApiTern-Share-Key", "x-ApITern-Gateway", "X-Apicc-Call"])("rejects dedicated control key dependency %s", (name) => {
     const input = plan(); const rule = input.routes[0]!.rules[0]!;
     rule.conditions = [{ source: "header", op: "exists", name }];
     expect(validateSharedMock(input, sharedPolicy)).toContainEqual(expect.objectContaining({ code: "SHARED_MOCK_SENSITIVE_CONDITION", path: "routes[0].rules[0].conditions[0].name", ownerId: rule.id }));
@@ -63,7 +63,7 @@ describe("shared Mock publication rejects unsafe dependencies without dropping r
     const input = plan(); input.routes[0]!.rules[0]!.conditions = [{ source: "body", op: "exists", pointer: "/nested/privateArea/child" }];
     expect(validateSharedMock(input, { ...sharedPolicy, extraSensitivePointers: ["/nested/privateArea"] })).toContainEqual(expect.objectContaining({ code: "SHARED_MOCK_SENSITIVE_CONDITION" }));
   });
-  it.each(["Authorization", "X-Private"])("rejects a sensitive response header %s", (name) => {
+  it.each(["Authorization", "X-Private", "X-ApiTern-Download-Allowed", "X-Apicc-Download-Allowed"])("rejects a sensitive response header %s", (name) => {
     const input = plan(); input.routes[0]!.rules[0]!.headers = { [name]: "PRIVATE-VALUE" };
     expect(validateSharedMock(input, sharedPolicy)).toContainEqual(expect.objectContaining({ code: "SHARED_MOCK_RESPONSE_HEADER_FORBIDDEN" }));
   });

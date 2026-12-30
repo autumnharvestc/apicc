@@ -2,6 +2,7 @@ package com.autumnharvestc.server.auth;
 
 import com.autumnharvestc.server.store.UserAccount;
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.autumnharvestc.server.core.EntityIds;
 import com.autumnharvestc.server.store.TokenRecord;
 import com.autumnharvestc.server.store.TokenRepo;
@@ -63,7 +64,7 @@ public class AuthController {
     @PostMapping("/api/v1/auth/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request,HttpServletRequest req,HttpServletResponse response) {
         response.setHeader("Cache-Control","no-store");
-        if(req.getHeader("X-APICC-Web")!=null || req.getHeader("Sec-Fetch-Site")!=null)
+        if(ProtocolHeaders.read(req,"Web")!=null || req.getHeader("Sec-Fetch-Site")!=null)
             throw new ApiException(HttpStatus.FORBIDDEN,"web_login_required","浏览器请通过管理台登录");
         return login(request,req,"desktop");
     }

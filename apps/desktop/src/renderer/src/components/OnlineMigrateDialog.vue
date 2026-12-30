@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Modal as AModal, Typography as ATypography } from "ant-design-vue";
+import { WORKSPACE_FILE_PATHS } from "@apitern/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { MigrationFileAction } from "../../../shared/online/types.js";
 import type { createOnlineStore } from "../stores/online.js";
@@ -28,10 +29,12 @@ const props = defineProps<{
 }>();
 const { t } = useI18n();
 const choosingDirectory = ref(false);
+const migrationError = ref("");
 let migrationAttempt = 0;
 watch(() => [props.online.migrateDialogOpen, props.online.activeBaseUrl, props.online.activeWorkspaceId] as const, () => {
   migrationAttempt++;
   choosingDirectory.value = false;
+  migrationError.value = "";
 }, { flush: "sync" });
 
 const result = computed(() => props.online.migrationResult);
@@ -81,6 +84,7 @@ function actionTone(action: MigrationFileAction): string {
 async function runMigrate(direction: "pull" | "push") {
   if (choosingDirectory.value || (props.canMigrate && !props.canMigrate())) return;
   const attempt = ++migrationAttempt;
+  migrationError.value = "";
   choosingDirectory.value = true;
   let dir: string;
   try {
@@ -96,6 +100,11 @@ async function runMigrate(direction: "pull" | "push") {
   try {
     if (direction === "pull") await props.online.migratePull(dir);
     else await props.online.migratePush(dir);
+    if (attempt === migrationAttempt && props.online.error) {
+      const message = props.online.error;
+      migrationError.value = WORKSPACE_FILE_PATHS.every(path => message.includes(path))
+        ? "diskRefresh.error.workspace-config-conflict" : "online.migrateFailed";
+    }
   } catch (e) {
     props.reportError(e);
   }
@@ -112,6 +121,7 @@ async function runMigrate(direction: "pull" | "push") {
     @cancel="online.migrateDialogOpen = false"
   >
     <div class="migrate-body" data-testid="migrate-body">
+      <a-alert v-if="migrationError" type="error" show-icon role="alert" data-testid="migrate-error" :message="t(migrationError)" />
       <!-- 拉取到本地 -->
       <section class="migrate-card">
         <div class="migrate-card-head">

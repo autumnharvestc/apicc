@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceOutputBoundary } from "@apitern/core";
 import { homedir, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -25,6 +25,7 @@ import {
   CurrentStressReportSchema,
   CollectionRunError,
   createProjectSnapshot,
+  findWorkspaceFile, WorkspaceFileConflictError, WORKSPACE_FILE_CONFLICT,
   compileWorkflowPlan,
   workflowPlanRequests,
   compileProjectMock,
@@ -114,7 +115,7 @@ import type { ExecutionCredentialSelection } from "./credentials.js";
 import { createOutputSanitizer } from "./output.js";
 import { registerTestingCommands } from "./testing.js";
 import { assertCustomDirectory, prepareReports } from "./reporting.js";
-import { CliMachineOutput, parseMachineOutput } from "./machineOutput.js";
+import { CliInputError, CliMachineOutput, parseMachineOutput } from "./machineOutput.js";
 import {
   assertWorkspaceUsable,
   listApiLocations,
@@ -243,11 +244,11 @@ function resolveStaticStressTarget(url: string, protocol?: string): { url: strin
   }
 }
 
-/** 从起始目录向上查找 apicc.workspace.yaml。 */
+/** 只使用最近的工作区。根配置损坏或有冲突时不能退回更上层目录。 */
 export function findWorkspaceRoot(start: string): string | null {
   let dir = resolve(start);
   for (;;) {
-    if (existsSync(join(dir, "apicc.workspace.yaml"))) return dir;
+    if (findWorkspaceFile(dir)) return dir;
     const parent = join(dir, "..");
     if (parent === dir) return null;
     dir = parent;
@@ -681,7 +682,11 @@ export async function runCli(
   try {
     if (options.duplicate) throw new Error("不能重复指定全局 --output");
     code = await runCliCommand(options.args, registry, machine.log, deps, machine);
-  } catch (error) { machine.fail(error); }
+  } catch (error) {
+    machine.fail(error instanceof WorkspaceFileConflictError
+      ? new CliInputError("workspace-config-conflict", WORKSPACE_FILE_CONFLICT)
+      : error);
+  }
   const result = machine.finish(code, log);
   process.exitCode = result;
   return result;
@@ -781,7 +786,7 @@ async function runCliCommand(
     .description("从标准输入绑定 test-auto 凭据，不接受 argv 明文且不回显")
     .action(async (projectPath: string, refId: string) => {
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const { group, project } = locateProject(state.workspace, projectPath);
@@ -803,7 +808,7 @@ async function runCliCommand(
     .argument("<refId>", "项目接口认证中引用的 opaque ref ID")
     .action(async (projectPath: string, refId: string) => {
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const { group, project } = locateProject(state.workspace, projectPath);
@@ -822,7 +827,7 @@ async function runCliCommand(
     .argument("<refId>", "项目接口认证中引用的 opaque ref ID")
     .action(async (projectPath: string, refId: string) => {
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const { group, project } = locateProject(state.workspace, projectPath);
@@ -840,7 +845,7 @@ async function runCliCommand(
   const oauth = program.command("oauth").description("管理项目 OAuth 配置，授权码模式使用 authorize");
   async function resolveOAuthContext(projectPath: string, environmentId?: string) {
     const root = findWorkspaceRoot(process.cwd());
-    if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+    if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
     const state = await loadWorkspace(registry, root);
     assertWorkspaceUsable(state);
     const { group, project } = locateProject(state.workspace, projectPath);
@@ -980,7 +985,7 @@ async function runCliCommand(
     .action(async (collectionPath: string, opts: { env: string; reporters: string; runsDir?: string; failFast: boolean; evidence: "none" | "failures" | "all" }) => {
       if (!["none", "failures", "all"].includes(opts.evidence)) throw new Error("证据模式仅支持 none,failures,all");
       const root = executionRoot();
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const location = locateCollection(state.workspace, collectionPath);
@@ -1069,7 +1074,7 @@ async function runCliCommand(
     .action(async (workflowPath: string, opts: { inputs?: string; concurrency?: number; timeoutMs?: number; env?: string; forceDraft: boolean; reporters: string; runsDir?: string; evidence: "none" | "failures" | "all" }) => {
       if (!["none", "failures", "all"].includes(opts.evidence)) throw new Error("证据模式仅支持 none,failures,all");
       const root = executionRoot();
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const location = locateWorkflow(state.workspace, workflowPath);
@@ -1177,8 +1182,8 @@ async function runCliCommand(
       if (!hasRequest && (!opts.case || !opts.scope)) throw new Error("--case 与 --scope 必须同时提供");
 
       const workspaceRoot = opts.root === undefined ? executionRoot() : resolve(opts.root);
-      if (!workspaceRoot) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行或指定 --root");
-      if (!existsSync(join(workspaceRoot, "apicc.workspace.yaml"))) throw new Error(`未找到 apicc.workspace.yaml: ${workspaceRoot}`);
+      if (!workspaceRoot) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行或指定 --root");
+      if (!findWorkspaceFile(workspaceRoot)) throw new Error(`未找到 apitern.workspace.yaml: ${workspaceRoot}`);
       const root = realpathSync(workspaceRoot);
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
@@ -1372,7 +1377,7 @@ async function runCliCommand(
         throw new Error(`shards 不能大于 concurrency（${opts.concurrency}）`);
       }
       const root = executionRoot();
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       // 定位/env/resolver 与 stress-worker 共享 helper（不复制）；校验通过才落协调或进程内执行。
       const targetInfo = await resolveStressTarget(registry, root, apiPath, opts.case, opts.env, credentialHostOptions(deps),undefined,undefined,legacy?.project);
       const { apiId, createRunner } = targetInfo;
@@ -1604,8 +1609,8 @@ async function runCliCommand(
         });
         const workerDurationMs = durationMs;
         const workspaceRoot = resolve(opts.workspace);
-        if (!existsSync(join(workspaceRoot, "apicc.workspace.yaml"))) {
-          throw new Error(`未找到 apicc.workspace.yaml: ${workspaceRoot}`);
+        if (!findWorkspaceFile(workspaceRoot)) {
+          throw new Error(`未找到 apitern.workspace.yaml: ${workspaceRoot}`);
         }
         const confirmedTargetOrigins = [...new Set((opts.allowTarget ?? []).map(validateStressOriginOption))];
         const credentialVersions = parseExpectedCredentialVersions(opts.credentialVersions);
@@ -1718,7 +1723,7 @@ async function runCliCommand(
     .action(async (projectPath: string, opts: { port: number; seed?: string }) => {
       if (opts.seed !== undefined && opts.seed.length === 0) throw new Error("--seed 必须是非空字符串");
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const { project } = locateProject(state.workspace, projectPath);
@@ -1808,7 +1813,7 @@ async function runCliCommand(
       const parsedScope = DocumentScopeSchema.safeParse(scope);
       if (!parsedScope.success) throw new Error("文档导出范围无效");
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml——请在工作区内执行");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml——请在工作区内执行");
       const state = await loadWorkspace(registry, root);
       assertWorkspaceUsable(state);
       const { project } = locateProject(state.workspace, projectPath);
@@ -1854,7 +1859,7 @@ async function runCliCommand(
     .argument("<apiPath>", "接口完整 UUID 路径（groups/<groupId>/projects/<projectId>/collections/<collectionId>/.../apis/<apiId>）")
     .action(async (apiPath: string) => {
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml");
       const { api, project } = await locateApiTarget(registry, root, apiPath);
       const snapshot = createProjectSnapshot(project);
       log(renderContractMarkdown(api, snapshot.context));
@@ -1889,8 +1894,8 @@ async function runCliCommand(
       activeLocalRuns?: number; terminalLocalRuns?: number; terminalLocalBytes?: number;
       journalReceiptBytes?: number; journalMaxRecords?: number; journalTotalBytes?: number }) => {
       if (!opts.workspace && !opts.onlineProfile) program.error("必须指定 --workspace 或 --online-profile 固定来源");
-      if (opts.workspace && !existsSync(join(opts.workspace, "apicc.workspace.yaml"))) {
-        throw new Error(`未找到 apicc.workspace.yaml: ${opts.workspace}`);
+      if (opts.workspace && !findWorkspaceFile(opts.workspace)) {
+        throw new Error(`未找到 apitern.workspace.yaml: ${opts.workspace}`);
       }
       const { createScopedMcpServer } = await import("./mcp/server.js");
       const { createMcpSource } = await import("./mcp/source.js");
@@ -1959,7 +1964,7 @@ async function runCliCommand(
       allowLossy: boolean;
     }) => {
       const root = findWorkspaceRoot(process.cwd());
-      if (!root) throw new Error("未找到 apicc.workspace.yaml");
+      if (!root) throw new Error("未找到 apitern.workspace.yaml");
       const content = readFileSync(file, "utf8");
       const importer = registry.listImporters().find((i) => i.detect(file, content));
       if (!importer) throw new Error("无法识别的导入格式");
@@ -2122,7 +2127,8 @@ async function runCliCommand(
   try {
     await program.parseAsync(argv, { from: "user" });
   } catch (e) {
-    if(legacy && e instanceof Error && /^(未找到(?:接口|工作流|项目|集合| apicc\.workspace\.yaml)|接口或资产路径必须)/.test(e.message))
+    if (e instanceof WorkspaceFileConflictError) throw e;
+    if(legacy && e instanceof Error && /^(未找到(?:接口|工作流|项目|集合| apitern\.workspace\.yaml)|工作区根配置|接口或资产路径必须)/.test(e.message))
       throw legacyError(e.message.split(/[:：]/)[0]!+"。");
     if (!(e as { handled?: boolean }).handled) throw e;
   }

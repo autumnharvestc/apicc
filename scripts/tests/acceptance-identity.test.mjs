@@ -58,7 +58,7 @@ test('ZQ-06 fails if required deliverables are absent from both the trusted list
   write(positive,content(positive));
   for(const name of ['online-images.tar','win-unpacked/resources/app.asar','cli-portable/dist/bin.js',
     'workspace-template.mjs',positive,
-    'workspace-template/apicc.workspace.yaml','approved-images.json','cli-portable/read-guards.mjs',
+    'workspace-template/apitern.workspace.yaml','approved-images.json','cli-portable/read-guards.mjs',
     'fixtures/openapi-v1.json','fixtures/openapi-v2.json','fixtures/contract-orders.json','fixtures/sample-curl.txt']){
     rmSync(join(root,name));
     const incomplete=full.filter(row=>!row.endsWith('  '+name));

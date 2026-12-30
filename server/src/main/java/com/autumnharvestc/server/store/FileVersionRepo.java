@@ -181,6 +181,19 @@ public class FileVersionRepo {
      * First publication holds the same row lock: a racing old writer either finishes first
      * (publication then rejects nonempty legacy content), or sees the marker and cannot write. */
     private void requireLegacyWritable(Long workspaceId, String path) {
+        if (ContentPaths.isWorkspaceConfig(path)) {
+            // Different marker names have distinct SQL keys. Serialize on the workspace
+            // row before checking the other name, even for two concurrent first writes.
+            if (jdbc.queryForList("SELECT id FROM workspaces WHERE id = ? FOR UPDATE", workspaceId).isEmpty()) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "workspace_not_found", "工作区不存在");
+            }
+            String other = path.equals(ContentPaths.WORKSPACE_CONFIG)
+                    ? ContentPaths.LEGACY_WORKSPACE_CONFIG : ContentPaths.WORKSPACE_CONFIG;
+            if (!jdbc.queryForList("SELECT path FROM file_versions WHERE workspace_id = ? AND path = ?", workspaceId, other).isEmpty()) {
+                throw ContentPaths.workspaceConfigConflict();
+            }
+            return;
+        }
         var projectId = ContentPaths.parseProject(path).flatMap(ContentPaths::parseProjectId);
         if (projectId.isEmpty()) return;
         var markers = jdbc.queryForList("SELECT asset_format FROM projects WHERE workspace_id = ? AND id = ? FOR UPDATE", workspaceId, projectId.get());

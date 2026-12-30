@@ -82,6 +82,7 @@ it("B2b bounds an actual stalled TLS handshake using the captured connection bud
 
 it.each([
   { kind: "missing token", status: 403 }, { kind: "wrong token", status: 403 }, { kind: "duplicate token", status: 403 }, { kind: "wrong local authority", status: 403 },
+  { kind: "untrusted alias", status: 403 }, { kind: "extra alias", status: 403 },
   { kind: "arbitrary path", status: 403 }, { kind: "write endpoint", status: 403 }, { kind: "wrong method", status: 403 },
   { kind: "wrong RPC content type", status: 415 }, { kind: "oversized headers", status: 431 }, { kind: "oversized RPC body", status: 413 }, { kind: "oversized chunked RPC body", status: 413 },
 ])("B2b refuses $kind before any upstream request", async ({ kind, status }) => {
@@ -91,6 +92,8 @@ it.each([
     const before = (await f.requests()).length; let path = "/info/refs?service=git-upload-pack";
     const options: Parameters<typeof localRequest>[1] = {};
     if (kind === "missing token") options.headers = { "x-apicc-source-token": "" };
+    if (kind === "untrusted alias") options.headers = { "x-apicc-source-token": "", "X-ApiTern-Source-Token": token };
+    if (kind === "extra alias") options.headers = { "X-ApiTern-Source-Token": token };
     if (kind === "wrong token") options.headers = { "x-apicc-source-token": "2".repeat(64) };
     if (kind === "duplicate token") options.headers = { "x-apicc-source-token": [token, token] };
     if (kind === "wrong local authority") options.headers = { host: "other.invalid" };
@@ -236,9 +239,10 @@ it.each([
   await expect(r.read(r.input("git-https", changes))).rejects.toMatchObject({ code });
   expect(r.contentsDelivered()).toBe(0); expect(r.releases).toEqual([{ exists: false, retained: 0 }]);
 }, 30000);
-it.each(["missing auth", "wrong auth", "missing CA", "owned header"])("B3 refuses HTTPS %s with bounded secret-free diagnostics", async scenario => {
+it.each(["missing auth", "wrong auth", "missing CA", "owned header", "reserved alias"])("B3 refuses HTTPS %s with bounded secret-free diagnostics", async scenario => {
   const f = heldSource.fixture; const r = await gitReaderFixture(f, application);
-  const changes = scenario === "missing auth" ? { httpHeaders: [] } : scenario === "wrong auth" ? { httpHeaders: [{ name: "Authorization", value: "Basic wrong-owned-secret" }] } : scenario === "missing CA" ? { tls: undefined } : { httpHeaders: [{ name: "Authorization", value: "Basic b3duZWQ6c3ludGhldGlj" }, { name: "X-Apicc-Source-Token", value: "owned-collision-secret" }] };
+  const header = scenario === "reserved alias" ? "X-ApiTern-Source-Token" : "X-Apicc-Source-Token";
+  const changes = scenario === "missing auth" ? { httpHeaders: [] } : scenario === "wrong auth" ? { httpHeaders: [{ name: "Authorization", value: "Basic wrong-owned-secret" }] } : scenario === "missing CA" ? { tls: undefined } : { httpHeaders: [{ name: "Authorization", value: "Basic b3duZWQ6c3ludGhldGlj" }, { name: header, value: "owned-collision-secret" }] };
   const error = await r.read(r.input(), {}, changes).catch(value => value);
   expect(error).toMatchObject({ code: scenario === "missing auth" ? "SYNC_MATERIAL_MISSING" : scenario === "wrong auth" ? "SYNC_GIT_AUTH_FAILED" : scenario === "missing CA" ? "SYNC_TLS_FAILED" : "SYNC_MATERIAL_INVALID" });
   expect(String(error)).not.toMatch(/wrong-owned-secret|owned-collision-secret|Authorization|[A-Z]:\\/); expect(r.released()).toBe(1);

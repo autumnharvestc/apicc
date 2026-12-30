@@ -1,5 +1,6 @@
 package com.autumnharvestc.server.collaboration.runtime;
 
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -58,9 +59,10 @@ public class CollaborationRuntimeClient {
             byte[] requestBytes=json.writeValueAsBytes(request);
             if(requestBytes.length>maxWireBytes)throw new Failure("RPC_MESSAGE_TOO_LARGE");
             long remaining=deadline-System.currentTimeMillis();if(remaining<=0)throw new Failure("RPC_DEADLINE_EXCEEDED");
-            var response=http.send(HttpRequest.newBuilder(endpoint).timeout(Duration.ofMillis(remaining))
-                .header("X-Apicc-Collaboration-Key",secret).header("Content-Type","application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(requestBytes)).build(),HttpResponse.BodyHandlers.ofInputStream());
+            var builder=HttpRequest.newBuilder(endpoint).timeout(Duration.ofMillis(remaining))
+                .header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofByteArray(requestBytes));
+            ProtocolHeaders.write(builder::setHeader,"Collaboration-Key",secret);
+            var response=http.send(builder.build(),HttpResponse.BodyHandlers.ofInputStream());
             byte[] bytes;
             var stream=response.body();var expired=new java.util.concurrent.atomic.AtomicBoolean();
             var watchdog=DEADLINES.schedule(()->{expired.set(true);try{stream.close();}catch(java.io.IOException ignored){}},Math.max(0,deadline-System.currentTimeMillis()),java.util.concurrent.TimeUnit.MILLISECONDS);

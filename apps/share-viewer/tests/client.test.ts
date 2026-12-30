@@ -9,9 +9,26 @@ it.each([false, true])('sends only dedicated share credential and a fixed same-o
   const outgoing = new URL(request.url);
   expect(outgoing.hash).toBe(''); expect(outgoing.href).not.toContain('synthetic-secret');
   expect.soft(request.headers.get('X-Apicc-Share-Key')).toBe('synthetic-secret');
+  expect.soft(request.headers.get('X-ApiTern-Share-Key')).toBe('synthetic-secret');
   expect(outgoing.pathname).toBe('/share-api/' + id + (download ? '/download' : ''));
   expect.soft(request.credentials).toBe('omit'); expect.soft(request.redirect).toBe('error'); expect.soft(request.cache).toBe('no-store');
   expect.soft(result).toEqual({ ok: true, artifact, downloadAllowed: true, version: '3' });
+});
+it('accepts current and identical legacy publication headers, rejects ambiguous permissions and versions', async () => {
+  const read = (headers: HeadersInit) => readPublic('https://public.test', id, 'synthetic-secret', false,
+    async () => new Response(JSON.stringify(artifact), { headers }));
+  const current = { 'X-ApiTern-Download-Allowed': 'true', 'X-ApiTern-Publication-Version': '27' };
+  const legacy = { 'X-Apicc-Download-Allowed': 'true', 'X-Apicc-Publication-Version': '27' };
+  for (const headers of [current, legacy, { ...current, ...legacy }]) {
+    expect(await read(headers)).toEqual({ ok: true, artifact, downloadAllowed: true, version: '27' });
+  }
+  for (const headers of [
+    { ...current, 'X-Apicc-Download-Allowed': 'false' },
+    { ...legacy, 'X-ApiTern-Download-Allowed': 'false' },
+    { ...current, 'X-Apicc-Publication-Version': '35' },
+    { ...legacy, 'X-Apicc-Publication-Version': '27, 27' },
+    { ...current, 'X-ApiTern-Download-Allowed': 'true, true' },
+  ]) expect(await read(headers)).toEqual({ ok: false, code: 'service_unavailable' });
 });
 it.each([['', id], ['synthetic-secret', '../api/v1'], ['synthetic-secret', 'https://evil.invalid']])('never fetches without valid access input', async (key, publicId) => {
   const fetcher = vi.fn(async () => new Response(JSON.stringify(artifact)));

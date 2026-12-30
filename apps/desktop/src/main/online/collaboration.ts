@@ -156,7 +156,7 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
         return { stage:'trial', ...result };
       }
       if (!key && !grant.memberPath) throw new Error('collaboration-key-unavailable');
-      await deps.writeClipboard?.(grant.memberPath ? new URL(memberPublicationPath(input.context.scope.workspaceId, input.context.scope.projectId, grant.publicationId), input.context.serverId).href : grant.purpose === 'call' ? `${grant.baseUrl}\nX-Apicc-Mock-Key: ${key}` : `${grant.publicUrl}#key=${encodeURIComponent(key!)}`);
+      await deps.writeClipboard?.(grant.memberPath ? new URL(memberPublicationPath(input.context.scope.workspaceId, input.context.scope.projectId, grant.publicationId), input.context.serverId).href : grant.purpose === 'call' ? `${grant.baseUrl}\nX-ApiTern-Mock-Key: ${key}` : `${grant.publicUrl}#key=${encodeURIComponent(key!)}`);
       return { stage: 'copied' };
     }
     if (input.operation === 'revoke-grant') {

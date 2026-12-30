@@ -13,8 +13,9 @@ const current='row-current', control='row-ok';
 const datasetId=id(41);
 const positive='按当前数据行断言';
 const driver='dataDriver:\n  kind: dataset\n  datasetId: '+datasetId+'\n';
+const workspaceFile='apitern.workspace.yaml', oldWorkspaceFile='apicc.workspace.yaml';
 export const rowIndexFiles=Object.freeze([
-  'apicc.workspace.yaml','groups/'+id(2)+'/group.yaml',project+'/project.yaml',collection+'/collection.yaml',
+  workspaceFile,'groups/'+id(2)+'/group.yaml',project+'/project.yaml',collection+'/collection.yaml',
 ]);
 
 function caseText(key,name,expected,bound) {
@@ -72,7 +73,7 @@ function order(text,field,required){
   if(required.some(n=>values.filter(value=>value===id(n)).length!==1))
     throw new Error('RC2-15 模板索引缺少唯一的目标引用。'+field);
 }
-function inspect(root,legacy) {
+function inspect(root,legacy,{allowOldRoot=false}={}) {
   const source=rowDocuments(legacy);
   for(const [name,text] of source){
     if(regular(root,name)!==text)throw new Error('RC2-15 验收样本与受审定义不一致。'+name);
@@ -80,7 +81,11 @@ function inspect(root,legacy) {
   for(const name of readdirSync(join(root,cases))){
     if(!source.has(cases+'/'+name))throw new Error('RC2-15 用例目录包含未核准条目。');
   }
-  const [workspace,group,settings,module]=rowIndexFiles.map(name=>regular(root,name));
+  // Only the upgrade input may use the old root, independently of the case revision.
+  const markers=readdirSync(root).filter(name=>[workspaceFile,oldWorkspaceFile].includes(name.toLowerCase()));
+  if(markers.length!==1||(markers[0]!==workspaceFile&&!(allowOldRoot&&markers[0]===oldWorkspaceFile)))
+    throw new Error('RC2-15 模板必须有唯一的工作区根配置，交付模板须使用 '+workspaceFile+'。');
+  const [workspace,group,settings,module]=rowIndexFiles.map(name=>regular(root,name===workspaceFile?markers[0]:name));
   order(workspace,'groupOrder',[2]);
   order(group,'projectOrder',[3]);
   order(settings,'collectionOrder',[5]);
@@ -119,10 +124,10 @@ export function upgradeTemplate(source,target){
   }
   visit(root);
   const legacy=!files.includes(file(current));
-  const before=inspect(root,legacy), after=rowDocuments();
+  const before=inspect(root,legacy,{allowOldRoot:true}), after=rowDocuments();
   mkdirSync(out);
   for(const name of files){
-    const path=join(out,name);
+    const path=join(out,name===oldWorkspaceFile?workspaceFile:name);
     mkdirSync(dirname(path),{recursive:true});
     if(legacy && before.get(name)!==after.get(name))writeFileSync(path,after.get(name),{flag:'wx'});
     else copyFileSync(join(root,name),path,constants.COPYFILE_EXCL);

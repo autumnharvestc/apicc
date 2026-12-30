@@ -1,4 +1,5 @@
 import { compileRegex } from "../assert/regex.js";
+import { isPrivateControlHeader, maskControlHeaderText } from "../protocol/controlHeaders.js";
 import { constraintShape, constraintKeys, type SchemaAnnotations, type JsonValue, type SchemaNode } from "../contract/schemaNode.js";
 import type { ContractImportDiagnostic } from "./contractOpenapi.js";
 
@@ -33,7 +34,7 @@ const credentialFieldPattern = /(?:^|[-_.])(authorization|proxy-authorization|ap
 
 export function isCredentialFieldName(name: string): boolean {
   const normalized = name.trim().toLowerCase();
-  return credentialFieldPattern.test(`.${normalized}.`)
+  return isPrivateControlHeader(normalized) || credentialFieldPattern.test(`.${normalized}.`)
     || ["authorization", "password", "passwd", "secret", "token", "apikey", "api_key", "access_token", "refresh_token", "client_secret", "cookie", "set-cookie", "sessionid", "session_id", "csrftoken", "csrf_token"].includes(normalized);
 }
 
@@ -57,7 +58,8 @@ export function redactCredentialValue(value: JsonValue, key?: string): JsonValue
 }
 
 export function redactCommonCredentialText(value: string): string {
-  const headerMasked = value.replace(/(^|[\r\n])([ \t]*(?:authorization|proxy-authorization)\s*:\s*)([^\r\n]*)/gi, (match, linePrefix: string, header: string, headerValue: string) => {
+  const controlsMasked = maskControlHeaderText(value, MASKED_SECRET_PLACEHOLDER);
+  const headerMasked = controlsMasked.replace(/(^|[\r\n])([ \t]*(?:authorization|proxy-authorization)\s*:\s*)([^\r\n]*)/gi, (match, linePrefix: string, header: string, headerValue: string) => {
     const leading = /^\s*/.exec(headerValue)?.[0] ?? "";
     const trimmed = headerValue.trimStart();
     if (!trimmed) return match;

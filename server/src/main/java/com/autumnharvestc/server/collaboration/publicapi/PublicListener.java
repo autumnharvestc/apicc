@@ -3,6 +3,7 @@ package com.autumnharvestc.server.collaboration.publicapi;
 import com.autumnharvestc.server.collaboration.grants.GrantService;
 import com.autumnharvestc.server.collaboration.grants.ShareInactive;
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import org.springframework.boot.ApplicationArguments;
@@ -66,23 +67,25 @@ public class PublicListener implements ApplicationRunner {
                     headers.set("Content-Type",script?"text/javascript; charset=utf-8":"text/css; charset=utf-8");exchange.sendResponseHeaders(200,resource.length);exchange.getResponseBody().write(resource);return;
                 }
                 if(!shell&&!data&&!mock){byte[] body="{\"code\":\"share_unavailable\"}".getBytes(StandardCharsets.UTF_8);headers.set("Content-Type","application/json; charset=utf-8");exchange.sendResponseHeaders(404,body.length);exchange.getResponseBody().write(body);return;}
-                if(mock&&exchange.getRequestMethod().equals("OPTIONS")&&exchange.getRequestHeaders().getFirst("Origin")!=null&&exchange.getRequestHeaders().getFirst("Access-Control-Request-Method")!=null){
+                var incoming=exchange.getRequestHeaders();
+                if(mock&&ProtocolHeaders.single(incoming,"Origin")!=null&&exchange.getRequestMethod().equals("OPTIONS")&&ProtocolHeaders.single(incoming,"Access-Control-Request-Method")!=null){
                     preflight(exchange);return;
                 }
                 if((shell||data)&&!exchange.getRequestMethod().equals("GET"))throw new ApiException(org.springframework.http.HttpStatus.NOT_FOUND,"share_unavailable","共享入口不可用");
                 byte[] body;
                 if(data){
                     String id=path.substring("/share-api/".length()).split("/")[0];boolean download=path.endsWith("/download");
-                    try(var admission=grants.admit(id,exchange.getRequestHeaders().getFirst("X-Apicc-Share-Key"),"view",download,null)){
-                        body=admission.body();if(download)headers.set("Content-Disposition","attachment; filename=\"apicc-publication-"+admission.version()+".json\"");
-                        headers.set("X-Apicc-Download-Allowed",Boolean.toString(admission.downloadAllowed()));headers.set("X-Apicc-Publication-Version",Long.toString(admission.version()));
+                    try(var admission=grants.admit(id,ProtocolHeaders.read(incoming,"Share-Key"),"view",download,null)){
+                        body=admission.body();if(download)headers.set("Content-Disposition","attachment; filename=\"apitern-publication-"+admission.version()+".json\"");
+                        ProtocolHeaders.write(headers::set,"Download-Allowed",Boolean.toString(admission.downloadAllowed()));
+                        ProtocolHeaders.write(headers::set,"Publication-Version",Long.toString(admission.version()));
                         headers.set("Content-Type","application/json; charset=utf-8");exchange.sendResponseHeaders(200,body.length);exchange.getResponseBody().write(body);
                         observations.read(admission,download);
                     }
                     return;
                 }else if(mock){
                     String id=path.substring("/mock/".length()).split("/")[0];
-                    try(var admission=grants.admit(id,exchange.getRequestHeaders().getFirst("X-Apicc-Mock-Key"),"call",false,exchange.getRequestHeaders().getFirst("Authorization"))){mockGateway.serve(exchange,id,admission);}
+                    try(var admission=grants.admit(id,ProtocolHeaders.read(incoming,"Mock-Key"),"call",false,ProtocolHeaders.single(incoming,"Authorization"))){mockGateway.serve(exchange,id,admission);}
                     return;
                 }else {body=viewer.index();headers.set("Content-Security-Policy",viewer.shellCsp());}
                 headers.set("Content-Type",data?"application/json; charset=utf-8":"text/html; charset=utf-8");exchange.sendResponseHeaders(200,body.length);exchange.getResponseBody().write(body);

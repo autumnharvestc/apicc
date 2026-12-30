@@ -304,7 +304,7 @@ describe("desktop session file transactions", () => {
         expectedRevision: originalRevision,
         deletions: [],
       });
-      const workspaceBytesAfterExternalCommit = await readFile(join(temporary.path, "apicc.workspace.yaml"));
+      const workspaceBytesAfterExternalCommit = await readFile(join(temporary.path, "apitern.workspace.yaml"));
       const apiBytesAfterExternalCommit = await readFile(join(temporary.path, "groups", IDS.groupOne, "projects", IDS.projectOne,
         "collections", IDS.collectionOne, "apis", IDS.sharedApi, "api.yaml"));
       const externalFiles = listContractWorkspaceDefinitionFiles(external.workspace);
@@ -325,7 +325,7 @@ describe("desktop session file transactions", () => {
       expect(activeAfter.groups.find((group) => group.id === IDS.groupOne)).toBe(groupBefore);
       expect(groupBefore.projects.find((project) => project.id === IDS.projectOne)).toBe(projectBefore);
       expect(projectBefore.collections[0].apis[0]).toBe(apiBefore);
-      expect(await readFile(join(temporary.path, "apicc.workspace.yaml"))).toEqual(workspaceBytesAfterExternalCommit);
+      expect(await readFile(join(temporary.path, "apitern.workspace.yaml"))).toEqual(workspaceBytesAfterExternalCommit);
       expect(await readFile(join(temporary.path, "groups", IDS.groupOne, "projects", IDS.projectOne,
         "collections", IDS.collectionOne, "apis", IDS.sharedApi, "api.yaml"))).toEqual(apiBytesAfterExternalCommit);
       expect(await definitionFileBytes(temporary.path, externalFiles)).toEqual(allBytesAfterExternalCommit);

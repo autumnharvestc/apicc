@@ -90,15 +90,19 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
   const idle = options.idleMs ?? 15*60*1000;
   let closing=false;
   const gatewayFetch: typeof fetch = (url,init) => {
-    if (!String(url).startsWith(server+"/api/v1/")) throw new Error("unexpected-control-origin");
+    const destination = new URL(String(url));
+    if (!destination.href.startsWith(server+"/api/v1/")) throw new Error("unexpected-control-origin");
     const headers = new Headers(init?.headers);
-    headers.set("X-Apicc-Gateway",options.gateway);
     const lease = activeCall.getStore();
-    if (lease?.id) {
-      headers.set("X-Apicc-Call",lease.id);
-      if (init?.method==="POST" && /\/projects\/\d+\/(jobs|stress-batches)$/.test(new URL(String(url)).pathname)) lease.submitted=true;
+    for (const prefix of ["X-ApiTern-", "X-Apicc-"]) {
+      headers.set(prefix + "Gateway", options.gateway);
+      if (lease?.id) headers.set(prefix + "Call", lease.id);
+      else headers.delete(prefix + "Call");
     }
-    return (options.fetch ?? fetch)(url,{...init,headers,cache:"no-store",redirect:"error"});
+    if (lease?.id) {
+      if (init?.method==="POST" && /\/projects\/\d+\/(jobs|stress-batches)$/.test(destination.pathname)) lease.submitted=true;
+    }
+    return (options.fetch ?? fetch)(destination.href,{...init,headers,cache:"no-store",redirect:"error"});
   };
   const control = (token:string, signal?:AbortSignal) => createMemberExecutionRequest({
     serverId: server+"/api/v1", token:()=>token, assertCurrent() {},

@@ -6,7 +6,7 @@ const group='groups/'+id(2), project=group+'/projects/'+id(3), collection=projec
 export function rowTemplate(legacy=false){
   return new Map([
     ...rowDocuments(legacy),
-    ['apicc.workspace.yaml','formatVersion: 1\nid: '+id(1)+'\nname: 发布验收工作区\nvariables: {}\ngroupOrder:\n  - '+id(2)+'\n'],
+    [legacy?'apicc.workspace.yaml':'apitern.workspace.yaml','formatVersion: 1\nid: '+id(1)+'\nname: 发布验收工作区\nvariables: {}\ngroupOrder:\n  - '+id(2)+'\n'],
     [group+'/group.yaml','id: '+id(2)+'\nname: 验证分组\ndefault: true\nprojectOrder:\n  - '+id(3)+'\n'],
     [project+'/project.yaml','id: '+id(3)+'\nname: 发布验收项目\nvariables:\n  fixtureOrigin: http://127.0.0.1:18467\n  item: alpha\n'+
       '  fixtureWsOrigin: ws://127.0.0.1:18467\nglobals:\n  query: []\n  headers: []\n  cookies: []\n  body: []\n'+

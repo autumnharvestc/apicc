@@ -29,7 +29,7 @@ export function registerTestingCommands(program: Command, host: {
   const group = program.command("test").description("当前项目测试套件");
   const load = async (opts: TestOptions) => {
     const root = host.workspaceRoot();
-    if (!root) throw legacyError("未找到 apicc.workspace.yaml");
+    if (!root) throw legacyError("未找到 apitern.workspace.yaml");
     const state = await loadWorkspace(host.registry, root); assertWorkspaceUsable(state);
     let location;
     try { location=locateProject(state.workspace, opts.project); }

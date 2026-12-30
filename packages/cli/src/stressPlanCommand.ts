@@ -74,7 +74,7 @@ export function registerStressPlanCommands(program: Command, deps: StressPlanCom
     .option("--reporters <list>", "压测报告格式 json,html 或支持压测 V2 的插件，逗号分隔。默认保存 JSON")
     .option("--html <file>", "自包含离线 HTML 报告").option("--baseline <reportFile>", "显式基线报告文件")
     .action(async (projectPath: string, opts: { plan: string; shards: number; shardTimeout: number; allowTarget: string[]; runsDir?: string; html?: string; baseline?: string; reporters?: string }) => {
-      const root = deps.root(); if (!root) throw new Error("未找到 apicc.workspace.yaml");
+      const root = deps.root(); if (!root) throw new Error("未找到 apitern.workspace.yaml");
       const state = await loadWorkspace(deps.registry,root); assertWorkspaceUsable(state);
       const {group, project}=locateProject(state.workspace, projectPath);
       const owner=checkLegacyOwner(root,state.workspace,group.id,project.id,deps.projectSelector);

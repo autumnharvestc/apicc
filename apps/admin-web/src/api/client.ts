@@ -222,10 +222,10 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     const requestToken = token;
     const tokenAttached = !opts.anonymous && requestToken !== undefined;
     if (deps.webSession) {
-      headers['X-APICC-Web'] = '1';
+      headers['X-ApiTern-Web'] = headers['X-APICC-Web'] = '1';
       if (tokenAttached) {
-        headers['X-APICC-Session'] = requestToken;
-        if (opts.method !== 'GET' && csrfToken) headers['X-APICC-CSRF'] = csrfToken;
+        headers['X-ApiTern-Session'] = headers['X-APICC-Session'] = requestToken;
+        if (opts.method !== 'GET' && csrfToken) headers['X-ApiTern-CSRF'] = headers['X-APICC-CSRF'] = csrfToken;
       }
     } else if (tokenAttached) headers["Authorization"] = `Bearer ${requestToken}`;
 
@@ -235,6 +235,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       response = await doFetch(url, {
         method: opts.method,
         credentials: "same-origin",
+        redirect: "error",
         headers,
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
         signal: (timeout = timeoutSignal(deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)),

@@ -1821,7 +1821,7 @@ const presentedError = computed(() => {
 
 function reportError(e: unknown) {
   if (e instanceof LocalWorkspaceError && e.failure.root && e.failure.root !== workspace.root
-    && !["directory-unavailable", "directory-changed", "workspace-unreadable", "project-missing"].includes(e.failure.reason)) return;
+    && !["directory-unavailable", "directory-changed", "workspace-unreadable", "workspace-config-conflict", "project-missing"].includes(e.failure.reason)) return;
   diskError.value = e instanceof LocalWorkspaceError ? e.failure : null;
   errorMessage.value = e instanceof Error ? e.message : String(e);
 }
@@ -3609,7 +3609,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
     items.push({ id: "sub:design", label: t("palette.subDesign"), group: t("palette.group.actions"), disabled: apiSubView.value === "design" });
   }
   items.push({ id: "connections", label: t("palette.connections"), group: t("palette.group.actions") });
-  items.push({ id: "member-link", label: t("memberLink.open"), group: t("palette.group.actions"), keywords: "apicc member" });
+  items.push({ id: "member-link", label: t("memberLink.open"), group: t("palette.group.actions"), keywords: "apitern apicc member" });
   if (workspace.opened && !onlineMode.value) {
     items.push({ id: "refresh-disk", label: t("diskRefresh.action"), group: t("palette.group.actions") });
   }

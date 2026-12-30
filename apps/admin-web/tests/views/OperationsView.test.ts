@@ -8,6 +8,7 @@ import { createOperations } from '../../src/api/operations.js';
 import { createAdminClient } from '../../src/api/client.js';
 import { createAdminI18n } from '../../src/i18n/index.js';
 import OperationsView from '../../src/views/OperationsView.vue';
+import CopyRecovery from '../../src/components/CopyRecovery.vue';
 
 enableAutoUnmount(afterEach);
 const failed=JSON.parse(readFileSync(resolve('../../server/src/test/resources/scheduling/final-history-failed.json'),'utf8'));
@@ -214,8 +215,20 @@ describe('M12 scoped operations',()=>{
     const {wrapper}=setup('7');await flushPromises();
     await wrapper.get('[data-testid=copy-recovery]').trigger('click');await flushPromises();
     const text=(wrapper.get('.handoff input').element as HTMLInputElement).value;
-    expect(text.endsWith('/api/v1#apicc-recovery/1/1/7/schedule/7/2/12/1/1')).toBe(true);
+    expect(text.endsWith('/api/v1#apitern-recovery/1/1/7/schedule/7/2/12/1/1')).toBe(true);
     expect(text).not.toMatch(/secret|token|https:\/\/example|hidden-url/);
+  });
+  it('copies only a server-bound sync recovery location and refuses unsafe bases',async()=>{
+    const base='https://control.test/api/v1',check='20000000-0000-4000-8000-000000000002';
+    const wrapper=mount(CopyRecovery,{props:{base,workspace:'1',project:'7',kind:'sync',parts:[sourceId,'3',check]},
+      global:{plugins:[createAdminI18n().i18n]}});
+    await wrapper.get('[data-testid=copy-recovery]').trigger('click');await flushPromises();
+    expect((wrapper.get('.handoff input').element as HTMLInputElement).value).toBe(base+'#apitern-recovery/1/1/7/sync/'+sourceId+'/3/'+check);
+    for(const unsafe of [base+'?secret=hidden',base+'#other',base.replace('control','user@control')]){
+      await wrapper.setProps({base:unsafe});
+      expect(wrapper.find('[data-testid=copy-recovery]').exists()).toBe(false);
+      expect(wrapper.find('input').exists()).toBe(false);
+    }
   });
   it('lists scopes at workspace level without implicitly reading project schedules',async()=>{
     const {wrapper,calls}=setup();

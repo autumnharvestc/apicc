@@ -17,7 +17,7 @@ function launch(target:"copy"|"current") {
   const snapshot=copy.value;
   if(!snapshot||!props.userId||!/^[1-9][0-9]{0,18}$/.test(props.userId) || !/^[0-9a-f]{64}$/.test(snapshot.digest))return;
   const {workspaceId,projectId}=props.scope;
-  return `apicc://member/${target}/${workspaceId}/${projectId}/${snapshot.id}/${props.userId}/${snapshot.digest}?server=${encodeURIComponent(window.location.origin)}`;
+  return `apitern://member/${target}/${workspaceId}/${projectId}/${snapshot.id}/${props.userId}/${snapshot.digest}?server=${encodeURIComponent(window.location.origin)}`;
 }
 const copy = shallowRef<CollaborationPublication>();
 const state = ref('loading');

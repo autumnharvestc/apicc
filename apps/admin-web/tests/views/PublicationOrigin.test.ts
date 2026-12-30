@@ -54,7 +54,7 @@ it.each([
   await flushPromises();
   const code=view.get('[data-testid=member-upload]').find('input[readonly]');
   expect(code.exists()).toBe(expected);
-  if(expected)expect((code.element as HTMLInputElement).value).toBe('apicc-run:'+digest);
+  if(expected)expect((code.element as HTMLInputElement).value).toBe('apitern-run:'+digest);
 });
 
 it.each(['renamed','deleted','expired','denied'] as const)('V02 keeps the execution snapshot distinct from the current project when %s',async outcome=>{

@@ -286,7 +286,7 @@ describe("personal model selection and native assistance", () => {
 describe("confirmed output and saved report boundaries", () => {
   it("refuses overwriting an external hardlink to a workspace asset after a confirmed complete AI response", async () => {
     const f = await fixture();
-    const asset = join(f.root, "apicc.workspace.yaml");
+    const asset = join(f.root, "apitern.workspace.yaml");
     const before = readFileSync(asset);
     const out = join(f.home, "hardlinked-candidates.yaml");
     linkSync(asset, out);
@@ -301,8 +301,8 @@ describe("confirmed output and saved report boundaries", () => {
   });
   it.each([false, true])("does not overwrite a managed workspace asset even with explicit confirmation and overwrite (alias=%s)", async alias => {
     const f = await fixture();
-    let target = join(f.root, "apicc.workspace.yaml");
-    if (alias) { symlinkSync(f.root, join(f.home, "workspace-alias"), "junction"); target = join(f.home, "workspace-alias", "apicc.workspace.yaml"); }
+    let target = join(f.root, "apitern.workspace.yaml");
+    if (alias) { symlinkSync(f.root, join(f.home, "workspace-alias"), "junction"); target = join(f.home, "workspace-alias", "apitern.workspace.yaml"); }
     const before = digest(f.root);
     await expect(f.run(["suggest-cases", apiPath, "--confirm-send", "--out", target, "--overwrite"])).rejects.toThrow(/工作区|托管资产/);
     expect(digest(f.root)).toBe(before);

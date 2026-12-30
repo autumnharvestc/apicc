@@ -59,7 +59,7 @@ describe("listContractWorkspaceDefinitionFiles", () => {
     const files = listContractWorkspaceDefinitionFiles(workspace);
 
     expect(files).toEqual([
-      "apicc.workspace.yaml",
+      "apitern.workspace.yaml",
       `groups/${ids.group}/group.yaml`,
       `groups/${ids.group}/projects/${ids.project}/project.yaml`,
       `groups/${ids.group}/projects/${ids.project}/collections/${ids.collection}/collection.yaml`,

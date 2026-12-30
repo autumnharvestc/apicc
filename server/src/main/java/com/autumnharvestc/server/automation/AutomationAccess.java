@@ -7,6 +7,7 @@ import com.autumnharvestc.server.auth.AuthFilter;
 import com.autumnharvestc.server.auth.TokenService;
 import com.autumnharvestc.server.auth.UserView;
 import com.autumnharvestc.server.core.ApiException;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.autumnharvestc.server.core.Role;
 import com.autumnharvestc.server.store.*;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,7 +31,7 @@ import static org.springframework.http.HttpStatus.*;
 public class AutomationAccess {
     public static final String PREFIX = "apicc_automation_";
     public static final String ATTR = "apicc.automation";
-    static final String CALL = "X-Apicc-Call";
+    static String callId(HttpServletRequest request) { return ProtocolHeaders.read(request,"Call"); }
     static final Map<String,String> TOOLS = Map.ofEntries(
             Map.entry("capabilities","read"), Map.entry("list-assets","read"), Map.entry("get-asset","read"),
             Map.entry("list-runs","read"), Map.entry("get-run","read"), Map.entry("get-report","read"),
@@ -189,7 +190,7 @@ public class AutomationAccess {
         try {
             var principal=current(g);
             if (g.remote()) {
-                var header=request.getHeader("X-Apicc-Gateway");
+                var header=ProtocolHeaders.read(request,"Gateway");
                 if (gateway.length()<32 || header==null || !MessageDigest.isEqual(gateway.getBytes(StandardCharsets.UTF_8),
                         header.getBytes(StandardCharsets.UTF_8))) throw forbidden();
             }
@@ -209,7 +210,7 @@ public class AutomationAccess {
         if (get && path.equals("/api/v1/automation/identity")) return;
         if (g.remote() && post && path.matches("/api/v1/automation/calls(?:/[0-9a-f-]{36}/finish)?")) return;
         String base="/api/v1/workspaces/"+g.ws()+"/projects/"+g.project()+"/";
-        String tool=g.remote() ? activeTool(g,request.getHeader(CALL)) : null;
+        String tool=g.remote() ? activeTool(g,callId(request)) : null;
         if (tool!=null && !p.tools().contains(tool)) throw forbidden();
         if (get && path.equals(base+"assets") && p.actions().contains("read")) return;
         if (get && path.equals(base+"access") && p.actions().contains("read")) return;

@@ -1,5 +1,6 @@
 import { onlineTreeNodeKey, type OnlineTreeKind, type OnlineTreeNodeDTO } from "../tree-dto.js";
-import type { OnlineTree, OnlineTreeFile } from "./contract.js";
+import type { OnlineTree } from "./contract.js";
+import { selectWorkspaceFile } from "@apitern/core/schema";
 
 // —— onlineTreeToDto（裁定 A：path 清单 → 侧树层级，纯函数）——
 // path 实体化（2026-09-08）：内容 path 首段=项目实体 id（2026-09-09 服务端 BIGINT 化后为数字），
@@ -23,7 +24,7 @@ interface ParsedPath {
 function parseWorkspacePath(path: string): ParsedPath | null {
   const segs = path.split("/");
   // 首段为合法数字 id（且至少两层）即视为项目内文件；裸数字单段不归属（防文件占位目录，
-  // 与服务端 parseProject 同口径）；根级仅 apicc.workspace.yaml（onlineTreeToDto 直取）。
+  // 与服务端 parseProject 同口径）；工作区根配置由 onlineTreeToDto 直取。
   if (segs.length < 2 || !PROJECT_ID_PATTERN.test(segs[0]!)) return null;
   const project = segs[0]!;
   if (segs.length === 2) return segs[1] === "project.yaml" ? { project, kind: "project-config", name: "project.yaml" } : null;
@@ -94,10 +95,8 @@ export function onlineTreeToDto(tree: OnlineTree, workspaceName?: string, groupN
     source: "online", kind: "file", id, key: onlineTreeNodeKey(tree.workspaceId, "file", id), label, children: [],
   });
 
-  // 根配置：apicc.workspace.yaml（工作区级"项目配置"只读叶）
-  if (tree.files.some((f: OnlineTreeFile) => f.path === "apicc.workspace.yaml")) {
-    root.children!.push(leaf("apicc.workspace.yaml", "apicc.workspace.yaml"));
-  }
+  const workspaceFile = selectWorkspaceFile(tree.files.map(file => file.path));
+  if (workspaceFile) root.children!.push(leaf(workspaceFile, workspaceFile));
   const projectRows = new Map(tree.projects.map((p) => [p.id, p]));
   // 分组节点懒建（有项目文件挂入才存在——清单中无项目的组不造空组节点）
   const groupNode = (groupId: string): OnlineTreeNodeDTO | null => {
@@ -118,7 +117,7 @@ export function onlineTreeToDto(tree: OnlineTree, workspaceName?: string, groupN
     project.myRole = projectRow.myRole;
   }
   for (const file of tree.files) {
-    if (file.path === "apicc.workspace.yaml") continue;
+    if (file.path === workspaceFile) continue;
     const parsed = parseWorkspacePath(file.path);
     if (!parsed) continue;
     const projectRow = projectRows.get(parsed.project);

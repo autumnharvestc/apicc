@@ -6,6 +6,7 @@ import { request as httpsRequest } from "node:https";
 import type { ClientRequest } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { SourceHostError } from "./limits.js";
+import { isSourceTokenHeader } from "./materials.js";
 
 export interface GitHttpAdapterOptions {
   readonly repositoryUrl: URL;
@@ -31,6 +32,8 @@ export interface GitHttpAdapter {
 }
 /** Internal fixed-target transport; public SourceHost routing is not connected here. */
 export async function createGitHttpAdapter(options: GitHttpAdapterOptions): Promise<GitHttpAdapter> {
+  const upstreamHeaders = { ...options.headers };
+  if (Object.keys(upstreamHeaders).some(isSourceTokenHeader)) throw new SourceHostError("SYNC_MATERIAL_INVALID");
   const limit = (value: number | undefined, fallback: number, min: number, max: number) => { const chosen = value === undefined ? fallback : value; if (!Number.isInteger(chosen) || chosen < min || chosen > max) throw new SourceHostError("SYNC_HOST_CONFIG_INVALID"); return chosen; };
   const maxHeaderBytes = limit(options.maxHeaderBytes, 8192, 1024, 16384);
   const maxConcurrentRequests = limit(options.maxConcurrentRequests, 1, 1, 4);
@@ -41,6 +44,8 @@ export async function createGitHttpAdapter(options: GitHttpAdapterOptions): Prom
   const own = (socket: Socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); if (closing) socket.destroy(); };
   const server = createServer({ maxHeaderSize: maxHeaderBytes }, (incoming, outgoing) => {
     const deny = (status: number) => { outgoing.writeHead(status, { connection: "close" }); outgoing.end(); incoming.resume(); };
+    // This loopback identity is private to the spawned Git process. Never accept a public alias.
+    if (Object.hasOwn(incoming.headers, "x-apitern-source-token")) { deny(403); return; }
     const supplied = incoming.headers["x-apicc-source-token"];
     const token = typeof supplied === "string" ? Buffer.from(supplied) : Buffer.alloc(0);
     const metadata = incoming.method === "GET" && incoming.url === basePath + "/info/refs?service=git-upload-pack";
@@ -57,7 +62,7 @@ export async function createGitHttpAdapter(options: GitHttpAdapterOptions): Prom
     incoming.on("end", () => {
       if (rejected || outgoing.destroyed) return;
       const target = new URL(options.repositoryUrl.href); target.pathname = basePath + (metadata ? "/info/refs" : "/git-upload-pack"); if (metadata) target.searchParams.set("service", "git-upload-pack");
-      const headers = Object.fromEntries(Object.entries({ ...options.headers, "content-type": rpc ? "application/x-git-upload-pack-request" : undefined, "content-length": String(bytes), "git-protocol": incoming.headers["git-protocol"], host: target.host }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      const headers = Object.fromEntries(Object.entries({ ...upstreamHeaders, "content-type": rpc ? "application/x-git-upload-pack-request" : undefined, "content-length": String(bytes), "git-protocol": incoming.headers["git-protocol"], host: target.host }).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
       const requestOptions: import("node:https").RequestOptions & { autoSelectFamily: boolean } = { ...options.targetTLS, agent: false, autoSelectFamily: false, method: incoming.method, headers, lookup: (_hostname, _lookupOptions, callback) => callback(null, options.address.address, options.address.family) };
       const fail = (error: NodeJS.ErrnoException) => { failureCode ??= /CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY/.test(error.code ?? "") ? "SYNC_TLS_FAILED" : "SYNC_READ_FAILED"; if (!outgoing.headersSent) outgoing.writeHead(502); outgoing.end(); };
       let upstream: ClientRequest;

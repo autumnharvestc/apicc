@@ -47,7 +47,7 @@ it("H01 scopes file diagnostics to their actual owner and preserves workspace-le
     expect(brokenSuite.code).toBe(1);
     expect(brokenSuite.data.items[0].problems[0]).toContain("第 1 项");
     expect(brokenSuite.data.workspaceProblems).toEqual([]);
-    await writeFile(join(root,"apicc.workspace.yaml"),"broken: [PRIVATE_INVALID_MARK");
+    await writeFile(join(root,"apitern.workspace.yaml"),"broken: [PRIVATE_INVALID_MARK");
     const damaged=await command([...src,"--project",ref,"validate"]);
     expect(damaged.code).toBe(1);
     expect(damaged.data.workspaceProblems.length).toBeGreaterThan(0);

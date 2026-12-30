@@ -235,6 +235,7 @@ export * from "./stress/plan.js";
 export * from "./stress/reportV2.js";
 export { StressStatisticsSchema, type StressStatistics } from "./stress/model.js";
 export * from "./testing/model.js";
+export * from "./domain/workspaceMetadata.js";
 export * from "./testing/contractPlan.js";
 export { reviewEditedContract, applyEditedContractChoices } from "./sync/testImpact.js";
 export { graphqlOperationKey, inferGraphqlVariables } from "./contract/graphql.js";

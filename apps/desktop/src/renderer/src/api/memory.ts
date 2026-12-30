@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,6 +12,8 @@ import {
   buildDocumentProjection,
   exportOpenapi,
   createProjectSnapshot,
+  findWorkspaceFile,
+  WORKSPACE_FILE_PATHS,
   reportingUnits,
   getSourceApiRevision,
   StressSafetyError,
@@ -166,8 +168,6 @@ import type {
 } from "../../../shared/types.js";
 import { StressRunResultSchema, createStressRunInvoker, type AnyStressRunOutput, type StressStopInput, type StressProgressDTO } from "../../../shared/types.js";
 
-const WORKSPACE_FILE = "apicc.workspace.yaml";
-
 /**
  * 在线替身种子实体 id（path 实体化 2026-09-08：内容 path 首段=项目实体 id；2026-09-09 服务端
  * BIGINT 化后为数字字符串——树映射 PROJECT_ID_PATTERN 认数字首段；分组为管理面实体、
@@ -180,7 +180,7 @@ export const ONLINE_SEED_PROJECT_ID = "300";
  * 渲染层测试替身：内存数据 + 与主进程 session 相同语义的树构建与落盘时机。
  * 持久化复用 @apitern/core 的 fileStorage（与 session 同一适配器）；内存态是唯一事实源，
  * 落盘只是为 reopen/validate 同语义做的最佳努力。wsOpen 目标目录若没有
- * apicc.workspace.yaml，则回退为直接打开当前内存工作区（路径仅作展示，不迁移落盘根）；
+ * 工作区根配置，则回退为直接打开当前内存工作区（路径仅作展示，不迁移落盘根）；
  * 目录确为工作区时仍从盘加载，保持与 session 一致的重开语义。
  * debugSend 不走真实网络，固定返回成功结果。测试经 options.root 注入工作区目录；
  * 默认每实例独立临时目录，可安全并行。
@@ -193,7 +193,7 @@ type MemoryManagedClient = ProtocolClient & { close(): Promise<void> };
 type OwnedTempRoot = { root: string; readonly pending: Promise<unknown> | null };
 const ownedTempRoots: OwnedTempRoot[] = ((globalThis as { __apiccMemoryTempRoots?: OwnedTempRoot[] }).__apiccMemoryTempRoots ??= []);
 
-export function createMemoryApi(options?: { root?: string; stressClient?: MemoryManagedClient; storage?: StorageAdapter; secretStore?: SecretStore }): ApiccApi & { seedWorkspace(): void; problems: LoadProblem[]; setImportPreviewCandidate(token: string, project: ContractProject): void; importApplyCalls: ReadonlyArray<{ mode: "project"; groupId: string; name: string } | { mode: "module"; projectId: string; name: string }>; designExportCalls: ReadonlyArray<{ file: string; content: string }>; aiSaveConfigCalls: ReadonlyArray<AiSaveConfigInput> } {
+export function createMemoryApi(options?: { root?: string; onlineRootFile?: (typeof WORKSPACE_FILE_PATHS)[number]; stressClient?: MemoryManagedClient; storage?: StorageAdapter; secretStore?: SecretStore }): ApiccApi & { seedWorkspace(): void; problems: LoadProblem[]; setImportPreviewCandidate(token: string, project: ContractProject): void; importApplyCalls: ReadonlyArray<{ mode: "project"; groupId: string; name: string } | { mode: "module"; projectId: string; name: string }>; designExportCalls: ReadonlyArray<{ file: string; content: string }>; aiSaveConfigCalls: ReadonlyArray<AiSaveConfigInput> } {
   // 默认每实例独立临时目录（?? 短路：注入 options.root 时不会创建临时目录），
   // 避免固定共享路径的多实例互相污染与并行测试并发写。
   const owned: OwnedTempRoot | null = options?.root ? null : { root: mkdtempSync(join(tmpdir(), "apicc-memory-")), get pending() { return pendingSeed; } };
@@ -295,7 +295,7 @@ export function createMemoryApi(options?: { root?: string; stressClient?: Memory
     };
     onlineWorkspaces.push(ws);
     const p = ONLINE_SEED_PROJECT_ID;
-    onlineFiles.set("apicc.workspace.yaml", { content: `id: ${ws.id}\nname: ${ws.name}\n`, version: 1 });
+    onlineFiles.set(options?.onlineRootFile ?? WORKSPACE_FILE_PATHS[0], { content: `id: ${ws.id}\nname: ${ws.name}\n`, version: 1 });
     onlineFiles.set(`${p}/project.yaml`, { content: "id: p-online-1\nname: 示例项目\n", version: 1 });
     onlineFiles.set(`${p}/environments/dev.yaml`, { content: "id: env-online-1\nname: dev\nvariables: {}\n", version: 1 });
     onlineFiles.set(`${p}/workflows/示例流/workflow.yaml`, { content: "id: wf-online-1\nname: 示例流\nstatus: draft\nnodes: []\nedges: []\n", version: 1 });
@@ -533,7 +533,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async wsResolveRoot(rootPath: string): Promise<string> {
       if (pendingSeed) await pendingSeed;
-      if (existsSync(join(rootPath, WORKSPACE_FILE))) return session.resolveRoot(rootPath);
+      if (findWorkspaceFile(rootPath)) return session.resolveRoot(rootPath);
       if (session.workspace) return rootPath;
       throw new Error(`工作区目录不可用: ${rootPath}`);
     },
@@ -544,7 +544,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
         workflowEpoch += 1;
         workflowRuns.abortActive();
       };
-      if (existsSync(join(rootPath, WORKSPACE_FILE))) {
+      if (findWorkspaceFile(rootPath)) {
         const view = await session.open(rootPath, async (commit, verifyTarget) => {
           await verifyTarget();
           endOldWorkspace();
@@ -558,7 +558,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       // 目标目录不是工作区：内存有工作区时回退为打开内存态（替身以内存为事实源）；
       // 内存也为空时保留与 session 一致的「缺少工作区文件」错误。
       const workspace = session.workspace;
-      if (!workspace) throw new Error(`工作区根目录缺少 ${WORKSPACE_FILE}: ${rootPath}`);
+      if (!workspace) throw new Error(`工作区根目录缺少 ${WORKSPACE_FILE_PATHS[0]}: ${rootPath}`);
       if (project && !session.locateProject(project)) throw new Error(`目标项目已不存在: ${rootPath}`);
       if (openedRoot === rootPath) return { ...openResult(rootPath), disposition: "reused" };
       endOldWorkspace();

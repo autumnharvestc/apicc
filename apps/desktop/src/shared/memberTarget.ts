@@ -3,7 +3,7 @@ export interface MemberTarget {
   destination:"copy"|"current"; server:string; ownerId:string; workspaceId:string;
   projectId:string; publicationId:string; digest:string;
 }
-const format=/^apicc:\/\/member\/(copy|current)\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([a-f0-9]{64})\?server=([^&#\s]+)$/;
+const format=/^(?:apitern|apicc):\/\/member\/(copy|current)\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([1-9][0-9]{0,18})\/([a-f0-9]{64})\?server=([^&#\s]+)$/;
 export function parseMemberTarget(arg:string):MemberTarget|undefined {
   const match=typeof arg==="string"&&arg.length<=1024&&format.exec(arg);
   if(!match)return;

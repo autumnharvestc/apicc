@@ -363,7 +363,7 @@ function makeDeps() {
     openFails: false,
     open: vi.fn(async (dir: string, isCurrent: () => boolean = () => true) => {
       log.push(`ws.open:${dir}`);
-      if (workspace.openFails) throw new Error(`工作区根目录缺少 apicc.workspace.yaml: ${dir}`);
+      if (workspace.openFails) throw new Error(`工作区根目录缺少 apitern.workspace.yaml: ${dir}`);
       const current = isCurrent();
       openCurrentResults.push(current);
       if (!current) return;
@@ -562,7 +562,7 @@ describe("激活编排（activateTab）", () => {
     await openTab(tabs, LOCAL_REF, P1);
     expect(tabs.offlineTabIds).toEqual(["tab-1"]);
     expect(tabs.activeTabId).toBeNull();
-    expect(tabs.error).toContain("apicc.workspace.yaml");
+    expect(tabs.error).toContain("apitern.workspace.yaml");
   });
 });
 

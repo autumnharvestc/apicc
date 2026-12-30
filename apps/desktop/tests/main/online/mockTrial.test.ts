@@ -13,6 +13,7 @@ it.each(['members','external'] as const)('C09 %s trial reaches only the publishe
     expect(init?.credentials).toBe('omit');
     const headers=new Headers(init?.headers);
     expect(headers.get('X-Apicc-Mock-Key')).toBe(key);
+    expect(headers.get('X-ApiTern-Mock-Key')).toBe(key);
     expect(headers.get('Authorization')).toBe(audience==='members'?'Bearer fixture-identity':null);
     return new Response('release '+key+(audience==='members'?'fixture-identity':''),{status:203});
   });

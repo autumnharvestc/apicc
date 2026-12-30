@@ -5,6 +5,14 @@ import { SourceReadInputSchema } from "@apitern/core/sync";
 import { createHash } from "node:crypto";
 
 describe("URL source host", () => {
+  it.each(["X-Apicc-Source-Token", "x-APITERN-Source-Token"])("never sends an internal Git adapter credential to a source URL (%s)", async name => {
+    await withSourceServer(async f => {
+      await expect(f.read(f.url + "/ok", {}, { httpHeaders: [{ name, value: "synthetic-private" }] }))
+        .rejects.toMatchObject({ code: "SYNC_MATERIAL_INVALID" });
+      expect(f.requests).toHaveLength(0);
+      expect(f.released()).toBe(1);
+    });
+  });
   // These checks catch treating deterministic decoder failures as transient socket failures.
   it.each(["gzip-format", "deflate-format", "br-format", "gzip-checksum", "gzip-truncated"])("does not retry complete HTTP with invalid compressed content %s", async kind => {
     await withSourceServer(async f => {

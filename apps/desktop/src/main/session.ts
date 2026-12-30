@@ -11,9 +11,8 @@ import { stressCallers } from "./removalReferences.js";
 import type { ApiRequestDraftSaveResult, CaseDraftSaveResult, WorkflowSummary } from "../shared/types.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { lstat, mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { applyContainerValue, ContainerSettingsSaveSchema, type ContainerSettingsSave } from "../shared/containerSettings.js";
 import {
   ApiAssetSchema,
@@ -38,6 +37,9 @@ import {
   createProjectAssetContext,
   envChain,
   fileStorage,
+  findWorkspaceFile,
+  isWorkspaceFilePath,
+  WorkspaceFileConflictError,
   readStableContractWorkspace,
   WorkspaceStorageError,
   withWorkspaceSnapshotLock, calculateWorkspaceRevision,
@@ -724,6 +726,14 @@ export function createSession(options: SessionOptions = {}) {
     }
   }
 
+  function workspaceMarker(root: string) {
+    try { return findWorkspaceFile(root); }
+    catch (error) {
+      if (error instanceof WorkspaceFileConflictError) throw localWorkspaceError("workspace-config-conflict", error.message, root);
+      throw localWorkspaceError("workspace-unreadable", `工作区元数据文件不可用: ${root}`, root);
+    }
+  }
+
   async function verifyWorkspaceDirectory(directory: WorkspaceDirectory): Promise<void> {
     const resolved = await resolveWorkspaceDirectory(directory.root).catch(() => null);
     if (!resolved || resolved.root !== directory.root || !sameWorkspaceDirectory(directory, resolved)) {
@@ -732,6 +742,7 @@ export function createSession(options: SessionOptions = {}) {
   }
 
   async function workspaceSaveOptions(current: ActiveSession, deletions: readonly string[]) {
+    workspaceMarker(current.root);
     let expectedRevision = current.revision;
     if (current.partial) {
       const disk = await stableWorkspace(current);
@@ -747,6 +758,7 @@ export function createSession(options: SessionOptions = {}) {
   async function stableWorkspace(current: ActiveSession) {
     const assertDirectory = () => verifyWorkspaceDirectory(current.directory);
     await assertDirectory();
+    workspaceMarker(current.root);
     const state = await (options.readStable ?? readStableContractWorkspace)(current.root, assertDirectory).catch(async (error: unknown) => {
       await assertDirectory();
       throw error;
@@ -790,6 +802,7 @@ export function createSession(options: SessionOptions = {}) {
       if (current.readOnly) throw new WorkspaceStorageError("read-only", "工作区处于只读模式，不能写入");
       await verifyWorkspaceDirectory(current.directory);
       return withWorkspaceSnapshotLock(current.root, async lease => {
+        workspaceMarker(current.root);
         if(!plans)return write(current.root);
         if(!locateProject(plans.scope))throw Error("revision-project-unavailable");
         if(await calculateWorkspaceRevision(current.root)!==current.revision)throw Error("version_conflict");
@@ -860,8 +873,10 @@ export function createSession(options: SessionOptions = {}) {
       if (current.partial) await workspaceSaveOptions(current, []);
       const assertDirectory = () => verifyWorkspaceDirectory(current.directory);
       await assertDirectory();
+      workspaceMarker(current.root);
       const result = await operation(publicView(current), assertDirectory);
       await assertDirectory();
+      workspaceMarker(current.root);
       const loaded = await storage.load(current.root);
       await assertDirectory();
       active = { ...current, partial: undefined, workspace: ContractWorkspaceSchema.parse(loaded.workspace), revision: loaded.revision, problems: clone(loaded.problems), readOnly: loaded.readOnly };
@@ -1074,13 +1089,12 @@ function setContainerOperations(
   async function resolveRoot(dir: string): Promise<string> {
     const directory = await resolveTargetDirectory(dir);
     assertKnownDirectory(directory);
+    if (!workspaceMarker(directory.root)) throw localWorkspaceError("workspace-unreadable", `工作区元数据文件不可用: ${directory.root}`, directory.root);
     const current = active;
     if (current && sameWorkspaceDirectory(current.directory, directory)) {
       await verifyWorkspaceDirectory(current.directory);
       return current.root;
     }
-    const metadata = await lstat(join(directory.root, "apicc.workspace.yaml")).catch(() => null);
-    if (!metadata?.isFile()) throw localWorkspaceError("workspace-unreadable", `工作区元数据文件不可用: ${directory.root}`, directory.root);
     assertKnownDirectory(directory);
     knownDirectories.set(directory.root, directory);
     return directory.root;
@@ -1091,6 +1105,7 @@ function setContainerOperations(
       const directory = await resolveTargetDirectory(dir);
       const { root } = directory;
       assertKnownDirectory(directory);
+      workspaceMarker(root);
       if (active && sameWorkspaceDirectory(active.directory, directory)) {
         if (project && !findProject(active.workspace, project)) throw localWorkspaceError("project-missing", `目标项目已不存在: ${root}`, root);
         await verifyWorkspaceDirectory(active.directory);
@@ -1102,7 +1117,7 @@ function setContainerOperations(
       // Core returns an empty read-only view when it cannot read workspace metadata.
       // Asset-level diagnostics still allow opening a real read-only workspace.
       if (loaded.readOnly && workspace.name === "" && workspace.groups.length === 0) {
-        const problem = loaded.problems.find((item) => item.file === "apicc.workspace.yaml");
+        const problem = loaded.problems.find((item) => isWorkspaceFilePath(item.file));
         if (problem) throw localWorkspaceError("workspace-unreadable", `无法读取工作区 ${root}: ${problem.message}`, root);
       }
       if (project && !findProject(workspace, project)) throw localWorkspaceError("project-missing", `目标项目已不存在: ${root}`, root);
@@ -1136,7 +1151,7 @@ function setContainerOperations(
       const directory = await resolveTargetDirectory(path);
       const { root } = directory;
       assertKnownDirectory(directory);
-      if (existsSync(resolve(root, "apicc.workspace.yaml"))) throw new Error("目录已是工作区");
+      if (workspaceMarker(root)) throw new Error("目录已是工作区");
       const workspace = ContractWorkspaceSchema.parse({
         formatVersion: 1,
         id: newId("workspace"),

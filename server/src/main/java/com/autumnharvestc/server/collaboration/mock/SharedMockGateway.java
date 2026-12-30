@@ -3,6 +3,7 @@ package com.autumnharvestc.server.collaboration.mock;
 import com.autumnharvestc.server.collaboration.grants.GrantService;
 import com.autumnharvestc.server.collaboration.policy.PolicyReadView;
 import com.autumnharvestc.server.collaboration.runtime.CollaborationRuntimeClient;
+import com.autumnharvestc.server.core.ProtocolHeaders;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
@@ -41,7 +42,7 @@ public class SharedMockGateway {
                 for(var entry:headers.entrySet()){
                     String key=entry.getKey().toLowerCase(java.util.Locale.ROOT),value=entry.getValue();
                     if(!key.matches("[a-z0-9_-]{1,64}") || key.matches(".*(authorization|cookie|token|secret|key|password).*")
-                            || key.startsWith("x-apicc-") || strings(policy,EXTRA_SENSITIVE_HEADERS).stream().anyMatch(key::equalsIgnoreCase)
+                            || ProtocolHeaders.reserved(key) || strings(policy,EXTRA_SENSITIVE_HEADERS).stream().anyMatch(key::equalsIgnoreCase)
                             || value==null || value.length()>256 || value.contains("\r") || value.contains("\n"))throw invalidTarget();
                     fields.put(key,value);
                 }
@@ -84,7 +85,7 @@ public class SharedMockGateway {
         var input=payload.putObject("input").put("method",exchange.getRequestMethod()).put("target",target);
         var headers=input.putObject("headers");exchange.getRequestHeaders().forEach((name,values)->{
             String lower=name.toLowerCase(java.util.Locale.ROOT);
-            if(!java.util.Set.of("authorization","cookie","proxy-authorization").contains(lower)&&!lower.startsWith("x-apicc-")&&strings(policy,EXTRA_SENSITIVE_HEADERS).stream().noneMatch(lower::equalsIgnoreCase))headers.put(lower,String.join(",",values));
+            if(!java.util.Set.of("authorization","cookie","proxy-authorization").contains(lower)&&!ProtocolHeaders.reserved(lower)&&strings(policy,EXTRA_SENSITIVE_HEADERS).stream().noneMatch(lower::equalsIgnoreCase))headers.put(lower,String.join(",",values));
         });
         var body=input.putArray("body");long maximum=number(policy,MAX_MOCK_REQUEST_BYTES),received=exchange.getRequestHeaders().entrySet().stream().mapToLong(field->field.getKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length+field.getValue().stream().mapToLong(value->value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).sum()).sum();byte[] buffer=new byte[8192];int count;
         if(received>maximum)throw requestSize();
@@ -92,7 +93,15 @@ public class SharedMockGateway {
         var output=runtime.call("respond-mock",payload,deadline,Math.toIntExact(number(policy,RPC_MAX_MESSAGE_BYTES)));
         matched=output;
         long responseBytes=output.path("body").size()+output.path("mediaType").asText().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        for(var iterator=output.path("headers").fields();iterator.hasNext();){var field=iterator.next();String name=field.getKey().toLowerCase(java.util.Locale.ROOT);if(java.util.Set.of("set-cookie","location","connection","keep-alive","proxy-authenticate","proxy-authorization","te","trailer","transfer-encoding","upgrade","content-length","content-security-policy","strict-transport-security","x-frame-options","x-content-type-options","referrer-policy","permissions-policy").contains(name)||name.startsWith("access-control-")||name.startsWith("cross-origin-"))throw new com.autumnharvestc.server.core.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"mock_response_header_forbidden","Mock 响应包含禁止覆盖的平台控制头");responseBytes+=field.getKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length+field.getValue().asText().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;}
+        for(var iterator=output.path("headers").fields();iterator.hasNext();){
+            var field=iterator.next();String name=field.getKey().toLowerCase(java.util.Locale.ROOT);
+            if(ProtocolHeaders.reserved(name)||name.startsWith("access-control-")||name.startsWith("cross-origin-")
+                    ||java.util.Set.of("set-cookie","location","connection","keep-alive","proxy-authenticate","proxy-authorization",
+                        "te","trailer","transfer-encoding","upgrade","content-length","content-security-policy","strict-transport-security",
+                        "x-frame-options","x-content-type-options","referrer-policy","permissions-policy").contains(name))
+                throw new com.autumnharvestc.server.core.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"mock_response_header_forbidden","Mock 响应包含禁止覆盖的平台控制头");
+            responseBytes+=field.getKey().getBytes(java.nio.charset.StandardCharsets.UTF_8).length+field.getValue().asText().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        }
         if(responseBytes>number(policy,MAX_MOCK_RESPONSE_BYTES))throw new com.autumnharvestc.server.core.ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,"mock_response_size_limit","固定 Mock 响应超过当前响应字节上限");
         output.path("headers").fields().forEachRemaining(field->exchange.getResponseHeaders().set(field.getKey(),field.getValue().asText()));
         exchange.getResponseHeaders().set("Content-Type",output.path("mediaType").asText());byte[] bytes=new byte[output.path("body").size()];for(int i=0;i<bytes.length;i++)bytes[i]=(byte)output.path("body").get(i).asInt();

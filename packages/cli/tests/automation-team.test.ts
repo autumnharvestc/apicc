@@ -270,6 +270,9 @@ it("E06 shared mock preview uses the saved project, disabled copies cannot be ca
   const p=await run("mock-state",action);
   expect(await run("mock-state",{...action,confirmation:p.confirmation})).toMatchObject({enabled:true});
   await expect(run("mock-trial",{publicationId:"44",method:"GET",path:"/orders"})).rejects.toThrow("mock-disabled");
+  for (const name of ["x-ApITern-Call", "X-Apicc-Call"]) {
+    await expect(run("mock-trial",{publicationId:"44",method:"GET",path:"/orders",headers:{[name]:"synthetic"}})).rejects.toThrow("mock-invalid");
+  }
   await expect(run("mock-trial",{publicationId:"44",method:"GET",path:"https://upstream.invalid/"})).rejects.toThrow();
   expect(calls.some(c=>c.path.endsWith("/trial"))).toBe(false);
 });

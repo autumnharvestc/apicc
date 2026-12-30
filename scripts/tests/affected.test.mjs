@@ -47,6 +47,30 @@ test('CI131 regression: a test-only edit selects itself and BOTH desktop type ch
   assert.ok(!jobs.some(c => /pnpm -r|test-all|pre-push-ci/.test(c)));
 });
 
+for (const [source, label, expected] of [
+  ['protocol/controlHeaders', '双名称控制头与外部边界', [
+    'server/src/test/java/com/autumnharvestc/server/auth/IdentitySessionTest.java',
+    'server/src/test/java/com/autumnharvestc/server/auth/IdentityUnlinkTest.java',
+    'apps/collaboration-runtime/tests/server.test.ts', 'packages/execution/tests/sourceHost/gitHttps.test.ts',
+    'packages/cli/tests/automation-remote.test.ts', 'apps/desktop/tests/main/online/mockTrial.test.ts',
+  ]],
+  ['domain/workspaceMetadata', '双名称工作区根与原位写入', [
+    'server/src/test/java/com/autumnharvestc/server/content/ContentApiContractTest.java',
+    'packages/cli/tests/workspace-paths.test.ts', 'apps/desktop/tests/main/online/migrate.test.ts',
+    'apps/desktop/tests/renderer/stores/online-workspace.test.ts',
+    'apps/desktop/tests/renderer/components/onlineWorkspace.test.ts',
+  ]],
+]) {
+  test('rename boundary selects cross-process checks from only ' + source, () => {
+    const path = 'packages/core/src/' + source + '.ts';
+    assert.ok(files.includes(path));
+    const single = analyze([path]);
+    for (const file of [...expected, 'apps/desktop/tests/renderer/api/bundle-isolation.test.ts']) {
+      assert.ok(single.tests[file]?.some(reason => reason.includes(label) && reason.includes(path)), path + ' → ' + file);
+    }
+  });
+}
+
 test('source-only edit reaches local and online panels and tests through Vue imports and business rules', () => {
   const p = analyze([origin]);
   assert.match(p.tests[transfer].join(' '), /依赖/);

@@ -11,9 +11,17 @@
  * 分批（chunk）对齐契约 ≤200/批上限。
  */
 import type { OnlineTreeFile, OnlineTreeProject } from "./contract.js";
+import { selectWorkspaceFile } from "@apitern/core/schema";
 
 /** 本地文件行（scan 产物：/ 相对路径 + sha-256 hex + utf8 内容，结构对齐 main scanDirFiles）。 */
 export interface LocalFileRow { path: string; hash: string; content: string }
+
+/** Each existing side keeps its own name. An empty destination restores the source verbatim. */
+export function migrationWorkspacePaths(localFiles: readonly LocalFileRow[], serverFiles: readonly OnlineTreeFile[]) {
+  const local = selectWorkspaceFile(localFiles.map(file => file.path));
+  const server = selectWorkspaceFile(serverFiles.map(file => file.path));
+  return { local: local ?? server, server: server ?? local };
+}
 
 // —— 迁移映射桥换算（计划 C 任务 2）：本地名称树 ↔ 服务端实体寻址，纯函数（渲染层可引入）——
 
@@ -22,7 +30,7 @@ export interface ProjectDirRef { group: string; project: string }
 
 /**
  * 本地名称路径的项目前缀解析：`groups/<组>/projects/<名>/...` → 目录二元组 + 项目内相对路径；
- * 非项目内路径（根级 apicc.workspace.yaml、groups/ 下散文件）→ null。
+ * 非项目内路径（工作区根配置、groups/ 下散文件）→ null。
  */
 export function parseProjectPrefix(path: string): { dir: ProjectDirRef; rest: string } | null {
   const match = /^groups\/([^/]+)\/projects\/([^/]+)\/(.+)$/.exec(path);
@@ -32,7 +40,7 @@ export function parseProjectPrefix(path: string): { dir: ProjectDirRef; rest: st
 
 /**
  * push 换算：本地名称路径 → `<projectId>/<项目内相对路径>`（服务端实体寻址）；
- * 非项目内路径返回 null（根级文件不过映射、原样直推）。
+ * 非项目内路径返回 null。调用方只允许已识别的工作区根配置绕过项目映射。
  */
 export function toEntityPath(localPath: string, projectId: string): string | null {
   const parsed = parseProjectPrefix(localPath);
@@ -88,22 +96,49 @@ export interface PullPlan {
   details: Array<{ path: string; action: PullFileAction }>;
 }
 
+// Check the entire destination before chunking. Reject aliases on all hosts
+// so a migration remains safe when the same workspace is opened on Windows.
+export function checkMigrationTargets(paths: readonly string[], existing: readonly string[] = []): void {
+  const files = new Map<string, string>();
+  const dirs = new Map<string, string>();
+  const pending = new Set<string>();
+  function reserve(path: string, write: boolean) {
+    const conflict = () => { throw new Error("迁移目标路径冲突，请先处理重名文件或目录：" + path); };
+    const key = path.toLowerCase();
+    if (dirs.has(key) || (files.has(key) && files.get(key) !== path) || (write && pending.has(key))) conflict();
+    let parent = "";
+    for (const part of path.split("/").slice(0, -1)) {
+      parent = parent ? parent + "/" + part : part;
+      const normalized = parent.toLowerCase();
+      if (files.has(normalized) || (dirs.has(normalized) && dirs.get(normalized) !== parent)) conflict();
+      dirs.set(normalized, parent);
+    }
+    files.set(key, path);
+    if (write) pending.add(key);
+  }
+  for (const path of existing) reserve(path, false);
+  for (const path of paths) reserve(path, true);
+}
+
 export function planPull(serverFiles: readonly OnlineTreeFile[], localFiles: readonly LocalFileRow[]): PullPlan {
+  const roots = migrationWorkspacePaths(localFiles, serverFiles);
   const localByPath = new Map(localFiles.map((f) => [f.path, f.hash]));
   const toFetch: string[] = [];
   const details: PullPlan["details"] = [];
   for (const file of serverFiles) {
-    const localHash = localByPath.get(file.path);
+    const path = file.path === roots.server ? roots.local! : file.path;
+    const localHash = localByPath.get(path);
     if (localHash === undefined) {
       toFetch.push(file.path);
-      details.push({ path: file.path, action: "pulled" });
+      details.push({ path, action: "pulled" });
     } else if (localHash !== file.hash) {
       toFetch.push(file.path);
-      details.push({ path: file.path, action: "updated" });
+      details.push({ path, action: "updated" });
     } else {
-      details.push({ path: file.path, action: "skipped" });
+      details.push({ path, action: "skipped" });
     }
   }
+  checkMigrationTargets(details.map(row => row.path), localFiles.map(file => file.path));
   return { toFetch, details };
 }
 
@@ -115,17 +150,19 @@ export interface PushPlan {
 }
 
 export function planPush(localFiles: readonly LocalFileRow[], serverFiles: readonly OnlineTreeFile[]): PushPlan {
+  const roots = migrationWorkspacePaths(localFiles, serverFiles);
   const serverByPath = new Map(serverFiles.map((f) => [f.path, f]));
   const entries: PushPlan["entries"] = [];
   const skipped: string[] = [];
   for (const file of localFiles) {
-    const remote = serverByPath.get(file.path);
+    const path = file.path === roots.local ? roots.server! : file.path;
+    const remote = serverByPath.get(path);
     if (!remote) {
-      entries.push({ path: file.path, content: file.content, baseVersion: 0 });
+      entries.push({ path, content: file.content, baseVersion: 0 });
     } else if (remote.hash !== file.hash) {
-      entries.push({ path: file.path, content: file.content, baseVersion: remote.version });
+      entries.push({ path, content: file.content, baseVersion: remote.version });
     } else {
-      skipped.push(file.path);
+      skipped.push(path);
     }
   }
   return { entries, skipped };

@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
@@ -12,6 +13,44 @@ const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: 
 const globals = { variables: { tenant: "main" }, query: [], headers: [], cookies: [], body: [] };
 
 describe("explicit disk refresh IPC", () => {
+  it("creates the new marker, reopens a legacy checkout in place and rejects conflicts before reuse or save", async () => {
+    const temporary = await makeTempRoot("apitern-workspace-root-");
+    const root = temporary.path;
+    const current = join(root, "apitern.workspace.yaml"), legacy = join(root, "apicc.workspace.yaml");
+    try {
+      const created = await createSession().create(root, "API");
+      expect(existsSync(current)).toBe(true);
+      expect(existsSync(legacy)).toBe(false);
+      expect((await createSession().open(root)).workspace.id).toBe(created.workspace.id);
+      await rename(current, legacy);
+      const session = createSession();
+      const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
+      expect(await session.resolveRoot(root)).toBe(created.root);
+      expect((await session.open(root)).workspace.id).toBe(created.workspace.id);
+      expect((await session.open(join(root, "."))).disposition).toBe("reused");
+      const group = await session.createGroup({ workspaceId: created.workspace.id }, "saved");
+      const bytes = await readFile(legacy, "utf8");
+      expect(bytes).toContain(group.id);
+      expect(existsSync(current)).toBe(false);
+      await expect(session.create(root, "duplicate")).rejects.toThrow(/已是工作区/);
+      await writeFile(current, bytes);
+      for (const channel of [IpcChannel.WsOpen, IpcChannel.WsResolveRoot, IpcChannel.WsRefresh] as const) {
+        const input = channel === IpcChannel.WsRefresh ? { root, workspaceId: created.workspace.id } : root;
+        expect(await deps.handleTransport(channel, {}, input)).toMatchObject({ reason: "workspace-config-conflict", root });
+      }
+      await expect(session.createGroup({ workspaceId: created.workspace.id }, "blocked")).rejects.toThrow();
+      let writes = 0;
+      await expect(session.writeWorkspaceSidecar(() => ++writes)).rejects.toThrow(/配置冲突/);
+      await expect(session.runSyncContext(session.captureDraftWriteContext(), async () => ++writes)).rejects.toThrow(/配置冲突/);
+      expect(writes).toBe(0);
+      await expect(createSession().open(root)).rejects.toThrow(/配置冲突/);
+      await expect(createSession().create(root, "duplicate")).rejects.toThrow(/配置冲突/);
+      expect(await readFile(legacy, "utf8")).toBe(bytes);
+      expect(await readFile(current, "utf8")).toBe(bytes);
+      expect(session.workspace?.groups.map(item => item.name)).toEqual(["默认分组", "saved"]);
+    } finally { await temporary.dispose(); }
+  });
+
   it("returns the committed workspace revision on every created and reused tree", async () => {
     const temporary = await makeTempRoot("apicc-tree-revision-");
     const session = createSession();
@@ -91,7 +130,7 @@ describe("explicit disk refresh IPC", () => {
       const workspace = makeWorkspace();
       await persistWorkspace(temporary.path, workspace);
       const opened = await deps.handle(IpcChannel.WsOpen, {}, temporary.path);
-      const metadataPath = join(opened.root, "apicc.workspace.yaml");
+      const metadataPath = join(opened.root, "apitern.workspace.yaml");
       const originalMetadata = await readFile(metadataPath, "utf8");
       await writeFile(metadataPath, "invalid: [");
       const input = { root: opened.root, workspaceId: workspace.id };

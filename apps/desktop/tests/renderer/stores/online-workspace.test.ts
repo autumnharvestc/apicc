@@ -7,7 +7,7 @@
 // 切换、编辑缓冲按工作区隔离（切工作区草稿零丢失）、open 失败不抢活跃、closeWorkspace(id)
 // 出表、logout 全清。裁定 E 互斥退役：本地/在线并存驻留。
 import { describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/src/api/memory.js";
@@ -20,6 +20,8 @@ import { workspaceFixture } from "../../../../../packages/core/tests/helpers/con
 import type { OnlineProjectView } from "../../../src/shared/online/execution.js";
 
 const SERVER = "http://127.0.0.1:8080";
+const ROOT_FILE = "apitern.workspace.yaml";
+const LEGACY_ROOT_FILE = "apicc.workspace.yaml";
 // path 实体化（2026-09-08）：种子内容 path 首段=项目实体 UUID（memory 替身种子常量防漂移）
 const API_PATH = `${ONLINE_SEED_PROJECT_ID}/collections/示例集合/apis/示例接口/api.yaml`;
 const VALID_API_YAML = [
@@ -65,8 +67,8 @@ function memStorage(): Storage {
   } as Storage;
 }
 
-async function setup() {
-  const api = createMemoryApi();
+async function setup(options?: Parameters<typeof createMemoryApi>[0]) {
+  const api = createMemoryApi(options);
   const store = createOnlineStore({ api, storage: memStorage() });
   store.addProfile(SERVER, "甲");
   await store.login("alice", "password8");
@@ -74,8 +76,8 @@ async function setup() {
   return { api, store };
 }
 
-async function opened() {
-  const ctx = await setup();
+async function opened(options?: Parameters<typeof createMemoryApi>[0]) {
+  const ctx = await setup(options);
   await ctx.store.openWorkspace(ctx.store.workspaces[0]!);
   return ctx;
 }
@@ -194,8 +196,8 @@ describe("打开/关闭在线工作区（计划 C 任务 2：会话表语义）"
 
   it("closeWorkspace：清活跃会话态 + 树 + 编辑缓冲 + 冲突（兼容面归零，裁定 E 会话清理口径保留）", async () => {
     const { store } = await opened();
-    await store.selectNode("file", "apicc.workspace.yaml");
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    await store.selectNode("file", ROOT_FILE);
+    expect(store.editorPath).toBe(ROOT_FILE);
     await store.closeWorkspace();
     expect(store.activeWorkspace).toBeNull();
     expect(store.onlineTree).toBeNull();
@@ -299,12 +301,12 @@ describe("编辑缓冲按工作区隔离（计划 C 任务 2：缓冲随会话�
     store.editorApi!.contract.metadata.name = "ws1 草稿";
     const second = await createSecondWorkspace(api);
     await store.openWorkspace(second);
-    await store.selectNode("file", "apicc.workspace.yaml");
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    await store.selectNode("file", ROOT_FILE);
+    expect(store.editorPath).toBe(ROOT_FILE);
     // 关非活跃 ws-1：其草稿随出表丢弃，活跃 ws-2 缓冲在
     await store.closeWorkspace(first.id);
     expect(store.sessions[first.id]).toBeUndefined();
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    expect(store.editorPath).toBe(ROOT_FILE);
     // 关活跃 ws-2（无参）：兼容面归零，表空
     await store.closeWorkspace();
     expect(store.activeWorkspaceId).toBeNull();
@@ -422,13 +424,13 @@ describe("同工作区双项目编辑缓冲（计划 C 任务 4：按 editorPath
 
   it("拉取失败/文件缺失：不驻留空槽（重试可重拉），活跃指针复位（编辑区空白）", async () => {
     const { store, wsId } = await openedTwoProjects();
-    await store.selectNode("file", "apicc.workspace.yaml");
+    await store.selectNode("file", ROOT_FILE);
     await store.selectNode("api", `${PID2}/不存在/api.yaml`);
     expect(store.error).toContain("文件不在可见清单中");
     const session = store.sessions[wsId]!;
     expect(session.buffers[`${PID2}/不存在/api.yaml`]).toBeUndefined(); // 空槽即弃
     expect(session.activeEditorPath).toBeNull(); // 编辑区空白（旧清场 UX 保留）
-    expect(session.buffers["apicc.workspace.yaml"]).toBeDefined(); // 原槽驻留
+    expect(session.buffers[ROOT_FILE]).toBeDefined(); // 原槽驻留
   });
 
   it("clearEditor 显式清场（任务 4 范围控制保留）：清空活跃会话整张缓冲表 + 指针；selectNode 不再走全清", async () => {
@@ -449,20 +451,20 @@ describe("同工作区双项目编辑缓冲（计划 C 任务 4：按 editorPath
     store.editorApi!.contract.metadata.name = "甲项目草稿";
     await store.selectNode("api", PATH2);
     store.editorApi!.contract.metadata.name = "乙项目草稿";
-    await store.selectNode("file", "apicc.workspace.yaml");
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    await store.selectNode("file", ROOT_FILE);
+    expect(store.editorPath).toBe(ROOT_FILE);
     // 驱逐乙项目（999）：乙槽清除；甲槽与根级配置叶驻留；活跃（根级叶）不动
     store.evictProjectBuffers(wsId, PID2);
     const session = store.sessions[wsId]!;
-    expect(Object.keys(session.buffers).sort()).toEqual([API_PATH, "apicc.workspace.yaml"].sort());
-    expect(session.activeEditorPath).toBe("apicc.workspace.yaml");
+    expect(Object.keys(session.buffers).sort()).toEqual([API_PATH, ROOT_FILE].sort());
+    expect(session.activeEditorPath).toBe(ROOT_FILE);
     // 驱逐甲项目：甲槽清除，根级叶驻留（无 <projectId>/ 前缀不受任何项目驱逐牵连）
     store.evictProjectBuffers(wsId, ONLINE_SEED_PROJECT_ID);
-    expect(Object.keys(session.buffers)).toEqual(["apicc.workspace.yaml"]);
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    expect(Object.keys(session.buffers)).toEqual([ROOT_FILE]);
+    expect(store.editorPath).toBe(ROOT_FILE);
     // 无匹配前缀：no-op 不抛
     store.evictProjectBuffers(wsId, "无此项目");
-    expect(store.editorPath).toBe("apicc.workspace.yaml");
+    expect(store.editorPath).toBe(ROOT_FILE);
     // 活跃槽被逐：指针复位 null（编辑区空白），缓冲表随会话继续驻留
     await store.selectNode("api", API_PATH);
     expect(store.editorPath).toBe(API_PATH);
@@ -563,14 +565,17 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
     ];
     expect(store.canEdit(pidPath)).toBe(true);
     expect(store.canEdit(`102/collections/c/apis/a/api.yaml`)).toBe(false);
-    // 工作区配置叶（apicc.workspace.yaml）：不受项目 ACL 影响；对齐服务端 ADMIN+ 守卫
+    // 工作区配置叶（新旧名称）：不受项目 ACL 影响；对齐服务端 ADMIN+ 守卫
     // （计划 C 任务 4 / B-任务 7 遗留④）：仅 ADMIN/OWNER 可编辑，EDITOR 也只读
     activeSession().projects = [{ id: pid, name: "示例项目", myRole: "VIEWER" }];
-    expect(store.canEdit("apicc.workspace.yaml")).toBe(true); // 默认 OWNER
+    expect(store.canEdit(LEGACY_ROOT_FILE)).toBe(true); // 默认 OWNER
+    expect(store.canEdit(ROOT_FILE)).toBe(true);
     activeSession().workspace.myRole = "ADMIN";
-    expect(store.canEdit("apicc.workspace.yaml")).toBe(true);
+    expect(store.canEdit(LEGACY_ROOT_FILE)).toBe(true);
+    expect(store.canEdit(ROOT_FILE)).toBe(true);
     activeSession().workspace.myRole = "EDITOR";
-    expect(store.canEdit("apicc.workspace.yaml")).toBe(false); // 收紧：EDITOR 推送服务端 403
+    expect(store.canEdit(LEGACY_ROOT_FILE)).toBe(false); // 收紧：EDITOR 推送服务端 403
+    expect(store.canEdit(ROOT_FILE)).toBe(false);
     // 收紧只影响配置叶：EDITOR 工作区角色下项目内 api 叶仍按项目 ACL 放行
     activeSession().projects = [{ id: pid, name: "示例项目", myRole: "EDITOR" }];
     expect(store.canEdit(pidPath)).toBe(true);
@@ -578,7 +583,8 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
     activeSession().workspace.myRole = "VIEWER";
     expect(store.canEdit(pidPath)).toBe(true);
     expect(store.canEdit("999/collections/c/apis/a/api.yaml")).toBe(false);
-    expect(store.canEdit("apicc.workspace.yaml")).toBe(false);
+    expect(store.canEdit(LEGACY_ROOT_FILE)).toBe(false);
+    expect(store.canEdit(ROOT_FILE)).toBe(false);
     expect(store.canEdit(null)).toBe(false);
   });
 
@@ -702,7 +708,7 @@ describe("在线接口编辑（步骤 1①②：VIEWER 只读 vs EDITOR 可编�
 
   it("selectNode file（只读配置叶）：原文进 editorRaw，无编辑缓冲", async () => {
     const { store } = await opened();
-    await store.selectNode("file", "apicc.workspace.yaml");
+    await store.selectNode("file", ROOT_FILE);
     expect(store.editorKind).toBe("file");
     expect(store.editorApi).toBeNull();
     expect(store.editorRaw).toContain("ws-online-1");
@@ -730,7 +736,7 @@ describe("迁移-拉取（步骤 1③ + 计划 C 任务 2：实体路径还原�
       expect(result.skipped).toBe(0);
       expect(writes).toHaveLength(1); // 单批（≤200）
       expect(writes[0]!.sort()).toEqual([
-        "apicc.workspace.yaml",
+        ROOT_FILE,
         "groups/示例分组/projects/示例项目/collections/示例集合/apis/示例接口/api.yaml",
         "groups/示例分组/projects/示例项目/collections/示例集合/collection.yaml",
         "groups/示例分组/projects/示例项目/environments/dev.yaml",
@@ -738,7 +744,7 @@ describe("迁移-拉取（步骤 1③ + 计划 C 任务 2：实体路径还原�
         "groups/示例分组/projects/示例项目/workflows/示例流/workflow.yaml",
       ]);
       // 落盘内容按本地名称路径可读回
-      expect(readFileSync(join(dir, "apicc.workspace.yaml"), "utf8")).toContain("ws-online-1");
+      expect(readFileSync(join(dir, ROOT_FILE), "utf8")).toContain("ws-online-1");
       expect(
         readFileSync(join(dir, "groups", "示例分组", "projects", "示例项目", "collections", "示例集合", "apis", "示例接口", "api.yaml"), "utf8"),
       ).toContain("api-online-1");
@@ -762,16 +768,60 @@ describe("迁移-拉取（步骤 1③ + 计划 C 任务 2：实体路径还原�
       expect(store.error).toBeNull();
       const result = store.migrationResult!;
       expect(result.pulled).toBe(6); // 孤儿仍落盘（退化为实体路径），不算失败
-      const projectRows = result.details.filter((d) => d.path !== "apicc.workspace.yaml");
+      const projectRows = result.details.filter((d) => d.path !== ROOT_FILE);
       expect(projectRows.length).toBe(5);
       expect(projectRows.every((d) => d.path.startsWith(`${ONLINE_SEED_PROJECT_ID}/`))).toBe(true);
       expect(projectRows.every((d) => d.note !== undefined)).toBe(true); // details 标注退化
-      expect(result.details.find((d) => d.path === "apicc.workspace.yaml")!.note).toBeUndefined(); // 根级文件非孤儿
+      expect(result.details.find((d) => d.path === ROOT_FILE)!.note).toBeUndefined(); // 根级文件非孤儿
       // 落盘退化为 <projectId>/... 原样
       expect(existsSync(join(dir, ...`${ONLINE_SEED_PROJECT_ID}/project.yaml`.split("/")))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it.each(["additional","repeat"])("拒绝迁移响应的非预期项 %s，零落盘", async mode=>{
+    const {api,store}=await opened();
+    const read=api.onlineFilesGet.bind(api);
+    api.onlineFilesGet=async request=>{
+      const result=await read(request);
+      const first=result.files[0]!;
+      return {...result,files:[...result.files,{...first,path:mode==="repeat"?first.path:"extra.yml"}]};
+    };
+    const write=vi.spyOn(api,"onlineMigrateWrite");
+    const root=mkdtempSync(join(tmpdir(),"apitern-unexpected-"));
+    try {
+      await store.migratePull(root);
+      expect(write).not.toHaveBeenCalled();
+      expect(store.error).toMatch(/不匹配/);
+    } finally {rmSync(root,{recursive:true,force:true});}
+  });
+
+  it.each(["a.yaml", "A.yaml/data.json"])("拉取第 201 个路径 %s 与首行冲突时不取数、不落盘",async last=>{
+    const {api,store}=await opened();
+    const tree=await api.onlineTreeGet(store.activeWorkspace!.id);
+    const paths=["A.yaml",...Array.from({length:199},(_,i)=>i+".json"),last];
+    api.onlineTreeGet=async()=>({...tree,files:paths.map(name=>({path:ONLINE_SEED_PROJECT_ID+"/"+name,hash:"h1",version:1,size:1}))});
+    const get=vi.spyOn(api,"onlineFilesGet"),write=vi.spyOn(api,"onlineMigrateWrite");
+    const root=mkdtempSync(join(tmpdir(),"apitern-201-"));
+    try {
+      await store.migratePull(root);
+      expect(get).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(store.error).toMatch(/路径冲突/);
+    } finally { rmSync(root,{recursive:true,force:true}); }
+  });
+
+  it("推送只发根配置与映射成功的项目文件，根目录散文件不外发",async()=>{
+    const {api,store}=await opened();
+    const root=mkdtempSync(join(tmpdir(),"apitern-private-"));
+    const send=vi.spyOn(api,"onlineFilesBatch");
+    try {
+      writeFileSync(join(root,"private.txt"),"not-a-project-file");
+      await store.migratePush(root);
+      expect(send).not.toHaveBeenCalled();
+      expect(store.migrationResult?.failed).toBe(1);
+    } finally { rmSync(root,{recursive:true,force:true}); }
   });
 
   it("拉取：同组同名项目并存（两实体还原同一路径）→ 先行者正常 pulled，后行者 failed+冲突注记，落盘为先行者内容", async () => {
@@ -852,16 +902,24 @@ describe("迁移-拉取（步骤 1③ + 计划 C 任务 2：实体路径还原�
       await gate;
       return { files: [{ path: "a.yaml", hash: "h", content: "a", projectDir: null }] };
     };
-    const first = store.migratePull(join(tmpdir(), "apicc-pull-guard"));
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(store.migrating).toBe(true);
-    const second = store.migratePull(join(tmpdir(), "apicc-pull-guard"));
-    await second; // 立即返回（不启动）
-    expect(scans).toBe(1);
-    release();
-    await first;
-    expect(store.migrating).toBe(false);
-    expect(store.error).toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), "apitern-pull-guard-"));
+    const first = store.migratePull(dir);
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(store.migrating).toBe(true);
+      await store.migratePull(dir); // 立即返回（不启动）
+      expect(scans).toBe(1);
+      release();
+      await first;
+      expect(store.migrating).toBe(false);
+      expect(store.error).toBeNull();
+      expect(existsSync(join(dir, ROOT_FILE))).toBe(true);
+      expect(existsSync(join(dir, LEGACY_ROOT_FILE))).toBe(false);
+    } finally {
+      release();
+      await first;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("拉取失败（目录不存在）→ error 通道、migrating 复位、无结果", async () => {
@@ -874,9 +932,53 @@ describe("迁移-拉取（步骤 1③ + 计划 C 任务 2：实体路径还原�
 });
 
 describe("迁移-推送（步骤 1④ + 计划 C 任务 2：映射桥换算 <projectId>/... + 差异 batch + 冲突默认跳过列出）", () => {
+  it.each([
+    {local:ROOT_FILE, remote:LEGACY_ROOT_FILE},
+    {local:LEGACY_ROOT_FILE, remote:ROOT_FILE},
+  ] as const)("keeps local $local and remote $remote through pull, push and a repeated pull", async ({local,remote}) => {
+    const { api, store } = await opened({ onlineRootFile: remote });
+    const dir = mkdtempSync(join(tmpdir(), "apitern-migrate-root-"));
+    try {
+      writeFileSync(join(dir, local), "local");
+      await store.migratePull(dir);
+      expect(store.error).toBeNull();
+      expect(store.migrationResult?.details).toContainEqual({ path: local, action: "updated" });
+      expect(readFileSync(join(dir, local), "utf8")).toContain("ws-online-1");
+      expect(existsSync(join(dir, remote))).toBe(false);
+      writeFileSync(join(dir, local), "from local");
+      await store.migratePush(dir);
+      expect(store.error).toBeNull();
+      expect(store.migrationResult?.details).toContainEqual({ path: local, action: "pushed" });
+      const checked = await api.onlineFilesGet({ workspaceId: store.activeWorkspace!.id, paths: [local, remote] });
+      expect(checked.missing).toEqual([local]);
+      expect(checked.files).toMatchObject([{ path: remote, content: "from local", version: 2 }]);
+      await store.migratePull(dir);
+      expect(store.migrationResult?.skipped).toBe(6);
+      expect(existsSync(join(dir, remote))).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("rejects a remote root conflict before creating a project mapping or writing local files", async () => {
+    const { api, store } = await opened();
+    const tree = await api.onlineTreeGet(store.activeWorkspace!.id);
+    api.onlineTreeGet = async () => ({ ...tree, files: [...tree.files, { path: LEGACY_ROOT_FILE, hash: "h", size: 2, version: 1 }] });
+    const dir = mkdtempSync(join(tmpdir(), "apitern-migrate-ambiguous-"));
+    try {
+      await store.migratePull(dir);
+      expect(store.error).toMatch(/配置冲突/);
+      expect(existsSync(join(dir, ROOT_FILE))).toBe(false);
+      expect(existsSync(join(dir, LEGACY_ROOT_FILE))).toBe(false);
+      api.onlineMigrateScan = async () => ({ files: [{ path: "groups/new/projects/p/file.yaml", content: "f", hash: "h", projectDir: { group: "new", project: "p" } }] });
+      const before = await api.onlineGroupsList(tree.workspaceId);
+      await store.migratePush(dir);
+      expect(store.error).toMatch(/配置冲突/);
+      expect(await api.onlineGroupsList(tree.workspaceId)).toEqual(before);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("推送：本地名称路径经映射桥换算 <projectId>/<项目内相对路径> 推 batch；明细 path 保持本地名称形态", async () => {
     const { api, store } = await opened();
-    const wsYaml = "apicc.workspace.yaml";
+    const wsYaml = ROOT_FILE;
     const LOCAL_API = "groups/示例分组/projects/示例项目/collections/示例集合/apis/示例接口/api.yaml";
     // 服务端现内容：API_PATH 保持原样（同 hash → 跳过）；wsYaml 本地改内容（→ 带服务端版本推送）
     const serverFiles = await api.onlineFilesGet({ workspaceId: store.activeWorkspace!.id, paths: [wsYaml, API_PATH] });
@@ -952,7 +1054,7 @@ describe("迁移-推送（步骤 1④ + 计划 C 任务 2：映射桥换算 <pro
       files: [
         { path: "groups/新分组/新项目/api.yaml", hash: "h1", content: "a\n", projectDir: { group: "新分组", project: "新项目" } },
         { path: "groups/新分组/新项目/other.yaml", hash: "h2", content: "b\n", projectDir: { group: "新分组", project: "新项目" } },
-        { path: "apicc.workspace.yaml", hash: "h3", content: "ws\n", projectDir: null },
+        { path: ROOT_FILE, hash: "h3", content: "ws\n", projectDir: null },
       ],
     });
     const batches: string[][] = [];

@@ -40,6 +40,53 @@ class IdentitySessionTest {
                 .andReturn()).path("token").asText();
     }
 
+    @Test void bothBrowserHeaderNamesShareOnlyOneSessionAndAmbiguousHeadersCannotChangeIt() throws Exception {
+        mvc.perform(postJson(auth+"login", root).header("X-ApiTern-Web","1")).andExpect(status().isForbidden());
+        mvc.perform(browserLogin().header("X-ApiTern-Web","0")).andExpect(status().isBadRequest());
+        mvc.perform(browserLogin().header("X-APICC-Web","1")).andExpect(status().isBadRequest());
+        var login=mvc.perform(postJson(auth+"web/login",root).secure(true).header("X-ApiTern-Web","1"))
+            .andExpect(status().isOk()).andReturn();
+        var cookie=login.getResponse().getCookie("apicc_session");
+        assertThat(cookie).isNotNull();
+        var session=body(login);
+        String id=session.path("sessionId").asText(), csrf=session.path("csrfToken").asText();
+        mvc.perform(get(auth+"web/session").secure(true).cookie(cookie).header("X-APICC-Web","1"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.sessionId").value(id));
+        // Make this session eligible for the normal ten-second activity throttle.
+        assertThat(jdbc.update("UPDATE tokens SET last_used_at=DATEADD('MINUTE',-1,CURRENT_TIMESTAMP) WHERE session_id=?",id)).isOne();
+        String activityTime="SELECT last_used_at FROM tokens WHERE session_id=?";
+        var before=jdbc.queryForObject(activityTime,java.time.OffsetDateTime.class,id);
+        for (String name : new String[]{"Session","CSRF","Web"}) {
+            var rejected=mvc.perform(post(auth+"logout").secure(true).cookie(cookie).header("X-APICC-Web","1")
+                .header("X-APICC-Session",id).header("X-APICC-CSRF",csrf).header("X-ApiTern-"+name,"private-conflict"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse();
+            assertThat(rejected.getContentAsString()).doesNotContain(id,csrf,cookie.getValue(),"private-conflict");
+        }
+        mvc.perform(get("/api/v1/me").secure(true).cookie(cookie).header("X-ApiTern-Web","1")
+            .header("X-ApiTern-Session",id,id)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/me").secure(true).cookie(cookie).header("X-ApiTern-Web","1")
+            .header("X-ApiTern-Session",id).header("X-APICC-Session",id)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(activityTime,java.time.OffsetDateTime.class,id)).isEqualTo(before);
+        var activity=mvc.perform(post(auth+"activity").secure(true).cookie(cookie).header("X-ApiTern-Web","1")
+            .header("X-ApiTern-Session",id).header("X-ApiTern-CSRF",csrf)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(activity.getHeader("X-ApiTern-Activity-At")).isNotBlank().isEqualTo(activity.getHeader("X-Apicc-Activity-At"));
+        mvc.perform(post(auth+"logout").secure(true).cookie(cookie).header("X-ApiTern-Web","1")
+            .header("X-ApiTern-Session",id).header("X-ApiTern-CSRF",csrf)).andExpect(status().isNoContent());
+        mvc.perform(get(auth+"web/session").secure(true).cookie(cookie).header("X-APICC-Web","1"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test void duplicateAgentAuthorizationAndSiteMetadataAreRejectedBeforeAuthentication() throws Exception {
+        mvc.perform(post("/api/v1/runner/runtime").header("Authorization","Bearer agent-1","Bearer agent-2"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ambiguous_header"));
+        mvc.perform(browserLogin().header("Sec-Fetch-Site","same-origin","cross-site"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ambiguous_header"));
+        mvc.perform(browserLogin().header("Origin","https://trusted.test","https://other.test"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ambiguous_header"));
+        mvc.perform(browserLogin().cookie(new Cookie("apicc_session","one"),new Cookie("apicc_session","two")))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ambiguous_header"));
+    }
+
     @Test void browserUsesSessionBoundCsrfAndStaleTabsCannotWriteOrReadNewAccount() throws Exception {
         mvc.perform(postJson(auth+"web/login",root)).andExpect(status().isForbidden());
         var first=mvc.perform(browserLogin()).andExpect(status().isOk()).andExpect(jsonPath("$.token").doesNotExist())

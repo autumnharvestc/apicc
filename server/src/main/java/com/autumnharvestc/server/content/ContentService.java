@@ -27,7 +27,7 @@ import java.util.Set;
  * 内容同步用例（规格 m3 §3.4 契约 + §2 D6 写路径 + §2 D8 同步协议 + §5 内容入库，裁定 A–D；
  * 2026-09-08 内容 path 实体化：首段=项目实体 id；2026-09-09 BIGINT 化：项目 id 为数字）。
  *
- * <p>path 规则（ContentPaths）：首段必须是<b>存在的项目数字 id</b>，根级仅允许 apicc.workspace.yaml——
+ * <p>path 规则（ContentPaths）：首段必须是<b>存在的项目数字 id</b>，根级仅允许一个工作区配置文件。
  * 首段非数字 400 path_invalid；首段为数字但项目不存在（含跨工作区）404 project_not_found。
  * 读面不 404：tree/files 按有效角色过滤与 missing 呈现，不泄露实体存在性。</p>
  *
@@ -76,6 +76,9 @@ public class ContentService {
         long wsId = EntityIds.parse(workspaceId);
         guard.requireMember(wsId, caller);
         List<FileVersionRecord> rows = fileVersions.listByWorkspace(wsId);
+        if (rows.stream().filter(row -> ContentPaths.isWorkspaceConfig(row.path())).count() > 1) {
+            throw ContentPaths.workspaceConfigConflict();
+        }
 
         List<TreeView.FileEntry> files = new ArrayList<>();
         for (FileVersionRecord row : rows) {
@@ -248,6 +251,10 @@ public class ContentService {
         if (files.size() > MAX_BATCH) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "batch_too_large", "单批最多 " + MAX_BATCH + " 个文件");
         }
+        if (files.stream().filter(item -> item != null && ContentPaths.isWorkspaceConfig(item.path()))
+                .map(BatchPushRequest.Item::path).distinct().count() > 1) {
+            throw ContentPaths.workspaceConfigConflict();
+        }
         List<BatchResultView.FileResult> results = new ArrayList<>(files.size());
         for (BatchPushRequest.Item item : files) {
             results.add(pushOne(caller, wsId, item));
@@ -265,6 +272,8 @@ public class ContentService {
             return new BatchResultView.FileResult(path, "conflict", null, ex.getCurrentVersion(), "baseVersion 过期");
         } catch (ApiException ex) {
             return switch (ex.getCode()) {
+                case "workspace_config_conflict" ->
+                        new BatchResultView.FileResult(path, "conflict", null, null, ex.getMessage());
                 case "path_invalid", "validation_failed", "project_not_found" ->
                         new BatchResultView.FileResult(path, "invalid", null, null, ex.getMessage());
                 case "project_forbidden", "forbidden" ->
@@ -302,7 +311,7 @@ public class ContentService {
 
     /**
      * 写权限（D5）：有效角色为空 → NONE 项目 403 project_forbidden（根级不可达，防御保留）；
-     * VIEWER 只读 403 forbidden；根配置 apicc.workspace.yaml 仅 ADMIN+（§3.4 path 规则）。
+     * VIEWER 只读 403 forbidden；新旧根配置均仅 ADMIN+（§3.4 path 规则）。
      */
     private void requireWriteAccess(long workspaceId, Long userId, String path) {
         boolean inProject = ContentPaths.parseProject(path).isPresent();
@@ -313,8 +322,8 @@ public class ContentService {
         if (!permissions.canWrite(role)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "forbidden", "需要 EDITOR 及以上角色");
         }
-        if (ContentPaths.WORKSPACE_CONFIG.equals(path) && !permissions.isAdmin(role)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "forbidden", "apicc.workspace.yaml 仅 ADMIN+ 可写");
+        if (ContentPaths.isWorkspaceConfig(path) && !permissions.isAdmin(role)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "forbidden", path + " 仅 ADMIN+ 可写");
         }
     }
 

@@ -29,6 +29,28 @@ async function rpc(url: string, body: unknown, key = secret, path = "/rpc", meth
   return fetch(new URL(path, url), { method, headers: { "X-Apicc-Collaboration-Key": key }, ...(method === "GET" ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }) });
 }
 describe("real loopback RPC admission", () => {
+  it("accepts either or matching RPC keys and refuses conflicting or repeated credentials before dispatch", async () => {
+    const { runtime, entered } = await setup();
+    const current = "X-ApiTern-Collaboration-Key", legacy = "X-Apicc-Collaboration-Key";
+    const send = (headers: Record<string, string | string[]>) => new Promise<number>((done, reject) => {
+      const client = request(new URL("/rpc", runtime.url), { method: "POST", headers }, response => {
+        response.resume();
+        response.once("end", () => done(response.statusCode!));
+      });
+      client.on("error", reject);
+      client.end(JSON.stringify(health()));
+    });
+    expect(await send({ [current]: secret, [legacy]: "wrong" })).toBe(401);
+    expect(await send({ [current]: "wrong", [legacy]: secret })).toBe(401);
+    for (const name of [current, legacy]) {
+      expect(await send({ [name]: [secret, secret] })).toBe(401);
+    }
+    expect(entered()).toBe(0);
+    expect(await send({ [current]: secret })).toBe(200);
+    expect(await send({ [legacy]: secret })).toBe(200);
+    expect(await send({ [current]: secret, [legacy]: secret })).toBe(200);
+    expect(entered()).toBe(3);
+  });
   it('a partial authenticated upload can disconnect without entering the handler or poisoning the next RPC', async () => {
     const { runtime, entered } = await setup();
     const socket = connect(Number(new URL(runtime.url).port), '127.0.0.1');

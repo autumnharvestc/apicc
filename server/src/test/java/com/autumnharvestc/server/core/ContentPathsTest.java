@@ -2,6 +2,7 @@ package com.autumnharvestc.server.core;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -159,9 +160,15 @@ class ContentPathsTest {
         assertThatCode(() -> ContentPaths.validate(ContentPaths.WORKSPACE_CONFIG, MISSING)).doesNotThrowAnyException();
     }
 
-    /** WORKSPACE_CONFIG 常量保持规格字面（契约钉子）。 */
+    /** 新旧根配置只允许完整、精确的文件名，不得放开同后缀、大小写别名或路径前缀。 */
     @Test
-    void workspaceConfigConstantIsStable() {
-        assertThat(ContentPaths.WORKSPACE_CONFIG).isEqualTo("apicc.workspace.yaml");
+    void workspaceConfigNamesAreExact() {
+        for (String path : List.of("apitern.workspace.yaml", "apicc.workspace.yaml")) {
+            assertThatCode(() -> ContentPaths.validate(path, MISSING)).doesNotThrowAnyException();
+            assertThat(ContentPaths.parseProject(path)).isEmpty();
+        }
+        for (String path : List.of("Apitern.workspace.yaml", "other.workspace.yaml", "apitern.workspace.yaml/x", ".apicc/apitern.workspace.yaml")) {
+            assertThatThrownBy(() -> ContentPaths.validate(path, EXISTS)).isInstanceOf(ApiException.class);
+        }
     }
 }

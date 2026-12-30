@@ -5,12 +5,12 @@ import { watch } from 'vue';
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 // core 主入口含 native 索引面（better-sqlite3）——渲染层沙箱求值即崩（白屏，2026-09-06 用户报告）。
 // 纯 schema 一律走 ./schema 子路径（依赖闭包仅 zod）。
-import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema, applyEditedContractChoices } from "@apitern/core/schema";
+import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema, applyEditedContractChoices, isWorkspaceFilePath } from "@apitern/core/schema";
 import { createProjectAssetContext } from "@apitern/core/assets/context";
 import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { ApiAsset, ComponentAsset, ContractProject, ModelAsset } from "@apitern/core";
 import { OnlineBaseUrlSchema, type OnlineRole, type OnlineTreeProject, type OnlineUser, type OnlineVersionConflict, type OnlineWorkspaceSummary } from "../../../shared/online/contract.js";
-import { chunk, planPull, planPush, restoreLocalPaths, toEntityPath, type LocalFileRow, type ProjectDirRef } from "../../../shared/online/migrate.js";
+import { chunk, migrationWorkspacePaths, planPull, planPush, restoreLocalPaths, toEntityPath, type LocalFileRow, type ProjectDirRef } from "../../../shared/online/migrate.js";
 import type { OnlineGroup } from "../../../shared/online/contract.js";
 import type { TreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { MigrationResult, OnlineServerProfile } from "../../../shared/online/types.js";
@@ -152,7 +152,7 @@ export interface OnlineSession {
 
 function blockedPath(session: OnlineSession, path: string) {
   if (session.workspaceUnverified) return true;
-  if (path === "apicc.workspace.yaml") return false;
+  if (isWorkspaceFilePath(path)) return false;
   const [id] = path.split("/", 1);
   const project = session.projects.find(item => item.id === id);
   return !project || project.myRole === "NONE" || !!session.recovery?.some(({previous}) => previous.id === id);
@@ -235,7 +235,7 @@ export function createOnlineStore(deps: {
     const ids = new Set(deps.residentProjects?.(session) ?? []);
     for (const path of Object.keys(session.buffers)) {
       const [id] = path.split("/", 1);
-      if (id && path !== "apicc.workspace.yaml") ids.add(id);
+      if (id && !isWorkspaceFilePath(path)) ids.add(id);
     }
     return ids;
   }
@@ -400,7 +400,7 @@ export function createOnlineStore(deps: {
        * 可写判定（裁定 B：VIEWER 只读 vs EDITOR 可编辑）：工作区 VIEWER 恒只读；
        * 项目级 ACL 覆盖按 path 首段项目 id 定位文件所属项目（path 实体化修订 2026-09-08：
        * 内容 path = `<projectId>/...`，服务端不再回 projects[].path 目录路径）；
-       * VIEWER/NONE 时该项目子树只读；工作区配置叶（根级 apicc.workspace.yaml）对齐
+       * VIEWER/NONE 时该项目子树只读；工作区根配置对齐
        * 服务端 ADMIN+ 守卫（计划 C 任务 4 / B-任务 7 遗留④）：仅 ADMIN/OWNER 可编辑，
        * 否则 EDITOR 编辑推送必中途 403。按活跃会话的工作区角色与项目清单判定。
        */
@@ -410,7 +410,7 @@ export function createOnlineStore(deps: {
           if (!session || !path || blockedPath(session, path)) return false;
           const buffer = session.buffers[path];
           if (buffer?.kind === "api" && (buffer.removed || buffer.loading || buffer.problems.length > 0)) return false;
-          if (path === "apicc.workspace.yaml") {
+          if (isWorkspaceFilePath(path)) {
             return session.workspace.myRole === "ADMIN" || session.workspace.myRole === "OWNER";
           }
           const project = session.projects.find((p) => path === p.id || path.startsWith(`${p.id}/`));
@@ -1241,7 +1241,7 @@ export function createOnlineStore(deps: {
 
       /**
        * 关签驱逐（计划 C 任务 4，不变量 3：关签=项目关闭）：按 `<projectId>/` 前缀驱逐
-       * 指定驻留工作区缓冲表的该项目槽；根级配置叶（apicc.workspace.yaml）无项目前缀不受
+       * 指定驻留工作区缓冲表的该项目槽；根级配置叶无项目前缀不受
        * 牵连；活跃槽被逐则指针复位 null。指定会话不存在时 no-op。
        */
       evictProjectBuffers(workspaceId: string, projectId: string): void {
@@ -1285,6 +1285,7 @@ export function createOnlineStore(deps: {
           // 同时服务取数（本地→实体）与取回内容落盘行（实体→本地）的路径换算）。
           // 同名碰撞行（conflict，后行者）不进任何对照表与取数清单——否则对照表后行覆盖先行，
           // 两行取数都指到同一实体（先行者内容取不回）且同路径落盘后写覆盖先写（审查发现 1）
+          const roots = migrationWorkspacePaths(scan.files, tree.files);
           const rows = restoreLocalPaths(tree.files, tree.projects, new Map(groups.map((g: OnlineGroup) => [g.id, g.name])));
           const usable = rows.filter((r) => !r.conflict);
           const entityByLocal = new Map(usable.map((r) => [r.localPath, r.serverPath]));
@@ -1295,12 +1296,20 @@ export function createOnlineStore(deps: {
             .filter((_, i) => !rows[i]!.conflict)
             .map((file) => ({ ...file, path: localByEntity.get(file.path) ?? file.path }));
           const plan = planPull(restored, scan.files);
+          // Fetch the actual remote key, then write the path selected on this disk.
+          if (roots.server && roots.local) localByEntity.set(roots.server, roots.local);
           const contents: Array<{ path: string; content: string }> = [];
           let done = 0;
           for (const batch of chunk(plan.toFetch, 200)) {
-            const result = await api.onlineFilesGet({ workspaceId, paths: batch.map((p) => entityByLocal.get(p) ?? p) });
+            const paths = batch.map(p => entityByLocal.get(p) ?? p);
+            const expected = new Set(paths);
+            const result = await api.onlineFilesGet({ workspaceId, paths });
             if (!isCurrent()) return;
-            for (const file of result.files) contents.push({ path: localByEntity.get(file.path) ?? file.path, content: file.content });
+            for (const file of result.files) {
+              const path = localByEntity.get(file.path);
+              if (!path || !expected.delete(file.path)) throw new Error("迁移文件与本批次的请求不匹配");
+              contents.push({ path, content: file.content });
+            }
             this.migrationProgress = `${(done += batch.length)}/${plan.toFetch.length}`;
           }
           const written: string[] = [];
@@ -1346,7 +1355,7 @@ export function createOnlineStore(deps: {
        * 项目目录清单 → 映射端点（createIfMissing=true 按需建，≤200/批）→ 项目内文件路径
        * 换算 `<projectId>/<项目内相对路径>`（服务端实体寻址）→ 与服务端 tree 比对（新文件
        * baseVersion=0、变更带服务端 version、同 hash 跳过——从不盲目覆盖）→ 分批 batch →
-       * 结果清单。根级文件（projectDir=null，如 apicc.workspace.yaml）不过映射、原路径直推；
+       * 结果清单。根配置沿用远端已有名称和版本，不参与项目映射。
        * 映射行 missing/forbidden（缺失/无权建）→ 该项目全部文件计 failed（明细 path 统一
        * 本地名称路径——用户可读，服务端实体路径不出 UI）。编排不缓存跨调用状态：同一本地
        * 目录重复迁移映射到同一实体（幂等由服务端同 (组,项目) 解析保证）。
@@ -1362,6 +1371,7 @@ export function createOnlineStore(deps: {
         try {
           const [scan, tree] = await Promise.all([api.onlineMigrateScan(dir), api.onlineTreeGet(workspaceId)]);
           if (!isCurrent()) return;
+          const roots = migrationWorkspacePaths(scan.files, tree.files);
           // 1. 去重项目目录清单（扫描产物 projectDir；根级文件不参与映射）→ 映射桥（≤200/批）
           const dirs = new Map<string, ProjectDirRef>();
           for (const file of scan.files) {
@@ -1385,14 +1395,16 @@ export function createOnlineStore(deps: {
           // 2. 路径换算：项目内文件 → <projectId>/<项目内相对路径>；实体→本地对照表供明细
           //    还原（batch 行 path 与 skipped 均为服务端路径，回显必须转回名称路径）
           const localByEntity = new Map<string, string>();
+          if (roots.server && roots.local) localByEntity.set(roots.server, roots.local);
           const failedLocals: string[] = [];
           const converted: LocalFileRow[] = [];
           for (const file of scan.files) {
             const projectId = file.projectDir ? projectIdByDir.get(`${file.projectDir.group}/${file.projectDir.project}`) : undefined;
             const entityPath = projectId !== undefined ? toEntityPath(file.path, projectId) : null;
             if (entityPath === null) {
-              if (file.projectDir) failedLocals.push(file.path); // 映射缺失/无权建（含路径-目录不一致的防护兜底）
-              else converted.push(file); // 根级文件原路径直推（不过映射）
+              // Never transmit arbitrary files merely because a directory was selected.
+              if (!file.projectDir && file.path === roots.local) converted.push(file);
+              else failedLocals.push(file.path);
               continue;
             }
             converted.push({ path: entityPath, hash: file.hash, content: file.content });

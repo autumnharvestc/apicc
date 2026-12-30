@@ -151,6 +151,32 @@ class AutomationGrantTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test void gatewayAndCallAliasesCannotBypassTheBoundProjectOrDisagree() throws Exception {
+        var created=grant("remote-machine");
+        var token="Bearer "+created.get("token").asText();
+        String entry=api+"automation/identity";
+        mvc.perform(get(entry).header("Authorization",token).header("X-Apicc-Gateway",gateway)
+                .header("X-ApiTern-Gateway","private-conflict")).andExpect(status().isBadRequest());
+        mvc.perform(get(entry).header("Authorization",token).header("X-Apicc-Gateway",gateway,gateway))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(entry).header("Authorization",token,token).header("X-ApiTern-Gateway",gateway))
+                .andExpect(status().isBadRequest());
+        assertThat(read(get(entry).header("X-ApiTern-Gateway",gateway).header("X-Apicc-Gateway",gateway),token)
+                .path("mode").asText()).isEqualTo("remote-machine");
+        var lease=read(send(api+"automation/calls",call("list-assets","c".repeat(64)))
+                .header("X-ApiTern-Gateway",gateway),token).path("id").asText();
+        mvc.perform(get(base+"/assets").header("X-Apicc-Gateway",gateway).header("Authorization",token)
+                .header("X-Apicc-Call",lease).header("X-ApiTern-Call","private-conflict")).andExpect(status().isBadRequest());
+        mvc.perform(get(base+"/assets").header("X-Apicc-Gateway",gateway).header("Authorization",token)
+                .header("X-ApiTern-Call",lease,lease)).andExpect(status().isBadRequest());
+        mvc.perform(get(api+"workspaces/"+ws+"/projects/"+other+"/assets").header("Authorization",token)
+                .header("X-ApiTern-Gateway",gateway).header("X-ApiTern-Call",lease)).andExpect(status().isForbidden());
+        read(get(base+"/assets").header("X-ApiTern-Gateway",gateway).header("X-ApiTern-Call",lease),token);
+        read(send(api+"automation/calls/"+lease+"/finish", Map.of("state","ok")).header("X-ApiTern-Gateway",gateway),token);
+        mvc.perform(get(base+"/assets").header("X-ApiTern-Gateway",gateway).header("Authorization",token)
+                .header("X-ApiTern-Call",lease)).andExpect(status().isForbidden());
+    }
+
     Map<String,Object> call(String tool, String digest) {
         return Map.of("tool",tool, "digest", digest, "objectId", "ticket:synthetic", "agentId", "5");
     }

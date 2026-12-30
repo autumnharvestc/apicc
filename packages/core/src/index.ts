@@ -135,6 +135,8 @@ export { withWorkspaceSnapshotLock, calculateWorkspaceRevision } from "./storage
 export { readStableContractWorkspace } from "./storage/contractFiles.js";
 export { encodeContractWorkspace } from "./storage/contractFiles.js";
 export { WorkspaceStorageError } from "./storage/workspaceErrors.js";
+export { findWorkspaceFile } from "./storage/paths.js";
+export * from "./domain/workspaceMetadata.js";
 export { apiCaseFilePath, collectionMetadataFilePath, folderMetadataFilePath, projectDirectoryPath } from "./storage/paths.js";
 
 export {bindPrivateVariables,applicablePrivateVariables,type PrivateVariable} from "./credentials/privateVariables.js";

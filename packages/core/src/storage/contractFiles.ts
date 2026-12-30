@@ -60,6 +60,7 @@ import {
 } from "./paths.js";
 import { calculateWorkspaceRevision, captureWorkspaceDefinition, recoverPendingWriteJournal, verifyWorkspaceDefinition, withWorkspaceSnapshotLock, type LoadFaultInjector } from "./writeJournal.js";
 import { WorkspaceStorageError } from "./workspaceErrors.js";
+import { isWorkspaceFilePath, selectWorkspaceFile, WORKSPACE_FILE_PATHS, WorkspaceFileConflictError } from "../domain/workspaceMetadata.js";
 import { decodeSyncState, defaultSyncStorageLimits, encodeSyncContent, loadSyncState } from "../sync/storage.js";
 import { syncContentReferences } from "../sync/state.js";
 
@@ -515,8 +516,9 @@ async function validateContainerEntries(
   allowedDirectories: readonly string[],
   problems: LoadProblem[],
   snapshot?: ContractFileSnapshot,
-): Promise<void> {
-  for (const entry of await listFiles(root, relativePath, problems, snapshot)) {
+): Promise<FileEntry[]> {
+  const entries = await listFiles(root, relativePath, problems, snapshot);
+  for (const entry of entries) {
     if (entry.isSymbolicLink
       || (entry.isDirectory && !allowedDirectories.includes(entry.name)
         && !(relativePath === "" && entry.name.toLowerCase() === ".apicc"))
@@ -524,6 +526,7 @@ async function validateContainerEntries(
       problems.push({ file: relativePath, message: "Unexpected entry in asset directory." });
     }
   }
+  return entries;
 }
 
 function validUuidFolder(value: string): boolean {
@@ -954,7 +957,7 @@ async function listFiles(
       isDirectory: entry.isDirectory(),
       isSymbolicLink: entry.isSymbolicLink(),
       hasContent: entry.isDirectory()
-        ? (relativePath === "" && entry.name.toLowerCase() === ".apicc"
+        ? (relativePath === "" && (entry.name.toLowerCase() === ".apicc" || isWorkspaceFilePath(entry.name))
           ? true
           : await directoryTreeHasFilesOrLinks(join(absolute, entry.name)))
         : true,
@@ -1144,8 +1147,15 @@ async function assembleWorkspace(
   revision: string,
   snapshot?: ContractFileSnapshot,
 ): Promise<WorkspaceLoadState<ContractWorkspace>> {
-  await validateContainerEntries(root, "", ["apicc.workspace.yaml"], ["groups", ".apicc"], problems, snapshot);
-  const workspacePath = workspaceFilePath();
+  const entries = await validateContainerEntries(root, "", WORKSPACE_FILE_PATHS, ["groups", ".apicc"], problems, snapshot);
+  let workspacePath: string;
+  try {
+    workspacePath = selectWorkspaceFile(entries.map(entry => entry.name)) ?? workspaceFilePath();
+  } catch (error) {
+    if (!(error instanceof WorkspaceFileConflictError)) throw error;
+    problems.push({ file: workspaceFilePath(), code: "workspace-config-conflict", message: error.message });
+    return { workspace: emptyWorkspace(), problems, revision, readOnly: true };
+  }
   const parsed = await parseFile(root, workspacePath, WorkspaceFileSchema, true, snapshot);
   if (parsed.problem || !parsed.value) {
     if (parsed.problem) problems.push(parsed.problem);
@@ -1233,7 +1243,7 @@ function isApiFilePath(path: string, finalSegments: readonly string[]): boolean 
 
 export function validateManagedWorkspaceFilePath(path: string): string {
   const safePath = validateRelativeFilePath(path);
-  if (safePath === workspaceFilePath() || isApiFilePath(safePath, ["design.md"])) return safePath;
+  if (isWorkspaceFilePath(safePath) || isApiFilePath(safePath, ["design.md"])) return safePath;
 
   const parts = safePath.split("/");
   if (parts[0] !== "groups" || !validUuidFolder(parts[1] ?? "")) {
@@ -1304,7 +1314,7 @@ export function validateSerializedWorkspaceFile(path: string, content: string): 
     return result.data;
   };
 
-  if (safePath === workspaceFilePath()) {
+  if (isWorkspaceFilePath(safePath)) {
     matches(WorkspaceFileSchema);
     return;
   }

@@ -13,7 +13,7 @@ export function parseLocation(value:string,context:OnlineExecutionContext): Sche
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search)return null;
     const parts=url.hash.slice(1).split('/');
     url.hash='';
-    if(url.href.replace(/\/$/,'')!==base.href.replace(/\/$/,'')||parts[0]!=='apicc-recovery'||parts[1]!=='1'
+    if(url.href.replace(/\/$/,'')!==base.href.replace(/\/$/,'')||!/^(?:apitern|apicc)-recovery$/.test(parts[0]??'')||parts[1]!=='1'
         ||parts[2]!==context.scope.workspaceId||parts[3]!==context.scope.projectId)return null;
     const tail=parts.slice(5);
     if(parts[4]==='schedule'&&tail.length===5&&tail.every(numeric))

@@ -1,4 +1,7 @@
 import { Buffer } from "node:buffer";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+import { selectWorkspaceFile, WORKSPACE_FILE_PATHS } from "../domain/workspaceMetadata.js";
 
 export interface ProjectFileLocation {
   groupId: string;
@@ -66,7 +69,18 @@ function decodeCasePart(value: string): string | undefined {
 }
 
 export function workspaceFilePath(): string {
-  return "apicc.workspace.yaml";
+  return WORKSPACE_FILE_PATHS[0];
+}
+
+/** A malformed marker still stops ancestor discovery. Never follow a marker symlink. */
+export function findWorkspaceFile(root: string): string | undefined {
+  const markers = WORKSPACE_FILE_PATHS.flatMap(path => {
+    const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
+    return stat ? [{ path, stat }] : [];
+  });
+  const selected = selectWorkspaceFile(markers.map(entry => entry.path));
+  if (selected && !markers[0]!.stat.isFile()) throw new Error(`工作区根配置不是普通文件：${selected}`);
+  return selected;
 }
 
 export function groupDirectoryPath(groupId: string): string {

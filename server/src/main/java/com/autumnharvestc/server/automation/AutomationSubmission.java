@@ -65,7 +65,7 @@ public class AutomationSubmission extends RequestBodyAdviceAdapter implements Re
                     SELECT COUNT(*) FROM automation_calls c JOIN automation_resources r ON c.id=r.call_id
                     WHERE c.id=? AND c.grant_id=? AND c.tool=? AND c.state='allowed'
                       AND c.expires_at>CURRENT_TIMESTAMP AND r.agent_id=?
-                    """,Integer.class,request.getHeader(CALL),grant.id(),tool,agent);
+                    """,Integer.class,callId(request),grant.id(),tool,agent);
             if (!Integer.valueOf(1).equals(matches)) deny(grant);
         }
         if (!auth.ownedIntent(grant,body.path("intentId").asText(""))) deny(grant);
@@ -82,7 +82,7 @@ public class AutomationSubmission extends RequestBodyAdviceAdapter implements Re
             Class<? extends HttpMessageConverter<?>> converter,ServerHttpRequest input,ServerHttpResponse output) {
         if (!(request.getAttribute(ATTR) instanceof Principal principal) || body==null) return body;
         Grant grant=principal.grant();
-        String call=grant.remote()?request.getHeader(CALL):null;
+        String call=grant.remote()?callId(request):null;
         for (Object result:body instanceof List<?> list ? list : List.of(body)) {
             if (!(result instanceof Map<?,?> row) || !(row.get("jobId") instanceof String job)
                     || !(row.get("agentId") instanceof String agent)) continue;
@@ -101,7 +101,7 @@ public class AutomationSubmission extends RequestBodyAdviceAdapter implements Re
         return body;
     }
     private void deny(Grant grant) {
-        auth.event(grant,grant.member(),grant.remote()?request.getHeader(CALL):null,"access","project:"+grant.project(),"denied");
+        auth.event(grant,grant.member(),grant.remote()?callId(request):null,"access","project:"+grant.project(),"denied");
         throw forbidden();
     }
 }

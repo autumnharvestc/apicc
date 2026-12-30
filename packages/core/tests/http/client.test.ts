@@ -132,7 +132,8 @@ beforeAll(async () => {
   baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   secondServer = createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ url: req.url, authorization: req.headers.authorization, cookie: req.headers.cookie }));
+    const forwarded = Object.keys(req.headers).filter(name => /^x-(?:apitern|apicc)-/i.test(name));
+    res.end(JSON.stringify({ url: req.url, authorization: req.headers.authorization, cookie: req.headers.cookie, business: req.headers["x-business"], forwarded }));
   });
   await new Promise<void>((r) => secondServer.listen(0, "127.0.0.1", r));
   secondBaseUrl = `http://127.0.0.1:${(secondServer.address() as { port: number }).port}`;
@@ -520,7 +521,9 @@ describe("httpClient", () => {
 
   it("跨 origin redirect 剥离显式认证/Cookie 和认证 query key", async () => {
     const request = httpRequest(`${baseUrl}/redirect-cross-origin`, {
-      headers: { Authorization: "Bearer synthetic", Cookie: "secret=synthetic" },
+      headers: { Authorization: "Bearer synthetic", Cookie: "secret=synthetic", "X-Business": "keep",
+        "X-ApiTern-Mock-Key": "current", "X-Apicc-Mock-Key": "legacy", "x-APITERN-Gateway": "private",
+        "X-Apicc-Session": "member", "X-ApiTern-Share-Key": "private", "X-Apicc-Source-Token": "private" },
       query: [{ key: "token", value: "synthetic", enabled: true }],
       auth: { kind: "apikey", name: "token", placement: "query", value: "synthetic" },
       cookieHeaderMode: "explicit",
@@ -528,7 +531,8 @@ describe("httpClient", () => {
     const response = await httpClient.execute(request, {
       ...opts, followRedirects: true,
     });
-    expect(JSON.parse(response.bodyText)).toEqual({ url: "/inspect?keep=1", authorization: undefined, cookie: undefined });
+    expect(JSON.parse(response.bodyText)).toEqual({ url: "/inspect?keep=1", authorization: undefined, cookie: undefined,
+      business: "keep", forwarded: [] });
   });
 
   it("收到 303 后 POST 转 GET 且不重发请求体", async () => {

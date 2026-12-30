@@ -94,7 +94,7 @@ function locate(id:string){
   <a-modal v-if="editing" open :title="t('memberLink.open')" :footer="null" @cancel="close">
     <form class="member-link-form" @submit.prevent="acceptLink">
       <label for="member-url">{{ t("memberLink.input") }}</label>
-      <input id="member-url" v-model="input" autofocus autocomplete="off" :spellcheck="false" placeholder="apicc://member/…"
+      <input id="member-url" v-model="input" autofocus autocomplete="off" :spellcheck="false" placeholder="apitern://member/…"
         :aria-invalid="invalid" @input="invalid=false" />
       <p v-if="invalid" role="alert">{{ t("memberLink.invalid") }}</p>
       <div><a-button @click="close">{{ text("取消","Cancel") }}</a-button>

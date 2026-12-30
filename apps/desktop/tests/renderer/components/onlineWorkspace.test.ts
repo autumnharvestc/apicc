@@ -6,7 +6,7 @@
 // 计划 C 任务 2（裁定 E 互斥退役）：本地打开/在线打开并存驻留——另一侧会话原样保留。
 // antd 适配沿用既有约定：a-modal 传送门内容用 body 作用域查询（expectBody/bodyHas）。
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -1392,8 +1392,8 @@ interface Fixture {
 }
 
 /** 在线 store 已登录 + 已打开在线工作区的装配（各组件共享）。 */
-async function fixture(): Promise<Fixture> {
-  const api = createMemoryApi();
+async function fixture(onlineRootFile: "apitern.workspace.yaml" | "apicc.workspace.yaml" = "apitern.workspace.yaml"): Promise<Fixture> {
+  const api = createMemoryApi({ onlineRootFile });
   api.seedWorkspace(); // 本地内存工作区（TopBar 本地打开用例的 wsOpen 回退语义）
   // seedWorkspace intentionally has a fire-and-forget signature; treeGet awaits its real pendingSeed
   // initialization barrier without opening the renderer's local workspace state.
@@ -1529,14 +1529,14 @@ describe("OnlineApiEditor（裁定 B：api.yaml 级编辑 / 只读 / 坏数据 p
     expect(wrapper.find('[data-testid="online-editor-name"]').exists()).toBe(false);
   });
 
-  it("旧选择命中配置文件时显示接口选择指引", async () => {
-    const f = await fixture();
-    await f.online.selectNode("file", "apicc.workspace.yaml");
+  it.each(["apitern.workspace.yaml", "apicc.workspace.yaml"] as const)("旧选择命中配置文件时显示接口选择指引 %s", async rootFile => {
+    const f = await fixture(rootFile);
+    await f.online.selectNode("file", rootFile);
     const wrapper = await f.mount(OnlineApiEditor);
     expect(wrapper.find('[data-testid="online-raw"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="online-save-btn"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("在左侧选择一个接口");
-    expect(wrapper.text()).not.toContain("apicc.workspace.yaml");
+    expect(wrapper.text()).not.toContain(rootFile);
   });
 });
 
@@ -1579,6 +1579,26 @@ describe("OnlineConflictDialog（409 → 保留草稿或用远端版本覆盖）
 });
 
 describe("OnlineMigrateDialog（裁定 D：目录选择 + 进度 + 结果清单）", () => {
+  it.each(["zh-CN", "en"] as const)("shows both conflicting root names and recovery guidance in %s", async language => {
+    const f = await fixture();
+    f.online.migrateDialogOpen = true;
+    const dir = mkdtempSync(join(tmpdir(), "apitern-migrate-ui-"));
+    try {
+      for (const name of ["apitern.workspace.yaml", "apicc.workspace.yaml"]) writeFileSync(join(dir, name), "private-metadata");
+      f.api.wsPickDirectory = async () => dir;
+      const { i18n } = createI18nInstance();
+      i18n.global.locale.value = language;
+      mount(OnlineMigrateDialog, { props: { api: f.api, online: f.online, reportError: () => {} }, global: { plugins: [i18n] } });
+      await expectBody("migrate-push-btn").trigger("click");
+      await flushPromises();
+      const alert = expectBody("migrate-error").text();
+      expect(alert).toContain("apitern.workspace.yaml");
+      expect(alert).toContain("apicc.workspace.yaml");
+      expect(alert).toContain(language === "en" ? "Back up" : "备份");
+      expect(alert).not.toContain("private-metadata");
+      expect(bodyHas("migrate-result")).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("R7 丢弃旧工作区的目录选择，即使另一工作区已重新打开迁移向导", async () => {
     const f = await fixture();
     let finishPick!: (directory: string) => void;
@@ -1610,7 +1630,7 @@ describe("OnlineMigrateDialog（裁定 D：目录选择 + 进度 + 结果清单�
       expect(f.online.migrationResult?.direction).toBe("pull");
       expect(expectBody("migrate-result").text()).toContain("6"); // 新拉 6（种子文件数：根配置+项目内 5，无 group.yaml——分组已实体化）
       expect(bodyHas("migrate-result-list")).toBe(true);
-      expect(expectBody("migrate-result-list").text()).toContain("apicc.workspace.yaml");
+      expect(expectBody("migrate-result-list").text()).toContain("apitern.workspace.yaml");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1619,14 +1639,39 @@ describe("OnlineMigrateDialog（裁定 D：目录选择 + 进度 + 结果清单�
   it("推送：差异 batch 执行后树刷新 + 冲突默认跳过列出", async () => {
     const f = await fixture();
     f.online.migrateDialogOpen = true;
+    const projectDir = { group: "示例分组", project: "示例项目" };
+    const prefix = "groups/示例分组/projects/示例项目";
+    const added = "collections/示例集合/apis/新增接口/api.yaml";
+    const conflict = API_PATH.replace(ONLINE_SEED_PROJECT_ID, prefix);
+    const loose = "groups/g/new.yaml";
     f.api.onlineMigrateScan = async () => ({
-      files: [{ path: "groups/g/new.yaml", hash: "hn", content: "new\n", projectDir: null }],
+      files: [
+        { path: `${prefix}/${added}`, hash: "hn", content: VALID_API_YAML, projectDir },
+        { path: conflict, hash: "hc", content: "local edit", projectDir },
+        { path: loose, hash: "hl", content: "private", projectDir: null },
+      ],
     });
-    f.api.onlineFilesBatch = async () => ({ results: [{ path: "groups/g/new.yaml", status: "pushed", version: 1 }] });
+    const batch = f.api.onlineFilesBatch.bind(f.api);
+    const sent: string[][] = [];
+    f.api.onlineFilesBatch = async (input) => {
+      sent.push(input.files.map(file => file.path));
+      await seedValidApi(f); // 读取清单后，该接口被另一位成员更新。
+      return batch(input);
+    };
+    const refresh = vi.spyOn(f.api, "onlineTreeView");
     await f.mount(OnlineMigrateDialog);
     await expectBody("migrate-push-btn").trigger("click");
     await flushPromises();
     expect(f.online.migrationResult?.pushed).toBe(1);
+    expect(sent).toEqual([[`${ONLINE_SEED_PROJECT_ID}/${added}`, API_PATH]]);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(f.online.migrationResult).toMatchObject({ conflicts: 1, failed: 1 });
+    expect(f.online.migrationResult?.details).toEqual(expect.arrayContaining([
+      { path: loose, action: "failed" },
+      { path: `${prefix}/${added}`, action: "pushed" },
+      { path: conflict, action: "conflict" },
+    ]));
+    expect(expectBody("migrate-result-list").text()).toContain(conflict);
     expect(expectBody("migrate-result").text()).toContain("1");
     expect(bodyHas("migrate-progress")).toBe(false); // 结束后进度条消失
   });
