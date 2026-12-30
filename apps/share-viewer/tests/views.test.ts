@@ -148,7 +148,7 @@ it('downloads only newly authorized DTO as real controlled HTML without key or o
   await wrapper.find('button[data-action="download"]').trigger('click');await flushPromises();
   expect(f.requests).toHaveLength(2);expect(f.requests[1]!.url).toBe(location.origin+'/share-api/'+'a'.repeat(22)+'/download');expect(f.requests[1]!.headers.get('X-Apicc-Share-Key')).toBe('synthetic-secret');
   expect(file.type).toBe('text/html;charset=utf-8');const body=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsText(file);});
-  expect.soft(body).toContain('NEW_DOWNLOAD_ONLY');expect.soft(body).not.toContain('synthetic-secret');expect.soft(body).not.toContain('公开结果');expect.soft(filename).toMatch(/\.html$/);expect.soft(revoke).toHaveBeenCalledWith('blob:synthetic');
+  expect.soft(body).toContain('NEW_DOWNLOAD_ONLY');expect.soft(body).not.toContain('synthetic-secret');expect.soft(body).not.toContain('公开结果');expect.soft(filename).toBe('apitern-publication.html');expect.soft(revoke).toHaveBeenCalledWith('blob:synthetic');
 });
 it('does not resurrect a stale read after a newer failed refresh', async()=>{
   setupLive();const wrapper=mount(App);await flushPromises();

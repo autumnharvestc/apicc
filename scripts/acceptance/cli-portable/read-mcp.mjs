@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { cliTransport, createPlatform, mcpTransport } from '@apitern/platform-sdk';
-import { inspectSelection } from './read-selection.mjs';
+import { inspectSelection, checkSelectors } from './read-selection.mjs';
 import { verifyCatalog, verifyCapabilities } from './read-guards.mjs';
 import { operations } from './dist/automation/registry.js';
 import { workspaceTransferTools } from './dist/automation/transfer.js';
@@ -20,6 +20,7 @@ const launcher=join(import.meta.dirname,'cli-launch.mjs');
 delete process.env.NODE_OPTIONS;
 delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
 const env=process.env;
+const selectors=checkSelectors(env);
 let expectedScope;
 function invoke(params,input){
   const child=spawnSync(process.execPath,[launcher,...params],{input,encoding:'utf8',windowsHide:true});
@@ -45,7 +46,7 @@ function connectOnline(session){
   return profile;
 }
 
-const client=new Client({name:'apicc-acceptance-node',version:process.versions.node});
+const client=new Client({name:'apitern-acceptance-node',version:process.versions.node});
 let profile,result;
 try {
   if(mode==='online')profile=connectOnline(resolve(directory));
@@ -60,8 +61,8 @@ try {
   const mcp=createPlatform(mcpTransport(client));
   const cli=sdk?createPlatform(cliTransport({cli:launcher,...(profile?{onlineProfile:profile}:{workspace})})):undefined;
   result=await inspectSelection({mcp,cli,expectedScope,
-    projectRef:env.APICC_CHECK_PROJECT_REF,assetRef:env.APICC_CHECK_ASSET_REF,assetId:env.APICC_CHECK_ASSET_ID,
-    expectedRevision:env.APICC_CHECK_REVISION,changedFrom:env.APICC_CHECK_CHANGED_FROM,
+    projectRef:selectors.APITERN_CHECK_PROJECT_REF,assetRef:selectors.APITERN_CHECK_ASSET_REF,assetId:selectors.APITERN_CHECK_ASSET_ID,
+    expectedRevision:selectors.APITERN_CHECK_REVISION,changedFrom:selectors.APITERN_CHECK_CHANGED_FROM,
     describe:(...fields)=>console.log(fields.map(item=>String(item).replace(/[\x00-\x1f\x7f]/g,' ')).join(' ')),
   });
   const selected=mcp.project(result.projectRef);
@@ -71,4 +72,4 @@ try {
 }
 console.log(sdk?'CLI 与 MCP 只读对照通过。':'MCP 只读验证通过。',
   '资产总数',result.count,'已核对项目',result.projectRef,'详情',result.assetRef,'版本',result.revision);
-if(!env.APICC_CHECK_ASSET_ID&&!env.APICC_CHECK_ASSET_REF)console.log('仅抽查首项详情，指定改动尚未核对。');
+if(!selectors.APITERN_CHECK_ASSET_ID&&!selectors.APITERN_CHECK_ASSET_REF)console.log('仅抽查首项详情，指定改动尚未核对。');

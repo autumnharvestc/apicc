@@ -1,5 +1,6 @@
 import {readFileSync,existsSync, mkdirSync, renameSync, mkdtempSync, rmSync} from 'node:fs';
 import {dirname,join} from 'node:path';
+import {readsBuiltCore} from './batches.mjs';
 import {digest,inventory,deposit,scriptInput} from './candidate.mjs';
 
 const core='packages/core',sdk='packages/plugin-sdk',execution='packages/execution';
@@ -29,7 +30,8 @@ export function proofPlan(frozen,checks,run) {
       targets.push('apps/desktop','apps/share-viewer');
     if(pkg==='apps/runner-agent'&&step.args.some(f=>f.endsWith('/f7f-acceptance.test.ts')))
       targets.push('apps/collaboration-runtime');
-    const deps=step.args[0]==='--test' ? [] : checks.slice(0,index).flatMap((s,i)=>outputDir(s)&&(!targets||targets.includes(pkgOf(s)))?[i]:[]);
+    const producers = step.args[0]==='--test' ? (readsBuiltCore(step.args) ? [sdk,core] : []) : targets;
+    const deps=checks.slice(0,index).flatMap((s,i)=>outputDir(s)&&(!producers||producers.includes(pkgOf(s)))?[i]:[]);
     const scope=all.filter(([file])=>{
       // Keep helpers and imported fixtures. Omitted siblings are never placed
       // in the isolated checkout, so an import cannot silently bypass the key.

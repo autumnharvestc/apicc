@@ -71,6 +71,28 @@ for (const [source, label, expected] of [
   });
 }
 
+test('script batches using compiled Core build it before normal dispatch and failure retests', async () => {
+  const {proofPlan} = await import('../lib/affected/proof-plan.mjs');
+  const {forcedChecks} = await import('../lib/affected/retests.mjs');
+  const workspace = 'scripts/tests/acceptance-workspace.test.mjs';
+  const practice = 'scripts/tests/ci160-contract-practice.test.mjs';
+  for (const path of ['scripts/ci-stage.mjs', '.github/workflows/ci.yml', workspace, practice]) {
+    const file = path === practice ? practice : workspace;
+    const p = analyze([path]);
+    assert.ok(p.tests[file], path);
+    for (const overrides of [{}, {localFailures:[file]}, {ciFailures:[file]}]) {
+      const checks = jobs({...p, orderVersion:3, workerPolicy:{schedule:'auto',node:2}, ...overrides});
+      const consumer = checks.findIndex(s => s.args[0] === '--test' && s.args.includes(file));
+      const build = pkg => checks.findIndex(s => s.tool === 'pnpm' && s.args.join(' ') === '-C packages/' + pkg + ' build');
+      const sdk = build('plugin-sdk'), core = build('core');
+      assert.ok(0 <= sdk && sdk < core && core < consumer, path + ' must build fresh Core before running ' + file);
+      const proof = proofPlan({entries:{},identity:{}},checks);
+      assert.deepEqual(forcedChecks(checks,proof,[file]),[sdk,core,consumer]);
+    }
+  }
+  assert.ok(!commands(analyze(['scripts/tests/acceptance-selection.test.mjs'])).includes('pnpm -C packages/core build'));
+});
+
 test('source-only edit reaches local and online panels and tests through Vue imports and business rules', () => {
   const p = analyze([origin]);
   assert.match(p.tests[transfer].join(' '), /依赖/);
@@ -342,7 +364,9 @@ function verifyDeploymentReview(runtime) {
     assert.ok(pre.reviewDigest && !pre.reviewed && pre.blocked.some(b=>b.includes(path)));
     const single=analyze([path],{...opts,reviewedInfrastructure:pre.reviewDigest});
     assert.ok(single.reviewed);assert.deepEqual([single.blocked,single.gaps],[[],[]]);
-    for(const test of ['scripts/tests/recovery-layout.test.mjs','scripts/tests/deployment-templates.test.mjs','scripts/tests/release-deployment.test.mjs']) {
+    const expected=['scripts/tests/recovery-layout.test.mjs','scripts/tests/deployment-templates.test.mjs','scripts/tests/release-deployment.test.mjs'];
+    if (path==='deploy/check-compose.mjs' || path.startsWith('deploy/docker-compose.')) expected.push('scripts/tests/f7g-acceptance.test.mjs');
+    for(const test of expected) {
       assert.ok(single.tests[test]?.some(reason=>reason.includes(path)), path+' must select '+test);
       assert.ok(jobs(single).some(step=>step.tool==='node' && step.args[0]==='--test' && step.args.includes(test)));
     }

@@ -1,5 +1,6 @@
 // Real optional deployment consumer. All names/ports/data belong to this one synthetic invocation.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -45,6 +46,11 @@ export async function smokeCollaboration(evidenceParent = 'local/f7f-acceptance'
   };
   try {
     for (const image of [serverImage, runtimeImage]) result.images[image] = JSON.parse(await docker(['image','inspect','--format','{{json .}}',image])).Id;
+    // Check both configurations before creating any resource, with the same files and environment.
+    for (const args of [[...base, '-f', override], combo]) {
+      execFileSync(process.execPath, [join(repo, 'deploy/check-compose.mjs'), ...args.slice(1)],
+        {cwd:repo, env, stdio:'pipe', windowsHide:true});
+    }
     const javaOnly = JSON.parse(await docker([...base, '-f', override, 'config', '--format', 'json']));
     assert.equal(javaOnly.services.collaboration, undefined); result.checks.push({ javaOnlyDefaultHasNoNode: true });
     assert.ok(javaOnly.services.server.ports.every(port=>port.host_ip==='127.0.0.1'&&port.published==='0'));

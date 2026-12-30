@@ -1,8 +1,6 @@
-<!-- 徽章：远端仓库建立后启用 [![CI](<repo>/actions/workflows/ci.yml/badge.svg)](<repo>/actions) -->
-
 # ApiTern
 
-ApiTern 是一个**本地优先**的开源 API 测试平台，支持接口定义、调试、自动化测试、工作流编排、压测与设计导出。数据以 Git 友好的文本文件存于本地。本地模式无需登录。命令、包名、协议和已有数据目录沿用 `apicc`。
+ApiTern 是一个**本地优先**的开源 API 测试平台，支持接口定义、调试、自动化测试、工作流编排、压测与设计导出。数据以 Git 友好的文本文件存于本地。本地模式无需登录。
 
 ## 特性
 
@@ -13,7 +11,7 @@ ApiTern 是一个**本地优先**的开源 API 测试平台，支持接口定义
 - **开放生态导入**：支持开放 API 规范（OpenAPI）2.0/3.0 与集合文件 v2.1 兼容导入，导入前预览差异、不静默覆盖
 - **AI 可消费的接口设计导出**：`export-design` 将接口定义与详细设计渲染为结构化 Markdown，供 AI 助手与自动化流水线消费
 - **桌面端**：基于 Electron 的图形界面，接口调试、工作流设计、压测发起与报告查看均在本地完成
-- **Web 管理后台**：服务端自托管 Web 控制制台（SPA），与协作 API 同一进程部署，账号、工作区、成员与项目权限管理在浏览器完成
+- **Web 管理后台**：服务端自托管 Web 控制台（SPA），与协作 API 同一进程部署，账号、工作区、成员与项目权限管理在浏览器完成
 
 ## 桌面端界面结构
 
@@ -38,27 +36,37 @@ ApiTern 是一个**本地优先**的开源 API 测试平台，支持接口定义
 
 ## 快速开始
 
-0.1.1-alpha 的桌面目录、便携 CLI、两个 SDK 和部署镜像分别交付。使用前请核对[分包说明和回退步骤](docs/archives/releases/0.1.1-alpha/distribution/README.md)及[当前验收状态](docs/archives/releases/0.1.1-alpha/README.md)。
+按使用场景选择 0.1.1-alpha 的本地分发包。版本和验收范围见[当前验收状态](docs/archives/releases/0.1.1-alpha/README.md)。
 
-环境要求：Node.js ≥ 22.19、pnpm ≥ 9。
+| 用途 | 使用入口 |
+| --- | --- |
+| Windows 桌面 | 保留整个桌面目录，运行 `ApiTern-Desktop.exe`。从主页选择本地目录或登录团队空间，参阅[工作台指南](docs/desktop-workbench-guide.md) |
+| Windows 便携命令行 | 只将含 `apitern.cmd`、`node.exe` 的 CLI 目录加入 PATH，运行 `apitern --version` 和 `apitern --no-plugins --output json doctor`。旧脚本仍可用 `apicc.cmd` |
+| 独立 Node 工程 | 用[本地 npm 包安装说明](docs/cli-automation.md#安装本地-npm-包)安装 CLI、平台 SDK 或插件 SDK。当前不依赖 `@apitern` 作用域的公共发布 |
+
+新工作区使用 `apitern.workspace.yaml`。已有工作区只有 `apicc.workspace.yaml` 时继续读写原文件。两个文件共存时会阻止打开，请先备份并核对哪份对应当前项目。原有 `.apicc` 私有目录保持不变。
+
+### 从源码运行 CLI
+
+以下步骤使用 Node.js 22.19.0 与 pnpm 11.21.0。仓库地址仍为 [autumnharvestc/apicc](https://github.com/autumnharvestc/apicc)，本地目录可自定。
 
 ```bash
-git clone <repo-url> apicc
-cd apicc
-pnpm install
-pnpm -r build
+git clone https://github.com/autumnharvestc/apicc.git apitern
+cd apitern
+pnpm install --frozen-lockfile
+pnpm -C packages/plugin-sdk build
+pnpm -C packages/core build
+pnpm -C packages/execution build
+pnpm -C packages/cli build
+node packages/cli/dist/bin.js --no-plugins --help
+node packages/cli/dist/bin.js --no-plugins --output json doctor
 ```
 
-命令行入口为 `packages/cli/dist/bin.js`，安装后也可使用 `apicc`。在源码目录检查本机工具和运行环境。
-
-```bash
-node packages/cli/dist/bin.js --help
-node packages/cli/dist/bin.js --output json doctor
-```
+下文以安装后的 `apitern` 命令为例。在源码根目录可将它替换为 `node packages/cli/dist/bin.js`。
 
 首次使用可按[CLI 快速入门与命令手册](docs/cli-automation.md)在空目录创建独立工作区，导入一个合成订单接口、查找项目与接口并导出设计。已有工作区使用 `--workspace`，在线项目使用 `--online-profile`。先运行 `projects list`，再把返回的 `projectRef` 传入 `--project`。旧命令需要完整 UUID 路径，可从 `apis list` 的 `apiPath` 获取。下文未指定来源的命令沿用本地工作区用法。
 
-将平台接入自己的程序，可查看 [TypeScript 平台 SDK 与独立工程示例](packages/cli/platform-sdk/README.md)。导出业务接口的 TypeScript 客户端使用命令手册中的 `generate-client`。
+将平台接入自己的程序，可查看 [TypeScript 平台 SDK 与独立工程示例](packages/cli/platform-sdk/README.md)。扩展断言、导入或报告可参考[插件作者指南](docs/plugins.md)。导出业务接口的 TypeScript 客户端使用命令手册中的 `generate-client`。
 
 服务端（团队协作/管理后台）支持 Docker Compose 与 k8s 一键部署（含首个管理员引导），见 [部署说明](docs/deploy.md)。
 
@@ -84,11 +92,13 @@ Windows 在 `apps/desktop/release/win-unpacked/` 中运行 `ApiTern-Desktop.exe`
 
 ## MCP 服务器（agent 接入）
 
-`apicc mcp --workspace <工作区根>` 或 `apicc mcp --online-profile <成员来源>` 启动固定来源 stdio MCP，默认只读资产和报告。`--allow-run` 才开放已保存 case/suite/workflow 的 `prepare-run`、`start-run`、`cancel-run`；旧本地 `list-apis`、`get-api-design` 和显式开启的 `run-case` 保留兼容。个人 AI 设置、三协议、在线登录、预算、人工确认及不确定提交处置见 [AI 与 MCP 使用说明](docs/f7e-ai-mcp.md)，客户端 JSON 配置见 [MCP 接入](docs/mcp.md)。F7e 开发与验收已完成，门禁、目录包及验证限制见[阶段最终回执](docs/superpowers/plans/2026-10-30-apicc-f7e-ai-mcp.md#阶段最终回执2026-11-01)；尚未提交、合并或推送。
+从工作区根目录启动标准流服务，握手名为 `apitern`。在线成员可将 `--workspace .` 换成 `--online-profile` 和已登录的配置名。默认只读，传入 `--allow-run` 才会开放准备、启动和取消已保存目标的工具。
 
 ```bash
-apicc mcp --workspace /path/to/your-workspace [--allow-run]
+apitern mcp --workspace .
 ```
+
+在 [MCP 接入](docs/mcp.md)中查看宿主配置和独立示例。连接已有的 `apitern-remote` 服务时，参阅[远程授权与审批](docs/remote-automation.md)。个人模型、预算和外发确认见 [AI 与 MCP 使用说明](docs/f7e-ai-mcp.md)。
 
 ## 开发
 
@@ -106,7 +116,8 @@ pnpm -r build  # 全量构建
 | 目录 | 说明 |
 |---|---|
 | `packages/core` | 领域核心：数据模型、存储、执行引擎（集合/工作流/压测）、导入器、报告器 |
-| `packages/cli` | 命令行工具（`apicc`） |
+| `packages/cli` | `apitern` 命令行工具、MCP 服务与平台 SDK |
+| `packages/plugin-sdk` | 插件类型、清单校验与作者契约测试 |
 | `apps/desktop` | Electron 桌面端（设计器 UI、压测视图） |
 | `server/` | 在线协作服务端（Spring Boot + H2），运行与配置见 `server/README.md` |
 | `docs/` | 设计规格与实现计划 |

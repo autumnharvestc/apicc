@@ -65,6 +65,7 @@ try {
   composeEnv = { ...process.env, APITERN_SERVER_IMAGE: serverImage, APITERN_AGENT_IMAGE: agentImage, APITERN_HTTPS_PORT: "0", APITERN_TLS_STORE_PASSWORD: password,
     APITERN_SERVER_ADMIN_USERNAME: "smoke-admin", APITERN_SERVER_ADMIN_PASSWORD: "synthetic-password8", APITERN_CONTROL_BASE_URL: "https://control:8443/api/v1",
     APITERN_TLS_DIRECTORY: tls, APITERN_MASTER_KEY_FILE: join(root, "materials-key"), APITERN_AGENT_CONFIG_FILE: join(root, "deployment.json"), APITERN_AGENT_TOKEN_FILE: join(root, "agent-token"), APITERN_AGENT_CA_FILE: join(root, "control-ca.pem") };
+  run(process.execPath, [join(repo, "deploy/check-compose.mjs"), ...composeArgs.slice(1)], root, composeEnv);
   run("docker", [...composeArgs, "config", "--quiet"], root, composeEnv);
   run("docker", [...composeArgs, "up", "-d", "control"], root, composeEnv); containers.add(https);
   result.resources.composeProject = prefix;

@@ -31,7 +31,7 @@
 
 共享数据库的 Java 后端按检查保存独立实例归属、领取 token 和数据库时间租约。新增后端保留其他存活实例的检查；通过另一后端取消或删除作用域时，实际 owner 观察持久状态或行删除并收束读取。失联或过期 owner 的迟到结果不能提交，失效检查只终结，不自动重放不确定的来源读取。尚无归属信息的旧运行记录保留到原有有限读取期限，再回收；明确在执行前被拒绝的 `waiting` 检查可以重新领取。
 
-`apicc.sync.check-worker` 是部署配置，独立于计划调度的启停；未知键与非法组合拒绝启动。
+`apitern.sync.check-worker` 是部署配置，独立于计划调度的启停；未知键与非法组合拒绝启动。
 
 | 配置 | 默认 | 合法范围 |
 | --- | --- | --- |
@@ -54,11 +54,11 @@
 tmpfs 实际计入容器内存。来源部署必须明确区分三个数值：既有应用预算分区、私有 tmpfs 容量、实际 cgroup 总内存。例如应用 `805306368` 字节、tmpfs `536870912` 字节，容器至少 `1342177280` 字节；较大的外部内存上限没有扩大既有 RPC 可用预算。以下命令中的既有在途与余量也必须按协作说明显式设置：
 
 ```powershell
-$env:APICC_COLLABORATION_IN_FLIGHT_BYTES='134217728'
-$env:APICC_COLLABORATION_HEADROOM_BYTES='201326592'
-$env:APICC_SYNC_PRIVATE_TMPFS_BYTES='536870912'
-$env:APICC_SYNC_RUNTIME_MEMORY_BYTES='1342177280'
-$env:APICC_COLLABORATION_SOURCE_CONFIG_FILE='C:/deployment/owned-source-config.json'
+$env:APITERN_COLLABORATION_IN_FLIGHT_BYTES='134217728'
+$env:APITERN_COLLABORATION_HEADROOM_BYTES='201326592'
+$env:APITERN_SYNC_PRIVATE_TMPFS_BYTES='536870912'
+$env:APITERN_SYNC_RUNTIME_MEMORY_BYTES='1342177280'
+$env:APITERN_COLLABORATION_SOURCE_CONFIG_FILE='C:/deployment/owned-source-config.json'
 node scripts/check-source-deployment.mjs -f deploy/docker-compose.yml -f deploy/docker-compose.collaboration.yml -f deploy/docker-compose.synchronization.yml --profile collaboration --up
 ```
 

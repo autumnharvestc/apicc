@@ -38,7 +38,7 @@
 
 报告分别呈现逻辑迭代、真实请求及失败、执行/指标/负载完整性和归档状态。工作流恢复后逻辑成功仍保留原请求失败；零请求、缺数据或未知时钟不会自动变成通过。私有标记联合屏障未完成时压制富证据并明确限制。在线报告与 HTML 使用同一安全投影；HTML 默认中文、可切 English，原始数据默认折叠。基线显式选择并显示六项 Core 指标、执行条件差异及环境定义未比较限制。
 
-控制链仅接受规范 HTTPS `/api/v1` 地址；`apicc.execution.control-base-url` 是部署身份，不从 Host/Forwarded 头推断。私有 CA 文件局部挂载给代理并保留证书与 SAN 校验。参见 [Compose 示例](../deploy/runner-agent/README.md)，其中主密钥、服务证书、代理 CA、身份 token、控制数据卷和代理账本卷分别管理。
+控制链仅接受规范 HTTPS `/api/v1` 地址；`apitern.execution.control-base-url` 是部署身份，不从 Host/Forwarded 头推断。私有 CA 文件局部挂载给代理并保留证书与 SAN 校验。参见 [Compose 示例](../deploy/runner-agent/README.md)，其中主密钥、服务证书、代理 CA、身份 token、控制数据卷和代理账本卷分别管理。
 
 代理使用 Node 内置 SQLite 持久账本和 owner/child lease。控制断线后已开始任务继续至本地期限；代理重启不会自动续跑或重跑业务，结果按原字节重传并等待归档确认。逻辑结论、真实请求事实、执行资源释放和结果归档分别显示。SQLite 的实验性告警如实保留；首次部署应配置足够磁盘与结果预留，本文不宣称已做 OOM/磁盘填满或全天运行专项。
 

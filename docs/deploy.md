@@ -64,7 +64,7 @@ curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
 
 服务端使用 `apitern.*` 属性和 `APITERN_*` 变量，原有 `apicc.*` 和 `APICC_*` 继续生效。协作进程也接受两种变量。相同设置可以暂时同时保留新旧名，取值不一致时服务拒绝启动。迁移时优先每项只保留一个名称。
 
-宿主机上的 Compose 会先展开镜像、端口、身份文件及密钥路径等变量，优先采用非空新值，再回退到旧值。直接运行 Compose 会跳过冲突检查。每次启动前用相同终端、工作目录和配置运行 `node deploy/check-compose.mjs`，传入与部署相同的 `-f`、`--env-file`、`--project-name` 和 `--profile` 参数。预检调用只读的 `docker compose config`，同时核对模板使用的两种变量和容器环境。预检失败时停止，勿把含密钥的配置正文复制到日志。
+宿主机上的 Compose 会先展开镜像、端口、身份文件及密钥路径等变量，优先采用非空新值，再回退到旧值。Compose 2.39 会提前解析嵌套的必填表达式，可能在新值有效时仍索要旧变量。因此，无默认值的双名称配置由预检统一检查必填和冲突。直接运行 Compose 会跳过这两项检查，不能单凭 `config` 成功就启动。每次启动前用相同终端、工作目录和配置运行 `node deploy/check-compose.mjs`，传入与部署相同的 `-f`、`--env-file`、`--project-name` 和 `--profile` 参数。预检调用只读的 `docker compose config`，同时核对模板使用的两种变量和容器环境。预检失败时停止，勿把含密钥的配置正文复制到日志。
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |

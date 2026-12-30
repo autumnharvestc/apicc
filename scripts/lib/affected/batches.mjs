@@ -1,4 +1,8 @@
 import {track,settledFamily} from './descendants.mjs';
+// These Node tests import the compiled package outside a workspace test runner.
+const coreScripts = new Set(['scripts/tests/acceptance-workspace.test.mjs', 'scripts/tests/ci160-contract-practice.test.mjs']);
+export const readsBuiltCore = files => files.some(file => coreScripts.has(file));
+
 // Only tests are independent. Failed builds, fixtures and interrupted processes
 // cannot provide a valid basis for continuing the remaining commands.
 export function isTestBatch({tool, args}) {
@@ -35,7 +39,7 @@ export function orderChecks(checks,plan) {
   const files=step=>step.args.find(a=>a.startsWith('-Dtest='))?.slice(7).split(',').map(
     n=>'server/src/test/java/'+n.replaceAll('.','/')+'.java')??step.args;
   const priority=step=>{
-    if(plan.localFailures?.length && step.args[0]==='--test'&&files(step).some(f=>plan.localFailures.includes(f)))return -2;
+    if(plan.localFailures?.length && step.args[0]==='--test'&&!readsBuiltCore(step.args)&&files(step).some(f=>plan.localFailures.includes(f)))return -2;
     if(!isTestBatch(step)) return -1;
     const names=files(step);
     if(names.some(f=>plan.localFailures?.includes(f))) return -0.5;

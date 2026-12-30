@@ -20,7 +20,7 @@ test('restored database must be paired with an explicitly supplied external, rea
   assert.equal(volumes.length,1);
   const [key]=volumes;
   assert.equal(key.type,'bind');
-  assert.match(key.source,/^\$\{APITERN_MASTER_KEY_FILE:-\$\{APICC_MASTER_KEY_FILE:\?[^}]+\}\}$/);
+  assert.match(key.source,/^\$\{APITERN_MASTER_KEY_FILE:-\$\{APICC_MASTER_KEY_FILE:-\}\}$/);
   assert.equal(key.read_only,true);
   assert.equal(key.bind.create_host_path,false);
   assert.equal(key.target,'/run/apicc/materials-key');
@@ -66,6 +66,10 @@ test('material overlay requires exact review, compose validation and a real mate
   const current=plan(approved);
   assert.deepEqual([current.blocked,current.gaps],[[],[]]);
   assert.ok(Object.keys(current.tests).some(file=>file.endsWith('/ExecutionMaterialsApiTest.java')));
+  for (const file of ['scripts/tests/deployment-templates.test.mjs','scripts/tests/release-deployment.test.mjs']) {
+    assert.ok(current.tests[file]?.some(reason => reason.includes(overlay)), file);
+    assert.ok(jobs(current).some(job => job.args[0]==='--test' && job.args.includes(file)));
+  }
   const step=jobs(current).find(step=>step.tool==='docker'&&step.args.includes(overlay));
   assert.ok(step.args.includes('deploy/docker-compose.yml'));
   assert.deepEqual(step.args.slice(-2),['config','--quiet']);

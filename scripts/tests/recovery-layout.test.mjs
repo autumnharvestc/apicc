@@ -57,7 +57,7 @@ test('agent deployment can reuse a control volume without retaining an administr
   assert.equal(Object.keys(normal.control.environment).some(name=>/ADMIN_(PASSWORD|ACTIVATION_CODE)/.test(name)),false);
   assert.deepEqual(Object.keys(initial),['control']);
   assert.deepEqual(Object.keys(initial.control.environment),['APITERN_SERVER_ADMIN_ACTIVATION_CODE']);
-  assert.match(initial.control.environment.APITERN_SERVER_ADMIN_ACTIVATION_CODE,/APITERN_SERVER_ADMIN_ACTIVATION_CODE:-\$\{APICC_SERVER_ADMIN_ACTIVATION_CODE:\?/);
+  assert.match(initial.control.environment.APITERN_SERVER_ADMIN_ACTIVATION_CODE,/APITERN_SERVER_ADMIN_ACTIVATION_CODE:-\$\{APICC_SERVER_ADMIN_ACTIVATION_CODE:-\}\}/);
   assert.ok(normal.control.volumes.includes('control-data:/data'));
   assert.ok(normal.agent.volumes.includes('agent-data:/data'));
   const guide=read('deploy/runner-agent/README.md');

@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync,mkdtempSync,rmSync,writeFileSync } from 'node:fs';
+import { mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { requiredKitFiles,requireKit,verifyKit,verifyFiles } from '../acceptance/verify-files.mjs';
+import { requiredKitFiles,requireKit,verifyKit,verifyFiles,getAnchor } from '../acceptance/verify-files.mjs';
+import { installCliLaunchers, renameKitEntry } from '../acceptance/wire-online.mjs';
 import * as identities from '../acceptance/image-identity.mjs';
 import { rowTemplate } from './fixtures/row-template.mjs';
 const { imageRoles,checkImages }=identities;
 const sample=new Map([...rowTemplate()].map(([file,text])=>['workspace-template/'+file,text]));
-const content=name=>sample.get(name)??name;
+const content=name=>sample.get(name)??(name==='apicc-cli.cmd'?'apitern-cli.cmd':name);
 
 const digest=text=>createHash('sha256').update(text).digest('hex');
 function fixture(t){
@@ -206,9 +207,40 @@ test('ZQ-06 checks the saved archive independently of already present daemon tag
   assert.throws(()=>verify(manifest));
 });
 
+test('independent acceptance anchors accept either prefix and never reveal conflicting values', async()=>{
+  const current='APITERN_APPROVED_MANIFEST_SHA256',old='APICC_APPROVED_MANIFEST_SHA256';
+  const prior=[process.env[current],process.env[old]];
+  const control=digest('approved'),wrong=digest('other');
+  try{
+    for(const [one,two] of [[control,undefined],[undefined,control],[control,control],[control,wrong]]){
+      for(const [name,value] of [[current,one],[old,two]]){
+        if(value===undefined)delete process.env[name];
+        else process.env[name]=value;
+      }
+      if(two===wrong){
+        await assert.rejects(getAnchor(),error=>error.message.includes('冲突')&&!error.message.includes(control)&&!error.message.includes(wrong));
+      }else assert.equal(await getAnchor(),control);
+    }
+  }finally{
+    [current,old].forEach((name,i)=>{if(prior[i]===undefined)delete process.env[name];else process.env[name]=prior[i]});
+  }
+});
+
+test('both isolated CLI aliases are identical and the launcher retains its private profile',t=>{
+  const {root}=fixture(t);
+  installCliLaunchers(root);
+  const primary=readFileSync(join(root,'apitern-cli.cmd'),'utf8');
+  assert.equal(primary,readFileSync(join(root,'apicc-cli.cmd'),'utf8'));
+  assert.match(primary,/cli-portable\\cli-launch\.mjs/);
+  assert.match(primary,/%\*/);
+  assert.throws(()=>installCliLaunchers(root));
+  assert.equal(renameKitEntry("apicc.exe @apicc/core apicc.workspace.yaml .apicc apicc-cli.cmd"),
+    "ApiTern-Desktop.exe @apitern/core apitern.workspace.yaml .apicc apitern-cli.cmd");
+});
+
 test('a freshly anchored acceptance inventory must include both specialized online launchers',()=>{
   const files=new Map(requiredKitFiles.map(name=>[name,digest(content(name))]));
-  for(const path of ['start-online-fleet.cmd','start-online-remote.cmd']){
+  for(const path of ['start-online-fleet.cmd','start-online-remote.cmd','apitern-cli.cmd','apicc-cli.cmd']){
     const omitted = new Map(files);
     omitted.delete(path);
     assert.throws(()=>requireKit(omitted), error=>error.message.includes(path));
@@ -216,6 +248,8 @@ test('a freshly anchored acceptance inventory must include both specialized onli
     assert.throws(()=>requireKit(omitted), error=>error.message.includes(path));
   }
   assert.equal(requireKit(files),files);
+  files.set('apicc-cli.cmd',digest('wrong target'));
+  assert.throws(()=>requireKit(files),/入口不一致/);
 });
 
 test('unlabelled images require a matching independent receipt before docker load',async t=>{

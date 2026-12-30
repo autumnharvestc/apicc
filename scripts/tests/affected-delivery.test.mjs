@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rmSync,writeFileSync,readdirSync,existsSync} from 'node:fs';
+import {copyFileSync,readFileSync,rmSync,writeFileSync,readdirSync,existsSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {fixture} from './affected-fixture.mjs';
 import * as receipts from '../lib/affected/receipts.mjs';
+import {checkDeliveryBaseline,readBaseline,sharedRetests,syncBaseline} from '../lib/affected/baseline.mjs';
+import {change,epochs,lineage,recordFailures} from '../lib/affected/lineage.mjs';
+import {hash} from '../lib/affected/git.mjs';
 
 const jobs=['SDK 与各包 build + test','服务端测试','品牌中立门禁','Windows 打包冒烟','Linux 新镜像与局部 CA 部署冒烟'];
 function push(sha,number,branch='feature') {
@@ -30,6 +34,233 @@ function tracked(t) {
   f.git('remote','add','origin','https://github.com/owner/repo.git');
   return f;
 }
+
+const former='autumnharvestc/apicc',renamed='autumnharvestc/apitern';
+const remoteUrl=project=>'https://github.com/'+project+'.git';
+function repositoryActions(project,runs,edit=(path,result)=>result) {
+  const repo={id:70,full_name:project,owner:{login:'autumnharvestc'}};
+  const records=runs.map(r=>({...r,repository:repo,head_repository:repo}));
+  const lookup=actions(records);
+  return async(name,path,options)=>{
+    if(name!==project) {
+      assert.equal(name,project===former?renamed:former);
+      assert.equal(path,'');
+      assert.equal(options.redirect,'manual');
+      return edit('redirect',{status:301,location:'https://api.github.com/repositories/70'});
+    }
+    if(path==='')return edit('repository',repo);
+    if(path==='actions/workflows/ci.yml')
+      return edit('workflow',{id:30,name:'CI',path:'.github/workflows/ci.yml',state:'active'});
+    return edit(path,await lookup('owner/repo',path));
+  };
+}
+
+async function renameFixture(t,source='feature') {
+  const f=fixture(t);
+  const run=push(f.base,8,source);
+  f.git('remote','add','origin',remoteUrl(former));
+  const old=await syncBaseline(f.root,repositoryActions(former,[run]));
+  const home=join(f.root,'local/affected');
+  const pin=join(lineage(home),'delivery-'+hash('feature')+'.json');
+  f.git('remote','set-url','origin',remoteUrl(renamed));
+  return {...f,old,run,home,pin};
+}
+
+test('repository rename requires explicit re-verification and keeps branch failure history through a controlled rollback',async t=>{
+  const {root,git,file,other,run,old,home,put}=await renameFixture(t);
+  git('add',file);git('commit','-qm','pending failure');
+  const failed=git('rev-parse','HEAD');
+  change(home,db=>recordFailures(db,'feature',failed,[file]));
+  const marker=sharedRetests(home,[failed],old)[0][file];
+  const receipt={heads:[failed],compared:true,reportStatus:'passed',branch:'feature',failures:[other]};
+  put('local/affected/ci-retest-'+failed+'-'+hash('feature')+'.json',JSON.stringify(receipt));
+  const newActions=repositoryActions(renamed,[run]);
+  assert.throws(()=>readBaseline(root),/基线/);
+  await assert.rejects(syncBaseline(root,newActions),/基线/);
+  const updated=await syncBaseline(root,newActions,{rename:'forward'});
+  assert.deepEqual(updated,{...old,project:renamed});
+  assert.deepEqual(readBaseline(root),updated);
+  assert.throws(()=>checkDeliveryBaseline(root,{scope:'delivery',base:old.sha,branch:'feature',deliveryBaseline:old},'origin'));
+  const obligations=sharedRetests(home,[failed],updated);
+  assert.deepEqual(Object.keys(obligations[0]).sort(),[file,other].sort());
+  assert.equal(obligations[0][file],marker);
+  assert.deepEqual(sharedRetests(home,[failed],{...updated,branch:'another'}),[]);
+  git('remote','set-url','origin',remoteUrl(former));
+  const oldActions=repositoryActions(former,[run]);
+  await assert.rejects(syncBaseline(root,oldActions),/基线/);
+  await assert.rejects(syncBaseline(root,oldActions,{rename:'forward'}));
+  const restored=await syncBaseline(root,oldActions,{rename:'rollback'});
+  assert.deepEqual(restored,old);
+  assert.deepEqual(sharedRetests(home,[failed],restored),obligations);
+});
+
+test('repository rename re-proves the exact inherited main run and waits for a green branch push',async t=>{
+  const {root,git,file,run,old}=await renameFixture(t,'main');
+  git('add',file);git('commit','-qm','new work');
+  const next=git('rev-parse','HEAD');
+  const checked=await syncBaseline(root,repositoryActions(renamed,[push(next,9,'main'),run]),{rename:'forward'});
+  assert.deepEqual(checked,{...old,project:renamed});
+  const promoted=await syncBaseline(root,repositoryActions(renamed,[push(next,10),run]));
+  assert.equal(promoted.sha,next);
+  assert.equal(promoted.source,'feature');
+});
+
+test('repository rename accepts only GitHub HTTPS, SCP and SSH forms and rejects local lookalikes before any lookup',async t=>{
+  const {root,git,old,pin}=await renameFixture(t);
+  const before=readFileSync(pin);
+  for(const prefix of ['https://github.com/','git@github.com:','ssh://git@github.com/']) {
+    git('remote','set-url','origin',prefix+former+'.git');
+    assert.deepEqual(readBaseline(root),old);
+  }
+  let calls=0;
+  for(const prefix of ['git@github.com/','ssh://git@github.com:','ssh://git@github.com:notaport/',
+    ' https://github.com/','https://github.com.evil/','https://github.com@other.test/','https://github.com:']) {
+    git('remote','set-url','origin',prefix+renamed+'.git');
+    await assert.rejects(syncBaseline(root,async()=>{calls++},{rename:'forward'}),/远端地址/);
+    assert.equal(calls,0);
+    assert.deepEqual(readFileSync(pin),before);
+  }
+});
+
+test('repository rename rechecks the original delivery interval for deleted, edited and newly added local CI receipts',async t=>{
+  const {root,git,file,other,home,run,pin,old,put}=await renameFixture(t);
+  git('add',file);git('commit','-qm','previous failed push');
+  const failed=git('rev-parse','HEAD');
+  git('commit','--allow-empty','-qm','later green push');
+  const next=push(git('rev-parse','HEAD'),9);
+  change(home,db=>recordFailures(db,'feature',failed,[file]));
+  const before=readFileSync(pin),ledger=epochs(home);
+  const contents=JSON.stringify({heads:[failed],compared:true,reportStatus:'passed',branch:'feature',failures:[other]});
+  const unscoped='ci-retest-'+failed+'.json',scoped='ci-retest-'+failed+'-'+hash('feature')+'.json';
+  for(const [name,initial,after] of [['feedback.json',contents,null],[unscoped,contents,contents.replace(other,file)],
+    [scoped,contents,null],['feedback.json',contents,contents+'\n'],[scoped,null,contents]]) {
+    const path=join(home,name);
+    if(initial!==null)put('local/affected/'+name,initial);
+    let edited=false;
+    const get=repositoryActions(renamed,[next,run],(key,value)=>{
+      if(key==='repository') {
+        edited=true;
+        if(after===null)rmSync(path);
+        else put('local/affected/'+name,after);
+      }
+      return value;
+    });
+    await assert.rejects(syncBaseline(root,get,{rename:'forward'}),/失败记录/);
+    assert.equal(edited,true);
+    assert.deepEqual(readFileSync(pin),before);
+    assert.deepEqual(epochs(home),ledger);
+    assert.equal(existsSync(path)?readFileSync(path,'utf8'):null,after);
+    if(after!==null)rmSync(path);
+  }
+  put('local/affected/'+unscoped,contents);
+  const updated=await syncBaseline(root,repositoryActions(renamed,[next,run]),{rename:'forward'});
+  assert.equal(updated.sha,next.head_sha);
+  assert.equal(readFileSync(join(home,unscoped),'utf8'),contents);
+  const markers=sharedRetests(home,[failed],updated)[0];
+  assert.deepEqual(Object.keys(markers).sort(),[file,other].sort());
+  assert.equal(markers[file],ledger.ciRetests[hash(old.branch)][failed][file]);
+});
+
+test('repository rename rejects occupied or unverified old addresses, changed owners, workflow drift and incomplete jobs without replacing the pin',async t=>{
+  const {root,git,file,run,pin}=await renameFixture(t);
+  git('add',file);git('commit','-qm','newer green');
+  const next=push(git('rev-parse','HEAD'),9);
+  const before=readFileSync(pin);
+  const reject=async(path,mutate)=>{
+    let exercised=false;
+    const get=repositoryActions(renamed,[next,run],(name,value)=>{
+      if(!name.startsWith(path))return value;
+      exercised=true;
+      return mutate(value);
+    });
+    await assert.rejects(syncBaseline(root,get,{rename:'forward'}));
+    assert.equal(exercised,true,path);
+    assert.deepEqual(readFileSync(pin),before);
+  };
+  await reject('redirect',()=>({status:200,id:80,full_name:former}));
+  await reject('redirect',()=>({status:404}));
+  await reject('redirect',r=>({...r,location:'https://example.org/repositories/70'}));
+  await reject('redirect',r=>({...r,location:'https://api.github.com/repositories/71'}));
+  await reject('repository',r=>({...r,id:71}));
+  await reject('repository',r=>({...r,owner:{login:'someone'}}));
+  await reject('repository',r=>({...r,full_name:'autumnharvestc/other'}));
+  await reject('workflow',r=>({...r,id:31}));
+  await reject('workflow',r=>({...r,path:'.github/workflows/other.yml'}));
+  await reject('actions/runs/108/jobs',r=>({...r,jobs:r.jobs.slice(1)}));
+  await reject('actions/runs/108',r=>r.jobs?r:{...r,head_branch:'main'});
+  await reject('actions/runs/108',r=>r.jobs?r:{...r,head_repository:{id:71,full_name:renamed}});
+  await reject('actions/runs/109',r=>r.jobs?r:{...r,workflow_id:31});
+  await reject('actions/runs/109/jobs',r=>({...r,jobs:r.jobs.map(j=>({...j,conclusion:'skipped'}))}));
+  await reject('actions/workflows/ci.yml/runs',()=>{throw Error('offline');});
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[push(next.head_sha,7),run]),{rename:'forward'}));
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[push('a'.repeat(40),9),run]),{rename:'forward'}));
+  assert.deepEqual(readFileSync(pin),before);
+  assert.equal((await syncBaseline(root,repositoryActions(renamed,[next,run]),{rename:'forward'})).sha,next.head_sha);
+});
+
+test('repository rename refuses an unpinned branch, unrelated origin, changed checkout, or damaged failure ledger',async t=>{
+  const {root,git,file,home,run,pin,put}=await renameFixture(t);
+  const request={rename:'forward'};
+  const before=readFileSync(pin);
+  git('switch','-qc','unpinned');
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[push(run.head_sha,8,'unpinned')]),request));
+  git('switch','-q','feature');
+  git('remote','set-url','origin',remoteUrl('someone/apitern'));
+  await assert.rejects(syncBaseline(root,repositoryActions('someone/apitern',[run]),request));
+  git('remote','set-url','origin',remoteUrl(renamed));
+  const forged=JSON.parse(before);
+  forged.value.repoId=999;
+  writeFileSync(pin,JSON.stringify(forged));
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[run]),request),/基线/);
+  writeFileSync(pin,before);
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[run],(path,value)=>{
+    if(path==='repository'){git('add',file);git('commit','-qm','concurrent edit');}
+    return value;
+  }),request));
+  assert.deepEqual(readFileSync(pin),before);
+  const failed=git('rev-parse','HEAD');
+  const receipt='local/affected/ci-retest-'+failed+'-'+hash('feature')+'.json';
+  put(receipt,JSON.stringify({heads:[failed],compared:true,reportStatus:'passed',branch:'other',failures:[file]}));
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[run]),request),/失败记录/);
+  rmSync(join(root,receipt));
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[run],(path,value)=>{
+    if(path==='repository')change(home,db=>recordFailures(db,'feature',failed,[file]));
+    return value;
+  }),request),/失败记录/);
+  const registry=join(lineage(home),'index.json');
+  writeFileSync(registry,JSON.stringify({...epochs(home),ciRetests:{[hash('feature')]:{[git('rev-parse','HEAD')]:null}}}));
+  await assert.rejects(syncBaseline(root,repositoryActions(renamed,[run]),request));
+  assert.deepEqual(readFileSync(pin),before);
+});
+
+test('repository rename command accepts the explicit flag and never follows an old-address redirect',async t=>{
+  const {root,git,run}=await renameFixture(t);
+  copyFileSync(new URL('../affected-baseline.mjs',import.meta.url),join(root,'scripts/affected-baseline.mjs'));
+  for (const [project,previous,flag] of [[renamed,former,'--rename'],[former,renamed,'--rollback-rename']]) {
+    git('remote','set-url','origin',remoteUrl(project));
+    const api=repositoryActions(project,[run]);
+    const records={};
+    for(const path of ['', 'actions/workflows/ci.yml','actions/runs/108','actions/runs/108/jobs?filter=latest&per_page=100',
+      'actions/workflows/ci.yml/runs?branch=feature&event=push&status=success&per_page=100&page=1']) {
+      records['https://api.github.com/repos/'+project+(path?'/'+path:'')]=await api(project,path);
+    }
+    const script=`
+    const replies=${JSON.stringify(records)};
+    globalThis.fetch=async(url,{redirect})=>{
+      if(url==='https://api.github.com/repos/${previous}'&&redirect==='manual')
+        return new Response(null,{status:301,headers:{location:'https://api.github.com/repositories/70'}});
+      if(!Object.hasOwn(replies,url)||redirect!=='error')throw Error('Unexpected API request');
+      return Response.json(replies[url]);
+    };
+    process.argv=[process.execPath,'scripts/affected-baseline.mjs','--sync','${flag}'];
+    await import('./scripts/affected-baseline.mjs');
+  `;
+    const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>!name.startsWith('GIT_')&&name!=='GH_TOKEN'));
+    const result=spawnSync(process.execPath,['--input-type=module','-e',script],{cwd:root,encoding:'utf8',env,windowsHide:true});
+    assert.equal(result.status,0,result.stderr);
+    assert.equal(JSON.parse(result.stdout).baseline.project,project);
+  }
+});
 
 test('delivery covers every change after the green push, independently of a newer developer checkpoint',async t=>{
   const {root,git,file,other,base,put,code,execute}=tracked(t);

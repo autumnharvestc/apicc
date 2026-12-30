@@ -8,9 +8,19 @@ ApiTern 内置 stdio MCP（Model Context Protocol）服务器，固定本地工�
 
 ## 用独立客户端完成一次回归
 
-CLI 和 MCP 服务都可以在无桌面环境中运行。安装构建方提供的本地 CLI 包及配套依赖，或在仓库根目录安装锁定依赖，依次构建 plugin-sdk、core、execution 和 cli。用 `node "$env:APITERN_CLI_JS" doctor` 核对实际 Node、V8 和构建版本。支持安装的 Node 版本未必允许执行受控脚本。检查时使用与执行命令相同的 Node。
+CLI 和 MCP 服务都可独立于桌面运行。先按[本地 npm 包安装说明](cli-automation.md#安装本地-npm-包)在独立工程安装 0.1.1-alpha 版 CLI、`@apitern/platform-sdk` 和 `@modelcontextprotocol/sdk` 1.30.0。示例使用 Node.js 22.19.0 和 PowerShell 7。用执行命令的同一份 Node 运行 `doctor`，核对实际 Node、V8、构建版本和受控脚本能力。
 
-将[宿主示例](../packages/cli/examples/stdio-project.mjs)复制到独立 Node 工程，安装 `@modelcontextprotocol/sdk` 和[平台 SDK](../packages/cli/platform-sdk/README.md)。配套版本为 Node 22.19.0 或以上、MCP SDK 1.30.0 和 0.1.1-alpha 版 CLI 与平台 SDK。以下命令使用 PowerShell。先把 `APITERN_CLI_JS` 设为已安装 CLI 的 `dist/bin.js` 绝对路径，`APITERN_WORKSPACE` 设为隔离测试工作区目录。
+在该工程根目录复制随包的[宿主示例](../packages/cli/examples/stdio-project.mjs)。选择一个已有测试项目和已保存用例的隔离工作区。
+
+```powershell
+if (Test-Path -LiteralPath ./stdio-project.mjs) { throw '请先核对已有示例文件' }
+Copy-Item -LiteralPath ./node_modules/@apitern/cli/examples/stdio-project.mjs -Destination ./stdio-project.mjs
+$env:APITERN_CLI_JS = (Resolve-Path -LiteralPath ./node_modules/@apitern/cli/dist/bin.js).Path
+$env:APITERN_WORKSPACE = (Resolve-Path -LiteralPath (Read-Host '输入测试工作区根目录')).Path
+node $env:APITERN_CLI_JS --no-plugins --output json doctor
+```
+
+按顺序查项目、查用例并预览一次执行。
 
 ```powershell
 $scope = @('--cli', $env:APITERN_CLI_JS, '--workspace', $env:APITERN_WORKSPACE)
@@ -52,7 +62,7 @@ node ./stdio-project.mjs @scope --project $project --run $run
 
 本机标准流服务握手名为 `apitern`，远程服务为 `apitern-remote`。客户端的连接名可自定，原来名为 `apicc` 或 `apicc-remote` 的连接可以保留，旧命令 `apicc` 也仍可启动标准流服务。如果客户端校验握手名，应更新其允许列表。保留用户目录下的 `~/.apicc/mcp/profiles.json`、操作系统凭据和原 `--token-env` 变量名，既有授权无需重建。迁移连接名不会添加项目权限，仍需核对所选项目和工具范围。
 
-在 MCP 客户端的 mcpServers 配置（如 Claude Desktop 的 `claude_desktop_config.json`、Cursor 的 `mcp.json`）中加入：
+在 MCP 客户端的 `mcpServers` 中加入以下只读连接，保留已有条目。将两个占位符换成上面取得的 CLI 脚本和工作区绝对路径，Windows 路径可用正斜杠。
 
 ```json
 {
@@ -60,42 +70,19 @@ node ./stdio-project.mjs @scope --project $project --run $run
     "apitern": {
       "command": "node",
       "args": [
-        "<仓库绝对路径>/packages/cli/dist/bin.js",
+        "<APITERN_CLI_JS 的值>",
         "mcp",
         "--workspace",
-        "<你的工作区绝对路径>"
+        "<APITERN_WORKSPACE 的值>"
       ]
     }
   }
 }
 ```
 
-开启保存目标执行工具——AI 触发网络请求须显式 opt-in，建议客户端为 start/cancel 等副作用另启人工确认：
+工作区根目录应包含 `apitern.workspace.yaml`。只有旧文件 `apicc.workspace.yaml` 时仍可使用。两份文件共存或都缺失时服务拒绝启动。仅在明确允许发送请求时，才在 `args` 数组末尾加上 `"--allow-run"`，建议为启动和取消保留人工确认。修改后重启客户端。
 
-```json
-{
-  "mcpServers": {
-    "apitern": {
-      "command": "node",
-      "args": [
-        "<仓库绝对路径>/packages/cli/dist/bin.js",
-        "mcp",
-        "--workspace",
-        "<你的工作区绝对路径>",
-        "--allow-run"
-      ]
-    }
-  }
-}
-```
-
-说明：
-
-- `command` 用 `node` + 产物绝对路径，跨平台（含 Windows）最稳；类 Unix 下也可给 `bin.js` 赋执行权限后直接作为 command
-- `--workspace` 必须指向含 `apicc.workspace.yaml` 的目录，建议绝对路径；服务器启动时校验，缺失即报错退出
-- 配置修改后重启客户端生效
-
-自建远程服务时，用与 CLI 配套的 Node 执行 `node ./packages/cli/dist/mcp/remoteMain.js`。先提供 `APITERN_MCP_SERVER`、`APITERN_MCP_PUBLIC_ORIGIN`、`APITERN_AUTOMATION_GATEWAY` 和 `APITERN_MCP_PRIVATE_ROOT`。只监听回环地址，`APITERN_MCP_PORT` 默认为 3901。旧 `APICC_` 前缀对应的同名设置继续有效。服务地址与网关凭据必须至少有一组使用相同前缀。双写时原始值必须一致，混搭或冲突时启动失败。网关凭据只交给远程服务，客户端使用独立委托令牌。HTTPS 代理、审批与授权条件见[远程接入](remote-automation.md)。
+自建远程服务时，先提供 `APITERN_MCP_SERVER`、`APITERN_MCP_PUBLIC_ORIGIN`、`APITERN_AUTOMATION_GATEWAY` 和 `APITERN_MCP_PRIVATE_ROOT`，再运行 `apitern --no-plugins mcp-remote`。只监听回环地址，`APITERN_MCP_PORT` 默认为 3901。旧 `APICC_` 前缀仍有效。管理服务地址和网关凭据须至少有一组使用同一前缀，不能把新地址与旧凭据拼成一组。双写同一设置时原始值必须一致，冲突时启动失败。网关凭据只交给远程服务，客户端使用独立委托令牌。HTTPS 代理、审批与授权条件见[远程接入](remote-automation.md)。
 
 ## 旧入口的迁移
 

@@ -102,6 +102,38 @@ describe("stress plan transfer", () => {
       expect(() => readTransfer(JSON.stringify({ ...transfer, plan }))).toThrow();
     }
   });
+  it.each(["local", "online"] as const)("exports %s with the new suffix and the original portable format", async mode => {
+    const { i18n } = createI18nInstance();
+    const view = mount(StressPlanTransfer, { props: { mode, revision: "1", targets: [], plans: [source], selected: source.id,
+      envs: [], disabled: false, save: vi.fn() }, global: { plugins: [i18n] } });
+    const url = vi.fn(() => "blob:transfer"), revoke = vi.fn();
+    let filename = "";
+    const click = vi.spyOn(HTMLAnchorElement.prototype,"click").mockImplementation(function(this: HTMLAnchorElement){filename = this.download;});
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = url; static revokeObjectURL = revoke; });
+    vi.useFakeTimers();
+    try {
+      await view.get(id("export")).trigger("click");
+      await view.get(id("confirm")).trigger("click");
+      expect(filename).toBe("Booking.apitern-stress.json");
+      expect(prepareTransfer(mode, source, []).format).toBe("apicc-stress-plan-v1");
+      vi.advanceTimersByTime(1000);
+      expect(revoke).toHaveBeenCalledWith("blob:transfer");
+    } finally { vi.runOnlyPendingTimers(); vi.useRealTimers(); click.mockRestore(); vi.unstubAllGlobals(); }
+  });
+  it.each(["local", "online"] as const)("names ApiTern in both locales when %s import fails", async mode => {
+    const { i18n } = createI18nInstance();
+    const save = vi.fn();
+    const view = mount(StressPlanTransfer, { props: { mode, revision: "1", targets: [], plans: [], envs: [], disabled: false, save }, global: { plugins: [i18n] } });
+    for (const locale of ["zh-CN", "en"] as const) {
+      i18n.global.locale.value = locale;
+      await selectFile(view, {}, transferLimit + 1);
+      expect(view.text()).toContain("ApiTern");
+      expect(view.text()).toContain("1 MiB");
+      await view.get(id("cancel")).trigger("click");
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("shows a localized preview, blocks stale confirmation, rejects oversized input and cancels without writing", async () => {
     const { i18n } = createI18nInstance();
     i18n.global.locale.value = "zh-CN";

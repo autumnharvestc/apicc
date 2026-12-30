@@ -72,28 +72,34 @@ F7e 提供个人 AI 连接、模型和用途配置，以及本地/获授权在�
 
 ## CLI
 
-构建入口在 `packages/cli`，Node ≥22.19.0；仓库固定包管理器版本见 `packageManager`。以下以构建后的 `apicc` 为例，也可用 `node <repo>/packages/cli/dist/bin.js`。精确可用参数可用各子命令 `--help` 查看。
+按 [CLI 快速入门](cli-automation.md)安装 `apitern`。下面以新建个人配置为例。先用 `apitern ai config show` 检查已有连接和绑定，避免覆盖同名设置。将 `YOUR_MODEL` 换成已获准使用且支持所选协议与输出格式的模型 ID。通过本机密钥工具将凭据注入自选环境变量 `PERSONAL_AI_KEY`，命令中仅传变量名。
 
 ```bash
-apicc ai config templates
-apicc ai config connection personal --template openai --name Personal
-apicc ai config model general --connection personal --model YOUR_MODEL --protocol openai-responses --output-mode json-schema
-apicc ai config credential personal --secret-stdin
-apicc ai config bind case-suggestion general
-apicc ai config bind assertion-suggestion general
-apicc ai config bind report-analysis general
-apicc ai config show
-
-# 在工作区内：第一次只预览，第二次显式发送；不采用、不保存、不执行
-apicc ai suggest-cases groups/G/projects/P/collections/C/apis/A --model-profile general
-apicc ai suggest-cases groups/G/projects/P/collections/C/apis/A --model-profile general --confirm-send
-apicc ai suggest-assertions groups/G/projects/P/collections/C/apis/A --case CASE --scope base --confirm-send
-apicc ai reports groups/G/projects/P
-apicc ai suggest-assertions groups/G/projects/P/collections/C/apis/A --case CASE --scope base --basis observation --report OPAQUE_REPORT_ID --case-index 0
-apicc ai analyze-report groups/G/projects/P --report OPAQUE_REPORT_ID --confirm-send
+apitern ai config templates
+apitern ai config connection personal --template openai --name Personal
+apitern ai config model general --connection personal --model YOUR_MODEL --protocol openai-responses --output-mode json-schema
+apitern ai config credential personal --secret-env PERSONAL_AI_KEY
+apitern ai config bind case-suggestion general
+apitern ai config bind assertion-suggestion general
+apitern ai config bind report-analysis general
+apitern ai config show
 ```
 
-秘密输入仅接受环境变量名 `--secret-env NAME` 或受控 `--secret-stdin`，不接受 key argv。业务命令的临时秘密须同时指定 `--session-only`；它不跨 CLI 进程持久化。`--model-profile` 是 AI 模型选择，`--online-profile` 是独立成员来源，不能混用。显式模型优先于完整旧环境 trio，继而是项目/个人用途绑定，最后才读取旧文件；部分旧环境配置报错，不静默退回其他来源。旧环境变量为 `APICC_AI_BASE_URL`、`APICC_AI_API_KEY`、`APICC_AI_MODEL`。
+在工作区中使用下面的 Bash 示例。将 `API_PATH` 设为所选接口的 `apiPath`，`PROJECT_PATH` 为其中截至项目 UUID 的路径，`CASE_ID` 为基础用例 ID。先查报告，再将 `REPORT_ID` 设为选定报告编号。确认首行对应同一用例后才使用索引 0。
+
+```bash
+apitern ai suggest-cases "$API_PATH" --model-profile general
+apitern ai suggest-assertions "$API_PATH" --case "$CASE_ID" --scope base
+apitern ai reports "$PROJECT_PATH"
+apitern ai suggest-assertions "$API_PATH" --case "$CASE_ID" --scope base --basis observation --report "$REPORT_ID" --case-index 0
+apitern ai analyze-report "$PROJECT_PATH" --report "$REPORT_ID"
+```
+
+以上命令只查询或预览。核对模型、预算和证据后，在选定的建议或分析命令末尾加 `--confirm-send` 才会发送模型请求，可能产生费用。
+
+凭据仅接受环境变量名 `--secret-env NAME` 或受控 `--secret-stdin`，不要把密钥写入参数。业务命令的临时凭据须同时指定 `--session-only`，不会跨 CLI 进程保存。`--model-profile` 选择 AI 模型，`--online-profile` 选择独立成员来源。
+
+模型选择依次使用显式模型配置、完整环境变量、项目或个人用途绑定、旧文件。环境设置请使用同一前缀下的 `APITERN_AI_BASE_URL`、`APITERN_AI_API_KEY` 和 `APITERN_AI_MODEL`。原有 `APICC_AI_BASE_URL`、`APICC_AI_API_KEY` 和 `APICC_AI_MODEL` 整组仍可用。双写的同一设置必须完全相同。读取环境配置时，缺项、跨前缀拼接或新旧值冲突都会报错，不会换用其他地址发送。
 
 `--include-body ID` 只选择已经授权投影的正文位置，`--evidence ID` 缩小报告证据后重新预览。`--out` 导出独立候选文件，不能写回源工作区；覆盖须 `--overwrite`。在线建议/报告同样加 `--online-profile ID`，并保持发送确认。列举或读取历史失败不会启动重跑。
 
@@ -101,17 +107,20 @@ apicc ai analyze-report groups/G/projects/P --report OPAQUE_REPORT_ID --confirm-
 
 ## MCP：默认只读，显式准备和启动
 
+以下是独立启动方式。标准流服务由客户端启动，握手名为 `apitern`。本地示例在工作区根目录执行。在线示例适用于已启用企业登录的组织，将服务地址和三个数字 ID 换成自己的授权范围。登录后选择所需的启动方式，结束使用后再退出配置。完整接入和当前授权范围见 [MCP 手册](mcp.md)。
+
 ```bash
-apicc mcp --workspace /absolute/workspace
-apicc mcp --workspace /absolute/workspace --allow-run --local-profile no-script
-# 成员登录须独立进行，不占 MCP 的 stdin，不把密码置于 argv
-apicc mcp-profile login member --server https://server.example --username NAME --workspace W --group G --project P --password-stdin
-apicc mcp --online-profile member
-apicc mcp --online-profile member --allow-run
-apicc mcp-profile logout member
+apitern mcp --workspace .
+apitern mcp --workspace . --allow-run --local-profile no-script
+
+apitern mcp-profile login member --server https://server.example --oidc --workspace 11 --group 22 --project 33
+apitern mcp-profile status member
+apitern mcp --online-profile member
+apitern mcp --online-profile member --allow-run
+apitern mcp-profile logout member
 ```
 
-本地 `--workspace` 与在线 `--online-profile` 互斥。在线 profile 固定 HTTPS 服务、成员和项目 allowlist，每次工具/页面/启动重新鉴权；失效要求重新登录，不自动换身份。默认使用 OS keyring；`--token-env NAME` 可明确改用进程环境 token，密码始终不保存，不能读取 Electron token 或用户其他 profile。
+本地 `--workspace` 与在线 `--online-profile` 互斥。在线 profile 固定 HTTPS 服务、成员和获准项目。失效时重新登录，不自动换身份。账号登录可将 `--oidc` 换成 `--username NAME --password-stdin`，登录时用独立且受控的标准输入提供密码，不能占用 MCP 的标准输入。默认使用操作系统凭据存储，账号登录可用 `--token-env NAME` 指定读取成员令牌的环境变量名。密码始终不保存。
 
 只读工具是 `list-assets`、`get-asset`、`list-runs`、`get-run`、`get-report`；旧本地 `list-apis`、`get-api-design` 保留兼容。分页 `limit` 默认 50、范围 1–200，cursor 是固定来源签发的不透明值；来源或版本变化后从首页重读。报告 run ID 是列举得到的不透明选择，不是任意路径。默认省略脚本、正文、数据行和秘密；安全证据与完整请求事实分别标识。单次输出默认 131072 bytes，可设 `--max-output-bytes`（4096–1048576）；超过预算需分页或缩小选择。
 
@@ -125,7 +134,7 @@ apicc mcp-profile logout member
 
 ## 旧配置迁移和边界
 
-旧 CLI `~/.apicc/ai.json` 可用 `apicc ai config migrate-legacy --confirm-address ORIGINAL_API_ROOT` 迁移；桌面通过原生确认展示完整旧地址，默认取消。确认当前原始地址后宿主才读取旧 key；回环 HTTP 迁移另须明确本次本地测试选择。迁移保留 Chat Completions 协议和原用途，缺 key/安全存储不可用时保留非敏感配置并要求补齐，不改写或删除原明文文件。重复迁移不重读旧 key，renderer 不能自行授予迁移权威。
+旧 CLI `~/.apicc/ai.json` 可用 `apitern ai config migrate-legacy --confirm-address ORIGINAL_API_ROOT` 迁移；桌面通过原生确认展示完整旧地址，默认取消。确认当前原始地址后宿主才读取旧 key；回环 HTTP 迁移另须明确本次本地测试选择。迁移保留 Chat Completions 协议和原用途，缺 key/安全存储不可用时保留非敏感配置并要求补齐，不改写或删除原明文文件。重复迁移不重读旧 key，renderer 不能自行授予迁移权威。
 
 本期不含团队共享 AI、后端统一代调用、无人值守分析、AI-FUTURE-001–005、调度/到达率 B、F7b 三项遗留或 DEF-001。MCP 可读压测报告不代表可以启动压测。node:vm 与同账号子进程也不是操作系统强隔离。具体设计见 [F7e R1](superpowers/specs/2026-10-30-apicc-f7e-ai-mcp-design.md)，实施/验收状态见 [阶段计划](superpowers/plans/2026-10-30-apicc-f7e-ai-mcp.md)。
 

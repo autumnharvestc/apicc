@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 
+// Project and asset selectors always stay paired with the operator's chosen source.
+export function checkSelectors(env) {
+  const result = {};
+  for (const suffix of ['PROJECT_REF','ASSET_REF','ASSET_ID','REVISION','CHANGED_FROM']) {
+    const key='APITERN_CHECK_'+suffix;
+    const current=env[key], legacy=env['APICC_CHECK_'+suffix];
+    if (current!==undefined && legacy!==undefined && current!==legacy)
+      throw new Error('验收参数冲突，请核对 '+key+' 与旧名称。');
+    result[key]=current??legacy;
+  }
+  return result;
+}
+
 function requireFact(ok, message) {
   if (!ok) throw new Error('未核对。'+message);
 }
@@ -44,7 +57,7 @@ export async function inspectSelection({mcp,cli,projectRef,assetRef,assetId,expe
   const choices=projects.filter(p=>projectRef?p.projectRef===projectRef:expectedScope?sameScope(p,expectedScope):p.name==='发布验收项目');
   if(choices.length!==1){
     for(const project of projects)describe('项目',project.projectRef,project.name);
-    requireFact(false,'目标项目不存在或无法唯一定位，请用 APICC_CHECK_PROJECT_REF 指定当前来源的完整项目引用。');
+    requireFact(false,'目标项目不存在或无法唯一定位，请用 APITERN_CHECK_PROJECT_REF 指定当前来源的完整项目引用。');
   }
   const selected=choices[0];
   if(expectedScope)requireFact(sameScope(selected,expectedScope),'在线项目与本场连接信息不一致。');

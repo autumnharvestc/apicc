@@ -1,6 +1,6 @@
 # 从远程 MCP 连接到已授权项目
 
-适用于使用 Streamable HTTP 的 MCP 客户端。调用方无需安装 APICC 桌面端或 CLI，也无需准备本地工作区。请求由项目已授权的执行代理发送。
+适用于使用 Streamable HTTP 的 MCP 客户端。调用方无需安装 ApiTern 桌面端或 CLI，也无需准备本地工作区。请求由项目已授权的执行代理发送。
 
 ## 连接前
 
@@ -17,7 +17,7 @@
 
 若只需只读查询，可去掉运行和取消。成员还须有对应的项目权限。工具可见性会随权限变化，仍须以当次调用结果为准。
 
-在 MCP 宿主新增远程连接。按组织发放的信息填写，不在对话、脚本、命令行或共享文件里粘贴令牌。
+在 MCP 宿主新增远程连接。服务握手名为 `apitern-remote`，原客户端的连接名称可保留。若客户端校验服务名，请更新允许列表。按组织发放的信息填写，不在对话、脚本、命令行或共享文件里粘贴令牌。
 
 | 宿主设置 | 填写方式 |
 | --- | --- |
@@ -80,15 +80,17 @@
 
 ## 部署方核对项
 
-管理服务与网关之间使用受信 HTTPS 和独立的网关凭据。网关运行在受控主机，由运维端执行 `apicc mcp-remote`。网关、执行代理、管理服务及协作运行时使用同一发布版本。
+管理服务与网关之间使用受信 HTTPS 和独立的网关凭据。网关运行在受控主机，由运维端执行 `apitern --no-plugins mcp-remote`。网关、执行代理、管理服务及协作运行时使用同一发布版本。
 
 | 网关环境变量 | 设置 |
 | --- | --- |
-| `APICC_MCP_SERVER` | 管理服务的 HTTPS 地址 |
-| `APICC_MCP_PUBLIC_ORIGIN` | 对外 HTTPS 源，例如 `https://mcp.example.org`，不带路径 |
-| `APICC_AUTOMATION_GATEWAY` | 与管理服务一致的独立服务凭据，至少 32 个字符，通过部署方密钥管理注入，不能发给客户端 |
-| `APICC_MCP_PRIVATE_ROOT` | 仅服务账号可访问的独立绝对目录，不能使用符号链接 |
-| `APICC_MCP_PORT` | 网关监听的回环端口，默认 `3901` |
+| `APITERN_MCP_SERVER` | 管理服务的 HTTPS 地址 |
+| `APITERN_MCP_PUBLIC_ORIGIN` | 对外 HTTPS 源，例如 `https://mcp.example.org`，不带路径 |
+| `APITERN_AUTOMATION_GATEWAY` | 与管理服务一致的独立服务凭据，至少 32 个字符，通过部署方密钥管理注入，不能发给客户端 |
+| `APITERN_MCP_PRIVATE_ROOT` | 仅服务账号可访问的独立绝对目录，不能使用符号链接 |
+| `APITERN_MCP_PORT` | 网关监听的回环端口，默认 `3901` |
+
+以上设置仍接受旧 `APICC_` 前缀。管理服务地址和网关凭据必须至少有一组完整配置，即 `APITERN_MCP_SERVER` 与 `APITERN_AUTOMATION_GATEWAY`，或 `APICC_MCP_SERVER` 与 `APICC_AUTOMATION_GATEWAY`。只提供跨前缀的一对，或同一设置新旧值不同，网关会拒绝启动。
 
 在同机反向代理上只开放 `/mcp`，转发到 `127.0.0.1` 的网关监听端口。保留外部 Host、Origin、Authorization、MCP-Protocol-Version 和 MCP-Session-Id 请求头，回传会话响应头与事件流。支持 POST、GET、DELETE，关闭流缓冲、共享缓存和凭据日志。使用多个网关实例时，同一活动会话需要转发至原实例。网关空闲会话默认 15 分钟后关闭。
 

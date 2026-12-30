@@ -6,7 +6,7 @@ services:
       APITERN_EXECUTION_MATERIALS_KEY_ID: ${APITERN_EXECUTION_MATERIALS_KEY_ID:-${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}}
     volumes:
       - type: bind
-        source: ${APITERN_MASTER_KEY_FILE:-${APICC_MASTER_KEY_FILE:?Set an absolute path to the independent 32-byte key}}
+        source: ${APITERN_MASTER_KEY_FILE:-${APICC_MASTER_KEY_FILE:-}}
         target: /run/apicc/materials-key
         read_only: true
         bind:

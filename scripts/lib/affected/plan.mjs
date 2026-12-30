@@ -1,4 +1,4 @@
-import {orderChecks,isTestBatch} from './batches.mjs';
+import {orderChecks,isTestBatch,readsBuiltCore} from './batches.mjs';
 import {javaCases} from './cases.mjs';
 import {workload,chooseWorkers} from './workers.mjs';
 import { privateSuites } from './acceptance.mjs';
@@ -255,6 +255,7 @@ export function jobs(p,preparationOnly=false) {
     for (const dep of dependencies.get(pkg)) need(dep);
     if ([cli, admin, agent, viewer, runtime, execution, core].includes(pkg)) need(pkg);
   }
+  if (readsBuiltCore(selected)) need(core);
   if (boundary) need(runtime);
   if (collaborationProbe) need(viewer);
   const gitFixture=selected.some(f =>
@@ -374,7 +375,12 @@ export function jobs(p,preparationOnly=false) {
       step.args.slice(step.args[0]==='--test'?1:2);
     if(!files.some(f=>selectedFirst.has(f)||p.tests[f]?.includes('手工补充')))continue;
     const module=owner(files[0]);
-    if(module!=='scripts') {
+    if(module==='scripts' && readsBuiltCore(files)) {
+      for (const prerequisite of ordered) {
+        const [flag, pkg, target] = prerequisite.args;
+        if (prerequisite.tool==='pnpm' && flag==='-C' && [sdk,core].includes(pkg) && target==='build') front.add(prerequisite);
+      }
+    } else if(module!=='scripts') {
       const needs=jobs({...p,modules:[module],tests:Object.fromEntries(files.map(f=>[f,[]]))},true);
       for(const req of needs) {
         const match=ordered.find(s=>!isTestBatch(s)&&s.tool===req.tool&&

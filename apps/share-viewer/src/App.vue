@@ -111,7 +111,7 @@ async function reload(download=false) {
     try {
       const html=renderPublicArtifactHtml(result.artifact);
       const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
-      try { const link=document.createElement('a');link.href=url;link.download='apicc-publication.html';link.click(); }
+      try { const link=document.createElement('a');link.href=url;link.download='apitern-publication.html';link.click(); }
       finally { URL.revokeObjectURL(url); }
     } catch(error) {failure.value={ok:false,code:error instanceof Error&&error.message==='public-html-size-limit'?'export_too_large':'export_failed'};return;}
   }

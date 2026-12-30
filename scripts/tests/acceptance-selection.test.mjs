@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectSelection } from '../acceptance/cli-portable/read-selection.mjs';
+import { inspectSelection, checkSelectors } from '../acceptance/cli-portable/read-selection.mjs';
+
+test('new acceptance selectors honor previous project scopes but never mix conflicting values',()=>{
+  for(const suffix of ['PROJECT_REF','ASSET_REF','ASSET_ID','REVISION','CHANGED_FROM']){
+    const current='APITERN_CHECK_'+suffix, legacy='APICC_CHECK_'+suffix;
+    for(const env of [{[current]:'ok'},{[legacy]:'ok'},{[current]:'ok',[legacy]:'ok'}])
+      assert.equal(checkSelectors(env)[current],'ok');
+    assert.throws(()=>checkSelectors({[current]:'private-a',[legacy]:'private-b'}),
+      error=>error.message.includes(current)&&!error.message.includes('private-'));
+  }
+});
 
 const ref = (kind,n) => kind+':'+String(n).padStart(43,'0');
 const projects=Array.from({length:11},(_,i)=>({

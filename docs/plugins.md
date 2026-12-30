@@ -20,15 +20,20 @@ SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 
 
 ## 生成和构建作者工程
 
+以下示例使用 PowerShell 7、已加入 PATH 的 `apitern` 和仓库外的新作者目录。生成的模板和仓库完整示例使用相同插件 ID，请只登记其中一个。
+
 ```powershell
-apitern create-plugin apitern-plugin-demo --dir C:/your/author-projects
+$authors = Join-Path $HOME 'apitern-author-projects'
+apitern create-plugin apitern-plugin-demo --dir $authors
+if ($LASTEXITCODE -ne 0) { throw '请核对生成目录' }
+$demo = Join-Path $authors 'apitern-plugin-demo'
 ```
 
 命名建议使用 apitern-plugin- 前缀，省略只警告。生成器保留包名原输入，以完整小写包名派生 `local.<包名>` 命名空间；不能构成合法 V1 命名空间的名字在写入前拒绝，不剥除字符以免撞名。目标目录存在时拒绝，不覆盖已有文件。
 
 生成物包括 package.json、静态 apitern-plugin.json、src/index.ts、作者契约测试、tsconfig 和 README。以 apitern-plugin-demo 为例，贡献 ID 为 `local.apitern-plugin-demo/assert.has-field` 与 `local.apitern-plugin-demo/reporter.text`。单一生成元数据输出静态清单及模块 manifest；修改声明后保持二者一致。生成入口固定为 dist/index.js，不经 JSON import 改变 rootDir 或输出结构。
 
-首版 SDK 使用本地 pack。在 ApiTern 仓库先执行：
+将 `$sdk` 设为同一版本分发包中 `npm/apitern-plugin-sdk-0.1.1-alpha.tgz` 的绝对路径。需要自己打包时，在已安装依赖的 ApiTern 仓库根目录执行以下命令。
 
 ```powershell
 pnpm -C packages/plugin-sdk build
@@ -36,11 +41,11 @@ pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
 $sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apitern-plugin-sdk-0.1.1-alpha.tgz).Path
 ```
 
-然后在作者目录安装该实际 tarball 的绝对路径：
+在同一 PowerShell 窗口进入作者工程，安装本地 SDK，再构建并运行契约测试。离线时请先准备第三方依赖及开发工具缓存。
 
 ```powershell
-pnpm add -D "$sdk"
-pnpm install
+Set-Location -LiteralPath $demo
+pnpm add --offline -D "$sdk"
 pnpm build
 pnpm test
 ```
@@ -70,12 +75,10 @@ SDK 的 peer 版本为 `^0.1.0 || =0.1.1-alpha`，本地作者 dev 依赖指向�
 }
 ```
 
-用户主动编辑用户级 `~/.apicc/plugins.json`：
+登记后，宿主会以本机用户权限执行该插件。先核对来源、清单、入口代码和构建产物。在作者工程预览登记内容，确认信任后将对应条目合并到 `~/.apicc/plugins.json` 的 `plugins` 数组，保留其他条目和绑定。
 
-```json
-{
-  "plugins": [{ "source": "C:/your/author-projects/apitern-plugin-demo", "config": {} }]
-}
+```powershell
+@{ plugins = @(@{ source = (Resolve-Path -LiteralPath .).Path; config = @{} }) } | ConvertTo-Json -Depth 4
 ```
 
 source 支持已安装包名、本地包根目录或 apitern-plugin.json 文件；相对路径以用户清单所在目录（通常 ~/.apicc）为基准，绝对路径按原位置使用。旧字符串登记也可指向 V1 包。只登记 dist 目录而该处没有清单会被拒绝。
@@ -100,9 +103,12 @@ config 只放 configSchema.fields 声明的非敏感 string/number/boolean/enum 
 
 使用上述配置前要把贡献 ID 替换成实际安装的标识。生成器的基础模板只含断言与报告器，仓库完整示例另含 `protocol.managed`、`auth.standard` 等扩展。未显式绑定时保留内置实现。
 
-```bash
-apitern plugins list
-apitern run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apitern-plugin-demo/reporter.text
+重启宿主后用 `apitern plugins list --json` 核对 `loaded` 中的来源和插件 ID，并确认 `problems` 中无相关错误。验证报告器会运行真实请求。仅在已获授权的测试工作区内按以下步骤执行，集合路径取自 [CLI 中的完整 UUID 路径](cli-automation.md#从旧路径迁移)。
+
+```powershell
+$collection = Read-Host '输入集合完整路径，止于集合 UUID'
+$environment = Read-Host '输入该项目的测试环境名称'
+apitern run $collection --env $environment --reporters local.apitern-plugin-demo/reporter.text
 ```
 
 ## 桌面导出已保存的报告
@@ -128,22 +134,22 @@ apitern run groups/<groupId>/projects/<projectId>/collections/<collectionId> --e
 }
 ```
 
-字段类型支持 `choice`、`integer` 和 `token`。单包最多 32 KiB、32 个操作和 16 个字段。项目保存定义时会记录包摘要、版本、选中操作和参数。发送示例时，服务收到 `X-APICC-Protocol: orders.rpc@1.2.3`、`X-APICC-Operation: find` 和 `X-APICC-Field-channel: web`。这些保留头不允许被请求重写。企业协议不能叠加个人协议插件，暂不支持压测。
+字段类型支持 `choice`、`integer` 和 `token`。单包最多 32 KiB、32 个操作和 16 个字段。项目保存定义时会记录包摘要、版本、选中操作和参数。`apicc-rpc-v1` 保留原协议头，发送示例时，服务收到 `X-APICC-Protocol: orders.rpc@1.2.3`、`X-APICC-Operation: find` 和 `X-APICC-Field-channel: web`。使用企业协议时，`X-ApiTern-*` 与 `X-Apicc-*` 均为保留头，不能由请求自行添加或重写。企业协议不能叠加个人协议插件，暂不支持压测。
 
 在桌面端打开 HTTP 请求的协议菜单，选择「企业协议与市场」。在线项目会刷新批准清单。离线项目只列出此前已同步且获准离线使用的版本。在本项目安装所需版本，选择操作和参数后应用到草稿，再保存请求。取消编辑不会写入请求，已单独确认的安装仍然有效。卸载或撤回后，原绑定继续保存在项目里，发送时明确拒绝。若要恢复普通 HTTP，需要在编辑器中明确解除绑定，检查草稿并保存。
 
-CLI 使用独立的 `market` 子命令。线上操作传成员配置和线上项目 ID，本地操作传工作区路径和该工作区的项目 UUID。下面的标识和摘要需替换为实际值。
+CLI 使用独立的 `market` 子命令。线上操作传成员配置和线上项目 ID，本地操作传工作区路径和该工作区的项目 UUID。下表按任务选择命令，先替换为自己有权使用的配置、项目和摘要。
 
-```sh
-apitern market list --profile team --project-id 33 --search orders
-apitern market install <digest> --profile team --project-id 33
-apitern market list --workspace ./project --project-id <uuid>
-apitern market export <digest> --file ./orders.json --workspace ./project --project-id <uuid>
-apitern market install <digest> --file ./orders.json --workspace ./project --project-id <uuid>
-apitern market upgrade <new-digest> --workspace ./project --project-id <uuid>
-apitern market rollback <previous-digest> --workspace ./project --project-id <uuid>
-apitern market uninstall <digest> --workspace ./project --project-id <uuid>
-```
+| 任务 | 命令格式 |
+| --- | --- |
+| 在线查询 | `apitern market list --profile team --project-id 33 --search orders` |
+| 在线安装 | `apitern market install <digest> --profile team --project-id 33` |
+| 本地查询 | `apitern market list --workspace ./project --project-id <uuid>` |
+| 导出 | `apitern market export <digest> --file ./orders.json --workspace ./project --project-id <uuid>` |
+| 离线安装 | `apitern market install <digest> --file ./orders.json --workspace ./project --project-id <uuid>` |
+| 升级 | `apitern market upgrade <new-digest> --workspace ./project --project-id <uuid>` |
+| 回退 | `apitern market rollback <previous-digest> --workspace ./project --project-id <uuid>` |
+| 卸载 | `apitern market uninstall <digest> --workspace ./project --project-id <uuid>` |
 
 离线导入要和本机个人身份曾经同步的批准内容逐字节相同。同一摘要有多个来源时，可按列表返回的 `--issuer` 选择授权来源。委托身份单独保存安装记录，不能为个人或其他委托安装协议。项目文件不能触发自动安装。在线本机在准备和确认启动时分别核对有效版本与项目许可，代理在准备和收到启动许可后按当前作业再次核对节点部署。撤回不改变运行中的任务或已保存的项目定义。与平台断开的离线副本，需在原在线项目重新同步后才能得知撤回。
 

@@ -10,7 +10,7 @@
 
 ## 部署配置
 
-控制端镜像为 `apitern-server`，代理镜像为 `apitern-runner-agent`。保留原 Compose 项目名、`control-data`、`agent-data` 及容器内的 `/run/apicc` 路径。原 `APICC_` 变量仍可用，更新前核对私有文件中的镜像标签确实指向新构建。Compose 插值会优先使用非空的 `APITERN_` 值。每次启动前用 Node.js 22.19 或更高版本运行下方预检，同一项的新旧值不一致时停止。不要打印解析后的完整配置。
+控制端镜像为 `apitern-server`，代理镜像为 `apitern-runner-agent`。保留原 Compose 项目名、`control-data`、`agent-data` 及容器内的 `/run/apicc` 路径。原 `APICC_` 变量仍可用，更新前核对私有文件中的镜像标签确实指向新构建。Compose 插值会优先使用非空的 `APITERN_` 值。每次启动前用 Node.js 22.19 或更高版本运行下方预检，缺少必填项、值为空或同一项的新旧值不一致时停止。预检同时兼容 Compose 2.39 与 5，单独运行 `docker compose config` 不能替代预检。不要打印解析后的完整配置。
 
 复制 `agent.env.example` 到部署目录的私有文件，替换占位值。凭据、32 字节原始 AES 主密钥、TLS PKCS12、独立 CA、代理登记后 token 和配置 JSON 均独立挂载，不写入镜像。`control.p12` 服务证书 SAN 须包含用户访问域名、代理访问域名和健康检查的 `localhost`；`control-ca.pem` 为签发 CA。控制服务健康检查使用该局部 CA，代理同样保留证书校验。
 

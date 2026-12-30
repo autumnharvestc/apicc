@@ -26,7 +26,7 @@
 
 撤销、到期、关开关、策略收紧或责任人失权后，下一次内容读取/下载拒绝。重入、重新授权和扩容不会恢复旧 key 或延长 expiresAt。下载或手工复制后的内容无法远程收回；界面必须保留这项提示。
 
-公开读取与 `/download` 每次独立校验当前授权。下载 HTTP 附件仍是安全 DTO JSON，只有 viewer 完成新的下载鉴权后才调用 Core 生成无 key 的 `apicc-publication.html`。文件没有网络或脚本，通过 CSS 单选切换中英文。源/副本预算分别保护读取/保存，RPC 预算保护完整封装线路；HTML 额外复用既有 schema 的32 MiB硬上限，转义展开后超限会拒绝文件生成而不截断原事实。生成/浏览器保存失败时保留本次新鉴权事实并提示下一步，不声称已下载成功。
+公开读取与 `/download` 每次独立校验当前授权。下载 HTTP 附件仍是安全 DTO JSON，只有 viewer 完成新的下载鉴权后才调用 Core 生成无 key 的 `apitern-publication.html`。文件没有网络或脚本，通过 CSS 单选切换中英文。源/副本预算分别保护读取/保存，RPC 预算保护完整封装线路；HTML 额外复用既有 schema 的32 MiB硬上限，转义展开后超限会拒绝文件生成而不截断原事实。生成/浏览器保存失败时保留本次新鉴权事实并提示下一步，不声称已下载成功。
 
 共享 Mock 与本地 Mock 共用 Core 规则；只支持已编译有限静态响应，不是接口代理、录制、脚本执行或任意上游 URL。敏感/控制头条件在预览中明确拒绝，不静默改写规则。关闭发布客户端或代理离线不影响独立共享服务；Mock 调用者自己的连接断开则取消该请求，保持其资源所有权直到实际收束。Node 中断/错版本/错秘密明确不可用，不重发旧业务调用；恢复后只有新的调用可加载固定计划。关闭发布不等于伪造已完成，排空/活动数反映当前收束状态。
 
@@ -74,7 +74,7 @@ Web 管理页显示保存值、有效值、来源、单位、范围和影响；�
 
 ## 本机 Java-only 与双 origin
 
-Java-only 仍可单独 `java -jar server/target/apicc-server-*.jar`，两个协作开关默认false，不读取秘密、不打开公开端口。管理台静态资源仍按原 console-dir 安装。启用 public 页面时先构建 Core/runtime（生成契约检查）及 viewer，再安装独立目录：
+Java-only 仍可单独 `java -jar server/target/apitern-server-*.jar`，两个协作开关默认false，不读取秘密、不打开公开端口。管理台静态资源仍按原 console-dir 安装。启用 public 页面时先构建 Core/runtime（生成契约检查）及 viewer，再安装独立目录：
 
 ```powershell
 pnpm -C packages/plugin-sdk build
@@ -84,38 +84,41 @@ pnpm -C apps/collaboration-runtime build
 node apps/collaboration-runtime/scripts/generate-java-boundary.mjs --check
 pnpm -C apps/share-viewer build
 node scripts/assemble-share-viewer.mjs ./share-viewer
-$env:APICC_SHARE_VIEWER_DIR = (Resolve-Path ./share-viewer).Path
-$env:APICC_COLLABORATION_PUBLIC_ENABLED = 'true'
-$env:APICC_COLLABORATION_PUBLIC_BIND_ADDRESS = '127.0.0.1'
-$env:APICC_COLLABORATION_PUBLIC_PORT = '9081'
-$env:APICC_COLLABORATION_PUBLIC_BASE_URL = 'http://127.0.0.1:9081'
-java -jar server/target/apicc-server-0.1.1-alpha.jar --server.address=127.0.0.1 --server.port=8080
+$env:APITERN_SHARE_VIEWER_DIR = (Resolve-Path ./share-viewer).Path
+$env:APITERN_COLLABORATION_PUBLIC_ENABLED = 'true'
+$env:APITERN_COLLABORATION_PUBLIC_BIND_ADDRESS = '127.0.0.1'
+$env:APITERN_COLLABORATION_PUBLIC_PORT = '9081'
+$env:APITERN_COLLABORATION_PUBLIC_BASE_URL = 'http://127.0.0.1:9081'
+java -jar server/target/apitern-server-0.1.1-alpha.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
-9081仅为示例端口，必须与管理8080不同且可绑定；0表示实际随机监听，但对外 base URL仍需与实际可达 origin一致。HTTP仅接受 loopback公开origin及loopback绑定，且端口不同。`host.docker.internal` 不是自动允许的 HTTP public origin。远程部署使用不同 HTTPS公开/管理origin并显式配置 `APICC_COLLABORATION_MANAGEMENT_BASE_URL`；反向代理转发到内部 listener。请求Host/Forwarded头不能提供授权 origin。保留证书/SAN校验，不修改系统CA或关闭TLS校验。
+9081仅为示例端口，必须与管理8080不同且可绑定；0表示实际随机监听，但对外 base URL仍需与实际可达 origin一致。HTTP仅接受 loopback公开origin及loopback绑定，且端口不同。`host.docker.internal` 不是自动允许的 HTTP public origin。远程部署使用不同 HTTPS公开/管理origin并显式配置 `APITERN_COLLABORATION_MANAGEMENT_BASE_URL`；反向代理转发到内部 listener。请求Host/Forwarded头不能提供授权 origin。保留证书/SAN校验，不修改系统CA或关闭TLS校验。
 
-外置 viewer 使用 `apicc.collaboration.public-access.viewer-dir` / `APICC_SHARE_VIEWER_DIR`，默认 `./share-viewer`；只安装 `index.html`、`viewer.js`、`viewer.css`。不能放进console SPA目录，没有Maven前端下载、classpath或管理bundle回退。缺固定资源503 `share_viewer_unavailable`。管理origin先拒绝public路径；公开origin只提供固定viewer及独立授权数据，不能读取管理身份/API。
+外置 viewer 使用 `apitern.collaboration.public-access.viewer-dir` / `APITERN_SHARE_VIEWER_DIR`，默认 `./share-viewer`；只安装 `index.html`、`viewer.js`、`viewer.css`。不能放进console SPA目录，没有Maven前端下载、classpath或管理bundle回退。缺固定资源503 `share_viewer_unavailable`。管理origin先拒绝public路径；公开origin只提供固定viewer及独立授权数据，不能读取管理身份/API。
 
 ## 可选 Docker 组合与真实预算
 
-默认命令 `docker compose -f deploy/docker-compose.yml up -d --build` 继续只启动Java服务。可选组合另加overlay和profile。为两侧准备同一个独立RPC秘密文件：去除文件外围ASCII空白后至少32字符，内部只允许可打印ASCII 0x20–0x7E；末尾换行允许，多行/Tab/NUL/非ASCII拒绝。推荐随机hex/base64url。它不是成员key、外链key、材料主密钥或agent token；不要复用。
+默认只启动 Java 服务。先执行 `node deploy/check-compose.mjs -f deploy/docker-compose.yml`，预检通过后再用相同环境执行 `docker compose -f deploy/docker-compose.yml up -d --build`。可选组合另加overlay和profile。为两侧准备同一个独立RPC秘密文件：去除文件外围ASCII空白后至少32字符，内部只允许可打印ASCII 0x20–0x7E；末尾换行允许，多行/Tab/NUL/非ASCII拒绝。推荐随机hex/base64url。它不是成员key、外链key、材料主密钥或agent token；不要复用。
 
 以下是操作者明确选择的示例，并非新增默认：总内存768 MiB，old-space384 MiB，cache64 MiB，在途线路128 MiB，剩余192 MiB为宿主余量。两侧使用相同字节值；overlay要求显式填写在途和余量，未填写即配置失败，原Java-only不受影响。
 
 ```powershell
-$env:APICC_COLLABORATION_SECRET_FILE = 'C:/private/apicc/collaboration-rpc'
-$env:APICC_COLLABORATION_CPU_VCPU = '1'
-$env:APICC_COLLABORATION_MEMORY_BYTES = '805306368'
-$env:APICC_COLLABORATION_HEAP_BYTES = '402653184'
-$env:APICC_COLLABORATION_CACHE_BYTES = '67108864'
-$env:APICC_COLLABORATION_IN_FLIGHT_BYTES = '134217728'
-$env:APICC_COLLABORATION_HEADROOM_BYTES = '201326592'
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.collaboration.yml --profile collaboration up -d --build
+$env:APITERN_COLLABORATION_SECRET_FILE = 'C:/private/apitern/collaboration-rpc'
+$env:APITERN_COLLABORATION_CPU_VCPU = '1'
+$env:APITERN_COLLABORATION_MEMORY_BYTES = '805306368'
+$env:APITERN_COLLABORATION_HEAP_BYTES = '402653184'
+$env:APITERN_COLLABORATION_CACHE_BYTES = '67108864'
+$env:APITERN_COLLABORATION_IN_FLIGHT_BYTES = '134217728'
+$env:APITERN_COLLABORATION_HEADROOM_BYTES = '201326592'
+$compose = @('-f','deploy/docker-compose.yml','-f','deploy/docker-compose.collaboration.yml','--profile','collaboration')
+node deploy/check-compose.mjs @compose
+if ($LASTEXITCODE -ne 0) { throw '协作配置预检失败' }
+docker compose @compose up -d --build
 ```
 
 RPC没有host端口，Node仅接内部网络。secret为只读挂载，Node非root、只读根文件系统、丢弃capabilities并禁止提权，Compose实际施加CPU/RSS限额；绝不挂agent token。公开listener默认仍关闭；远程公开入口另显式配置合法不同HTTPS origin/端口和代理，不能把HTTP绑定规则放宽来图省事。
 
-Java部署字段为 `apicc.collaboration.policy.resources.{cpu-vcpu,total-memory-bytes,node-heap-bytes,in-flight-bytes,headroom-bytes}` 和 `policy.deployment.node-cache-bytes`；Node别名为 `APICC_COLLABORATION_RUNTIME_{HEAP_BYTES,TOTAL_MEMORY_BYTES,IN_FLIGHT_BYTES,HEADROOM_BYTES,CACHE_BYTES}`。原RPC env还包括 `ENABLED/BASE_URL`（Java）、`HOST/PORT`（Node）、`SECRET_FILE/MAX_WIRE_BYTES`。RPC连接/普通/Mock调用配置分别 `apicc.collaboration.runtime.{connect-timeout-ms,call-timeout-ms,mock-timeout-ms}`。
+Java部署字段为 `apitern.collaboration.policy.resources.{cpu-vcpu,total-memory-bytes,node-heap-bytes,in-flight-bytes,headroom-bytes}` 和 `policy.deployment.node-cache-bytes`；Node别名为 `APITERN_COLLABORATION_RUNTIME_{HEAP_BYTES,TOTAL_MEMORY_BYTES,IN_FLIGHT_BYTES,HEADROOM_BYTES,CACHE_BYTES}`。原RPC env还包括 `ENABLED/BASE_URL`（Java）、`HOST/PORT`（Node）、`SECRET_FILE/MAX_WIRE_BYTES`。RPC连接/普通/Mock调用配置分别 `apitern.collaboration.runtime.{connect-timeout-ms,call-timeout-ms,mock-timeout-ms}`。
 
 Node在认证和固定路由通过后、读取正文前，以2×maxWireBytes保守预留请求与响应线路缓冲。余额不足返回已有429 `RPC_BUSY`，不会排队补发；显式0即零容量，未设置仍显示“未配置”。预留直至handler/读取收束且响应真实finish或close，取消意图不能提前释放。count64上限同时存在，字节预算可令实际准入数更少；上述示例32 MiB消息最多允许2个完整双向预留。
 

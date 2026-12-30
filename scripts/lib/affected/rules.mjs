@@ -21,7 +21,7 @@ export const deploymentTemplates = Object.freeze([
   'deploy/k8s/deployment.yaml', 'deploy/k8s/configmap.yaml', 'deploy/k8s/ingress.yaml', 'deploy/k8s/network-policy.yaml', 'deploy/k8s/service.yaml',
   ...runnerTemplates,
 ]);
-const templatePattern = new RegExp('^(?:' + deploymentTemplates.map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
+const templatePattern = new RegExp('^(?:' + [...deploymentTemplates,'deploy/docker-compose.materials.yml'].map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
 export const rules = [
   rule('桌面产物实际入口', /^apps\/desktop\/(?:electron-builder\.yml|scripts\/check-packed\.mjs)$/,
     'scripts/tests/brand-assets.test.mjs','scripts/tests/release-inventory.test.mjs',desktop('smoke-dir')),
@@ -291,7 +291,9 @@ export const rules = [
     'packages/cli/tests/automation-history.test.ts','packages/cli/tests/plugins-cmd.test.ts','packages/cli/tests/stress-worker.test.ts'),
   rule('候选镜像与工作区说明', /^(?:Dockerfile(?:\.agent|\.collaboration)?|pnpm-workspace\.yaml|scripts\/lib\/affected\/(?:release-images|plan)\.mjs)$/,
     'scripts/tests/release-review.test.mjs','scripts/tests/release-inventory.test.mjs','scripts/tests/desktop-runtime.test.mjs'),
-  rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs'),
+  rule('CI 阶段', /^(?:\.github\/workflows\/ci\.yml|scripts\/ci-stage\.mjs)$/, 'scripts/tests/ci-stage.test.mjs',
+    'scripts/tests/acceptance-cleanup.test.mjs', 'scripts/tests/acceptance-guards.test.mjs', 'scripts/tests/acceptance-identity.test.mjs', 'scripts/tests/acceptance-selection.test.mjs', 'scripts/tests/acceptance-workspace.test.mjs',
+    'scripts/tests/deployment-templates.test.mjs', 'scripts/tests/recovery-layout.test.mjs', 'scripts/tests/release-deployment.test.mjs', 'scripts/tests/materials-overlay.test.mjs'),
   { ...rule('Windows 来源进程打包探针', /^(?:apps\/desktop\/scripts\/(?:smoke-dir\.mjs|source-host-package-probe\.(?:mjs|d\.mts))|packages\/execution\/(?:scripts\/build-source-host-resources\.mjs|src\/source-host\/(?:owned-process\.cs|(?:process|tools)\.ts)))$/,
     desktop('source-host-package-probe')), quickPriority: true },
   { ...rule('Windows 原生辅助进程与回收', /^packages\/execution\/(?:src\/source-host\/owned-process\.cs|scripts\/build-source-host-resources\.mjs)$/,

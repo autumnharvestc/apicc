@@ -51,7 +51,7 @@ type PanelContext = {
 };
 
 const contextKey = computed(() => projectSessionKey(props.root ?? "", props.locator));
-const savedText = (config: MockStatus["config"]): string => JSON.stringify(config ?? { formatVersion: 1, seed: "apicc-mock", enabledContractIds: [], rules: [] }, null, 2);
+const savedText = (config: MockStatus["config"]): string => JSON.stringify(config ?? { formatVersion: 1, seed: "apitern-mock", enabledContractIds: [], rules: [] }, null, 2);
 const hasUnsavedDraft = computed(() => !!state.value && (!!ruleEditor.value || !state.value.config || draft.value !== savedText(state.value.config)));
 const draftIsStale = computed(() => hasUnsavedDraft.value && !!draftBaseRevision.value
   && draftBaseRevision.value !== state.value?.sourceProjectRevision);

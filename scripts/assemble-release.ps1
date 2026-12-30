@@ -25,12 +25,13 @@ try {
   $run = [guid]::NewGuid().ToString('N').Substring(0,10)
   if (!$OutputRoot) { $OutputRoot = Join-Path $repo 'local/release-artifacts' }
   $work = Join-Path ([IO.Path]::GetFullPath($OutputRoot)) "$version-$($revision.Substring(0,12))-$run"
-  $bundle = Join-Path $work 'apicc'
+  $bundle = Join-Path $work 'apitern'
   $npm = Join-Path $bundle 'npm'
   $images = Join-Path $bundle 'images'
   $windows = Join-Path $bundle 'windows-x64'
   if (Test-Path -LiteralPath $work) { throw 'Output already exists.' }
   New-Item -ItemType Directory -Path $npm,$images,$windows | Out-Null
+  Copy-Item -LiteralPath 'scripts/member-links.ps1' -Destination $windows
   Copy-Item -LiteralPath 'LICENSE','NOTICE','docs/archives/releases/0.1.1-alpha/distribution/README.md' -Destination $bundle
   Invoke-ReleaseCommand node @('scripts/release-inventory.mjs','--stage-deploy',$bundle)
   foreach ($name in @('plugin-sdk','core','execution','cli')) {

@@ -4,7 +4,7 @@
 
 运行 `apitern --help` 查看传统命令，运行 `apitern --output json doctor` 核对实际运行的 Node、V8、兼容性和能力。另见 [TypeScript 平台 SDK](../packages/cli/platform-sdk/README.md) 和 [AI 与 MCP 使用说明](f7e-ai-mcp.md)。
 
-当前使用本地分发包，未确认 npm 公共安装权限。Windows 便携版只把含有 `apitern.cmd` 和 `node.exe` 的 CLI 目录加入 PATH。桌面程序是 `ApiTern-Desktop.exe`。安装后的 `apicc` 及便携版 `apicc.cmd` 保留为旧脚本的兼容入口，两个命令共用一份运行库。两者的 `--version` 都只输出相同版本号，帮助和错误建议使用主命令 `apitern`。
+Windows 便携版只把含有 `apitern.cmd` 和 `node.exe` 的 CLI 目录加入 PATH。桌面程序是 `ApiTern-Desktop.exe`。安装后的 `apicc` 及便携版 `apicc.cmd` 保留为旧脚本的兼容入口，两个命令共用一份运行库。两者的 `--version` 都只输出相同版本号，帮助和错误建议使用主命令 `apitern`。
 
 源码开发可先在已安装锁定依赖的仓库根目录执行以下 PowerShell 命令。最后一行显式跳过本机插件以核对 CLI 本身。
 
@@ -16,6 +16,44 @@ pnpm -C packages/cli build
 $env:APITERN_CLI_ENTRY = (Resolve-Path -LiteralPath ./packages/cli/dist/bin.js).Path
 node $env:APITERN_CLI_ENTRY --no-plugins --output json doctor
 ```
+
+## 安装本地 npm 包
+
+在仓库外新建独立工程。从同一份 0.1.1-alpha 分发目录的 `npm/` 复制所需的 `.tgz` 包，先核对来源与摘要。
+
+| 用途 | 本地包 |
+| --- | --- |
+| 命令行与 MCP 服务 | 一起安装 `@apitern/cli`、`@apitern/core`、`@apitern/execution` 和 `@apitern/plugin-sdk` |
+| Node 客户端 | `@apitern/platform-sdk` 可单独安装，使用配套的 CLI 或已连接的 MCP 客户端 |
+| 编写扩展 | 使用 `@apitern/plugin-sdk`，参阅[生成和构建作者工程](plugins.md#生成和构建作者工程) |
+
+以下 PowerShell 7 示例在一个新目录中安装五包及 [MCP 示例](mcp.md#用独立客户端完成一次回归)使用的客户端依赖。当前目录应只放这五个压缩包。使用 pnpm 11.21.0，先为目标平台备好第三方依赖及元数据缓存。离线缓存不全时安装会失败，Windows 上只需命令行可直接用便携版。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$deps = @{ '@modelcontextprotocol/sdk' = '1.30.0' }
+foreach ($name in 'cli','core','execution','plugin-sdk','platform-sdk') {
+    $file = "apitern-$name-0.1.1-alpha.tgz"
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "缺少 $file" }
+    $deps["@apitern/$name"] = "file:./$file"
+}
+@{ private = $true; type = 'module'; dependencies = $deps } |
+    ConvertTo-Json -Depth 4 | Out-File -LiteralPath ./package.json -Encoding utf8 -NoClobber
+"overrides: " + ($deps | ConvertTo-Json -Compress) |
+    Out-File -LiteralPath ./pnpm-workspace.yaml -Encoding utf8 -NoClobber
+pnpm install --offline --ignore-scripts --no-frozen-lockfile
+if ($LASTEXITCODE -ne 0) { throw '离线安装失败，请核对依赖缓存' }
+$env:APITERN_CLI_ENTRY = (Resolve-Path -LiteralPath ./node_modules/@apitern/cli/dist/bin.js).Path
+pnpm exec apitern --no-plugins --output json doctor
+```
+
+在这个工程中用 `pnpm exec apitern` 调用 CLI。若只需平台 SDK，可在另一个 Node 工程中运行 `npm install --offline --ignore-scripts --no-audit --no-fund ./apitern-platform-sdk-0.1.1-alpha.tgz`。下面的命令检查客户端导入，无需连接项目。
+
+```bash
+node --input-type=module -e "import { createPlatform, cliTransport } from '@apitern/platform-sdk'; console.log(typeof createPlatform, typeof cliTransport)"
+```
+
+上述名称用于本地安装。公开发布前仍需向 npm 确认作用域归属、包名可用性和发布权限。若无法使用 `@apitern`，继续使用本地包，待维护者确认可控的替代作用域后统一调整依赖和导入示例。
 
 ## 从空目录读出第一份接口说明
 
@@ -34,7 +72,7 @@ id: $([guid]::NewGuid())
 name: OrderDemo
 variables: {}
 groupOrder: []
-"@ | Set-Content -Encoding utf8 (Join-Path $root 'apicc.workspace.yaml')
+"@ | Set-Content -Encoding utf8 (Join-Path $root 'apitern.workspace.yaml')
 $inputFile = Join-Path $demo 'input.json'
 
 function Invoke-OrderCommand([string[]] $Words) {
@@ -106,7 +144,9 @@ if ((Get-FileHash $document).Hash -ne $receipt.digest) { throw '已存在的说�
 
 ## 切换到已有项目
 
-1. 先选一个来源。本地在命令前放 `--workspace <含 apicc.workspace.yaml 的目录>`，在线放 `--online-profile <成员配置名>`，两者互斥。在线用 `mcp-profile login --help` 选择密码标准输入或已授权的委托环境变量。用 `mcp-profile status` 核对来源与身份，结束后用 `mcp-profile logout`。禁止把凭据写进命令行、提案和报告。
+新工作区根目录使用 `apitern.workspace.yaml`。只有 `apicc.workspace.yaml` 的旧目录沿用原文件。两份清单共存时会拒绝打开，请先备份并核对版本，确保根目录只留一份有效清单。原有 `.apicc` 私有目录保持不变。
+
+1. 先选一个来源。本地在命令前放 `--workspace <工作区根目录>`，在线放 `--online-profile <成员配置名>`，两者互斥。在线用 `mcp-profile login --help` 选择密码标准输入或已授权的委托环境变量。用 `mcp-profile status <成员配置名>` 核对来源与身份，结束后用 `mcp-profile logout <成员配置名>`。禁止把凭据写进命令行、提案和报告。
 2. 在来源后调用 `projects list`。可加 `--name` 过滤，用 `workspaceId`、`groupId`、`projectId` 区分同名结果，把选定行的 `projectRef` 原样放到 `--project`。同一项目 ID 如果出现在多个分组中，必须选完整引用。克隆、切换服务器或成员后要重新发现。
 3. 用 `--workspace <目录> --help` 或 `--online-profile <配置名> --help` 查看项目命令。用 `operations list` 查询操作名、权限、说明和输入字段。未指定项目时，本地列出工作区导入操作。带 `--project` 时查看项目操作。`operations call capabilities` 用于查看本次调用的宿主开关、实际运行时和位置。CLI 未确认时运行和写入开关为关闭。`--confirm` 表示本次同意操作，不能授予项目权限。在线成员可用 `operations call team-access` 查看角色及可用动作。执行还取决于来源、实时授权和资产状态。
 4. 先查再用。`assetRef` 用来读一条资产，`targetRef` 用来准备执行，`ticketId` 代表一次预检，`intentId` 用来识别一次提交，`runId` 和 `reportId` 用来读已有结果。旧版本的引用可能失效，重新查询后再次核对，不能替换成一个相似名称。
@@ -196,7 +236,7 @@ if ((Get-FileHash $document).Hash -ne $receipt.digest) { throw '已存在的说�
 
 ## 已有命令的迁移
 
-未在子命令前选择来源时仍使用传统入口。多数传统命令从当前目录向上查找 `apicc.workspace.yaml`。`apis list` 的 `apiPath` 含完整分组、项目、集合、可能的多层文件夹和接口 ID。对同一条返回路径，在集合 ID 之后截断即可取得集合路径，在项目 ID 之后截断即可取得项目路径。工作流使用已选项目路径和实际返回的工作流 ID。引用随来源和版本变化，不能用名称拼接 UUID。
+未在子命令前选择来源时仍使用传统入口。多数传统命令从当前目录向上查找新旧工作区清单。`apis list` 的 `apiPath` 含完整分组、项目、集合、可能的多层文件夹和接口 ID。对同一条返回路径，在集合 ID 之后截断即可取得集合路径，在项目 ID 之后截断即可取得项目路径。工作流使用已选项目路径和实际返回的工作流 ID。引用随来源和版本变化，不能用名称拼接 UUID。
 
 | 原入口 | 继续使用或迁移 |
 | --- | --- |

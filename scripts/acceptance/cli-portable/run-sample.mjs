@@ -15,7 +15,7 @@ mkdirSync(state,{recursive:true});
 const dir=mkdtempSync(join(state,'sdk-'));
 const receipts=[];
 const mock=await startMock(({method,path,status})=>receipts.push({method,path,status}));
-const client=new Client({name:'apicc-acceptance-node',version:process.versions.node});
+const client=new Client({name:'apitern-acceptance-node',version:process.versions.node});
 try {
   const workspace=prepareWorkspace(dir,mock.origin);
   const url=new URL(mock.origin);

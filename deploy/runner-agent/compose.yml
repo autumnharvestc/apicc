@@ -10,9 +10,9 @@ services:
       SERVER_SSL_ENABLED: "true"
       SERVER_SSL_KEY_STORE: file:/run/apicc/tls/control.p12
       SERVER_SSL_KEY_STORE_TYPE: PKCS12
-      SERVER_SSL_KEY_STORE_PASSWORD: ${APITERN_TLS_STORE_PASSWORD:-${APICC_TLS_STORE_PASSWORD:?Set the PKCS12 password}}
+      SERVER_SSL_KEY_STORE_PASSWORD: ${APITERN_TLS_STORE_PASSWORD:-${APICC_TLS_STORE_PASSWORD:-}}
       APITERN_SERVER_ADMIN_USERNAME: ${APITERN_SERVER_ADMIN_USERNAME:-${APICC_SERVER_ADMIN_USERNAME:-admin}}
-      APITERN_EXECUTION_CONTROL_BASE_URL: ${APITERN_CONTROL_BASE_URL:-${APICC_CONTROL_BASE_URL:?Set canonical HTTPS API base}}
+      APITERN_EXECUTION_CONTROL_BASE_URL: ${APITERN_CONTROL_BASE_URL:-${APICC_CONTROL_BASE_URL:-}}
       APITERN_EXECUTION_MATERIALS_MASTER_KEY_FILE: /run/apicc/materials-key
       APITERN_EXECUTION_MATERIALS_KEY_ID: ${APITERN_EXECUTION_MATERIALS_KEY_ID:-${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}}
       APITERN_HEALTHCHECK_URL: https://localhost:8443/api/v1/ping
@@ -23,8 +23,8 @@ services:
           - ${APITERN_CONTROL_HOST:-${APICC_CONTROL_HOST:-control.example.test}}
     volumes:
       - control-data:/data
-      - ${APITERN_TLS_DIRECTORY:-${APICC_TLS_DIRECTORY:?Set TLS directory}}:/run/apicc/tls:ro
-      - ${APITERN_MASTER_KEY_FILE:-${APICC_MASTER_KEY_FILE:?Set independent 32-byte key file}}:/run/apicc/materials-key:ro
+      - ${APITERN_TLS_DIRECTORY:-${APICC_TLS_DIRECTORY:-}}:/run/apicc/tls:ro
+      - ${APITERN_MASTER_KEY_FILE:-${APICC_MASTER_KEY_FILE:-}}:/run/apicc/materials-key:ro
   agent:
     image: ${APITERN_AGENT_IMAGE:-${APICC_AGENT_IMAGE:-apitern-runner-agent:local}}
     init: true
@@ -37,9 +37,9 @@ services:
       - /tmp:size=${APITERN_AGENT_TMPFS_SIZE:-${APICC_AGENT_TMPFS_SIZE:-4g}},mode=1777
     volumes:
       - agent-data:/data
-      - ${APITERN_AGENT_CONFIG_FILE:-${APICC_AGENT_CONFIG_FILE:?Set deployment JSON path}}:/run/apicc/deployment.json:ro
-      - ${APITERN_AGENT_TOKEN_FILE:-${APICC_AGENT_TOKEN_FILE:?Set enrolled agent token path}}:/run/apicc/agent-token:ro
-      - ${APITERN_AGENT_CA_FILE:-${APICC_AGENT_CA_FILE:?Set private control CA path}}:/run/apicc/control-ca.pem:ro
+      - ${APITERN_AGENT_CONFIG_FILE:-${APICC_AGENT_CONFIG_FILE:-}}:/run/apicc/deployment.json:ro
+      - ${APITERN_AGENT_TOKEN_FILE:-${APICC_AGENT_TOKEN_FILE:-}}:/run/apicc/agent-token:ro
+      - ${APITERN_AGENT_CA_FILE:-${APICC_AGENT_CA_FILE:-}}:/run/apicc/control-ca.pem:ro
 volumes:
   control-data:
   agent-data:

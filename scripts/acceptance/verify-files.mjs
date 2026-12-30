@@ -14,7 +14,10 @@ const manifest='SHA256SUMS.txt';
 const runtimeRoots=new Set(['_runs','_online-sessions']);
 const digest=text=>createHash('sha256').update(text).digest('hex');
 export async function getAnchor(){
-  const supplied=process.env.APICC_APPROVED_MANIFEST_SHA256?.trim();
+  const current=process.env.APITERN_APPROVED_MANIFEST_SHA256;
+  const legacy=process.env.APICC_APPROVED_MANIFEST_SHA256;
+  if(current!==undefined && legacy!==undefined && current!==legacy)throw new Error('核准的清单摘要设置冲突。');
+  const supplied=(current??legacy)?.trim();
   if(supplied)return supplied;
   if(!process.stdin.isTTY)throw new Error('需要发布方独立核准的清单摘要。');
   const reader=createInterface({input:process.stdin,output:process.stdout});
@@ -69,7 +72,7 @@ export const requiredKitFiles=Object.freeze([
   'fixtures/openapi-v1.json','fixtures/openapi-v2.json','fixtures/contract-orders.json','fixtures/sample-curl.txt',
   'fixtures/upload-sample.txt','fixtures/rows.csv','fixtures/extra-rows.csv','fixtures/missing-column.csv',
   'win-unpacked/ApiTern-Desktop.exe','win-unpacked/resources/app.asar','sdk/apitern-platform-sdk-0.1.1-alpha.tgz',
-  'apicc-cli.cmd','cli-portable/node.exe','cli-portable/package.json','cli-portable/dist/bin.js',
+  'apitern-cli.cmd','apicc-cli.cmd','cli-portable/node.exe','cli-portable/package.json','cli-portable/dist/bin.js',
   'cli-portable/cli-launch.mjs','cli-portable/portable-dependencies.json','cli-portable/read-mcp.mjs',
   'cli-portable/read-guards.mjs','cli-portable/read-selection.mjs','cli-portable/run-sample.mjs',
   'cli-portable/remote-check.mjs','cli-portable/stdio-project.mjs',
@@ -85,6 +88,7 @@ export function requireKit(files){
   const empty=digest('');
   const missing=requiredKitFiles.filter(name=>!files.has(name)||files.get(name)===empty);
   if(missing.length)throw new Error('交付清单缺少必需文件或文件为空。'+missing.join('、'));
+  if(files.get('apitern-cli.cmd')!==files.get('apicc-cli.cmd'))throw new Error('命令行主入口和旧入口不一致。');
   return files;
 }
 

@@ -26,7 +26,7 @@ export async function openRemote({base,root,api,gateway,projectPath,memberId,tls
     const publicOrigin='https://127.0.0.1:'+server.address().port;
     const endpoint=publicOrigin+'/mcp';
     broker=createRemoteMcp({server:base,gateway,publicOrigin,privateRoot});
-    const identity={name:'apicc-acceptance-node',version:process.versions.node};
+    const identity={name:'apitern-acceptance-node',version:process.versions.node};
     async function probe(token,sessionId){
       const request=sessionId?{method:'tools/list',params:{}}:{method:'initialize',
         params:{protocolVersion:LATEST_PROTOCOL_VERSION,capabilities:{},clientInfo:identity}};

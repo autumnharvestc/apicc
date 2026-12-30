@@ -99,18 +99,29 @@ export function wireTemplate(manual){
     "\n  createRequire(import.meta.url)('./workspace-template.mjs').verifyTemplate(join(kit,'workspace-template'));");
 }
 
+// Apply only to audited launcher templates, never project data or credentials.
+export function renameKitEntry(text) {
+  return text.replace(/\bapicc\.exe\b/gi,'ApiTern-Desktop.exe').replaceAll('@apicc/','@apitern/')
+    .replaceAll('apicc.workspace.yaml','apitern.workspace.yaml').replaceAll('apicc-cli.cmd','apitern-cli.cmd');
+}
+export function installCliLaunchers(out) {
+  const body='@echo off\r\nsetlocal\r\nset "NODE_OPTIONS="\r\n"%~dp0cli-portable\\node.exe" "%~dp0cli-portable\\cli-launch.mjs" %*\r\nexit /b %errorlevel%\r\n';
+  for(const name of ['apitern-cli.cmd','apicc-cli.cmd'])writeFileSync(join(out,name),body,{flag:'wx'});
+}
+
 export function installOnline(source,target,template=join(source,'workspace-template')){
   const base=realpathSync(source);
   mkdirSync(target,{recursive:true});
   const out=realpathSync(target);
   if(base===out)throw new Error('请选择独立的合成包装配目录。');
-  const load=file=>readFileSync(join(base,file),'utf8');
+  const load=file=>renameKitEntry(readFileSync(join(base,file),'utf8'));
   const scripts=wireOnline(load('online-kit.mjs'),load('git-fixture.mjs'));
   const mapped=wireMapping(load('manual-check.mjs'),scripts.online);
   const manual=wireTemplate(mapped.manual);
   const terminal=replaceOnce(load('online-console.mjs'),'const kit = import.meta.dirname;',
     "import {getAnchor} from './verify-files.mjs';\nprocess.env.APICC_APPROVED_MANIFEST_SHA256=await getAnchor();\nconst kit = import.meta.dirname;");
   upgradeTemplate(template,join(out,'workspace-template'));
+  installCliLaunchers(out);
   for(const [name,body] of [['manual-check.mjs',manual],['online-kit.mjs',mapped.online],['git-fixture.mjs',scripts.git],['online-console.mjs',terminal]]){
     writeFileSync(join(out,name),body,{flag:'wx'});
   }

@@ -480,7 +480,8 @@ export function inspect(dir,revision) {
     for(const notice of notices) checkText(notice,tarFile(file,'package/'+notice).toString());
   }
   const desktop=join(dir,'windows-x64/desktop'),cli=join(dir,'windows-x64/cli');
-  assert.deepEqual(sorted(readdirSync(join(dir,'windows-x64'))),['cli','desktop']);
+  assert.deepEqual(sorted(readdirSync(join(dir,'windows-x64'))),['cli','desktop','member-links.ps1']);
+  assert.equal(normalize(read(dir,'windows-x64/member-links.ps1')),normalize(read(root,'scripts/member-links.ps1')),'Changed member link registration script');
   required(desktop,'ApiTern-Desktop.exe');required(desktop,'LICENSE.electron.txt');required(desktop,'LICENSES.chromium.html');
   required(cli,'node.exe');required(cli,'dist/bin.js');required(cli,'LICENSE.node.txt');
   required(cli,'apitern.cmd');required(cli,'apicc.cmd');required(cli,'dependencies.json');

@@ -46,6 +46,15 @@ function mountPanel(options: { locale?: "zh-CN" | "en"; readOnly?: boolean; init
   return { wrapper, api: api as unknown as Record<string, ReturnType<typeof vi.fn>> };
 }
 
+it.each([null, { ...config, seed: 'apicc-mock' }])('only gives a new Mock configuration the ApiTern seed (%j)', async saved => {
+  const { wrapper, api } = mountPanel({ initial: status({ config: saved }) });
+  await flushPromises();
+  const expected = saved?.seed ?? 'apitern-mock';
+  expect(wrapper.get('[data-testid="mock-config-summary"]').text()).toContain(expected);
+  expect(JSON.parse((wrapper.get('[data-testid="mock-config"]').element as HTMLTextAreaElement).value).seed).toBe(expected);
+  expect(api.mockConfigSave).not.toHaveBeenCalled();
+});
+
 it.each(['zh-CN', 'en'] as const)('P3h exposes readable Mock rules and preserves saved execution semantics in %s', async locale => {
   const rule = { id: '20000000-0000-4000-8000-000000000001', enabled: true, contractId: '20000000-0000-4000-8000-000000000002', responseBindingId: '20000000-0000-4000-8000-000000000003', conditions: [{ source: 'body', op: 'equals', pointer: '/ready', value: false }], mediaType: 'application/json', source: { kind: 'literal', text: '{"ok":true}' }, delayMs: 25 };
   const initialConfig = MockProjectConfigSchema.parse({ ...config, enabledContractIds: [rule.contractId], rules: [rule] });

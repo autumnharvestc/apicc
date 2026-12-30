@@ -14,13 +14,13 @@
 
 控制服务和代理连接使用 HTTPS；代理配置 `trustedCaFile` 指向批准的私有 CA。Webhook 生产传输使用 JVM 系统默认 TLS 信任配置；由部署者配置批准的 JVM truststore，例如 `-Djavax.net.ssl.trustStore=/run/secrets/webhook-truststore.p12` 与相应类型/受控口令配置。没有页面自定义 CA 开关；不得关闭证书、主机名验证或绕过证书警告。
 
-凭据、附件材料和渠道地址/签名密钥沿用 `apicc.execution.materials.master-key-file`，文件内容为原始 32 字节密钥，不是密码字符串或 Base64 文本。独立挂载并按现有密钥备份策略保管，不能仅备份数据库；密钥缺失或不可读时拒绝使用密文材料，不回退个人凭据。不要把文件内容、渠道完整 URL、HMAC 密钥或业务秘密放入配置示例、普通日志或报告投影。
+凭据、附件材料和渠道地址/签名密钥沿用 `apitern.execution.materials.master-key-file`，文件内容为原始 32 字节密钥，不是密码字符串或 Base64 文本。独立挂载并按现有密钥备份策略保管，不能仅备份数据库；密钥缺失或不可读时拒绝使用密文材料，不回退个人凭据。不要把文件内容、渠道完整 URL、HMAC 密钥或业务秘密放入配置示例、普通日志或报告投影。
 
 ## 部署参数
 
-实际 Spring 配置前缀是 `apicc.scheduler`、`apicc.notification`，两者拒绝未知字段。以下参数使用 YAML 的 kebab-case；时长单位均为毫秒，字节数为 UTF-8 字节，数量必须是整数。这些是默认策略和上限，不是压测容量。
+建议使用的 Spring 配置前缀为 `apitern.scheduler`、`apitern.notification`，两者拒绝未知字段。以下参数使用 YAML 的 kebab-case；时长单位均为毫秒，字节数为 UTF-8 字节，数量必须是整数。这些是默认策略和上限，不是压测容量。
 
-| 参数（前缀 `apicc.scheduler.`） | 默认值 | 约束 |
+| 参数（前缀 `apitern.scheduler.`） | 默认值 | 约束 |
 | --- | --- | --- |
 | `mode` | `embedded` | 仅 `embedded` / `disabled`；`external` 尚不支持 |
 | `scan-interval-ms` | 1000 | 100–60000 |
@@ -29,7 +29,7 @@
 | `batch-size` | 50 | 1–1000 |
 | `evaluation-max-candidates` | 5000 | 10–100000 |
 
-| 参数（前缀 `apicc.notification.`） | 默认值 | 约束 |
+| 参数（前缀 `apitern.notification.`） | 默认值 | 约束 |
 | --- | --- | --- |
 | `scan-interval-ms` / `lease-ms` / `concurrency` | 1000 / 30000 / 2 | 100–60000 / 3000–300000 / 1–16；租约严格大于请求总时限加两次扫描间隔 |
 | `request-timeout-ms` / `max-attempts` | 5000 / 5 | 1000–30000 / 1–20；次数含首次 |
@@ -42,7 +42,7 @@
 示例仅表示配置格式，必须替换为部署批准的出口地址和网段：
 
 ```yaml
-apicc:
+apitern:
   scheduler:
     mode: embedded
     scan-interval-ms: 1000

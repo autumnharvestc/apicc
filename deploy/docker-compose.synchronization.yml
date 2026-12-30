@@ -3,10 +3,10 @@
 # charged to the larger cgroup limit, not to a fictitious extra disk budget.
 services:
   collaboration:
-    mem_limit: "${APITERN_SYNC_RUNTIME_MEMORY_BYTES:-${APICC_SYNC_RUNTIME_MEMORY_BYTES:?Set application partition plus private tmpfs memory explicitly}}"
+    mem_limit: "${APITERN_SYNC_RUNTIME_MEMORY_BYTES:-${APICC_SYNC_RUNTIME_MEMORY_BYTES:-}}"
     tmpfs:
       # exec is needed only for the fixed application-owned ssh-bridge/askpass.
-      - "/var/lib/apicc-sources:size=${APITERN_SYNC_PRIVATE_TMPFS_BYTES:-${APICC_SYNC_PRIVATE_TMPFS_BYTES:?Set bounded private source storage explicitly}},uid=1000,gid=1000,mode=0700,nosuid,nodev,exec"
+      - "/var/lib/apicc-sources:size=${APITERN_SYNC_PRIVATE_TMPFS_BYTES:-${APICC_SYNC_PRIVATE_TMPFS_BYTES:-}},uid=1000,gid=1000,mode=0700,nosuid,nodev,exec"
     environment:
       APITERN_COLLABORATION_RUNTIME_SOURCE_CONFIG_FILE: /run/configs/collaboration-sources.json
     configs:

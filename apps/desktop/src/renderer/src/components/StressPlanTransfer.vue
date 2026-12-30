@@ -116,7 +116,7 @@ function download(transfer: StressTransfer) {
   if (blob.size > transferLimit) throw Error();
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.download = transfer.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) + ".apicc-stress.json";
+  link.download = transfer.name.replace(/[\\/:*?"<>|]/g, "_").slice(0, 80) + ".apitern-stress.json";
   link.href = url;
   document.body.append(link);
   try { link.click(); }

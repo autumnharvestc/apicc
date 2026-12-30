@@ -55,11 +55,11 @@ test('Compose preflight compares aliases after shell and file resolution without
   // Never pass unreviewed deployment files, includes, host paths or credentials to Compose.
   writeFileSync(join(cwd,'compose.yml'),[
     'services:', '  control:', '    image: apitern-server:validation', '    env_file: container.env',
-    '    environment:', '      SERVER_SSL_KEY_STORE_PASSWORD: ${APITERN_TLS_STORE_PASSWORD:-${APICC_TLS_STORE_PASSWORD:?missing}}',
+    '    environment:', '      SERVER_SSL_KEY_STORE_PASSWORD: ${APITERN_TLS_STORE_PASSWORD:-${APICC_TLS_STORE_PASSWORD:-}}',
   ].join('\n'));
   writeFileSync(join(cwd,'bootstrap.yml'),[
     'services:', '  control:', '    environment:',
-    '      APITERN_SERVER_ADMIN_ACTIVATION_CODE: ${APITERN_SERVER_ADMIN_ACTIVATION_CODE:-${APICC_SERVER_ADMIN_ACTIVATION_CODE:?missing}}',
+    '      APITERN_SERVER_ADMIN_ACTIVATION_CODE: ${APITERN_SERVER_ADMIN_ACTIVATION_CODE:-${APICC_SERVER_ADMIN_ACTIVATION_CODE:-}}',
   ].join('\n'));
   const run=(file,overrides={},container='')=>{
     writeFileSync(join(cwd,'fixture.env'),file);
@@ -84,6 +84,42 @@ test('Compose preflight compares aliases after shell and file resolution without
     assert.match(result.stderr,/APITERN_CONFIGURATION_CONFLICT/);
   }
   assert.equal(run('APITERN_TLS_STORE_PASSWORD=private-password\n').status,1);
+  const required = {
+    'runner-agent/compose.yml': ['TLS_STORE_PASSWORD', 'CONTROL_BASE_URL', 'TLS_DIRECTORY', 'MASTER_KEY_FILE', 'AGENT_CONFIG_FILE', 'AGENT_TOKEN_FILE', 'AGENT_CA_FILE'],
+    'runner-agent/bootstrap.yml': ['SERVER_ADMIN_ACTIVATION_CODE'],
+    'docker-compose.materials.yml': ['MASTER_KEY_FILE'],
+    'docker-compose.collaboration.yml': ['COLLABORATION_IN_FLIGHT_BYTES', 'COLLABORATION_HEADROOM_BYTES'],
+    'docker-compose.synchronization.yml': ['SYNC_RUNTIME_MEMORY_BYTES', 'SYNC_PRIVATE_TMPFS_BYTES'],
+  };
+  // Extract only reviewed names. Never load a candidate service, volume, env_file or include.
+  const pairs = new Map();
+  for(const [path,names] of Object.entries(required)){
+    const source = readFileSync(join(root,'deploy',path),'utf8');
+    const expressions = new Set(source.match(/\$\{APITERN_[A-Z0-9_]+:-\$\{APICC_[A-Z0-9_]+:-\}\}/g));
+    assert.equal(expressions.size, names.length, path);
+    for(const name of names) {
+      const expression = '${APITERN_'+name+':-${APICC_'+name+':-}}';
+      assert.ok(expressions.has(expression), path+' requires '+name);
+      pairs.set(name, expression);
+    }
+  }
+  const names = [...pairs.keys()];
+  writeFileSync(join(cwd,'compose.yml'),[
+    'services:', '  control:', '    image: apitern-server:validation', '    environment:',
+    ...names.map(name=>'      FIELD_'+name+': "' + pairs.get(name)+'"'),
+  ].join('\n'));
+  writeFileSync(join(cwd,'bootstrap.yml'),'services: {}\n');
+  for (const prefix of ['APITERN_', 'APICC_']) {
+    const inputs = names.map(name=>prefix+name+'=private-password');
+    assert.equal(run(inputs.join('\n')).status,0);
+    for(const [index,name] of names.entries()){
+      const result=run(inputs.filter((_,i)=>i!==index).join('\n'));
+      assert.equal(result.status,1, prefix+name);
+      assert.match(result.stderr,/APITERN_REQUIRED_CONFIGURATION_MISSING/);
+    }
+    assert.equal(run(inputs.map(line=>line.replace('private-password','')).join('\n')).status,1);
+    assert.equal(run(inputs.join('\n'),{[prefix+names[0]]:' '}).status,1);
+  }
 });
 
 test('Kubernetes routes one canonical TLS host to the named internal HTTP port',()=>{
@@ -142,17 +178,17 @@ test('runner example matches the private mounts, control TLS settings and single
   assert.equal(control.environment.APITERN_HEALTHCHECK_URL,'https://localhost:8443/api/v1/ping');
   assert.equal(control.environment.APITERN_EXECUTION_MATERIALS_MASTER_KEY_FILE,'/run/apicc/materials-key');
   assert.equal(control.environment.APITERN_EXECUTION_MATERIALS_KEY_ID,'${APITERN_EXECUTION_MATERIALS_KEY_ID:-${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}}');
-  assert.match(control.environment.SERVER_SSL_KEY_STORE_PASSWORD,/^\$\{APITERN_TLS_STORE_PASSWORD:-\$\{APICC_TLS_STORE_PASSWORD:\?[^}]+\}\}$/);
-  assert.match(control.environment.APITERN_EXECUTION_CONTROL_BASE_URL,/^\$\{APITERN_CONTROL_BASE_URL:-\$\{APICC_CONTROL_BASE_URL:\?[^}]+\}\}$/);
+  assert.match(control.environment.SERVER_SSL_KEY_STORE_PASSWORD,/^\$\{APITERN_TLS_STORE_PASSWORD:-\$\{APICC_TLS_STORE_PASSWORD:-\}\}$/);
+  assert.match(control.environment.APITERN_EXECUTION_CONTROL_BASE_URL,/^\$\{APITERN_CONTROL_BASE_URL:-\$\{APICC_CONTROL_BASE_URL:-\}\}$/);
   for(const [variable,file,service] of [
     ['TLS_DIRECTORY','tls',control],['MASTER_KEY_FILE','materials-key',control],
     ['AGENT_CONFIG_FILE','deployment.json',agent],['AGENT_TOKEN_FILE','agent-token',agent],['AGENT_CA_FILE','control-ca.pem',agent],
   ]) {
     const key='APITERN_'+variable;
     assert.equal(example[key],'./secrets/'+file);
-    assert.ok(service.volumes.some(v=>v.startsWith('${'+key+':-${APICC_'+variable+':?')&&v.endsWith('}}:/run/apicc/'+file+':ro')));
+    assert.ok(service.volumes.some(v=>v==='${'+key+':-${APICC_'+variable+':-}}:/run/apicc/'+file+':ro'));
   }
-  assert.match(bootstrap.services.control.environment.APITERN_SERVER_ADMIN_ACTIVATION_CODE,/^\$\{APITERN_SERVER_ADMIN_ACTIVATION_CODE:-\$\{APICC_SERVER_ADMIN_ACTIVATION_CODE:\?[^}]+\}\}$/);
+  assert.match(bootstrap.services.control.environment.APITERN_SERVER_ADMIN_ACTIVATION_CODE,/^\$\{APITERN_SERVER_ADMIN_ACTIVATION_CODE:-\$\{APICC_SERVER_ADMIN_ACTIVATION_CODE:-\}\}$/);
 });
 
 test('Compose uses isolated synthetic inputs for both modes and fails closed on invalid or unavailable output',()=>{

@@ -5,16 +5,16 @@
 ## 部署与启用
 
 1. 部署支持本策略的控制端及客户端。控制端自动初始化策略、月用量和审计表。在线业务调用必须能访问相应控制端的策略接口，旧服务、断网和无权读取均会阻断。纯本地项目沿用个人配置。
-2. 部署人员在控制端配置明确的 HTTPS 目标、协议、模型和固定估算单价。以下示例用环境变量配置一个企业网关。密钥由部署环境单独注入 `APICC_AI_ROUTES_0_KEY`，切勿提交到工作区、项目或版本库。
+2. 部署人员在控制端配置明确的 HTTPS 目标、协议、模型和固定估算单价。以下示例用环境变量配置一个企业网关。密钥由部署环境单独注入 `APITERN_AI_ROUTES_0_KEY`，切勿提交到工作区、项目或版本库。
 
    ```ini
-   APICC_AI_REQUIREGATEWAY=true
-   APICC_AI_ROUTES_0_ID=office
-   APICC_AI_ROUTES_0_BASEURL=https://ai.example.org/v1
-   APICC_AI_ROUTES_0_PROTOCOL=openai-chat-completions
-   APICC_AI_ROUTES_0_MODEL=office-small
-   APICC_AI_ROUTES_0_GATEWAY=true
-   APICC_AI_ROUTES_0_CENTS=4
+   APITERN_AI_REQUIREGATEWAY=true
+   APITERN_AI_ROUTES_0_ID=office
+   APITERN_AI_ROUTES_0_BASEURL=https://ai.example.org/v1
+   APITERN_AI_ROUTES_0_PROTOCOL=openai-chat-completions
+   APITERN_AI_ROUTES_0_MODEL=office-small
+   APITERN_AI_ROUTES_0_GATEWAY=true
+   APITERN_AI_ROUTES_0_CENTS=4
    ```
 
    每个目标对应一个模型和协议。基址末尾不加斜线，不带用户信息、查询或片段。可用协议为 `openai-chat-completions`、`openai-responses` 和 `anthropic-messages`。控制端拼接固定操作路径。受管模型使用非流式调用，个人请求头和凭据不会转发给受管目标。回环 HTTP 开关仅供隔离测试，生产保持默认关闭。
