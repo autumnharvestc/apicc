@@ -27,7 +27,7 @@ node $env:APITERN_CLI_ENTRY --no-plugins --output json doctor
 | Node 客户端 | `@apitern/platform-sdk` 可单独安装，使用配套的 CLI 或已连接的 MCP 客户端 |
 | 编写扩展 | 使用 `@apitern/plugin-sdk`，参阅[生成和构建作者工程](plugins.md#生成和构建作者工程) |
 
-以下 PowerShell 7 示例在一个新目录中安装五包及 [MCP 示例](mcp.md#用独立客户端完成一次回归)使用的客户端依赖。当前目录应只放这五个压缩包。使用 pnpm 11.21.0，先为目标平台备好第三方依赖及元数据缓存。离线缓存不全时安装会失败，Windows 上只需命令行可直接用便携版。
+以下 PowerShell 7 示例在一个新目录中安装五包及 [MCP 示例](mcp.md#用独立客户端完成一次回归)使用的客户端依赖。将同一版本的[离线依赖版本表](archives/releases/0.1.1-alpha/distribution/npm-offline-overrides.json)以原名放在五个压缩包旁。它按依赖关系固定版本，避免离线解析时选中只有元数据、没有缓存包的新版本。请使用 pnpm 11.21.0，并先备好目标平台的第三方包和元数据缓存。版本表不包含依赖包。只需 Windows 命令行时，可直接使用便携版。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -39,13 +39,18 @@ foreach ($name in 'cli','core','execution','plugin-sdk','platform-sdk') {
 }
 @{ private = $true; type = 'module'; dependencies = $deps } |
     ConvertTo-Json -Depth 4 | Out-File -LiteralPath ./package.json -Encoding utf8 -NoClobber
-"overrides: " + ($deps | ConvertTo-Json -Compress) |
+$pins = Get-Content ./npm-offline-overrides.json -Raw | ConvertFrom-Json -AsHashtable
+foreach ($name in $deps.Keys) { $pins[$name] = $deps[$name] }
+"overrides: " + ($pins | ConvertTo-Json -Compress) |
     Out-File -LiteralPath ./pnpm-workspace.yaml -Encoding utf8 -NoClobber
 pnpm install --offline --ignore-scripts --no-frozen-lockfile
 if ($LASTEXITCODE -ne 0) { throw '离线安装失败，请核对依赖缓存' }
 $env:APITERN_CLI_ENTRY = (Resolve-Path -LiteralPath ./node_modules/@apitern/cli/dist/bin.js).Path
 pnpm exec apitern --no-plugins --output json doctor
+if ($LASTEXITCODE -ne 0) { throw 'CLI 自检失败' }
 ```
+
+保留本次生成的 `pnpm-lock.yaml`、`package.json`、`pnpm-workspace.yaml` 和原压缩包。相同环境再次安装可用 `pnpm install --offline --ignore-scripts --frozen-lockfile`。更换版本时在新目录中使用对应的版本表和包，不混用旧锁文件。
 
 在这个工程中用 `pnpm exec apitern` 调用 CLI。若只需平台 SDK，可在另一个 Node 工程中运行 `npm install --offline --ignore-scripts --no-audit --no-fund ./apitern-platform-sdk-0.1.1-alpha.tgz`。下面的命令检查客户端导入，无需连接项目。
 
