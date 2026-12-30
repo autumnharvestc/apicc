@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   assertStressTargetAllowed, compileStressPlan, createProjectSnapshot, getEffectiveCaseRequest, normalizeStressOrigin,
   resolveExecutionEnvironment, StressKeyConfigurationError, StressSafetyError, WorkflowPlanError, type ContractProject, type StressPlan,
-} from "@apicc/core";
+} from "@apitern/core";
 import type { StressPreflightResult } from "../shared/types.js";
 
 type Failure = Extract<StressPreflightResult, { ok: false }>;

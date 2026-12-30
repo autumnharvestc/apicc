@@ -2,15 +2,13 @@ import type {LocalSyncSession, ProjectLocator, SyncHostSettings, SyncMaterials} 
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, mkdtemp, chmod, rm, writeFile, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, rm, writeFile, readFile, readdir, stat } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { readBuildIdentity } from '../../buildIdentity.js';
 import { SyncHeaderCredentialSchema } from '../../contract/index.js';
-import { defaultSyncPolicyValues, resolveSyncPolicy, SyncPolicyValuesSchema, hash, loadSyncState, type SyncSource } from '@apicc/core/sync';
-import type { SourceNetworkContext, SourceAddress } from '../../source-host/index.js';
+import { defaultSyncPolicyValues, resolveSyncPolicy, SyncPolicyValuesSchema, hash, loadSyncState, type SyncSource } from '@apitern/core/sync';
+import { createPrivateSourceDirectory, type SourceNetworkContext, type SourceAddress } from '../../source-host/index.js';
 import { openLocalSync } from './local.js';
 import { atomicWriteFile } from './atomicFile.js';
 import type { LocalSyncDependencies, LocalSync } from './types.js';
@@ -22,7 +20,6 @@ export interface SyncProviderOptions {
   confirmDestination(origin: string, addresses: readonly string[], locale?: 'zh-CN' | 'en'): Promise<boolean>;
   pickTool(tool: 'git' | 'ssh', locale?: 'zh-CN' | 'en'): Promise<string | null>;
 }
-const exec = promisify(execFile);
 const fail = (code: string) => Object.assign(Error(code), { code });
 const knownOwners = new Set<string>();
 const nativeSettings = z.object({ revision: z.string().regex(/^(?:0|[1-9][0-9]*)$/), maxRedirects: z.number().int().min(0).max(20), policy: SyncPolicyValuesSchema, gitPath: z.string(), sshPath: z.string() }).strict();
@@ -33,15 +30,7 @@ const installed = async (path: string) => { try { return isAbsolute(path) && (aw
  * crash/retained markers fail closed, including after a policy rebind/restart. */
 async function privateOwner(rootValue: string) {
   const root = resolve(rootValue); await mkdir(root, { recursive: true, mode: 0o700 });
-  const directory = await mkdtemp(join(root, 'read-'));
-  try {
-    if (process.platform === 'win32') {
-      const system = process.env.SystemRoot ?? 'C:/Windows';
-      const result = await exec(join(system, 'System32/whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { windowsHide: true, timeout: 5000, maxBuffer: 8192 });
-      const sid = result.stdout.match(/S-1-[0-9-]+/)?.[0]; if (!sid) throw fail('SYNC_HOST_CONFIG_INVALID');
-      await exec(join(system, 'System32/icacls.exe'), [directory, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`], { windowsHide: true, timeout: 5000, maxBuffer: 8192 });
-    } else await chmod(directory, 0o700);
-  } catch { await rm(directory, { recursive: true, force: true }); throw fail('SYNC_HOST_CONFIG_INVALID'); }
+  const directory = await createPrivateSourceDirectory(root);
   const marker = join(root, 'owner-' + randomUUID()); await writeFile(marker, directory, { flag: 'wx', mode: 0o600 }); knownOwners.add(marker);
   return { directory, async collect() {
     const child = relative(root, resolve(directory)); if (!child || child.startsWith('..') || isAbsolute(child)) throw fail('SYNC_PROCESS_UNCOLLECTED');

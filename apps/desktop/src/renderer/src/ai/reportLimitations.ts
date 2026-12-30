@@ -1,4 +1,4 @@
-import type { AiEvidence } from "@apicc/core";
+import type { AiEvidence } from "@apitern/core";
 
 type Translate = (key: string) => string;
 const fields = new Map([

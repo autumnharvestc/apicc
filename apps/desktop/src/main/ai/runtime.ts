@@ -1,15 +1,15 @@
 import type { DesktopAiPersonal } from "./personal.js";
-import { aiCredentialAudience } from "@apicc/core/ai/config";
-import type { AiPolicyPlan } from "@apicc/execution/client";
+import { aiCredentialAudience } from "@apitern/core/ai/config";
+import type { AiPolicyPlan } from "@apitern/execution/client";
 import type { DesktopAiSources } from "./sources.js";
 import type { AiPrepareInput, AiStartInput, AiBusinessResultDto, AiContextPreviewDto, AiChoicesInput, AiChoicesDto, AiChoicesPageInput, AiChoicesPageDto } from "../../shared/ai/contract.js";
 import { AiPrepareSchema, AiStartSchema } from "../../shared/ai/contract.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { createAiInvocationHost, resolveAiInvocation, prepareAiContext, inspectAiContextChoices, runAiAssistance, createCredentialOutputSanitizer, type AiContextChoices, type AiContextPreview, type AiResolvedInvocation, type AiResolvedCredentials, type AiBusinessResult } from "@apicc/core";
-import { AiApplicationProtectionSchema } from "@apicc/core/schema";
-import { AiConfigurationError } from "@apicc/core/ai/config";
+import { createAiInvocationHost, resolveAiInvocation, prepareAiContext, inspectAiContextChoices, runAiAssistance, createCredentialOutputSanitizer, type AiContextChoices, type AiContextPreview, type AiResolvedInvocation, type AiResolvedCredentials, type AiBusinessResult } from "@apitern/core";
+import { AiApplicationProtectionSchema } from "@apitern/core/schema";
+import { AiConfigurationError } from "@apitern/core/ai/config";
 import type { CapturedAiSource } from "./sources.js";
 import { preparePlan, runPlan } from "./plan.js";
 import type { AiPlanResult } from "../../shared/ai/plan.js";
@@ -95,7 +95,7 @@ function choicesPage<S extends 'evidence' | 'bodies'>(record: ChoicesRecord, sec
     ...(next ? { nextCursor: next.token } : {}) }) as unknown as Extract<AiChoicesPageDto, { section: S }>;
 }
 
-export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; sources: DesktopAiSources; fetch?: typeof fetch; onProgress?: (event: import("@apicc/core").AiProgress & { operationId: string }, owner: object) => void }) {
+export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; sources: DesktopAiSources; fetch?: typeof fetch; onProgress?: (event: import("@apitern/core").AiProgress & { operationId: string }, owner: object) => void }) {
   const owners = new WeakMap<object, OwnerState>();
   const credentials = new AsyncLocalStorage<Credentials>();
   const captureSettings = (revision: number, connection: PersonalSettings["connection"]): PersonalSettings => ({

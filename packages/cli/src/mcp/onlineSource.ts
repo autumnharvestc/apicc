@@ -1,13 +1,13 @@
 import {describeRuns,filterRuns,runTargetKey,verdict} from "../automation/runQuery.js";
-import { ProjectExecutionAgentsSchema } from "@apicc/execution/contract";
+import { ProjectExecutionAgentsSchema } from "@apitern/execution/contract";
 import {teamClients} from "../automation/teamClients.js";
 import type { McpSource, McpProjectRead, McpRun } from "./source.js";
 import { openMcpProfile, type McpProfileDeps } from "./profiles.js";
 import { protocolHome } from "../protocolHome.js";
-import { createMemberExecutionClient, createMemberExecutionRequest, FullOnlineJobSchema, isFullOnlineJob, type OnlineJob } from "@apicc/execution/client";
-import { aiPersonalProjectKey, createProjectSnapshot, assertAiReportOwnership, type AiReadableReport } from "@apicc/core";
+import { createMemberExecutionClient, createMemberExecutionRequest, FullOnlineJobSchema, isFullOnlineJob, type OnlineJob } from "@apitern/execution/client";
+import { aiPersonalProjectKey, createProjectSnapshot, assertAiReportOwnership, type AiReadableReport } from "@apitern/core";
 import { createHash, randomUUID } from "node:crypto";
-import { captureAiPolicy } from "@apicc/execution/client";
+import { captureAiPolicy } from "@apitern/execution/client";
 import { z } from "zod";
 import { boundedJson, pageLimit, createPager } from "./pagination.js";
 import { ownedReport } from "./reports.js";

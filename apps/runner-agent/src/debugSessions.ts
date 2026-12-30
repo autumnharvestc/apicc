@@ -1,5 +1,5 @@
-import { createHttpSession, type HttpSession } from "@apicc/core";
-import { DebugSessionHandleSchema, type ExecutionInputs, type TaskEnvelopeV1 } from "@apicc/execution/contract";
+import { createHttpSession, type HttpSession } from "@apitern/core";
+import { DebugSessionHandleSchema, type ExecutionInputs, type TaskEnvelopeV1 } from "@apitern/execution/contract";
 import { equal, rejectPreparation } from "./invocationContext.js";
 interface Entry { session: HttpSession; identity: unknown; refs: number; idleUntil: number }
 /** Cookie values live only in this process and only the current authorized execution can use them. */

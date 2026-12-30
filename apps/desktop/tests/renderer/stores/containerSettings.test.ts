@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { computed, defineComponent, h, ref } from "vue";
 import { mount } from "@vue/test-utils";
-import { ContractWorkspaceSchema } from "@apicc/core/schema";
+import { ContractWorkspaceSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createContainerTabs, dirty, useContainerSettings, type SettingsSnapshot } from "../../../src/renderer/src/stores/containerSettings.js";

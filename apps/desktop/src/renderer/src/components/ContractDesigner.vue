@@ -5,7 +5,7 @@ import { computed, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
 import { PlusOutlined } from "@ant-design/icons-vue";
 import { Input as AInput } from "ant-design-vue";
-import type { ApiRequest, ComponentAsset, ModelAsset, MultipartEntry, ParameterBinding } from "@apicc/core";
+import type { ApiRequest, ComponentAsset, ModelAsset, MultipartEntry, ParameterBinding } from "@apitern/core";
 import type { ParameterListKey, useEditorStore } from "../stores/editor.js";
 import { invalidRequestDraft, type DesignControlDraft } from "../stores/design.js";
 import { switchProtocolDraft } from "../stores/assetDrafts.js";

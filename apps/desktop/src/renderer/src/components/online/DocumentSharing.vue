@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { ContractProject } from '@apicc/core';
+import type { ContractProject } from '@apitern/core';
 import type { CollaborationStore } from '../../stores/collaboration.js';
 import { projectDocumentDirectory, documentMatches } from '../../lib/documentScope.js';
 

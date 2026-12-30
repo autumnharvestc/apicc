@@ -4,7 +4,7 @@ import fs, { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { describe, expect, it, vi } from "vitest";
-import { captureRequestFiles, materializeRequest, prepareRequestFiles, selectCredentialRequests, type CapturedRequestFiles, type ExecutableRequest, type PreparedRequestFiles, type SecretStore } from "@apicc/core";
+import { captureRequestFiles, materializeRequest, prepareRequestFiles, selectCredentialRequests, type CapturedRequestFiles, type ExecutableRequest, type PreparedRequestFiles, type SecretStore } from "@apitern/core";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createMcpLocalExecutionHost } from "../src/mcp/localExecution.js";
 import { localCaseExecutionFixture, outcome, signal } from "./mcp-execution.fixture.js";

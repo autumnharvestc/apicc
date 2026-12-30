@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { RunResult, WorkflowRunResult } from "@apicc/core";
+import type { RunResult, WorkflowRunResult } from "@apitern/core";
 import { newWorkbenchPosition } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
 import { clearReports, recallReport, restoreWorkflowReport, retainReport, watchOnlineReportAccess } from "../../../src/renderer/src/stores/navigationReports.js";

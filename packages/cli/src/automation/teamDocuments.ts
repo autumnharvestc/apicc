@@ -1,6 +1,6 @@
 import {z} from "zod";
-import {redactAiText,type ContractFolder} from "@apicc/core";
-import type {DeepReadonly} from "@apicc/core/assets/context";
+import {redactAiText,type ContractFolder} from "@apitern/core";
+import type {DeepReadonly} from "@apitern/core/assets/context";
 import type {Operation,OperationContext} from "./operations.js";
 
 const id=z.string().min(1).max(120);

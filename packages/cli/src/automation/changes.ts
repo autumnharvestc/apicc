@@ -3,11 +3,11 @@ import { z } from "zod";
 import {
   ContractProjectSchema, createProjectSnapshot, listContractWorkspaceDefinitionFiles, type ContractProject, WorkspaceStorageError,
   redactAiText, safeAiValue,
-} from "@apicc/core";
-import { ExecutionHttpError } from "@apicc/execution/client";
-import { AssetDeltaSchema, ExecutionLocationSchema, ProjectAssetsSchema, type ExecutionLocation } from "@apicc/execution/contract";
+} from "@apitern/core";
+import { ExecutionHttpError } from "@apitern/execution/client";
+import { AssetDeltaSchema, ExecutionLocationSchema, ProjectAssetsSchema, type ExecutionLocation } from "@apitern/execution/contract";
 import { assertLocalChangeDependencies, projectChangeDelta, projectProposals, proposalCandidate, type StoredProposal,
-  changeMaterialInventory, selectChangeMaterials, proposalMaterialEdits, type ChangeMaterialContext } from "@apicc/execution/host";
+  changeMaterialInventory, selectChangeMaterials, proposalMaterialEdits, type ChangeMaterialContext } from "@apitern/execution/host";
 import { materialsCatalogue } from "./teamMaterials.js";
 import { readLocalStressPlans } from "./stressCatalog.js";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";

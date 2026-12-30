@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMockConfiguredProject } from "../../core/tests/helpers/mockFixtures.js";
-import { ContractProjectSchema, fileStorage } from "@apicc/core";
+import { ContractProjectSchema, fileStorage } from "@apitern/core";
 import { IDS, makeWorkspace, makeTempRoot, persistWorkspace } from "../../../apps/desktop/tests/main/helpers/contract-assets.js";
 import { createMockManager } from "../../../apps/desktop/src/main/mockManager.js";
 import { createSession } from "../../../apps/desktop/src/main/session.js";

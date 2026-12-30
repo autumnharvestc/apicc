@@ -1,4 +1,4 @@
-import type { CaseOutcome, EvidenceIdentity, RunResult } from "@apicc/core";
+import type { CaseOutcome, EvidenceIdentity, RunResult } from "@apitern/core";
 import type { FullOnlineJob } from "./execution.js";
 
 type Suite = NonNullable<RunResult["suite"]>;

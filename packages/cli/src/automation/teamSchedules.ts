@@ -1,11 +1,11 @@
 import {z} from "zod";
-import {collectCredentialRefsForRequests,redactAiText,selectCredentialRequests,validateWorkflowRunOptions} from "@apicc/core";
-import {prepareProjectFiles,selectRunMaterials} from "@apicc/execution/host";
-import {readBuildIdentity} from "@apicc/execution/buildIdentity";
+import {collectCredentialRefsForRequests,redactAiText,selectCredentialRequests,validateWorkflowRunOptions} from "@apitern/core";
+import {prepareProjectFiles,selectRunMaterials} from "@apitern/execution/host";
+import {readBuildIdentity} from "@apitern/execution/buildIdentity";
 import {AttachmentPathsSchema,ConfigVersionSchema,EntityIdSchema,ExecutionSnapshotSchema,NotificationPageSchema,NotificationReadSchema,
   ProjectExecutionAgentsSchema,RunConfigSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleInstantSchema,
   ScheduleMaterialOptionsSchema,SchedulePoliciesSchema,ScheduleRuleSchema,ScheduleSaveSchema,ScheduleUpdateSchema,resolveEffectiveConfig,
-  type ScheduleView,type ScheduleExecution} from "@apicc/execution/contract";
+  type ScheduleView,type ScheduleExecution} from "@apitern/execution/contract";
 import type {Operation,OperationContext} from "./operations.js";
 import {resolveTarget} from "./catalog.js";
 import {team,confirmation,confirmed} from "./teamClients.js";

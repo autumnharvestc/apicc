@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { Command } from "commander";
-import { memberProtocolScope, ProtocolCatalogueSchema, protocolMarket, workspaceProtocolScope, type ProtocolAction } from "@apicc/core";
-import { createMemberExecutionRequest } from "@apicc/execution/client";
+import { memberProtocolScope, ProtocolCatalogueSchema, protocolMarket, workspaceProtocolScope, type ProtocolAction } from "@apitern/core";
+import { createMemberExecutionRequest } from "@apitern/execution/client";
 import { openMcpProfile } from "./mcp/profiles.js";
 import { protocolHome } from "./protocolHome.js";
 import { CliInputError, type CliMachineOutput } from "./machineOutput.js";

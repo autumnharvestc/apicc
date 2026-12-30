@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { AgentMessageV1Schema, StartRejectionReasonSchema, MIN_FAULT_REPORT_BYTES, ServerProjectScopeSchema, StressProcessObservationSchema, processObservationFitsBudget, validateAgentConfig, type AgentConfig, type AgentMessageV1, type TaskDeliveryV1,type StressProcessObservation } from "@apicc/execution/contract";
+import { AgentMessageV1Schema, StartRejectionReasonSchema, MIN_FAULT_REPORT_BYTES, ServerProjectScopeSchema, StressProcessObservationSchema, processObservationFitsBudget, validateAgentConfig, type AgentConfig, type AgentMessageV1, type TaskDeliveryV1,type StressProcessObservation } from "@apitern/execution/contract";
 import type { SettledExecution } from "./supervisor.js";
 import { LedgerCompactionSchema, type LedgerCompactionOptions } from "./config.js";
 

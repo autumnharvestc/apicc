@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { SyncSourceSaveInputSchema, SyncPolicySaveInputSchema, SyncApplicationInputSchema, SyncRollbackRequestSchema, syncWireSchemas } from "../src/contract/synchronization.js";
-import { resolveSyncPolicy } from "@apicc/core/sync";
+import { resolveSyncPolicy } from "@apitern/core/sync";
 import { defaultSyncPolicy, deploymentLimits, hashA, sourceAddressCases, sourceAddressInput } from "../../core/tests/sync/fixtures.js";
 import { syncWireFixture, candidateId, intentId, historyId } from "../../core/tests/sync/wireFixtures.js";
 

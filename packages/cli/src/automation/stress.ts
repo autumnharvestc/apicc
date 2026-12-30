@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { StressProgress } from "@apicc/core";
+import type { StressProgress } from "@apitern/core";
 import type { Operation } from "./operations.js";
 import { z } from "zod";
 import { planDetails, selectedPlan, stressDigest, stressPlans } from "./stressCatalog.js";

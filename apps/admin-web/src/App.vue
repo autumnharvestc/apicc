@@ -5,7 +5,7 @@
  * 装配后经路由 props 下传视图。
  */
 import { computed, ref, watch } from "vue";
-import { observeDeviceActivity, type SessionNotice } from "@apicc/execution/client/sessionActivity";
+import { observeDeviceActivity, type SessionNotice } from "@apitern/execution/client/sessionActivity";
 import type { createSessionStore } from "./stores/session.js";
 import type { AdminClient } from "./api/client.js";
 import { devicesSchema } from "./api/identity.js";

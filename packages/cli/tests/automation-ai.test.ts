@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createAiConfigRepository, createDefaultAiConfigDocument, createDefaultRegistry, type AiSecretBackend } from "@apicc/core";
+import { createAiConfigRepository, createDefaultAiConfigDocument, createDefaultRegistry, type AiSecretBackend } from "@apitern/core";
 import { expect, it } from "vitest";
 import { aiOperations } from "../src/automation/ai.js";
 import { aiText } from "../src/automation/aiText.js";

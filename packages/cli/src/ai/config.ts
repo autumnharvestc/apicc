@@ -2,11 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { CliInputError } from "../machineOutput.js";
 import {
   builtinAiProviderCatalog, createAiConfigRepository, createAiPersonalConfigHost, loadAiProviderCatalog,
-  selectAiCompatibilityInput, resolveAiInvocation, createDefaultAiConfigDocument, aiCredentialAudience,
+  selectAiCompatibilityInput, resolveAiInvocation, createDefaultAiConfigDocument, aiCredentialAudience, readAiEnvironment, AiConfigHostError,
   type AiProviderConfig, type AiSecretBackend, type AiPurpose, type AiCredentialResolver,
-} from "@apicc/core";
+} from "@apitern/core";
 
 export interface CliAiConfigDeps {
   aiEnv?: Record<string, string | undefined>;
@@ -25,20 +26,28 @@ export function legacyAiFile(homeDir = homedir()): unknown {
   try { return JSON.parse(readFileSync(file, "utf8")); }
   catch { throw new Error("AI 配置文件不是合法 JSON"); }
 }
+function failAiEnvironment(error: unknown): never {
+  if (error instanceof AiConfigHostError && error.code === "conflicting-legacy-configuration") {
+    throw new CliInputError("environment_conflict", "AI 配置冲突，请核对 APITERN_AI_* 和 APICC_AI_*，保留一组完整且一致的设置。");
+  }
+  throw error;
+}
 /** Compatibility API only. New commands resolve purpose bindings separately. */
 export function resolveAiConfig(input: { env?: Record<string, string | undefined>; homeDir?: string }): AiProviderConfig {
-  const env = input.env ?? process.env;
-  const values = [env.APICC_AI_BASE_URL, env.APICC_AI_API_KEY, env.APICC_AI_MODEL];
-  if (values.some(v => v !== undefined)) {
-    if (values.every(v => typeof v === "string" && v.length > 0)) return { baseUrl: values[0]!, apiKey: values[1]!, model: values[2]! };
-    throw new Error("AI 配置不完整：env 三件套须同时设置 APICC_AI_BASE_URL、APICC_AI_API_KEY、APICC_AI_MODEL");
+  try {
+    const configuration = readAiEnvironment(input.env ?? process.env);
+    if (configuration) return configuration;
+  } catch (error) {
+    if (error instanceof AiConfigHostError && error.code === "incomplete-legacy-configuration")
+      throw new Error("AI 配置不完整：须同时设置 APITERN_AI_BASE_URL、APITERN_AI_API_KEY、APITERN_AI_MODEL");
+    failAiEnvironment(error);
   }
   const raw = legacyAiFile(input.homeDir) as Record<string, unknown> | undefined;
   if (raw !== undefined) {
     if (raw && typeof raw.baseUrl === "string" && raw.baseUrl && typeof raw.apiKey === "string" && raw.apiKey && typeof raw.model === "string" && raw.model) return { baseUrl: raw.baseUrl, apiKey: raw.apiKey, model: raw.model };
     throw new Error("AI 配置文件不完整：须含 baseUrl/apiKey/model 字符串字段");
   }
-  throw new Error("未找到 AI 配置：设置 APICC_AI_BASE_URL、APICC_AI_API_KEY、APICC_AI_MODEL，或迁移 ~/.apicc/ai.json");
+  throw new Error("未找到 AI 配置：设置 APITERN_AI_BASE_URL、APITERN_AI_API_KEY、APITERN_AI_MODEL，或迁移 ~/.apicc/ai.json");
 }
 export async function personalAiHost(deps: CliAiConfigDeps) {
   const privateRoot = join(deps.aiHomeDir ?? homedir(), ".apicc", "ai");
@@ -49,7 +58,8 @@ export async function personalAiHost(deps: CliAiConfigDeps) {
 }
 /** R21 selects a source; Core remains the sole effective-budget resolver. */
 export async function resolveCliAiInvocation(deps: CliAiConfigDeps, input: { purpose: AiPurpose; modelProfileId?: string; projectKey: string; insecureLocalTest?: boolean }) {
-  let selection = await selectAiCompatibilityInput({ modelProfileId: input.modelProfileId, environment: deps.aiEnv ?? process.env });
+  let selection = await selectAiCompatibilityInput({ modelProfileId: input.modelProfileId, environment: deps.aiEnv ?? process.env })
+    .catch(failAiEnvironment);
   if (selection?.kind === "profile" || !selection) {
     const personal = await personalAiHost(deps);
     const { document } = await personal.host.snapshot();
@@ -59,7 +69,7 @@ export async function resolveCliAiInvocation(deps: CliAiConfigDeps, input: { pur
     }
     selection = await selectAiCompatibilityInput({ readLegacyFile: async () => legacyAiFile(deps.aiHomeDir) });
   }
-  if (!selection || selection.kind !== "legacy") throw new Error("未找到 AI 配置：配置个人用途绑定，或设置 APICC_AI_BASE_URL、APICC_AI_API_KEY、APICC_AI_MODEL，或迁移 ~/.apicc/ai.json");
+  if (!selection || selection.kind !== "legacy") throw new Error("未找到 AI 配置：配置个人用途绑定，或设置 APITERN_AI_BASE_URL、APITERN_AI_API_KEY、APITERN_AI_MODEL，或迁移 ~/.apicc/ai.json");
   const legacy = selection.configuration;
   const document = createDefaultAiConfigDocument();
   document.connections = [{ id: "legacy", revision: 1, name: "legacy", owner: { kind: "personal" }, baseUrl: legacy.baseUrl,

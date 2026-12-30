@@ -5,7 +5,7 @@ import {
   createAiInvocationHost, runAiAssistance, aiCredentialAudience, aiOutboundFields,
   migrateLegacyAiConfig,
   type PluginRegistry, type RunResult, type AiBusinessRequest, type ReadableStressReport, type Workspace,
-} from "@apicc/core";
+} from "@apitern/core";
 import { assertWorkspaceUsable, loadWorkspace, locateApi, locateProject } from "../workspace.js";
 import { legacyAiFile, personalAiHost, readAiSecret, resolveCliAiInvocation, type CliAiConfigDeps } from "./config.js";
 import { aiLabel, renderAiBudgetOverrides, renderAiPreview, renderAiResult, writeAiOutput } from "./output.js";

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { TestCaseSchema } from "@apicc/core";
+import { TestCaseSchema } from "@apitern/core";
 import { createIpcDeps } from "../../../src/main/ipc.js";
 import { createSession } from "../../../src/main/session.js";
 import { createAiKeyStore } from "../../../src/main/ai/config.js";

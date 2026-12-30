@@ -2,15 +2,15 @@ import { describe, it, expect, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync,rmSync } from 'node:fs';
-import { protocolMarket,memberProtocolScope } from '@apicc/core';
+import { protocolMarket,memberProtocolScope } from '@apitern/core';
 import { readdir, readFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema, type ContractProject, type SecretStore } from '@apicc/core';
+import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema, type ContractProject, type SecretStore } from '@apitern/core';
 import { workspaceFixture } from '../../../core/tests/helpers/contractFixtures.js';
 import { projectAssetsManifestHash } from '../../src/host/prepare.js';
 import { defaultPolicyConfig, defaultAgentConfig, runtimeCompatibilityIdForRuntime } from '../../src/contract/index.js';
-import { readBuildIdentity } from '@apicc/execution/buildIdentity';
+import { readBuildIdentity } from '@apitern/execution/buildIdentity';
 import { createMemberExecutionClient } from '../../src/client/member.js';
 import type { PreparedMemberRun, MemberRunInput } from '../../src/client/memberTypes.js';
 

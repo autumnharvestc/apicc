@@ -414,7 +414,7 @@ function savedDocumentProject() {
   return { name: 'Orders', collections: [
     { id: 'orders', name: 'Orders', apis: [api('draft-api','draft'),api('old-api','deprecated')], folders: [{ id: 'list', name: 'List', folders: [], apis: [api('orders-list','published')] }] },
     { id: 'billing', name: 'Billing', apis: [], folders: [{ id: 'list-2', name: 'List', folders: [], apis: [api('billing-list','published')] }] },
-  ] } as unknown as import('@apicc/core').ContractProject;
+  ] } as unknown as import('@apitern/core').ContractProject;
 }
 async function documentHarness(initialScope = '', dirty = false) {
   const api = port(), store = createCollaborationStore(api), { i18n } = createI18nInstance();
@@ -804,7 +804,7 @@ it('C01-10 verifies the latest saved revision on read, never showing a stale edi
   }});
   await store.activate(context);
   const { safeDocument } = await import('../../../../../packages/core/tests/collaboration/fixtures.js');
-  const { CollaborationPublicationSchema } = await import('@apicc/execution/client/collaboration');
+  const { CollaborationPublicationSchema } = await import('@apitern/execution/client/collaboration');
   const source = { ...publication().source, kind:'document',revision:'15',digest:'c'.repeat(64) };
   const copy = CollaborationPublicationSchema.parse({ ...publication(),kind:'document',source,artifact:safeDocument() });
   const view = mount(CollaborationPanel,{ props:{collaboration:store,saved:{revision:'15',manifestHash:source.digest}},global:{plugins:[i18n]} });
@@ -827,7 +827,7 @@ it('V02 forwards the saved manifest identity and selected API IDs to definition 
   await store.activate(context);
   const { safeDocument } = await import('../../../../../packages/core/tests/collaboration/fixtures.js');
   const source = { ...publication().source,kind:'document' as const,revision:'15',digest:'c'.repeat(64) };
-  const { CollaborationPublicationSchema } = await import('@apicc/execution/client/collaboration');
+  const { CollaborationPublicationSchema } = await import('@apitern/execution/client/collaboration');
   store.publication = CollaborationPublicationSchema.parse({ ...publication(),kind:'document',source,artifact:safeDocument() });
   const view = mount(CollaborationPanel,{props:{collaboration:store},global:{plugins:[i18n]}});
   api.override(input => input.operation === 'read-origin' ? {stage:'origin',origin:{

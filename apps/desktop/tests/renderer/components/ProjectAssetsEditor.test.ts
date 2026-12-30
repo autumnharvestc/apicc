@@ -3,7 +3,7 @@ import { openSchema, applySchema } from "./schemaActions.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { shallowReactive } from "vue";
-import type { ComponentAsset, ModelAsset } from "@apicc/core";
+import type { ComponentAsset, ModelAsset } from "@apitern/core";
 import ProjectAssetsPanel from "../../../src/renderer/src/components/ProjectAssetsPanel.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createProjectAssetDrafts, hasProjectAssetDrafts } from "../../../src/renderer/src/stores/assetDrafts.js";

@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileS
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { apiCaseFilePath, createDefaultRegistry, fileStorage, listContractWorkspaceDefinitionFiles, withWorkspaceSnapshotLock,
-  type ContractProject, type SecretStore } from "@apicc/core";
+  type ContractProject, type SecretStore } from "@apitern/core";
 import { catalog, catalogTarget } from "../src/automation/catalog.js";
 import { collectionOperations } from "../src/automation/collection.js";
 import { perform } from "../src/automation/operations.js";

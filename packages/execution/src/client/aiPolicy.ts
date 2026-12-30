@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AiContextPreview, AiResolvedInvocation } from '@apicc/core';
+import type { AiContextPreview, AiResolvedInvocation } from '@apitern/core';
 import { createMemberExecutionRequest, type MemberBinding } from './memberHttp.js';
 import { ExecutionHttpError } from './http.js';
 

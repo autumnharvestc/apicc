@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiRequestSchema, DebugInvocationSchema } from '@apicc/core/schema';
+import { ApiRequestSchema, DebugInvocationSchema } from '@apitern/core/schema';
 import { createOnlineExecutionStore } from '../../../src/renderer/src/stores/onlineExecution.js';
 import { DEFAULT_ONLINE_EXECUTION_CACHE_PREFERENCES as defaults, ONLINE_EXECUTION_CACHE_SETTINGS_KEY } from '../../../src/renderer/src/stores/onlineExecutionCachePreferences.js';
 import type { FullOnlineJob, OnlineExecutionContext, OnlineExecutionInput, OnlineJob, OnlineLocalResult } from '../../../src/shared/online/execution.js';

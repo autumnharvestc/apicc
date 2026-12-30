@@ -1,6 +1,6 @@
-import type { ApiAsset, ContractProject } from '@apicc/core';
-import { createReadonlyProjectAssetContext } from '@apicc/core/assets/context';
-import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from '@apicc/core/collaboration/project-save';
+import type { ApiAsset, ContractProject } from '@apitern/core';
+import { createReadonlyProjectAssetContext } from '@apitern/core/assets/context';
+import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from '@apitern/core/collaboration/project-save';
 
 const clone=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 

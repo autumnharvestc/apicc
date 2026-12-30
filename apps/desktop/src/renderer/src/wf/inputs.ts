@@ -1,4 +1,4 @@
-import type {Workflow, JsonValue} from "@apicc/core";
+import type {Workflow, JsonValue} from "@apitern/core";
 export type InputMode="auto"|"number"|"text"|"boolean"|"null"|"json";
 export type NamedInputs={name:string;values:Record<string,JsonValue>};
 

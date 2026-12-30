@@ -1,13 +1,13 @@
 import { displayCollections } from "../../../shared/directoryOrder.js";
 import { assertContractPreview, contractPreview } from "../../../shared/contractPreview.js";
 import { workflowUsages } from "../../../shared/workflowUsages.js";
-import { guardWorkflowRemoval } from "@apicc/core/workflow/references";
+import { guardWorkflowRemoval } from "@apitern/core/workflow/references";
 import { testingWorkflows, testingEnvironments, stressLinks, suiteCaseChoices } from "../../../shared/testing.js";
 import { shallowReactive, watch } from "vue";
-import { hasValidCaseBindings, guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apicc/core/schema";
-import { createProjectAssetContext } from "@apicc/core/assets/context";
-import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow, DatasetAsset, SuiteAsset } from "@apicc/core";
-import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apicc/core/collaboration/project-save";
+import { hasValidCaseBindings, guardPublishedWorkflows, transitionWorkflowStatus, validateEnablement, ContractProjectSchema, DatasetAssetSchema, SuiteAssetSchema, WorkflowSchema, ModelAssetSchema, ComponentAssetSchema } from "@apitern/core/schema";
+import { createProjectAssetContext } from "@apitern/core/assets/context";
+import type { ContractWorkspace, ContractProject, ContractCollection, ContractFolder, ApiAsset, Workflow, DatasetAsset, SuiteAsset } from "@apitern/core";
+import { findProjectSaveApi, sameProjectSaveValue, type ProjectApiTarget } from "@apitern/core/collaboration/project-save";
 import type { ApiccApi, ApiDetail, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
 import type { TestingAssets, TestingContext } from "../../../shared/testing.js";
 import type { OnlineExecutionContext, OnlineProjectView } from "../../../shared/online/execution.js";
@@ -122,7 +122,7 @@ export function createOnlineProjectAdapter(execution: OnlineExecutionStore, api:
     } });
   }
   const workflowReceipts = new Map<string, { signature: string; workflow: Workflow }>();
-  const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apicc/core").SecretRef, value?: string, expectedVersion?: string, projectOnly = false) => {
+  const credentialAction = async (action: "put" | "remove" | "status", ref: import("@apitern/core").SecretRef, value?: string, expectedVersion?: string, projectOnly = false) => {
     if (!execution.context) throw new Error("online-project-unavailable");
     const storage = !projectOnly && execution.localOnlyRefIds.includes(ref.id) ? "local" : "project";
     if (action !== "status" && (storage === "local") !== (expectedVersion === undefined)) throw new Error("credential-context-changed");

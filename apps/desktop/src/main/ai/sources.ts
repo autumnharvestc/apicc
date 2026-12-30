@@ -1,6 +1,6 @@
-import { createProjectSnapshot, aiPersonalProjectKey, findProjectApi, getSourceApiRevision, createDebugHistoryOwnerKey, compareStressReports, createEvidenceBudget, type AiBusinessRequest, type AiReadableReport, type AiSourceBinding, type ProjectSnapshot, type RunResult, type DebugHistoryReadResult } from "@apicc/core";
+import { createProjectSnapshot, aiPersonalProjectKey, findProjectApi, getSourceApiRevision, createDebugHistoryOwnerKey, compareStressReports, createEvidenceBudget, type AiBusinessRequest, type AiReadableReport, type AiSourceBinding, type ProjectSnapshot, type RunResult, type DebugHistoryReadResult } from "@apitern/core";
 import { createHash, randomUUID } from "node:crypto";
-import { captureAiPolicy, type AiPolicyResolver } from "@apicc/execution/client";
+import { captureAiPolicy, type AiPolicyResolver } from "@apitern/execution/client";
 import { realpathSync, lstatSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,7 +17,7 @@ import type { OnlineProjectView, OnlineLocalResult, OnlineReport } from "../../s
 export interface CapturedAiSource {
   policy?: AiPolicyResolver;
   snapshot: ProjectSnapshot; source: AiSourceBinding; projectKey: string; business: AiBusinessRequest;
-  currentDraft?: { locator: import("@apicc/core").AiApiLocator; contract: import("@apicc/core").ApiContract; documentation?: string; editRevision: number;
+  currentDraft?: { locator: import("@apitern/core").AiApiLocator; contract: import("@apitern/core").ApiContract; documentation?: string; editRevision: number;
     requestCase?: NonNullable<AiPrepareInput["currentDraft"]>["requestCase"] };
   assertCurrent(signal: AbortSignal): Promise<void>;
 }
@@ -166,7 +166,7 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
       const selected = findProjectApi(snapshot.project, business.target.apiId);
       if (!selected || selected.collection.id !== business.target.collectionId || !isDeepStrictEqual(selected.folders.map(f => f.id), business.target.folderIds)) throw new Error("ai-target-unavailable");
       if (input.currentDraft) {
-        const draftRevision = source.kind === "online" ? onlineDraftRevision : getSourceApiRevision(structuredClone(selected.api) as import("@apicc/core").ApiAsset);
+        const draftRevision = source.kind === "online" ? onlineDraftRevision : getSourceApiRevision(structuredClone(selected.api) as import("@apitern/core").ApiAsset);
         if (input.currentDraft.contract.id !== business.target.apiId || input.currentDraft.sourceApiRevision !== draftRevision) throw new Error("ai-draft-source-changed");
         if (input.currentDraft.requestCase && !input.generation) throw new Error("ai-generation-purpose");
         currentDraft = { locator: business.target, contract: structuredClone(input.currentDraft.contract), documentation: input.currentDraft.documentation,

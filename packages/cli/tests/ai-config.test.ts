@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAiConfigRepository, createDefaultRegistry, type AiSecretBackend } from "@apicc/core";
+import { createAiConfigRepository, createDefaultRegistry, type AiSecretBackend } from "@apitern/core";
 import { runCli } from "../src/main.js";
 import type { RunCliDeps } from "../src/main.js";
 

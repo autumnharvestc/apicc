@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ContractProjectSchema, type ContractProject } from "@apicc/core/schema";
+import { ContractProjectSchema, type ContractProject } from "@apitern/core/schema";
 import { ProjectLocatorSchema } from "./locations.js";
 import { OnlineExecutionContextSchema } from "./online/execution.js";
 

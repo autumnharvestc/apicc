@@ -31,7 +31,7 @@ const { values: options } = parseArgs({options:{
   'stop-on-failure':{type:'boolean'},
   'reuse-policy':{type:'string'},'source-run':{type:'string',multiple:true},supersede:{type:'string'}, 'wait-seconds':{type:'string'},
   base: {type:'string'}, explain: {type:'boolean'}, fresh: {type:'boolean'}, quick: {type:'boolean'},
-  'all-affected': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
+  'all-affected': {type:'boolean'}, 'review-batch': {type:'boolean'}, 'reviewed-infrastructure': {type:'string'},
   extra: {type:'string', multiple:true}, json: {type:'boolean'},
   feedback: {type:'string'}, 'report-id': {type:'string'}, 'link-source': {type:'string', multiple:true},
 }});
@@ -128,7 +128,7 @@ function prepare(current,history,environment,id=randomUUID()) {
     !probe.mandatory && complete(receipt) && receipt.snapshotKey===digest(prior) &&
     ancestor(root,prior.head,current.head) && prior.root===root && prior.environment===current.environment &&
     prior.commit===current.commit && prior.history===historyKey(history,[]);
-  const prev=verified && !fresh && !allAffected && policy!=='candidate' ? prior : undefined;
+  const prev=verified && !fresh && !allAffected && !options['review-batch'] && policy!=='candidate' ? prior : undefined;
   const changes=delta(current,prev,!!prev);
   const events=obligations(current);
   const delivery=allAffected&&!!current.deliveryBaseline;
@@ -147,7 +147,7 @@ function prepare(current,history,environment,id=randomUUID()) {
     }
   }
   const repair=repairSet(home,{...current,environment});
-  const input={...current, changes, reviewedInfrastructure,extra:options.extra,quick,allAffected,localFailures:repair.required};
+  const input={...current, changes, reviewedInfrastructure,reviewBatch:!!options['review-batch'],extra:options.extra,quick,allAffected,localFailures:repair.required};
   if(ciFailures.length && !changes.some(f=>!documentation(f))) input.changes=current.changes;
   // A local acknowledgement can allow reuse, but must not drop a previously
   // failing file from the next complete delivery plan.
@@ -582,7 +582,9 @@ async function main(signal) {
       ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)) throw Error('无效或重复来源，只能配合 -AllAffected 核证');
   if((options.supersede&&(!validId(options.supersede)||options.feedback||options.explain))||
     (options['wait-seconds']!==undefined&&!/^[1-9][0-9]{0,5}$/.test(options['wait-seconds']))) throw Error('无效的替代标识或排队时限');
-  if(options['reviewed-infrastructure']&&!options['all-affected']) throw Error('-ReviewedInfrastructure 需要 -AllAffected');
+  if(options['review-batch']&&(!options.base||options['all-affected']||options.quick||options.feedback))
+    throw Error('-ReviewBatch 仅用于指定 -Base 的完整开发增量');
+  if(options['reviewed-infrastructure']&&!options['all-affected']&&!options['review-batch']) throw Error('-ReviewedInfrastructure 需要 -AllAffected 或 -ReviewBatch');
   if(options['all-affected']&&options.feedback) throw Error('-AllAffected 不能与 -Feedback 同用');
   if(!options.feedback&&(options['report-id']||options['link-source'])) throw Error('反馈参数需要 -Feedback');
   if(options.feedback&&(options.quick||options.fresh||options.extra||options['reuse-policy']||options['stop-on-failure'])) throw Error('-Feedback 不能与选测同用');

@@ -3,8 +3,8 @@ import { mkdir, open, rename, rm, lstat, realpath, opendir, rmdir } from "node:f
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import type { ExecutionLocation } from "@apicc/execution/client";
-import { ExecutionLocationSchema } from "@apicc/execution/client";
+import type { ExecutionLocation } from "@apitern/execution/client";
+import { ExecutionLocationSchema } from "@apitern/execution/client";
 
 export interface McpIntentReceipt {
   formatVersion: 1;

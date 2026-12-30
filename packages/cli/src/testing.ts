@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { createExecutionEvidenceCollector, createProjectSnapshot, prepareTestData, resolveSuitePlan, suiteCaseRequests, SuiteRunner, suiteToRunResult, validateSuiteData, validateSuiteExecution,
-  type PluginRegistry, type SuiteRunOverrides } from "@apicc/core";
+  type PluginRegistry, type SuiteRunOverrides } from "@apitern/core";
 import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./credentials.js";
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
 import { createOutputSanitizer } from "./output.js";

@@ -1,2 +1,2 @@
-export { createCredentialOutputSanitizer as createOutputSanitizer } from "@apicc/core";
-export type { CredentialOutputSanitizer as OutputSanitizer } from "@apicc/core";
+export { createCredentialOutputSanitizer as createOutputSanitizer } from "@apitern/core";
+export type { CredentialOutputSanitizer as OutputSanitizer } from "@apitern/core";

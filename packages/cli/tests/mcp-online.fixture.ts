@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createProjectSnapshot, encodeContractProjectFiles, type ContractProject } from "@apicc/core";
+import { createProjectSnapshot, encodeContractProjectFiles, type ContractProject } from "@apitern/core";
 import { loginMcpProfile, type McpProfileDeps } from "../src/mcp/profiles.js";
 
 export const oid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

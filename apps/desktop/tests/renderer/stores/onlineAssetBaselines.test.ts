@@ -6,10 +6,10 @@ import OnlineApiEditor from '../../../src/renderer/src/components/OnlineApiEdito
 import CasePanel from '../../../src/renderer/src/components/CasePanel.vue';
 import OnlineRequestTabs from '../../../src/renderer/src/components/OnlineRequestTabs.vue';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
-import { adoptContractRows, planContractTests, reviewEditedContract } from '@apicc/core/schema';
+import { adoptContractRows, planContractTests, reviewEditedContract } from '@apitern/core/schema';
 import { createHash } from 'node:crypto';
-import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apicc/core';
-import { projectAssetsManifestHash } from '@apicc/execution/host';
+import { ContractWorkspaceSchema, decodeContractProjectFiles, encodeContractProjectFiles, type ApiAsset, type ContractProject, type JsonValue, type SchemaNode } from '@apitern/core';
+import { projectAssetsManifestHash } from '@apitern/execution/host';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';

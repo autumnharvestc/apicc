@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { AiBudgetOverrides, AiBusinessResult, AiContextPreview, AiEvidence, AiResolvedInvocation } from "@apicc/core";
+import type { AiBudgetOverrides, AiBusinessResult, AiContextPreview, AiEvidence, AiResolvedInvocation } from "@apitern/core";
 import { stringify } from "yaml";
 
 const labels: Record<string, string> = {

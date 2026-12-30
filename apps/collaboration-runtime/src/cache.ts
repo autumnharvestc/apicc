@@ -1,5 +1,5 @@
-import type { CompiledMockPlan } from "@apicc/core/collaboration";
-import { CompiledMockPlanSchema } from "@apicc/core/collaboration/shared";
+import type { CompiledMockPlan } from "@apitern/core/collaboration";
+import { CompiledMockPlanSchema } from "@apitern/core/collaboration/shared";
 /** Serialized safe plans only. No source files, policy or authorization decisions. */
 export class PlanCache {
   private readonly plans = new Map<string, Buffer>();

@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/core",
+  "name": "@apitern/core",
   "license": "MIT",
   "version": "0.1.1-alpha",
   "type": "module",
@@ -134,7 +134,7 @@
     "vitest": "^4.1.11"
   },
   "dependencies": {
-    "@apicc/plugin-sdk": "workspace:*",
+    "@apitern/plugin-sdk": "workspace:*",
     "@napi-rs/keyring": "2.1.0",
     "@noble/hashes": "2.4.0",
     "@xmldom/xmldom": "^0.9.12",

@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { ContractProjectSchema, ContractWorkspaceSchema, WorkflowSchema, fileStorage, createProjectAssetContext, getSourceApiRevision, listContractWorkspaceDefinitionFiles, type ApiRequest, type ContractWorkspace } from "@apicc/core";
+import { ContractProjectSchema, ContractWorkspaceSchema, WorkflowSchema, fileStorage, createProjectAssetContext, getSourceApiRevision, listContractWorkspaceDefinitionFiles, type ApiRequest, type ContractWorkspace } from "@apitern/core";
 import { createSession } from "../../src/main/session.js";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { createStressPlanRepository } from "../../src/main/stressPlans.js";
 import {
   countingStorage,

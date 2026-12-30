@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { coverageReview } from "../../../src/renderer/src/ai/contractCoverage.js";
-import type { HttpRequest } from "@apicc/core/schema";
+import type { HttpRequest } from "@apitern/core/schema";
 import { contractDeltas, withoutAuthentication } from "../../../src/renderer/src/ai/contractDifferences.js";
 
 const request: HttpRequest = { protocol: "http", method: "POST", baseUrl: "", path: "/orders/{id}", pathParams: [], query: [], headers: [], cookies: [],

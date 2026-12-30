@@ -1,10 +1,10 @@
-import { SyncFixedDetailRequestSchema, SyncFixedDetailSchema } from '@apicc/core/sync/shared';
+import { SyncFixedDetailRequestSchema, SyncFixedDetailSchema } from '@apitern/core/sync/shared';
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { DocumentPublicationInputSchema, MemberPublicationInputSchema, ArchivePublicationInputWireSchema, ProjectionPolicySchema,
   PublicArtifactDtoSchema, AssetMutationInputWireSchema, AssetMutationResultSchema, CompileMockInputWireSchema,
-  CompileMockResultSchema, SharedMockPolicySchema, CompiledMockPlanSchema, MockEvaluationInputWireSchema, MockEvaluationResultWireSchema } from "@apicc/core/collaboration/shared";
-import { SyncCandidateSchema, SyncPlanInputSchema, SyncResolveInputSchema, SyncRollbackInputSchema, SyncResolvedPlanSchema, SourceReadInputSchema, SourceReadResultSchema, SyncNormalizeInputSchema, SyncRevisionSchema, SyncHashSchema, SyncContentRefSchema } from "@apicc/core/sync/shared";
+  CompileMockResultSchema, SharedMockPolicySchema, CompiledMockPlanSchema, MockEvaluationInputWireSchema, MockEvaluationResultWireSchema } from "@apitern/core/collaboration/shared";
+import { SyncCandidateSchema, SyncPlanInputSchema, SyncResolveInputSchema, SyncRollbackInputSchema, SyncResolvedPlanSchema, SourceReadInputSchema, SourceReadResultSchema, SyncNormalizeInputSchema, SyncRevisionSchema, SyncHashSchema, SyncContentRefSchema } from "@apitern/core/sync/shared";
 import { syncErrorCodes } from "./sourceHost.js";
 
 /** Protocol v1 SHA256 JSON tree encoding, independent of JSON number spelling.

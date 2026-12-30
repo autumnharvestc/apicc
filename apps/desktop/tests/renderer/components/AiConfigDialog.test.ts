@@ -7,7 +7,7 @@
 // hasKey 徽标、关闭卸载。antd 适配沿用 OnlineLoginDialog.test.ts 约定：a-modal 传送门
 // 渲染到 document.body → body 作用域查询。
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
-import type { AiProviderTemplate } from "@apicc/core";
+import type { AiProviderTemplate } from "@apitern/core";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";

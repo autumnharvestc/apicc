@@ -6,16 +6,16 @@ import { isDeepStrictEqual } from "node:util";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { vi } from "vitest";
-import { createDefaultRegistry, fileStorage, encodeContractProjectFiles, type Workspace, type ContractProject } from "@apicc/core";
-import { prepareExecution, invokeExecution, createExecutionRegistry, type PreparedExecution, type InvocationOutput } from "@apicc/execution/host";
-import { defaultPolicyConfig, defaultAgentConfig, runtimeCompatibilityIdForRuntime } from "@apicc/execution/contract";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
+import { createDefaultRegistry, fileStorage, encodeContractProjectFiles, type Workspace, type ContractProject } from "@apitern/core";
+import { prepareExecution, invokeExecution, createExecutionRegistry, type PreparedExecution, type InvocationOutput } from "@apitern/execution/host";
+import { defaultPolicyConfig, defaultAgentConfig, runtimeCompatibilityIdForRuntime } from "@apitern/execution/contract";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 import { createMcpSource } from "../src/mcp/source.js";
 import { loginMcpProfile } from "../src/mcp/profiles.js";
 import type { McpPrepareInput, McpLocalExecutionHost } from "../src/mcp/execution.js";
 import { executionCapabilityFor } from "../src/mcp/executionCapabilities.js";
 import { onlineFixture, oid } from "./mcp-online.fixture.js";
-import { FullOnlineJobSchema } from '@apicc/execution/client';
+import { FullOnlineJobSchema } from '@apitern/execution/client';
 
 export const signal = () => new AbortController().signal;
 export async function outcome<T>(action: () => Promise<T>) {

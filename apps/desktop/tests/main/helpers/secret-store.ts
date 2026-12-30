@@ -1,4 +1,4 @@
-import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from "@apicc/core";
+import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from "@apitern/core";
 
 /** Explicit test provider; a private index root does not isolate the OS keyring. */
 export function createMemorySecretStore() {

@@ -5,9 +5,9 @@ import {
   SyncResolvedPlanSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SourceReadInputSchema, SourceReadResultSchema,
   SyncNormalizeInputSchema, SyncNormalizedSourceSchema, SyncPlanInputSchema, SyncResolveInputSchema, SyncRollbackInputSchema,
   SyncRevisionSchema, SyncHashSchema, SyncFixedDetailRequestSchema, SyncFixedDetailSchema,
-} from "@apicc/core/sync/shared";
+} from "@apitern/core/sync/shared";
 
-export * from "@apicc/core/sync/shared";
+export * from "@apitern/core/sync/shared";
 /** One finite vocabulary shared by private RPC validation and durable public source diagnostics. */
 export const syncErrorCodeValues = [
   "SYNC_HOST_UNAVAILABLE", "SYNC_HOST_CONFIG_INVALID", "SYNC_BUSY", "SYNC_CONTEXT_STALE", "SYNC_NETWORK_SNAPSHOT_INVALID", "SYNC_NETWORK_DENIED", "SYNC_NETWORK_FAILED", "SYNC_PROXY_UNSUPPORTED", "SYNC_TLS_FAILED", "SYNC_TLS_POLICY_INVALID",

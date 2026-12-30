@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest } from "@apicc/core";
+import type { ApiRequest } from "@apitern/core";
 
 const props = defineProps<{ request?: ApiRequest }>();
 const { locale } = useI18n();

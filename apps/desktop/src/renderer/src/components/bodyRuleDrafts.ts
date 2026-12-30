@@ -1,7 +1,7 @@
 import type { InjectionKey } from "vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import { computed, ref } from "vue";
-import type { ModelAsset } from "@apicc/core/schema";
+import type { ModelAsset } from "@apitern/core/schema";
 import { within, type Drafts } from "./schemaTree.js";
 
 export const bodyFilePickerKey: InjectionKey<Pick<ApiccApi, "debugPickFile">> = Symbol("request-file-picker");

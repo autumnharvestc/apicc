@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { selectedDefinitionOrigins, matchesMemberUpload, type CollaborationPublication } from '@apicc/execution/client/collaboration';
+import { selectedDefinitionOrigins, matchesMemberUpload, type CollaborationPublication } from '@apitern/execution/client/collaboration';
 import PublicationContent from './PublicationContent.vue';
 import type { CollaborationApi, PolicyScope } from '../api/collaboration.js';
 

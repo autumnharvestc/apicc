@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { SavedStressPlanSchema, StressPlanSchema, redactAiText, type StressPlan, type SavedStressPlan } from "@apicc/core";
+import { SavedStressPlanSchema, StressPlanSchema, redactAiText, type StressPlan, type SavedStressPlan } from "@apitern/core";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";
 import { apis } from "./catalog.js";
 import type { OperationContext } from "./operations.js";

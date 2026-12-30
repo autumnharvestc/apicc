@@ -3,8 +3,8 @@ import {
   referencesFromComponentAsset,
   referencesFromModelAsset,
   type AssetReference,
-} from "@apicc/core/schema";
-import type { ApiAsset, ApiRequest, AuthBinding, ContractFolder, ContractProject } from "@apicc/core";
+} from "@apitern/core/schema";
+import type { ApiAsset, ApiRequest, AuthBinding, ContractFolder, ContractProject } from "@apitern/core";
 type MappingChoice = Omit<DirectoryMapping, "target"> & { key: string; fixed: boolean; options: { value: string; label: string }[] };
 export type Transfer = { required: string[]; blocked: string[]; choices?: MappingChoice[]; caseInputs?: string[] };
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));

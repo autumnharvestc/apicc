@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressReportV2 } from "@apicc/core";
-import { presentEndpoints } from "@apicc/core/stress/html";
+import type { StressReportV2 } from "@apitern/core";
+import { presentEndpoints } from "@apitern/core/stress/html";
 
 const props = defineProps<{ rows: StressReportV2["endpoints"]; code: (key: string) => string }>();
 const { locale } = useI18n();

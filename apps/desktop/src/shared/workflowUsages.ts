@@ -1,4 +1,4 @@
-import { workflowCalls, workflowConsumers } from "@apicc/core/workflow/references";
+import { workflowCalls, workflowConsumers } from "@apitern/core/workflow/references";
 
 export function suiteUsageIndex(entries:readonly {id:string; kind:string; workflowId?:string}[], entryId:string, source:string) {
   return entries.findIndex(row=>row.id===entryId && row.kind==="workflow" && row.workflowId===source);

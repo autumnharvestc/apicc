@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Button as AButton, Input as AInput, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import { appendExample, exampleDestination, exampleSource, previewExample, type ExampleTarget } from "./responseExamples.js";
 
 const props = defineProps<{

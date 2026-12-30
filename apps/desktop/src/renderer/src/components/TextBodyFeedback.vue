@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ModelAsset, SchemaNode } from "@apicc/core/schema";
+import type { ModelAsset, SchemaNode } from "@apitern/core/schema";
 import { fieldWarning } from "./fieldConstraints.js";
 
 const props = defineProps<{ schema: SchemaNode; value: string; models?: ModelAsset[] }>();

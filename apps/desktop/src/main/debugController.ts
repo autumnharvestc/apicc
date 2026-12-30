@@ -11,11 +11,11 @@ import {
   type DebugResult,
   type HttpCookieSummary,
   type PluginRegistry,
-} from "@apicc/core";
+} from "@apitern/core";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { ApiLocatorSchema, CaseLocatorSchema, EnvironmentLocatorSchema, ProjectLocatorSchema } from "../shared/locations.js";
-import { DebugInvocationSchema } from "@apicc/core/schema";
+import { DebugInvocationSchema } from "@apitern/core/schema";
 import { debugHttpSessionKey, prepareDesktopTestData } from "./executionContext.js";
 import type { createSession } from "./session.js";
 import type { DebugCredentialHost } from "./credentialHost.js";

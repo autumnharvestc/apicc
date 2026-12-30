@@ -4,8 +4,8 @@ import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { onTestFinished, describe, expect, it } from "vitest";
-import { fileStorage } from "@apicc/core";
-import type { Workspace } from "@apicc/core";
+import { fileStorage } from "@apitern/core";
+import type { Workspace } from "@apitern/core";
 import { spawnOwnedCliProcess, type OwnedCliLifecycleEvent, type OwnedCliProcess, type OwnedCliResult } from "./helpers/ownedCliProcess.js";
 
 type SpecialUrlVariant = "omitted-slashes" | "whitespace" | "backslash" | "uppercase";

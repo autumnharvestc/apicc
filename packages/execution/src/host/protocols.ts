@@ -1,4 +1,4 @@
-import { selectCredentialRequests, parseProtocolRelease, protocolHeaders, type ProtocolRelease, type EnterpriseProtocol } from "@apicc/core";
+import { selectCredentialRequests, parseProtocolRelease, protocolHeaders, type ProtocolRelease, type EnterpriseProtocol } from "@apitern/core";
 import type { PreparedExecution } from "./prepare.js";
 
 export function requiredProtocols(prepared: PreparedExecution): EnterpriseProtocol[] {

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createHash } from "node:crypto";
-import { ContractWorkspaceSchema, encodeContractProjectFiles } from "@apicc/core";
+import { ContractWorkspaceSchema, encodeContractProjectFiles } from "@apitern/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { onlineRevision } from '../../../src/main/online/revisions.js';
 import type { OnlineSession } from '../../../src/main/online/session.js';

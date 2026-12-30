@@ -5,7 +5,7 @@ import {
   type OAuthProfile,
   type OAuthProfileSummary,
   type OAuthPublicResult,
-} from "@apicc/core/schema";
+} from "@apitern/core/schema";
 import { z } from "zod";
 import { ProjectLocatorSchema, type ProjectLocator } from "./locations.js";
 

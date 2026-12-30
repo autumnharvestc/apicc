@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { AiPurposeSchema } from "@apicc/core/schema";
-import type { AiPurpose } from "@apicc/core";
+import { AiPurposeSchema } from "@apitern/core/schema";
+import type { AiPurpose } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 
 const props = defineProps<{ ai: AiStore }>();

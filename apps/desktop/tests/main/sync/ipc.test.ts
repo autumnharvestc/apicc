@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { defaultSyncPolicyValues } from '@apicc/core/sync';
+import { defaultSyncPolicyValues } from '@apitern/core/sync';
 import { createSynchronizationHost } from '../../../src/main/sync/ipc.js';
 import { id, withLocalSync, deferred } from './fixtures.js';
 import { createDesktopCredentialHost } from '../../../src/main/credentials.js';
 import { createDesktopSyncProviders } from '../../../src/main/sync/providers.js';
-import { readBuildIdentity } from '@apicc/execution/buildIdentity';
+import { readBuildIdentity } from '@apitern/execution/buildIdentity';
 import { openLocalSync } from '../../../src/main/sync/local.js';
 import { createIpcDeps } from '../../../src/main/ipc.js';
 import { IpcChannel } from '../../../src/shared/channels.js';
@@ -99,7 +99,7 @@ describe('synchronization main trusted invocation', () => {
       const providers = createDesktopSyncProviders({ session: f.session, credentials, privateRoot: f.privateRoot + '/sync', confirmDestination: async () => true, pickTool: async () => null });
       const locator = { workspaceId: id(825), ...f.location }, scope = { kind: 'local' as const, root: f.root, locator };
       const host = createSynchronizationHost({ session: f.session, providers, local: (_root, value) => providers.open(value) });
-      const checked = await host.handle({ scope, operation: 'check', sourceId: f.source.id, expectedSourceRevision: '1', expectedAssetVersion: '0', intentId: f.newIntent() }) as import('@apicc/core/sync').SyncCandidateView;
+      const checked = await host.handle({ scope, operation: 'check', sourceId: f.source.id, expectedSourceRevision: '1', expectedAssetVersion: '0', intentId: f.newIntent() }) as import('@apitern/core/sync').SyncCandidateView;
       expect(checked.applicable).toBe(true);
       const settings = await host.handle({ scope, operation: 'saveSettings', maxRedirects: 3, policy: { ...defaultSyncPolicyValues, historyMaxEntries: 2 } });
       expect(settings).toMatchObject({ revision: '1', maxRedirects: 3, policy: { historyMaxEntries: 2 } });

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { StressPlanSchema } from "@apicc/core/schema";
-import { validStressTrial } from "@apicc/execution/contract";
+import { StressPlanSchema } from "@apitern/core/schema";
+import { validStressTrial } from "@apitern/execution/contract";
 import { matchesStressTrial, toStressTrial } from "../../../src/shared/stressTrial.js";
 
 it("trials preserve all key dependencies, give every lane one VU and cannot hide larger budgets", () => {

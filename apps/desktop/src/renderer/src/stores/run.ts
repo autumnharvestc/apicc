@@ -1,7 +1,7 @@
 import { evidenceStop } from "./evidenceStop.js";
 import { archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { createPinia, defineStore } from "pinia";
-import type { DebugInvocation, EvidenceIdentity, RunResult } from "@apicc/core";
+import type { DebugInvocation, EvidenceIdentity, RunResult } from "@apitern/core";
 import type { CollectionLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { EvidenceDraftGuard, TestingContext } from "../../../shared/testing.js";
 import type { RunCollectionInput } from "../../../shared/types.js";

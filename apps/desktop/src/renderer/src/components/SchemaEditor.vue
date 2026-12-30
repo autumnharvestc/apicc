@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { CopyOutlined, DeleteOutlined, PlusOutlined, DownOutlined, RightOutlined, FullscreenOutlined, FullscreenExitOutlined, SearchOutlined } from "@ant-design/icons-vue";
-import type { JsonValue, ModelAsset, SchemaNode } from "@apicc/core/schema";
+import type { JsonValue, ModelAsset, SchemaNode } from "@apitern/core/schema";
 import SchemaImportPreview from "./SchemaImportPreview.vue";
 import SchemaBatchEditor from "./SchemaBatchEditor.vue";
 import SchemaFieldDetails from "./SchemaFieldDetails.vue";

@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest';
 import { threeWayFixture } from '../../../packages/core/tests/sync/fixtures.js';
-import { buildSyncCandidate } from '@apicc/core/sync';
+import { buildSyncCandidate } from '@apitern/core/sync';
 import { startCollaborationRuntime } from '../src/server.js';
 import { rpc, secret } from './sync-runtime-fixture.js';
 it('fix1 C fixed-detail crosses the real bounded private RPC without exposing planInput or materials', async () => {

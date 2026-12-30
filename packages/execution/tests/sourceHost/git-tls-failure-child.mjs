@@ -8,7 +8,7 @@ for await (const chunk of process.stdin) { text += chunk; if (text.length > 6553
 const descriptor = JSON.parse(text);
 const { createSourceHost } = await import(pathToFileURL(descriptor.entry).href);
 const require = createRequire(descriptor.entry);
-const { prepareNetworkRun } = await import(pathToFileURL(require.resolve("@apicc/core")).href);
+const { prepareNetworkRun } = await import(pathToFileURL(require.resolve("@apitern/core")).href);
 const prepared = await prepareNetworkRun({ scope: { canonicalRoot: descriptor.root, project: { workspaceId: "owned", groupId: "owned", projectId: "owned" } }, store: { load: async () => ({ revision: "1", configuration: { formatVersion: 1, profiles: [], environmentSelections: [] } }), save: async () => "1" }, secretStore: {}, selection: { kind: "direct" } });
 const events = []; let released = 0; let retained = 0; let delivered = 0;
 const exists = () => access(descriptor.directory).then(() => true, () => false);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm, mkdir, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,33 @@ import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const exec = promisify(execFile);
+// The standalone deployment smoke has no workspace dependencies. Restrict the
+// copied test key before handing it to any reader, including stock OpenSSH.
+async function protectWindowsFixtureKey(path) {
+  const failure = new Error('Private fixture key permissions could not be verified');
+  const file = await lstat(path);
+  if (!file.isFile() || file.isSymbolicLink() || file.nlink !== 1) throw failure;
+  const command = `
+    $ErrorActionPreference = 'Stop'
+    $file = [System.IO.FileInfo]::new($env:APICC_FIXTURE_KEY)
+    if (($file.Attributes -bor $file.Directory.Attributes) -band [System.IO.FileAttributes]::ReparsePoint) { throw 'link' }
+    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl = [System.Security.AccessControl.FileSecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+    $file.SetAccessControl($acl)
+    $actual = $file.GetAccessControl()
+    $rules = $actual.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    if (!$actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherited -or
+        $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or
+        $rules[0].FileSystemRights -ne 'FullControl') { throw 'unexpected access' }
+  `;
+  const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  await exec(ps, ['-NoProfile', '-NonInteractive', '-Command', command], {
+    env: { SystemRoot: process.env.SystemRoot, APICC_FIXTURE_KEY: path }, windowsHide: true, timeout: 5000,
+  }).catch(() => { throw failure; });
+}
+
 export const fixtureImage = process.env.APICC_GIT_FIXTURE_IMAGE || 'apicc-f7g-ssh-fixture:node22';
 export async function withGitSource(callback) {
   const directory = await mkdtemp(join(tmpdir(), 'apicc-owned-git-'));
@@ -52,6 +79,7 @@ export async function withGitSource(callback) {
     const httpsPort = transport === 'bridge' ? 8443 : Number((await command(['port', container, '8443/tcp'])).split(':').at(-1));
     const address = transport === 'host' ? '127.0.0.1' : JSON.parse(await command(['inspect', '--format', '{{json .NetworkSettings.Networks}}', container]))[network].IPAddress;
     for (const name of ['client', 'host.pub', 'wrong-host.pub', 'ca.pem', 'ca.crl']) await command(['cp', `${container}:/fixture/${name}`, join(directory, name)]);
+    if (process.platform === 'win32') await protectWindowsFixtureKey(join(directory, 'client'));
     const hostKey = (await readFile(join(directory, 'host.pub'), 'utf8')).split(' ').slice(0, 2).join(' ');
     const wrongKey = (await readFile(join(directory, 'wrong-host.pub'), 'utf8')).split(' ').slice(0, 2).join(' ');
     await writeFile(join(directory, 'known_hosts'), `[owned.git.test]:${sshPort} ${hostKey}\n`);
@@ -93,9 +121,6 @@ export async function withGitSource(callback) {
         const compileStart = performance.now();
         const policy = (await exec(ps, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(bootstrap, 'utf16le').toString('base64')], { env: environment, windowsHide: true })).stdout.trim();
         const compileDurationMs = Math.round(performance.now() - compileStart);
-        // Fixture-owned private key must have the same ACL premise stock ssh enforces.
-        const sid = (await exec('C:/Windows/System32/whoami.exe', ['/user', '/fo', 'csv', '/nh'], { windowsHide: true })).stdout.trim().split(',')[1].replaceAll('"', '');
-        await exec('C:/Windows/System32/icacls.exe', [f.privateKeyPath, '/inheritance:r', '/grant:r', `*${sid}:F`], { windowsHide: true });
         const config = join(directory, 'windows-ssh-config');
         const q = value => '"' + value.replaceAll('\\', '/') + '"';
         await writeFile(config, `Host owned.git.test\n HostName 127.0.0.1\n HostKeyAlias [owned.git.test]:${sshPort}\n Port ${sshPort}\n User ownedgit\n IdentityFile ${q(f.privateKeyPath)}\n UserKnownHostsFile ${q(f.knownHostsPath)}\n GlobalKnownHostsFile NUL\n StrictHostKeyChecking yes\n IdentitiesOnly yes\n IdentityAgent none\n`);

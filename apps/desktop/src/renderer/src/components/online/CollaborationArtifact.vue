@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { publicSections } from '@apicc/core/collaboration/presentation';
+import { publicSections } from '@apitern/core/collaboration/presentation';
 import { useI18n } from 'vue-i18n';
-import type { PublicArtifactDto } from '@apicc/core/collaboration';
+import type { PublicArtifactDto } from '@apitern/core/collaboration';
 import { countLabels } from './collaborationPresentation.js';
 
 const props = defineProps<{ artifact: PublicArtifactDto }>();

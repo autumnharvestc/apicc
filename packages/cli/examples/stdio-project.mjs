@@ -1,7 +1,7 @@
-// Copy next to a consumer installation of @modelcontextprotocol/sdk and @apicc/platform-sdk.
+// Copy next to a consumer installation of @modelcontextprotocol/sdk and @apitern/platform-sdk.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { createPlatform, mcpTransport } from "@apicc/platform-sdk";
+import { createPlatform, mcpTransport } from "@apitern/platform-sdk";
 import { parseArgs } from "node:util";
 import { isAbsolute } from "node:path";
 

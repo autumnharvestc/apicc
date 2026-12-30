@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { projectAssetText } from "../i18n/projectAssets.js";
-import type { ComponentAsset, InlineResponse, ModelAsset } from "@apicc/core";
+import type { ComponentAsset, InlineResponse, ModelAsset } from "@apitern/core";
 import SchemaEditor from "./SchemaEditor.vue";
 import ResponseEditor from "./ResponseEditor.vue";
 

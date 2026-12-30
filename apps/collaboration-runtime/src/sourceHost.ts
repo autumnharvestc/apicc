@@ -1,14 +1,12 @@
-import { createSourceHost, type SourceHostOptions, type SourceCacheEntry } from "@apicc/execution/source-host";
-import { syncErrorCodeValues } from "@apicc/execution/contract";
-import { prepareNetworkRun, type NetworkConfiguration, type NetworkTLSSettings, type SecretStore, type PreparedNetworkRun } from "@apicc/core";
-import type { SyncCandidate, SyncPlanInput, SourceMaterialLease } from "@apicc/core/sync";
+import { createPrivateSourceDirectory, createSourceHost, type SourceHostOptions, type SourceCacheEntry } from "@apitern/execution/source-host";
+import { syncErrorCodeValues } from "@apitern/execution/contract";
+import { prepareNetworkRun, type NetworkConfiguration, type NetworkTLSSettings, type SecretStore, type PreparedNetworkRun } from "@apitern/core";
+import type { SyncCandidate, SyncPlanInput, SourceMaterialLease } from "@apitern/core/sync";
 import type { SyncReadPayload, SyncReadOutput } from "./protocol.js";
 export type { SyncReadPayload, SyncReadOutput, SyncPlanPayload } from "./protocol.js";
-import { mkdtemp, rm, chmod, lstat, mkdir, readdir, writeFile, realpath, stat, open, type FileHandle } from "node:fs/promises";
+import { rm, lstat, mkdir, readdir, writeFile, realpath, stat, open, type FileHandle } from "node:fs/promises";
 import { resolve, join, isAbsolute, relative } from "node:path";
 import { BlockList, isIP } from "node:net";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { z } from "zod";
 
@@ -31,7 +29,6 @@ export const SourceDeploymentSchema = z.object({
   cacheBytes: z.number().int().min(0).max(64 * 1048576).optional(),
   maxTrackedSources: z.number().int().min(1).max(65536).optional(), maxGenerationBytes: z.number().int().min(1024).max(64 * 1048576).optional(),
 }).strict();
-const exec = promisify(execFile);
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const failure = (code: string) => Object.assign(new Error(code), { code });
 const certificateFileBytes = 1048576, certificateTotalBytes = 4 * 1048576;
@@ -97,16 +94,7 @@ async function preparedSnapshot(payload: SyncReadPayload, root: string, owner: P
 
 /** Only application-allocated children of an absolute deployment root are deleted. */
 export async function createPrivateReadOwner(privateRoot: string): Promise<PrivateReadOwner> {
-  const root = resolve(privateRoot), directory = await mkdtemp(join(root, "read-"));
-  try {
-    if (process.platform === "win32") {
-      const systemRoot = process.env.SystemRoot ?? "C:/Windows";
-      const identity = await exec(join(systemRoot, "System32/whoami.exe"), ["/user", "/fo", "csv", "/nh"], { windowsHide: true, timeout: 5000, maxBuffer: 8192 });
-      const sid = identity.stdout.match(/S-1-[0-9-]+/)?.[0];
-      if (!sid) throw failure("SYNC_HOST_CONFIG_INVALID");
-      await exec(join(systemRoot, "System32/icacls.exe"), [directory, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], { windowsHide: true, timeout: 5000, maxBuffer: 8192 });
-    } else await chmod(directory, 0o700);
-  } catch { await rm(directory, { recursive: true, force: true }); throw failure("SYNC_HOST_CONFIG_INVALID"); }
+  const root = resolve(privateRoot), directory = await createPrivateSourceDirectory(root);
   const collect = async () => {
     const child = relative(root, resolve(directory));
     if (!child || child.startsWith("..") || isAbsolute(child)) throw failure("SYNC_PROCESS_UNCOLLECTED");

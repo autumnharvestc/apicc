@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import RevisionLink from "./RevisionLink.vue";
 import ProtocolEditor from "./ProtocolEditor.vue";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import HttpBodyEditor from "./HttpBodyEditor.vue";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "../directoryLabels.js";
-import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apicc/core/request/address";
+import { formatRequestAddress as requestUrl, parseRequestAddress } from "@apitern/core/request/address";
 import { addressError, applyAddress, splitPath, protocolBaseUrl } from "../lib/requestAddress.js";
 import RequestAddressIssue from "./RequestAddressIssue.vue";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";
@@ -20,9 +20,9 @@ import { useI18n } from "vue-i18n";
 import { DownOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, Button as AButton, Checkbox as ACheckbox, Input as AInput, Modal as AModal, RadioButton as ARadioButton, RadioGroup as ARadioGroup, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Tag as ATag, Textarea as ATextarea, Tooltip as ATooltip } from "ant-design-vue";
 import { InfoCircleOutlined } from "@ant-design/icons-vue";
-import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, ParameterBinding } from "@apicc/core";
+import type { ApiRequest, ComponentAsset, DebugFieldState, ModelAsset, ParameterBinding } from "@apitern/core";
 import { CollectionLocatorSchema, FolderLocatorSchema } from "../../../shared/locations.js";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { SchemaNode } from "@apitern/core/schema";
 import type { ApiccApi, CreateComponentInput, CreateModelInput } from "../../../shared/types.js";
 import type { ApiParentLocator, ComponentLocator, ModelLocator, ProjectLocator, RequestSaveTarget } from "../../../shared/locations.js";
 import type { LocalProjectTreeNodeDTO } from "../../../shared/tree-dto.js";
@@ -271,7 +271,7 @@ const protocolItems = computed(() => [
   ...(request.value?.protocol==="http"&&protocolTarget.value&&props.api?.protocolMarket?
     [{key:"enterprise",label:locale.value==="zh-CN"?"企业协议与市场":"Enterprise protocols",checked:!!namedProtocol.value,testId:"request-protocol-enterprise"}]:[]),
 ]);
-function applyEnterprise(value?:import("@apicc/core").EnterpriseProtocol){
+function applyEnterprise(value?:import("@apitern/core").EnterpriseProtocol){
   const current=request.value;
   if(!current||current.protocol!=="http"||props.editor.readOnly)return;
   if(value)current.enterprise=value;else delete current.enterprise;

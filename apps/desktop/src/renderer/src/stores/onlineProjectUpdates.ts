@@ -1,5 +1,5 @@
-import { findProjectSaveApi, type ProjectSaveConflict, type ProjectSaveOperation } from "@apicc/core/collaboration/project-save";
-import type { ContractProject } from "@apicc/core";
+import { findProjectSaveApi, type ProjectSaveConflict, type ProjectSaveOperation } from "@apitern/core/collaboration/project-save";
+import type { ContractProject } from "@apitern/core";
 
 export { projectChanges } from "../../../shared/project-updates.js";
 export type { WorkspaceObservedAssetChange as OnlineProjectChange } from "../../../shared/workspace-refresh.js";

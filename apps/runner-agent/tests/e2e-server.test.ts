@@ -6,11 +6,11 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { encodeContractProjectFiles, type ContractProject } from "@apicc/core";
+import { encodeContractProjectFiles, type ContractProject } from "@apitern/core";
 import { acceptanceStress } from "./helpers/acceptanceStress.js";
-import { prepareProjectFiles, type InvocationOutput } from "@apicc/execution/host";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import { defaultAgentConfig, runtimeCompatibilityIdForRuntime, type ProjectAssets, type TaskTarget } from "@apicc/execution/contract";
+import { prepareProjectFiles, type InvocationOutput } from "@apitern/execution/host";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
+import { defaultAgentConfig, runtimeCompatibilityIdForRuntime, type ProjectAssets, type TaskTarget } from "@apitern/execution/contract";
 import { semanticProject, semanticTarget, semanticSummary, semanticIds } from "./runtime-semantics.mjs";
 import { serverFixture, command, until, repo } from "./server-fixture.js";
 

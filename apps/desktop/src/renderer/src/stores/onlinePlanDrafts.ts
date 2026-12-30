@@ -1,5 +1,5 @@
 import { shallowReactive } from "vue";
-import type { SavedStressPlan, StressPlan } from "@apicc/core";
+import type { SavedStressPlan, StressPlan } from "@apitern/core";
 import type { WorkbenchPosition } from "./workbenchPosition.js";
 
 interface PlanEdit {

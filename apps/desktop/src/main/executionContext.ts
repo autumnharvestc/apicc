@@ -1,4 +1,4 @@
-import { prepareTestData, testDataSelectionsForRequests, type ApiAsset, type Environment, type ProjectSnapshot, type ProjectExecutionRun, type CredentialRequestSelection } from "@apicc/core";
+import { prepareTestData, testDataSelectionsForRequests, type ApiAsset, type Environment, type ProjectSnapshot, type ProjectExecutionRun, type CredentialRequestSelection } from "@apitern/core";
 import { join, resolve } from "node:path";
 import type { ApiLocator } from "../shared/locations.js";
 

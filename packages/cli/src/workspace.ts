@@ -7,8 +7,8 @@ import type {
   Workflow,
   Workspace,
   WorkspaceLoadState,
-} from "@apicc/core";
-import type { PluginRegistry } from "@apicc/core";
+} from "@apitern/core";
+import type { PluginRegistry } from "@apitern/core";
 
 export interface ApiLocation {
   api: ApiAsset;

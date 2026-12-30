@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { ContractWorkspaceSchema, StressPlanSchema } from "@apicc/core/schema";
+import { ContractWorkspaceSchema, StressPlanSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";

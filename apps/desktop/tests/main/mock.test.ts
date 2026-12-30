@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer } from "node:net";
-import { createProjectSnapshot, type MockServerHandle } from "@apicc/core";
-import { ContractProjectSchema, type ContractProject } from "@apicc/core/schema";
+import { createProjectSnapshot, type MockServerHandle } from "@apitern/core";
+import { ContractProjectSchema, type ContractProject } from "@apitern/core/schema";
 import { createMockConfiguredProject } from "../../../../packages/core/tests/helpers/mockFixtures.js";
 import { createMockManager } from "../../src/main/mockManager.js";
 import { createSession } from "../../src/main/session.js";
@@ -250,7 +250,7 @@ describe("Desktop saved Mock lifecycle", () => {
       session,
       startServer: async (plan) => {
         await startGate;
-        const { startMockServer } = await import("@apicc/core");
+        const { startMockServer } = await import("@apitern/core");
         const handle = await startMockServer(plan, { port: 0 });
         lateHandles.push(handle);
         return handle;

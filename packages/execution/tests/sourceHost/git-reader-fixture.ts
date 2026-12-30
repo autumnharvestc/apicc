@@ -1,25 +1,23 @@
-import { prepareNetworkRun } from "@apicc/core";
-import { SourceReadInputSchema } from "@apicc/core/sync";
+import { prepareNetworkRun } from "@apitern/core";
+import { SourceReadInputSchema } from "@apitern/core/sync";
 import type { SourceHostOptions, SourceMaterialLease, SourceReadInput } from "../../src/source-host/types.js";
-import { mkdtemp, mkdir, rm, access, writeFile, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { rm, access } from "node:fs/promises";
 import type { GitSourceFixture } from "./git-fixture.mjs";
 import type { installGitApplication } from "./git-application.js";
-const exec = promisify(execFile);
 export const gitTools = process.platform === "win32" ? { gitPath: "D:/env/Git/cmd/git.exe", sshPath: "C:/Windows/System32/OpenSSH/ssh.exe" } : { gitPath: "/usr/bin/git", sshPath: "/usr/bin/ssh" };
 export function prepareGitFixtureNetwork(f: GitSourceFixture, proxy = false) {
   return prepareNetworkRun({ scope: { canonicalRoot: f.directory, project: { workspaceId: "owned", groupId: "owned", projectId: "owned" } }, store: { load: async () => ({ revision: "1", configuration: { formatVersion: 1, profiles: proxy ? [{ id: "owned-proxy", name: "Owned proxy", kind: "proxy" as const, proxyUrl: "http://127.0.0.1:1", targetTlsBindings: [] }] : [], environmentSelections: [] } }), save: async () => "1" }, secretStore: {} as never, selection: proxy ? { kind: "profile", profileId: "owned-proxy" } : { kind: "direct" } });
 }
 export async function gitReaderFixture(f: GitSourceFixture, application: Awaited<ReturnType<typeof installGitApplication>>) {
   const prepared = await prepareGitFixtureNetwork(f);
+  // The collaboration test supplies just the reader. Its private host comes from the built package.
+  const createDirectory = application.api.createPrivateSourceDirectory ??
+    (await import("@apitern/execution/source-host")).createPrivateSourceDirectory;
   let released = 0; let retained = 0; let captures = 0; let sshCaptures = 0; let content = 0;
   const directories: string[] = []; const releases: { exists: boolean; retained: number }[] = [];
   const options: SourceHostOptions = {
     git: { tools: gitTools, createPrivateRead: async () => {
-      const directory = await mkdtemp(join(f.directory, "read-")); directories.push(directory);
-      if (process.platform === "win32") { const sid = (await exec("C:/Windows/System32/whoami.exe", ["/user", "/fo", "csv", "/nh"], { windowsHide: true })).stdout.trim().split(",")[1].replaceAll('"', ""); await exec("C:/Windows/System32/icacls.exe", [directory, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], { windowsHide: true }); }
+      const directory = await createDirectory(f.directory); directories.push(directory);
       return { directory, collect: () => rm(directory, { recursive: true, force: true }), retainUncollected: async () => { retained++; } };
     } },
     captureNetwork: async () => { captures++; return { prepared, policyIdentity: "owned-policy-v1", materialIdentity: "owned-material-v1", approveDestination: () => true }; },
@@ -42,8 +40,8 @@ export async function withPausedUpload(
   verify: (observed: { started: boolean; code: unknown }) => void | Promise<void>,
 ) {
   const controller = new AbortController();
-  await f.pauseUploads();
   try {
+    await f.pauseUploads();
     const before = (await f.uploads()).length;
     const input = reader.input(kind);
     if (reason === "deadline") input.deadlineAtMs = Date.now() + 10_000;

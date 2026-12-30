@@ -15,7 +15,7 @@ COPY server/src/main/resources/execution-input-boundary.json server/src/main/res
 COPY server/src/main/resources/collaboration-runtime-boundary.json server/src/main/resources/collaboration-runtime-boundary.json
 ENV npm_config_verify_deps_before_run=false
 ARG APICC_NPM_REGISTRY=https://registry.npmjs.org
-RUN --mount=type=cache,id=apicc-pnpm11,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apicc/admin-web... --filter @apicc/share-viewer... --filter @apicc/collaboration-runtime... install --frozen-lockfile --registry="$APICC_NPM_REGISTRY" \
+RUN --mount=type=cache,id=apicc-pnpm11,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apitern/admin-web... --filter @apitern/share-viewer... --filter @apitern/collaboration-runtime... install --frozen-lockfile --registry="$APICC_NPM_REGISTRY" \
  && pnpm --config.verify-deps-before-run=false -C packages/plugin-sdk build \
  && pnpm --config.verify-deps-before-run=false -C packages/core build \
  && pnpm --config.verify-deps-before-run=false -C packages/execution build \

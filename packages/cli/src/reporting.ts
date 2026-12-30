@@ -5,7 +5,7 @@ import { CliInputError } from "./machineOutput.js";
 import {
   isStressReportV2, renderStressHtml,
   type PluginRegistry, type ReadableStressReport, type HostReporter as Reporter, type RunResult, type StressComparison,
-} from "@apicc/core";
+} from "@apitern/core";
 import { localReportDirectory, localReportId } from "./mcp/reports.js";
 
 type Report = RunResult | ReadableStressReport;

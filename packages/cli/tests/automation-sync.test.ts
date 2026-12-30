@@ -4,7 +4,7 @@ import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {mkdir,writeFile} from "node:fs/promises";
 import {join} from "node:path";
-import {createDefaultRegistry,fileStorage} from "@apicc/core";
+import {createDefaultRegistry,fileStorage} from "@apitern/core";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 import {perform} from "../src/automation/operations.js";
 import {syncOperations} from "../src/automation/sync.js";

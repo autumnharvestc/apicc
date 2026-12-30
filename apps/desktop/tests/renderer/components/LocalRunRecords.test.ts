@@ -3,7 +3,7 @@ import { computed } from "vue";
 import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { compareStressReports, computeReport } from "@apicc/core";
+import { compareStressReports, computeReport } from "@apitern/core";
 import { stressV2Report } from "../../helpers/stressV2.js";
 import LocalRunRecords from "../../../src/renderer/src/components/LocalRunRecords.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";

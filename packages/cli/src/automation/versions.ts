@@ -1,10 +1,10 @@
 import {createHash} from "node:crypto";
 import {z} from "zod";
 import {ContractProjectSchema,createProjectSnapshot,decodeContractProjectFiles,listContractWorkspaceDefinitionFiles,
-  projectRevisions,redactAiText,type ContractProject} from "@apicc/core";
-import {revisionChanges,revisionDraft,revisionItems,type RevisionChange} from "@apicc/execution/client/directory";
-import {AssetDeltaSchema,ProjectAssetsSchema} from "@apicc/execution/contract";
-import {assertLocalChangeDependencies,projectChangeDelta} from "@apicc/execution/host";
+  projectRevisions,redactAiText,type ContractProject} from "@apitern/core";
+import {revisionChanges,revisionDraft,revisionItems,type RevisionChange} from "@apitern/execution/client/directory";
+import {AssetDeltaSchema,ProjectAssetsSchema} from "@apitern/execution/contract";
+import {assertLocalChangeDependencies,projectChangeDelta} from "@apitern/execution/host";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
 import {loadWorkspace,assertWorkspaceUsable} from "../workspace.js";
 import {readLocalStressPlans} from "./stressCatalog.js";

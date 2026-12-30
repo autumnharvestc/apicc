@@ -13,7 +13,7 @@ import ContainerSettingsPanel from "./components/ContainerSettingsPanel.vue";
 import { createContainerTabs, dirty as settingsDirty, plain as copySettings, useContainerSettings } from "./stores/containerSettings.js";
 import { applyContainerValue } from "../../shared/containerSettings.js";
 import WorkbenchDrafts from "./components/WorkbenchDrafts.vue";
-import { sameProjectSaveValue, findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import { sameProjectSaveValue, findProjectSaveApi } from "@apitern/core/collaboration/project-save";
 import { suiteUsageIndex } from "../../shared/workflowUsages.js";
 import { hasOnlinePlanEdits, planEdits } from "./stores/onlinePlanDrafts.js";
 import { useLayerFocus } from "./stores/layerFocus.js";
@@ -39,10 +39,10 @@ import { apicc } from "./api";
 import { stressCaseChoices } from "./execution/stressTargets.js";
 import SyncPanel from './components/sync/SyncPanel.vue';
 import { createSynchronizationStore } from './stores/synchronization.js';
-import { SyncSourceSchema } from '@apicc/core/sync/shared';
+import { SyncSourceSchema } from '@apitern/core/sync/shared';
 import type { SyncScope } from '../../shared/synchronization.js';
-import type { ApiAsset, ApiRequest, DebugFieldState, ContractProject } from "@apicc/core";
-import { formatRequestAddress as copyAddress } from "@apicc/core/request/address";
+import type { ApiAsset, ApiRequest, DebugFieldState, ContractProject } from "@apitern/core";
+import { formatRequestAddress as copyAddress } from "@apitern/core/request/address";
 import { applyDirectoryChange, duplicateAsset, detachedCopy, locateContainer } from "../../shared/directoryChange.js";
 import { OnlineProjectViewSchema as DirectoryViewSchema } from "../../shared/online/execution.js";
 import { checkMoveSources, directoryFocus, requireCopySource } from "./directoryPreview.js";
@@ -204,7 +204,7 @@ onBeforeUnmount(() => {
 });
 const antdThemeConfig = computed(() => createAntdTheme(resolvedTheme.value));
 
-import { observeDeviceActivity, type SessionNotice } from "@apicc/execution/client/sessionActivity";
+import { observeDeviceActivity, type SessionNotice } from "@apitern/execution/client/sessionActivity";
 const { t, locale: sessionLocale } = useI18n();
 const sessionNotice=ref<SessionNotice>(null);
 let deviceActivity: ReturnType<typeof observeDeviceActivity> | undefined;
@@ -2068,13 +2068,13 @@ async function onSelect(node: TreeNodeDTO | NodeCreatedDTO) {
   }
 }
 let evidenceNavigation = 0;
-async function locateWorkflowEvidence(identity: import('@apicc/core').EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void) {
+async function locateWorkflowEvidence(identity: import('@apitern/core').EvidenceIdentity, project: ProjectLocator, root: string, done?: (ok:boolean)=>void) {
   if (workspace.root !== root || !selectedProjectLocator.value || !sameProjectLocator(selectedProjectLocator.value, project)) { done?.(false); reportError(new Error('运行证据不属于当前工作区/项目')); return; }
   // A real case locator takes precedence over workflowId; use the existing dirty-aware case navigation.
   const ok = await locateExecutionEvidence({ ...identity, workflowId: undefined });
   done?.(ok===true);
 }
-async function locateExecutionEvidence(identity: import("@apicc/core").EvidenceIdentity) {
+async function locateExecutionEvidence(identity: import("@apitern/core").EvidenceIdentity) {
   const project = selectedProjectLocator.value;
   if (!project || project.projectId !== identity.projectId) { reportError(new Error("历史证据不属于当前项目")); return; }
   if (identity.workflowId && identity.nodeId && !identity.locator) {
@@ -2875,7 +2875,7 @@ function historyProjectIsCurrent(root: string, project: ProjectLocator): boolean
 async function openFreeHistoryRequest(input: { expected?:ApiLocator; scroll?:number; returnToHistory?:boolean; historyId: string; exchangeOrder: number; project: ProjectLocator }): Promise<{
   sourceChanged: boolean;
   sourceAvailable: boolean;
-  invocation: Extract<import("@apicc/core").DebugInvocation, { mode: "free" }> | null;
+  invocation: Extract<import("@apitern/core").DebugInvocation, { mode: "free" }> | null;
   tab: RequestTab | null;
   isCurrent: () => boolean;
 } | null> {

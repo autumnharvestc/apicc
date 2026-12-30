@@ -3,7 +3,7 @@ import { request as httpsRequest } from "node:https";
 import { createHash } from "node:crypto";
 import type { Socket } from "node:net";
 import { createGunzip, createInflate, createBrotliDecompress } from "node:zlib";
-import { SourceReadInputSchema } from "@apicc/core/sync";
+import { SourceReadInputSchema } from "@apitern/core/sync";
 import type { SourceHost, SourceHostOptions, SourceAddress, SourceCacheEntry } from "./types.js";
 import { SourceHostError, readLifetime } from "./limits.js";
 import { approvedAddress, connectionTLS } from "./network.js";

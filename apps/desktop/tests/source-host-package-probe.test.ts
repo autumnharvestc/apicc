@@ -86,7 +86,7 @@ beforeAll(async () => {
   // Use the real packaged resource paths and native helper without rebuilding a
   // desktop directory package for each failure-path test. Actual ASAR execution
   // remains a separate package smoke check.
-  const execution = join(resources, "app.asar/node_modules/@apicc/execution");
+  const execution = join(resources, "app.asar/node_modules/@apitern/execution");
   const sourceHost = join(execution, "dist/source-host");
   await mkdir(sourceHost, { recursive: true });
   await writeFile(join(resources, "app.asar/package.json"), '{"type":"module"}');
@@ -95,7 +95,7 @@ beforeAll(async () => {
   for (const name of await readdir(sourceDirectory)) if (name.endsWith(".ts")) {
     await writeFile(join(sourceHost, name.slice(0, -3) + ".js"), ts.transpileModule(await readFile(join(sourceDirectory, name), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText);
   }
-  await buildSourceHostResources({ outputDirectory: join(resources, "app.asar.unpacked/node_modules/@apicc/execution/dist/source-host"), platform: process.platform });
+  await buildSourceHostResources({ outputDirectory: join(resources, "app.asar.unpacked/node_modules/@apitern/execution/dist/source-host"), platform: process.platform });
 // The resource builder itself gives the Windows compiler up to 60 seconds.
 }, 75_000);
 afterAll(async () => {

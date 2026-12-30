@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import type { AgentConfig, PolicyConfig, ConfigSource } from "./config.js";
 
 /** Project-safe compilation input. No unrelated slots, caches or supervision defaults are invented. */

@@ -3,9 +3,9 @@ import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onl
 import { rememberStressLink, readStressLinks } from "../../../src/renderer/src/stores/onlineStressLinks.js";
 import { ONLINE_EXECUTION_CACHE_SETTINGS_KEY } from '../../../src/renderer/src/stores/onlineExecutionCachePreferences.js';
 import type { OnlineExecutionContext, OnlineJob, OnlineLocalResult, OnlineProjectView, FullOnlineJob } from "../../../src/shared/online/execution.js";
-import { ApiRequestSchema, DebugInvocationSchema, ContractWorkspaceSchema, StressPlanSchema } from '@apicc/core/schema';
+import { ApiRequestSchema, DebugInvocationSchema, ContractWorkspaceSchema, StressPlanSchema } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
-import { defaultPolicyConfig } from '@apicc/execution/contract';
+import { defaultPolicyConfig } from '@apitern/execution/contract';
 import { OnlineExecutionInputSchema, OnlineLocalResultSchema, type OnlineExecutionInput } from '../../../src/shared/online/execution.js';
 import { stressV2Report } from '../../helpers/stressV2.js';
 const context: OnlineExecutionContext = { serverId: "https://control.test/api/v1", ownerId: "7", scope: { workspaceId: "11", groupId: "22", projectId: "33" } };

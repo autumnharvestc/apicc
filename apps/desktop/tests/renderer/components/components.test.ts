@@ -47,7 +47,7 @@ import RunsHistory from "../../../src/renderer/src/components/RunsHistory.vue";
 import DebugHistory from "../../../src/renderer/src/components/DebugHistory.vue";
 import StressPanel from "../../../src/renderer/src/components/StressPanel.vue";
 import StressReportView from "../../../src/renderer/src/components/StressReportView.vue";
-import type { ApiAsset, DebugResult, RunResult, StressReport } from "@apicc/core";
+import type { ApiAsset, DebugResult, RunResult, StressReport } from "@apitern/core";
 import type { ApiccApi, RunSummaryDTO, StressRunInput, StressRunOutput, StressRunSummaryDTO } from "../../../src/shared/types.js";
 import type { ApiLocator, ProjectLocator, WorkflowLocator } from "../../../src/shared/locations.js";
 import type { LocalGroupTreeNodeDTO, TreeNodeDTO } from "../../../src/shared/tree-dto.js";
@@ -2637,6 +2637,8 @@ describe("HomeView", () => {
     await expectBody("home-rename-group").trigger("click");
     await expectBody("dialog-input").setValue("分组新名称");
     await expectBody("dialog-confirm").trigger("click");
+    await vi.waitFor(() => expect(renameNode).toHaveBeenCalledOnce());
+    await renameNode.mock.results[0]!.value;
     await vi.waitFor(() => expect(otherRow.get(".group-select").text()).toBe("分组新名称"));
     expect(renameNode).toHaveBeenCalledWith({ kind: "group", locator: other.locator }, "分组新名称");
     expect(selectedRow.get(".group-select").attributes("aria-current")).toBe("page");

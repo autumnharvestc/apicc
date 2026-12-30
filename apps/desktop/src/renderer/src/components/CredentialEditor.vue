@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { EyeInvisibleOutlined, EyeOutlined } from "@ant-design/icons-vue";
-import type { ApiRequest, SecretRef } from "@apicc/core";
+import type { ApiRequest, SecretRef } from "@apitern/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import { projectAssetError } from "../i18n/projectAssetErrors.js";

@@ -5,7 +5,7 @@ import { createAgentsStore } from "../../src/stores/agents.js";
 import { createAdminClient } from "../../src/api/client.js";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import ProjectAgentsView from "../../src/views/ProjectAgentsView.vue";
-import { defaultPolicyConfig, defaultAgentConfig } from "@apicc/execution/contract";
+import { defaultPolicyConfig, defaultAgentConfig } from "@apitern/execution/contract";
 import type { ScriptGrant } from "../../src/api/agents.js";
 enableAutoUnmount(afterEach);
 const stressAgent=Object.fromEntries(['maxConcurrentStressJobs','maxStressProcesses','maxStressVus','maxStressRequestConcurrency','maxStressRps','maxStressMetricMemoryBytes'].map(key=>[key,defaultAgentConfig[key as keyof typeof defaultAgentConfig]]));

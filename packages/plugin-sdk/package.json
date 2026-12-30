@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/plugin-sdk",
+  "name": "@apitern/plugin-sdk",
   "version": "0.1.1-alpha",
   "license": "MIT",
   "type": "module",

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan, StressTarget } from "@apicc/core";
+import type { StressPlan, StressTarget } from "@apitern/core";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 import { copy, independent, modeChange, phased, setLanes, type Lane } from "../execution/scenarioLoad.js";
 import StressPhaseSetup from "./StressPhaseSetup.vue";

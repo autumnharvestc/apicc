@@ -1,7 +1,7 @@
 <script lang="ts">
 import { shallowReactive } from "vue";
 import type { ApiccApi, DebugFileReference } from "../../../shared/types.js";
-import type { UploadConstraints } from "@apicc/core/schema";
+import type { UploadConstraints } from "@apitern/core/schema";
 // A picked file is local UI information. The path alone cannot establish the
 // size of the file currently available on an executor.
 const picks = shallowReactive(new WeakMap<object, DebugFileReference>());

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Assertion } from '@apicc/core';
+import type { Assertion } from '@apitern/core';
 const props = defineProps<{ assertion: Assertion }>();
 const { t, te } = useI18n();
 function label(group: string, value: string): string {

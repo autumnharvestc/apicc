@@ -6,7 +6,7 @@
  * 部署只读项禁用输入并给出只读原因；行内「恢复继承」在悬停或键盘聚焦时出现（触屏常显）。
  * props 名与类型、全部 data-testid / aria-label、取值与禁用口径不变。
  */
-import type { CollaborationPolicy } from '@apicc/execution/client/collaboration';
+import type { CollaborationPolicy } from '@apitern/execution/client/collaboration';
 import {useI18n} from 'vue-i18n';
 import {LockOutlined, RollbackOutlined} from '@ant-design/icons-vue';
 const props=defineProps<{policy:CollaborationPolicy;draft:Record<string,unknown>}>();

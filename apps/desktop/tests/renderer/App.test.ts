@@ -48,7 +48,7 @@ import OnlineProjectAssets from '../../src/renderer/src/components/online/Online
 import ProjectRevisions from '../../src/renderer/src/components/ProjectRevisions.vue';
 import SyncPanel from '../../src/renderer/src/components/sync/SyncPanel.vue';
 import { candidateView as syncCandidate, source as syncSource, receipt as syncReceipt } from "./components/sync/fixtures.js";
-import { defaultSyncPolicyValues } from "@apicc/core/sync/shared";
+import { defaultSyncPolicyValues } from "@apitern/core/sync/shared";
 import CollaborationPanel from '../../src/renderer/src/components/online/CollaborationPanel.vue';
 import { port as collaborationPort, server as serverPreview, publication as publishedItem } from './components/collaboration-fixtures.js';
 import { useDebugHistoryStore } from '../../src/renderer/src/stores/debugHistory.js';
@@ -60,9 +60,9 @@ import { editBodyKind, hasAlternateBody } from '../../src/renderer/src/lib/reque
 import { switchProtocolDraft } from '../../src/renderer/src/stores/assetDrafts.js';
 import { debugHistory as collaborationDebugFixture, runReport as collaborationRunFixture } from '../../../../packages/core/tests/collaboration/fixtures.js';
 import { workspaceFixture } from '../../../../packages/core/tests/helpers/contractFixtures.js';
-import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema, StressPlanSchema } from '@apicc/core/schema';
+import { ApiAssetSchema, ContractProjectSchema, ContractWorkspaceSchema, DebugHistoryRecordSchema, StressPlanSchema } from '@apitern/core/schema';
 import { scheduleOptions, scheduleView } from '../helpers/scheduling.js';
-import { defaultPolicyConfig, NotificationPageSchema, ScheduleHistoryPageSchema } from '@apicc/execution/contract';
+import { defaultPolicyConfig, NotificationPageSchema, ScheduleHistoryPageSchema } from '@apitern/execution/contract';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { holdRealReportDigest } from '../helpers/realReportDigest.js';
@@ -81,7 +81,7 @@ import type { ApiParentLocator, ProjectLocator } from "../../src/shared/location
 import type { ApiccApi, ImportPreviewResult } from "../../src/shared/types.js";
 import type { LocalProjectTreeNodeDTO, LocalTreeNodeDTO } from "../../src/shared/tree-dto.js";
 import { localTreeNodeKey } from "../../src/shared/tree-dto.js";
-import { encodeContractProjectFiles, fileStorage, type DebugInvocation, type StressReport } from "@apicc/core";
+import { encodeContractProjectFiles, fileStorage, type DebugInvocation, type StressReport } from "@apitern/core";
 
 const failingApi = createMemoryApi();
 failingApi.seedWorkspace();
@@ -174,7 +174,7 @@ async function mountApp(attachTo?: HTMLElement, stubs?: Record<string, boolean>)
 
 /** Real contract-file inventory so App activation and the empty-state picker share the actual online editor path. */
 async function mountOnlineRequestApp(withStress = false, parameterId?: string, destinationId?: string, caseFolder?: string,
-  initialBody: Extract<import("@apicc/core").ApiRequest, { protocol: "http" }>["body"] = { kind: "none" }) {
+  initialBody: Extract<import("@apitern/core").ApiRequest, { protocol: "http" }>["body"] = { kind: "none" }) {
   const names = ['onlineLogin', 'onlineWorkspaceList', 'onlineWorkspaceOpen', 'onlineWorkspaceActivate', 'onlineTreeView', 'onlineExecution'] as const;
   const originals = new Map(names.map(name => [name, failingApi[name]]));
   const rememberedDirectory = localStorage.getItem('apicc.onlineDirectory');
@@ -2881,7 +2881,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await wrapper.get('[data-testid="rail-envs"]').trigger("click");
         await vi.waitFor(() => expect(activeCell().exists()).toBe(true));
         await activeCell().setValue("https://edited-during-save.invalid");
+        expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(false);
         release();
+        // Let the real workspace write finish before waiting for its renderer notification.
+        await waiting.mock.results[0]!.value;
         await vi.waitFor(() => expect(wrapper.find('[data-testid="env-disk-conflict"]').exists()).toBe(true));
         expect((activeCell().element as HTMLInputElement).value).toBe("https://edited-during-save.invalid");
         const persisted = await failingApi.directoryInspect({ root, locator });

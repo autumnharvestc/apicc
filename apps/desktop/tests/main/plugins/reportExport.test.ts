@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { computeReport } from "@apicc/core";
+import { computeReport } from "@apitern/core";
 import { createSession } from "../../../src/main/session.js";
 import { createIpcDeps } from "../../../src/main/ipc.js";
 import { listRuns, writeRunScope, writeStressRunScope } from "../../../src/main/runs.js";

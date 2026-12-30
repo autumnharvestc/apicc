@@ -15,8 +15,8 @@ import { computed, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { DownOutlined, FolderOutlined } from "@ant-design/icons-vue";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, Tabs as ATabs, Checkbox as ACheckbox, Tag as ATag, Typography as ATypography } from "ant-design-vue";
-import type { ApiRequest, ComponentAsset, HttpMethod, ParameterBinding, ResponseBinding } from "@apicc/core";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { ApiRequest, ComponentAsset, HttpMethod, ParameterBinding, ResponseBinding } from "@apitern/core";
+import type { SchemaNode } from "@apitern/core/schema";
 import type { createOnlineStore } from "../stores/online.js";
 import EmptyState from "./EmptyState.vue";
 import ActionMenu from "./ActionMenu.vue";
@@ -41,7 +41,7 @@ const props = defineProps<{
   online: ReturnType<typeof createOnlineStore>;
   api?: Pick<ApiccApi, "debugPickFile"> & Partial<Pick<ApiccApi, "debugSaveProjected"|"protocolMarket">>;
   titlePath?: string;
-  draft?: ProtocolDraftOwner & { copy?:import("@apicc/core").ApiAsset;copySourceId?:string;copyFromDraft?:boolean;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
+  draft?: ProtocolDraftOwner & { copy?:import("@apitern/core").ApiAsset;copySourceId?:string;copyFromDraft?:boolean;includeCopiedCases?:boolean;name: string; request: ApiRequest; responses?: ResponseBinding[]; controlDrafts?: Record<string, AssetControlDraft>; target: OnlineDirectoryTarget | null; busy: boolean; error: string; pending: unknown; needsTarget: boolean };
   draftWritable?: boolean;
   targets?: Array<{ target: OnlineDirectoryTarget; label: string }>;
 }>();
@@ -120,7 +120,7 @@ const protocolItems=computed(()=>[
   ...(request.value?.protocol==="http"&&protocolTarget.value&&props.api?.protocolMarket?
     [{key:"enterprise",label:locale.value==="zh-CN"?"企业协议与市场":"Enterprise protocols",checked:!!namedProtocol.value,testId:"request-protocol-enterprise"}]:[]),
 ]);
-function applyEnterprise(value?:import("@apicc/core").EnterpriseProtocol){
+function applyEnterprise(value?:import("@apitern/core").EnterpriseProtocol){
   const current=request.value;
   if(!current||current.protocol!=="http"||!writable.value)return;
   if(value)current.enterprise=value;else delete current.enterprise;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeContractProjectFiles, decodeContractProjectFiles, ContractWorkspaceSchema, createProjectSnapshot, StressPlanSchema, WorkflowSchema } from "@apicc/core";
+import { encodeContractProjectFiles, decodeContractProjectFiles, ContractWorkspaceSchema, createProjectSnapshot, StressPlanSchema, WorkflowSchema } from "@apitern/core";
 import { workspaceFixture } from "../../core/tests/helpers/contractFixtures.js";
 import { createHash } from "node:crypto";
 import { prepareProjectFiles, assertPreparedExecution } from "../src/host/prepare.js";

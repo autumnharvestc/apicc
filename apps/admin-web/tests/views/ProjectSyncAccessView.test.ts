@@ -1,7 +1,7 @@
 import {afterEach,describe,it,expect} from 'vitest';
 import {enableAutoUnmount,flushPromises} from '@vue/test-utils';
-import {SyncSourceSchema,SyncCheckLookupSchema,CredentialMetadataSchema,syncErrorCodeValues} from '@apicc/execution/contract';
-import {CollaborationAuditSchema} from '@apicc/execution/client/collaboration';
+import {SyncSourceSchema,SyncCheckLookupSchema,CredentialMetadataSchema,syncErrorCodeValues} from '@apitern/execution/contract';
+import {CollaborationAuditSchema} from '@apitern/execution/client/collaboration';
 import {AccessPolicySchema} from '../../src/api/collaboration.js';
 import {mountSyncAccessView,currentAccess,json,type Call} from './sync-fixtures.js';
 import {mountSchedulingRoute} from '../helpers/scheduling.js';

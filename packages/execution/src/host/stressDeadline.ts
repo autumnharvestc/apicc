@@ -1,4 +1,4 @@
-import { stressScheduleDurationMs } from "@apicc/core/schema";
+import { stressScheduleDurationMs } from "@apitern/core/schema";
 import { assertPreparedExecution, type PreparedExecution } from "./prepare.js";
 
 /** Shared admission uses the actual compiled duration; lifecycle/iteration time remains bounded by the parent. */

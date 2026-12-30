@@ -1,10 +1,10 @@
 {
-  "name": "apicc-plugin-demo",
+  "name": "apitern-plugin-demo",
   "version": "0.1.0",
-  "description": "apicc SDK V1 受管传输、认证、断言、导入与报告示例",
+  "description": "ApiTern SDK V1 受管传输、认证、断言、导入与报告示例",
   "type": "module",
   "keywords": [
-    "apicc-plugin"
+    "apitern-plugin"
   ],
   "license": "MIT",
   "main": "./dist/index.js",
@@ -14,21 +14,21 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./apicc-plugin.json": "./apicc-plugin.json"
+    "./apitern-plugin.json": "./apitern-plugin.json"
   },
   "files": [
     "dist",
-    "apicc-plugin.json"
+    "apitern-plugin.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@apicc/plugin-sdk": "^0.1.0 || =0.1.1-alpha"
+    "@apitern/plugin-sdk": "^0.1.0 || =0.1.1-alpha"
   },
   "devDependencies": {
-    "@apicc/plugin-sdk": "0.1.1-alpha",
+    "@apitern/plugin-sdk": "0.1.1-alpha",
     "@types/node": "^26.4.0",
     "typescript": "^5.9.2",
     "vitest": "^4.1.11"

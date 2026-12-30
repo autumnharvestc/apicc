@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { AimOutlined, ArrowRightOutlined, CheckOutlined, CloseOutlined, RedoOutlined, RightOutlined, MinusOutlined } from "@ant-design/icons-vue";
-import type { CaseOutcome, EvidenceIdentity, NodeResult, WorkflowRunResult } from "@apicc/core";
+import type { CaseOutcome, EvidenceIdentity, NodeResult, WorkflowRunResult } from "@apitern/core";
 import type { EvidenceTarget } from "../../../shared/testing.js";
 import { failureReason, hasEvidence, terminalRow, type Step } from "../wf/workflowReport.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";

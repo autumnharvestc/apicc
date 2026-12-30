@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { createMemberExecutionRequest } from './memberHttp.js';
 import type { MemberExecutionContext, MemberExecutionDependencies } from './memberTypes.js';
-import { PublicArtifactDtoSchema, MemberPublicationInputSchema, PublicationScopeSchema, CompiledMockPlanSchema } from '@apicc/core/collaboration';
+import { PublicArtifactDtoSchema, MemberPublicationInputSchema, PublicationScopeSchema, CompiledMockPlanSchema } from '@apitern/core/collaboration';
 
-export { selectedDefinitionOrigins } from '@apicc/core/collaboration/project-save';
+export { selectedDefinitionOrigins } from '@apitern/core/collaboration/project-save';
 import { ExecutionSnapshotSchema } from '../contract/assets.js';
 export { ProjectAssetsSchema as PublicationAssetsSchema, ExecutionSnapshotSchema as PublicationSnapshotSchema } from '../contract/assets.js';
-export { publicSections as publicationSections } from '@apicc/core/collaboration/presentation';
+export { publicSections as publicationSections } from '@apitern/core/collaboration/presentation';
 const numericId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const PublicationRefSchema = z.object({ publicationId: numericId }).strict();
 export const PublicationOriginSchema = z.object({

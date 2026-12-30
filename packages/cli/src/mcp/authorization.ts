@@ -1,4 +1,4 @@
-import type { OAuthProfileHost, PreparedNetworkRun } from "@apicc/core";
+import type { OAuthProfileHost, PreparedNetworkRun } from "@apitern/core";
 import type { Command } from "commander";
 import { browserGrant, type BrowserGrantOptions } from "./browserGrant.js";
 

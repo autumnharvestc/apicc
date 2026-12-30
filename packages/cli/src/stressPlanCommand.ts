@@ -10,7 +10,7 @@ import {
   parseStressReport, compareStressReports,
   stressArrivalWindowNotices,
   createUserPluginHostFromSnapshot, assertPluginRuntimeSnapshot, type PluginRuntimeSnapshotV1,
-} from "@apicc/core";
+} from "@apitern/core";
 import { prepareExecutionRunFromSnapshot, type CredentialHostOptions } from "./credentials.js";
 import { assertWorkspaceUsable, loadWorkspace, locateProject } from "./workspace.js";
 import { checkLegacyOwner, readLegacyStressPlan } from "./legacyScope.js";
@@ -18,7 +18,7 @@ import { localStressClockDomain, processStressWorkerChannel, spawnLocalStressWor
 import { localStressClock } from "./nodeStressClock.js";
 import { prepareReports } from "./reporting.js";
 import type { CliMachineOutput } from "./machineOutput.js";
-import { runNodeStressPlan } from "@apicc/execution/host";
+import { runNodeStressPlan } from "@apitern/execution/host";
 export { localStressClock } from "./nodeStressClock.js";
 const workerConfigSchema = z.object({ kind: z.literal("plan"), root: z.string(), projectPath: z.string(), plan: StressPlanSchema,
   definitionRevision: z.string(), credentialVersions: StressWorkerSpecSchema.shape.credentialVersions, networkIdentity: z.string(),
@@ -42,7 +42,7 @@ export async function prepareCliStressPlan(registry: PluginRegistry, root: strin
   return { execution, prepared, evidence };
 }
 
-export { createPlanGate } from "@apicc/execution/host";
+export { createPlanGate } from "@apitern/execution/host";
 
 export interface StressPlanCommandDeps {
   projectSelector?: string;

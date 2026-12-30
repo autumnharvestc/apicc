@@ -1,5 +1,5 @@
-import { validatePluginManifest, validatePluginConfig, validatePluginContribution } from "@apicc/plugin-sdk";
-import type { CapabilityV1, PluginManifestV1, PluginContributionV1, PluginSetupContextV1 } from "@apicc/plugin-sdk";
+import { validatePluginManifest, validatePluginConfig, validatePluginContribution } from "@apitern/plugin-sdk";
+import type { CapabilityV1, PluginManifestV1, PluginContributionV1, PluginSetupContextV1 } from "@apitern/plugin-sdk";
 import { prepareSdkContribution, type SdkAdapter } from "./sdkAdapter.js";
 import { freezeDto } from "./sdkViews.js";
 

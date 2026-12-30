@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   aiCredentialAudience, createAiInvocationHost, parseAiAssertionWireOutput, parseAiCaseOutput, parseAnalysisOutput,
   runAiAssistance, safeAiValue, type AiAssertionCandidate, type AiBusinessResult, type AiContextPreview,
-} from "@apicc/core";
+} from "@apitern/core";
 import { createOutputSanitizer } from "../output.js";
 import { aiSelection, aiStore, prepareAiPreview, previewView, selectedReport, type AiSelection } from "./aiPreview.js";
 import { apis } from "./catalog.js";

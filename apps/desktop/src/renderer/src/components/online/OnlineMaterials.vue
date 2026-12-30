@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal } from "ant-design-vue";
-import { MaterialRefSchema, ProjectRelativePathSchema } from "@apicc/execution/contract";
+import { MaterialRefSchema, ProjectRelativePathSchema } from "@apitern/execution/contract";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
 import ProjectCredentials from "./ProjectCredentials.vue";

@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
 
-import { createOAuthPkceChallenge, OAuthError, type OAuthErrorCode, type OAuthProfileHost, type OAuthPublicResult } from "@apicc/core";
-import type { PreparedNetworkRun } from "@apicc/core";
+import { createOAuthPkceChallenge, OAuthError, type OAuthErrorCode, type OAuthProfileHost, type OAuthPublicResult } from "@apitern/core";
+import type { PreparedNetworkRun } from "@apitern/core";
 
 const CALLBACK_PATH = "/oauth/callback";
 const CALLBACK_LIFETIME_MS = 5 * 60_000;

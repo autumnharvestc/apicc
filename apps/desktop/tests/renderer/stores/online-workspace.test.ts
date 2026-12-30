@@ -14,8 +14,8 @@ import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from "../../../src/renderer/s
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import type { OnlineBatchResult, OnlineWorkspaceSummary } from "../../../src/shared/online/contract.js";
 import type { ApiccApi } from "../../../src/shared/types.js";
-import { ContractWorkspaceSchema } from "@apicc/core/schema";
-import { applyProjectSave } from "@apicc/core/collaboration/project-save";
+import { ContractWorkspaceSchema } from "@apitern/core/schema";
+import { applyProjectSave } from "@apitern/core/collaboration/project-save";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineProjectView } from "../../../src/shared/online/execution.js";
 

@@ -1,4 +1,4 @@
-import { StressPlanSchema, WorkflowSchema, type ContractProject } from "@apicc/core";
+import { StressPlanSchema, WorkflowSchema, type ContractProject } from "@apitern/core";
 import { semanticProject, semanticIds } from "../runtime-semantics.mjs";
 
 /** One synthetic project for the actual Linux agent, desktop host, and final renderer. */

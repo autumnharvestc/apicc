@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DebugInvocation, DebugResult } from "@apicc/core";
-import { ContractWorkspaceSchema, DebugHistoryRecordSchema } from "@apicc/core/schema";
+import type { DebugInvocation, DebugResult } from "@apitern/core";
+import { ContractWorkspaceSchema, DebugHistoryRecordSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../packages/core/tests/helpers/contractFixtures.js";
 import { debugHistory } from "../../../../packages/core/tests/collaboration/fixtures.js";
 import { FullOnlineJobSchema, type OnlineProjectView } from "../../src/shared/online/execution.js";

@@ -1,8 +1,8 @@
 import { responseSummary } from "../../shared/responseSummary.js";
 import { directoryModuleLabel, distinguishDestinations, destinationPath } from "./directoryLabels.js";
 import { displayCollections } from "../../shared/directoryOrder.js";
-import { isDefaultCollectionId } from "@apicc/core/schema";
-import type { ContractProject } from "@apicc/core";
+import { isDefaultCollectionId } from "@apitern/core/schema";
+import type { ContractProject } from "@apitern/core";
 import type { OnlineDirectoryTarget, OnlineProjectView } from "../../shared/online/execution.js";
 import type { OnlineTreeNodeDTO, TreeNodeDTO } from "../../shared/tree-dto.js";
 

@@ -6,6 +6,7 @@ param(
   [switch]$Quick,
   [switch]$StopOnFailure,
   [switch]$AllAffected,
+  [switch]$ReviewBatch,
   [string]$ReviewedInfrastructure,
   [string[]]$ExtraTest = @(),
   [string]$Feedback,
@@ -26,6 +27,7 @@ if ($Fresh) { $arguments += '--fresh' }
 if ($Quick) { $arguments += '--quick' }
 if ($StopOnFailure) { $arguments += '--stop-on-failure' }
 if ($AllAffected) { $arguments += '--all-affected' }
+if ($ReviewBatch) { $arguments += '--review-batch' }
 if ($ReviewedInfrastructure) { $arguments += @('--reviewed-infrastructure', $ReviewedInfrastructure) }
 if ($Supersede) { $arguments += @('--supersede', $Supersede) }
 if ($PSBoundParameters.ContainsKey('WaitSeconds')) { $arguments += @('--wait-seconds', [string]$WaitSeconds) }

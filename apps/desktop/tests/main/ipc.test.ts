@@ -3,13 +3,13 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { ContractProjectSchema, StressPlanSchema, WorkflowSchema, createDefaultRegistry, fileStorage } from "@apicc/core";
+import { ContractProjectSchema, StressPlanSchema, WorkflowSchema, createDefaultRegistry, fileStorage } from "@apitern/core";
 import { createWorkflowController } from "../../src/main/workflow.js";
 import { listRuns, readRun } from "../../src/main/runs.js";
 import { createExecutionOutputBoundary, persistExecutionJson } from "../../src/main/executionOutput.js";
 import { createCredentialHost } from "../../src/main/credentialHost.js";
 import { workflowReportScenarios } from "../../../../packages/core/tests/helpers/contractExecutionFixtures.js";
-import type { ContractProject, Importer, RunResult, Workflow, WorkflowRunResult, WorkflowStatus } from "@apicc/core";
+import type { ContractProject, Importer, RunResult, Workflow, WorkflowRunResult, WorkflowStatus } from "@apitern/core";
 import { createMockConfiguredProject } from "../../../../packages/core/tests/helpers/mockFixtures.js";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { createSession } from "../../src/main/session.js";
@@ -1095,7 +1095,7 @@ describe("压测 IPC", () => {
     } };
     try {
       const plan = { formatVersion: 1 as const, target: { kind: "case" as const, collectionId: collection.id, apiId: api.id, caseId: detail.api.cases[0]!.id }, load: { kind: "constant-vus" as const, vus: 1 }, termination: { maxIterations: 1 } };
-      const { StressPlanSchema } = await import("@apicc/core");
+      const { StressPlanSchema } = await import("@apitern/core");
       const input = { kind: "plan" as const, root: dir, invocationId: uuid(997), projectLocator: project.locator, plan: StressPlanSchema.parse(plan), confirmedTargetOrigins: [origin] };
       const running = deps.handle("stress:run", { sender }, input);
       await received;

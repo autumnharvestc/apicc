@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { findProjectApi, safeAiValue, redactAiText, type AiContextPreview, type AiResolvedInvocation,
-  type AiInvocationHost, type AiBusinessResult, type AiProgress } from "@apicc/core";
+  type AiInvocationHost, type AiBusinessResult, type AiProgress } from "@apitern/core";
 import { StressDraftSchema, WorkflowDraftSchema, type AiPlanResult, type PlanFact, type Planning } from "../../shared/ai/plan.js";
 import type { AiPrepareInput } from "../../shared/ai/contract.js";
 import type { CapturedAiSource } from "./sources.js";

@@ -32,9 +32,9 @@ import OnlineProjectAssets from "../../../src/renderer/src/components/online/Onl
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import { newWorkbenchPosition, workbenchPositionKey } from "../../../src/renderer/src/stores/workbenchPosition.js";
 import { retainReport } from "../../../src/renderer/src/stores/navigationReports.js";
-import { ContractWorkspaceSchema, resolveRequestSettings, StressPlanSchema } from "@apicc/core/schema";
-import { defaultPolicyConfig } from "@apicc/execution/contract";
-import { applyProjectSave } from "@apicc/core/collaboration/project-save";
+import { ContractWorkspaceSchema, resolveRequestSettings, StressPlanSchema } from "@apitern/core/schema";
+import { defaultPolicyConfig } from "@apitern/execution/contract";
+import { applyProjectSave } from "@apitern/core/collaboration/project-save";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineExecutionContext, OnlineLocalResult, OnlineExecutionInput, OnlineJob } from "../../../src/shared/online/execution.js";
 import { InvocationOutputSchema } from "../../../src/shared/online/execution.js";

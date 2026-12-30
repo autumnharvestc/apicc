@@ -93,7 +93,7 @@ it.each([sourcePath, resourceBuilderPath])("changes execution identity when %s b
 
 // Model the actual physical unpack tree; packed Electron access itself is T14 evidence.
 it.each([{ mode: "intact", code: null }, { mode: "tampered", code: "SYNC_PROCESS_HELPER_INVALID" }, { mode: "missing", code: "SYNC_PROCESS_HELPER_UNAVAILABLE" }])("resolves or refuses the $mode physical app.asar.unpacked helper", async ({ mode, code }) => withDirectory(async directory => {
-  const relative = "node_modules/@apicc/execution/dist/source-host";
+  const relative = "node_modules/@apitern/execution/dist/source-host";
   const unpacked = join(directory, "app.asar.unpacked", relative); await mkdir(unpacked, { recursive: true });
   const bytes = Buffer.from("MZ-owned-resource-marker"); const executable = join(unpacked, "owned-process.exe"); await writeFile(executable, bytes);
   await writeFile(join(unpacked, "owned-process.resource.json"), JSON.stringify({ formatVersion: 1, executableSha256: digest(bytes), sourceSha256: "1".repeat(64) }));
@@ -111,7 +111,7 @@ it("desktop ASAR settings physically unpack helper bytes and their integrity met
   const asar = createRequire(builderRequire.resolve("app-builder-lib"))("@electron/asar") as { createPackageWithOptions(source: string, output: string, options: { unpack: string }): Promise<void> };
   const yaml = desktopRequire("yaml") as { parse(text: string): { asarUnpack: string[] } };
   const settings = yaml.parse(await readFile(join(root, "apps/desktop/electron-builder.yml"), "utf8"));
-  const relative = "node_modules/@apicc/execution/dist/source-host";
+  const relative = "node_modules/@apitern/execution/dist/source-host";
   const source = join(directory, "application"); await mkdir(join(source, relative), { recursive: true });
   await writeFile(join(source, relative, "owned-process.exe"), "MZ-owned-packaging-marker");
   await writeFile(join(source, relative, "owned-process.resource.json"), '{"formatVersion":1}');
@@ -123,3 +123,38 @@ it("desktop ASAR settings physically unpack helper bytes and their integrity met
   expect(await readFile(join(physical, "owned-process.exe"), "utf8")).toBe("MZ-owned-packaging-marker");
   expect(await readFile(join(physical, "owned-process.resource.json"), "utf8")).toBe('{"formatVersion":1}');
 }));
+
+it("creates independent private source directories and restricts inherited material before use", async () => {
+  await withDirectory(async parent => {
+    const root = join(parent, "owned test-目录");
+    await mkdir(root);
+    const first = await application.createPrivateSourceDirectory(root);
+    const second = await application.createPrivateSourceDirectory(root);
+    expect(first).not.toBe(second);
+    expect(dirname(first)).toBe(root);
+    expect(dirname(second)).toBe(root);
+    expect((await readdir(root)).length).toBe(2);
+    await writeFile(join(first, "private"), "owned");
+    if (process.platform === "win32") {
+      const script = [
+        '$ErrorActionPreference="Stop"',
+        '$id=[System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+        'foreach($path in @($env:CHECK_SOURCE_DIR, [IO.Path]::Combine($env:CHECK_SOURCE_DIR,"private"))){',
+        '$acl=Get-Acl -LiteralPath $path',
+        '$rules=$acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])',
+        'if($rules.Count -ne 1 -or $rules[0].IdentityReference -ne $id -or $rules[0].AccessControlType -ne "Allow" -or $rules[0].FileSystemRights -ne "FullControl"){exit 2}',
+        'if($path -eq $env:CHECK_SOURCE_DIR -and (!$acl.AreAccessRulesProtected -or $rules[0].IsInherited)){exit 3}',
+        '}', 'Write-Output "verified"'
+      ].join("\n");
+      const result = await exec(tools.powershellPath!, ["-NoProfile", "-NonInteractive", "-Command", script],
+        { env: { SystemRoot:process.env.SystemRoot, CHECK_SOURCE_DIR:first }, windowsHide:true });
+      expect(result.stdout.trim()).toBe("verified");
+    } else {
+      const { stat } = await import("node:fs/promises");
+      expect((await stat(first)).mode & 0o777).toBe(0o700);
+    }
+    await expect(application.createPrivateSourceDirectory(join(first, "private"))).rejects.toMatchObject({code:"SYNC_HOST_CONFIG_INVALID"});
+    expect(await readFile(join(first, "private"), "utf8")).toBe("owned");
+    await expect(application.createPrivateSourceDirectory("relative")).rejects.toMatchObject({code:"SYNC_HOST_CONFIG_INVALID"});
+  });
+});

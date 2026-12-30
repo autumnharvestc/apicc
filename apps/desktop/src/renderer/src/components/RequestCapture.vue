@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Button as AButton, Input as AInput, Modal as AModal } from 'ant-design-vue';
 import { useI18n } from 'vue-i18n';
-import type { DebugResult } from '@apicc/core';
+import type { DebugResult } from '@apitern/core';
 import { addressError } from '../lib/requestAddress.js';
 import { sentSource, type RequestSource } from '../stores/requestCapture.js';
 

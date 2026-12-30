@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { StressPlanSchema, WorkflowSchema } from "@apicc/core/schema";
+import { StressPlanSchema, WorkflowSchema } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { composeWorkflow, estimateIterations, weightedPlan } from "../../../src/renderer/src/ai/draftPlans.js";
 import AiDraftPlans from "../../../src/renderer/src/components/ai/AiDraftPlans.vue";

@@ -1,4 +1,4 @@
-import type { ApiAsset, ContractProject } from "@apicc/core";
+import type { ApiAsset, ContractProject } from "@apitern/core";
 import type { LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
 
 export type DocumentEntry = {

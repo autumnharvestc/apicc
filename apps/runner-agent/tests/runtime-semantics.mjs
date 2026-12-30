@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { createProjectSnapshot, workflowToRunResult } from "@apicc/core";
-import { prepareExecution, invokeExecution } from "@apicc/execution/host";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
+import { createProjectSnapshot, workflowToRunResult } from "@apitern/core";
+import { prepareExecution, invokeExecution } from "@apitern/execution/host";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 
 export const semanticIds = Object.fromEntries(["project", "collection", "api", "suite", "workflow", "dataset", "entry", "environment"].map((name, i) => [name, `10000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`]));
 const field = (name, value, i) => ({ kind: "inline", id: `10000000-0000-4000-8000-${String(i + 30).padStart(12, "0")}`, name, schema: { kind: "scalar", type: "string" }, required: false, enabled: true, description: "synthetic", value });

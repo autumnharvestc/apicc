@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { runCli } from "./main.js";
 
 runCli(process.argv.slice(2), createDefaultRegistry())

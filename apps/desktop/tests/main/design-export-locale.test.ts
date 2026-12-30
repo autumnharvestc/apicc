@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createProjectSnapshot, exportOpenapi } from '@apicc/core';
+import { createProjectSnapshot, exportOpenapi } from '@apitern/core';
 import { lossyExportDialog } from '../../src/main/designExportDialog.js';
 import { createIpcDeps } from '../../src/main/ipc.js';
 import { createSession } from '../../src/main/session.js';

@@ -1,4 +1,4 @@
-import type { CaseOutcome, NodeResult, WorkflowRunResult } from "@apicc/core";
+import type { CaseOutcome, NodeResult, WorkflowRunResult } from "@apitern/core";
 
 type Translate = (key: string) => string;
 export type Step = {

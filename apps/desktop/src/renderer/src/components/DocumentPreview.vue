@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DocumentApi, DocumentProjection } from "@apicc/core";
+import type { DocumentApi, DocumentProjection } from "@apitern/core";
 import type { DesignPreviewResult } from "../../../shared/design.js";
 import CodeSnippetPanel from "./CodeSnippetPanel.vue";
 

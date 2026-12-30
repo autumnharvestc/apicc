@@ -21,8 +21,8 @@ import {
   Select as ASelect,
 } from "ant-design-vue";
 import { CopyOutlined, EditOutlined, ArrowLeftOutlined, DeleteOutlined, DeploymentUnitOutlined, PlusOutlined } from "@ant-design/icons-vue";
-import type { EvidenceIdentity, JsonValue, NodeState, WorkflowNode, WorkflowStatus, WorkflowV2 } from "@apicc/core";
-import { JsonValueSchema } from "@apicc/core/schema";
+import type { EvidenceIdentity, JsonValue, NodeState, WorkflowNode, WorkflowStatus, WorkflowV2 } from "@apitern/core";
+import { JsonValueSchema } from "@apitern/core/schema";
 import type { ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import type { TestingAssets } from "../../../shared/testing.js";
 import { useCaseDrafts, workflowCaseTargets, type WorkflowRunChoice } from "../execution/savedCaseGuard.js";
@@ -47,7 +47,7 @@ import {
 } from "../wf/wfCanvas.js";
 import WfList from "./WfList.vue";
 import WfInput from "./WfInput.vue";
-import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
+import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
 import { workflowReport } from "../wf/workflowReport.js";
 import { variablesInScope, latestPreview, maskedSample, variableChoices, inputIssue, type NamedInputs , sampleMatchesContext} from "../wf/inputs.js";
 import {layoutSteps,placeStep,removal,type Placement} from "../wf/steps.js";
@@ -92,12 +92,12 @@ const props = defineProps<{
   ai?: import('../stores/ai.js').AiStore;
   projectEnvironment?: import("../debugEnvironment.js").DebugEnvironmentSelection;
   externalRunIssue?: string;
-  externalState?: {analysis?: import("./WfResultDrawer.vue").OnlineWorkflowAnalysis;matchesContext?:boolean;runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apicc/core").WorkflowRunResult|null};
+  externalState?: {analysis?: import("./WfResultDrawer.vue").OnlineWorkflowAnalysis;matchesContext?:boolean;runId:string;pending:boolean;canStop:boolean;error:string;location?:string;stopStatus?:string;uncertain?:boolean;result:import("@apitern/core").WorkflowRunResult|null};
   externalScope?: string;
   externalStop?: ()=>Promise<void>;
   externalCatalog?: TestingAssets | null;
   externalEnvironmentId?: string;
-  externalRun?: (workflow: import("@apicc/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>, captured?: (id:string) => void,
+  externalRun?: (workflow: import("@apitern/core").Workflow, inputs?: Readonly<Record<string, JsonValue>>, captured?: (id:string) => void,
     choice?: WorkflowRunChoice) => Promise<void>;
 }>();
 const { t } = useI18n();
@@ -281,7 +281,7 @@ function afterDrawer(open:boolean) {
   if (!open && focusTarget && selectedNodeId.value===focusTarget) reveal(focusTarget,true);
   focusTarget=undefined;
 }
-const returning = ref<{ result: import("@apicc/core").WorkflowRunResult; root:string; project:ProjectLocator; location?:string; online?:import("./WfResultDrawer.vue").OnlineWorkflowAnalysis }>();
+const returning = ref<{ result: import("@apitern/core").WorkflowRunResult; root:string; project:ProjectLocator; location?:string; online?:import("./WfResultDrawer.vue").OnlineWorkflowAnalysis }>();
 const resultLocation = computed(()=>props.externalRun ? props.externalState?.location : t("onlineExecution.local"));
 const returnVisit = computed(()=>{
   const item = returning.value;

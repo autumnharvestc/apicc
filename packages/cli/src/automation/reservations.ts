@@ -4,7 +4,7 @@ import {join,resolve} from "node:path";
 import {createRequire} from "node:module";
 import type {DatabaseSync} from "node:sqlite";
 import {z} from "zod";
-import {ExecutionLocationSchema} from "@apicc/execution/contract";
+import {ExecutionLocationSchema} from "@apitern/execution/contract";
 import type {McpPreparedSummary} from "../mcp/execution.js";
 import {assertMcpIntentId} from "../mcp/intents.js";
 import {CliInputError} from "../machineOutput.js";

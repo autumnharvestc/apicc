@@ -12,8 +12,8 @@ import {
   type SecretRef,
   type SecretStore,
   type StorageAdapter,
-} from "@apicc/core";
-import type { ApiAsset, ContractWorkspace, DeepReadonly, ProjectSnapshot } from "@apicc/core";
+} from "@apitern/core";
+import type { ApiAsset, ContractWorkspace, DeepReadonly, ProjectSnapshot } from "@apitern/core";
 import { createDesktopCredentialHost } from "../../src/main/credentials.js";
 import { createSession } from "../../src/main/session.js";
 import { IDS, makeTempRoot, makeWorkspace, persistWorkspace, projectOne } from "./helpers/contract-assets.js";

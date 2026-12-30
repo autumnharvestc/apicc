@@ -14,17 +14,17 @@ it("packs an independently typed platform client for a clean Node application wi
   try{
     const archive=execFileSync(process.execPath,[fileURLToPath(new URL("../scripts/pack-platform.mjs",import.meta.url)),cwd],opts).trim();
     const expected=JSON.parse(readFileSync(new URL("../platform-sdk/package.json",import.meta.url),"utf8"));
-    expect(expected.name).toBe("@apicc/platform-sdk");
-    const file="apicc-platform-sdk-"+expected.version+".tgz";
+    expect(expected.name).toBe("@apitern/platform-sdk");
+    const file="apitern-platform-sdk-"+expected.version+".tgz";
     expect(archive).toBe(join(cwd,file));
     writeFileSync(join(cwd,"package.json"),'{"type":"module","private":true}');
     const args=["install","--offline","--ignore-scripts","--no-audit","--no-fund","./"+file];
     if(process.platform==="win32")execFileSync("cmd.exe",["/d","/c","npm",...args],opts);
     else execFileSync("npm",args,opts);
-    const root=join(cwd,"node_modules/@apicc/platform-sdk");
+    const root=join(cwd,"node_modules/@apitern/platform-sdk");
     expect(JSON.parse(readFileSync(join(root,"package.json"),"utf8"))).toMatchObject({name:expected.name,version:expected.version});
     const guide=readFileSync(join(root,"README.md"),"utf8").split("```ts")[1]!.split("```")[0]!;
-    writeFileSync(join(cwd,"guide.ts"),guide+'\nimport {regression} from "@apicc/platform-sdk/negative-suite"; void regression;');
+    writeFileSync(join(cwd,"guide.ts"),guide+'\nimport {regression} from "@apitern/platform-sdk/negative-suite"; void regression;');
     const modules=fileURLToPath(new URL("../node_modules",import.meta.url));
     execFileSync(process.execPath,[join(modules,"typescript/bin/tsc"),"--strict","--module","nodenext","--target","es2023",
       "--typeRoots",join(modules,"@types"),"--types","node","guide.ts"],opts);
@@ -50,27 +50,27 @@ it("packs an independently typed platform client for a clean Node application wi
       const selected=cases.find(row=>row.collectionId===oid(31))!;
       expect(selected).toMatchObject({apiName:"健康检查",name:"正常响应",path:"/health"});
       const preview=execFileSync(process.execPath,["guide.js"],{...opts,env:{...process.env,HOME:cwd,USERPROFILE:cwd,
-        APICC_CLI_JS:cli,APICC_WORKSPACE:fixture.workspaceRoot,PROJECT_REF:owner.projectRef,CASE_REF:selected.targetRef,
+        APITERN_CLI_JS:cli,APITERN_WORKSPACE:fixture.workspaceRoot,PROJECT_REF:owner.projectRef,CASE_REF:selected.targetRef,
         APPROVED:"0",NODE_PATH:""}});
       expect(preview).toContain("正常响应");
       expect(fixture.requests).toHaveLength(0);
     }finally{await fixture.close();}
-    expect(readFileSync(join(root,"negative-suite.js"),"utf8")).not.toMatch(/@apicc\/(?:cli|execution|core)|\.\.\//);
+    expect(readFileSync(join(root,"negative-suite.js"),"utf8")).not.toMatch(/@apitern\/(?:cli|execution|core)|\.\.\//);
     expect(execFileSync(process.execPath,["--input-type=module","-e",
-      'import {regression} from "@apicc/platform-sdk/negative-suite";console.log(typeof regression);'],opts).trim()).toBe("function");
+      'import {regression} from "@apitern/platform-sdk/negative-suite";console.log(typeof regression);'],opts).trim()).toBe("function");
     writeFileSync(join(cwd,"probe.mjs"), `
       import {resolve} from "node:path";
       console.log(JSON.stringify({schemaVersion:1,exitCode:0,data:{workspace:resolve(process.argv[process.argv.indexOf("--workspace")+1])}}));
     `);
     expect(execFileSync(process.execPath,["--input-type=module","-e",`
-      import {cliTransport} from "@apicc/platform-sdk";
+      import {cliTransport} from "@apitern/platform-sdk";
       import {resolve} from "node:path";
       const transport=cliTransport({cli:resolve("probe.mjs"),workspace:"assets"});
       process.chdir("node_modules");
       console.log((await transport({name:"list-assets",arguments:{}})).data.workspace);
     `],opts).trim()).toBe(join(cwd,"assets"));
-    expect(readFileSync(join(root,"index.d.ts"),"utf8")).not.toMatch(/@apicc\/|\.\.\//);
+    expect(readFileSync(join(root,"index.d.ts"),"utf8")).not.toMatch(/@apitern\/|\.\.\//);
     expect(execFileSync(process.execPath,["--input-type=module","-e",
-      'import {schemaVersion,createPlatform} from "@apicc/platform-sdk";console.log(schemaVersion,typeof createPlatform);'],opts).trim()).toBe("1 function");
+      'import {schemaVersion,createPlatform} from "@apitern/platform-sdk";console.log(schemaVersion,typeof createPlatform);'],opts).trim()).toBe("1 function");
   }finally{rmSync(cwd,{recursive:true,force:true});}
 },120000);

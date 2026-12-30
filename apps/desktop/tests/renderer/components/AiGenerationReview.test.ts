@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import type { ApiContract, ApiTestCase, DatasetAsset } from '@apicc/core';
+import type { ApiContract, ApiTestCase, DatasetAsset } from '@apitern/core';
 import { parseGeneration } from '../../../src/main/ai/generation.js';
 import { applyGeneration, generationCatalog, materialize, type GenerationRow } from '../../../src/shared/ai/generation.js';
 import AiGenerationReview from '../../../src/renderer/src/components/ai/AiGenerationReview.vue';

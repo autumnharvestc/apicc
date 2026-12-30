@@ -1,5 +1,5 @@
-import { encodeContractWorkspace, type ApiTestCase, type ContractProject, type ContractWorkspace } from "@apicc/core";
-import { applyProjectSave, findProjectSaveApi, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveIntent } from "@apicc/core/collaboration/project-save";
+import { encodeContractWorkspace, type ApiTestCase, type ContractProject, type ContractWorkspace } from "@apitern/core";
+import { applyProjectSave, findProjectSaveApi, projectSaveDependencies, sameProjectSaveValue, type ProjectSaveIntent } from "@apitern/core/collaboration/project-save";
 import type { ApiLocator, ProjectLocator } from "../shared/locations.js";
 import { localWorkspaceError, type WorkspaceObservationResult } from "../shared/workspace-refresh.js";
 import { projectChanges } from "../shared/project-updates.js";

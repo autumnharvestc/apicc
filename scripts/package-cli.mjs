@@ -26,12 +26,12 @@ function physicalOutput(target) {
 // beside its dependencies in a virtual-store entry. No root/dev fallbacks.
 function workspaceResolver(base) {
   const store=join(base,'node_modules','.pnpm');
-  const packages=new Map(['cli','core','execution','plugin-sdk'].map(name=>['@apicc/'+name,join(base,'packages',name)]));
+  const packages=new Map(['cli','core','execution','plugin-sdk'].map(name=>['@apitern/'+name,join(base,'packages',name)]));
   function validate(path,name){
     const dir=realpathSync(path);
     const [entry,modules,...parts]=relative(store,dir).split(/[\\/]/);
     const permitted=packages.has(name) ? dir===packages.get(name) :
-      !name.startsWith('@apicc/') && inside(store,dir) && entry && modules==='node_modules' && parts.join('/')===name;
+      !name.startsWith('@apitern/') && inside(store,dir) && entry && modules==='node_modules' && parts.join('/')===name;
     assert(permitted,'Dependency outside frozen workspace: '+name);
     const manifest=join(dir,'package.json');
     assert(lstatSync(manifest).isFile()&&JSON.parse(readFileSync(manifest,'utf8')).name===name,
@@ -39,7 +39,7 @@ function workspaceResolver(base) {
     return dir;
   }
   return {
-    input:validate(packages.get('@apicc/cli'),'@apicc/cli'),
+    input:validate(packages.get('@apitern/cli'),'@apitern/cli'),
     locate(from,name){
       const parent=inside(store,from)?join(store,relative(store,from).split(/[\\/]/)[0]):from;
       const link=join(parent,'node_modules',name);
@@ -58,7 +58,7 @@ export function assembleCli(deployed, target, runtime, license, {workspace=false
   const graph=workspace?workspaceResolver(base):undefined;
   const input=graph?.input??base;
   const read=path=>JSON.parse(readFileSync(join(path,'package.json'),'utf8'));
-  assert.equal(read(input).name,'@apicc/cli');
+  assert.equal(read(input).name,'@apitern/cli');
   mkdirSync(output,{recursive:true});
   function locate(from,name) {
     if(graph)return graph.locate(from,name);
@@ -85,7 +85,7 @@ export function assembleCli(deployed, target, runtime, license, {workspace=false
     }
   }
   function visit(from,to,inherited) {
-    const pkg=read(from), own=pkg.name.startsWith('@apicc/'), dependencies={...pkg.dependencies,...pkg.optionalDependencies};
+    const pkg=read(from), own=pkg.name.startsWith('@apitern/'), dependencies={...pkg.dependencies,...pkg.optionalDependencies};
     const available=new Map(inherited), children=[];
     for(const name of Object.keys(dependencies)){
       assert(/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name),'Unexpected dependency '+name);
@@ -112,7 +112,7 @@ export function assembleCli(deployed, target, runtime, license, {workspace=false
       copyTree(join(from,'dist'),join(to,'dist'));
       for(const label of ['LICENSE','NOTICE'])copyFileSync(join(root,label),join(to,label));
       delete pkg.devDependencies;
-      for(const name of Object.keys(pkg.dependencies??{})) if(name.startsWith('@apicc/'))pkg.dependencies[name]=version;
+      for(const name of Object.keys(pkg.dependencies??{})) if(name.startsWith('@apitern/'))pkg.dependencies[name]=version;
       writeFileSync(join(to,'package.json'),JSON.stringify(pkg,null,2)+'\n');
     } else copyTree(from,to);
     records.push({name:pkg.name,version:pkg.version,license:pkg.license,path:relative(output,to).replaceAll('\\','/')||'.'});
@@ -121,7 +121,8 @@ export function assembleCli(deployed, target, runtime, license, {workspace=false
   visit(input,output,new Map());
   copyFileSync(runtime,join(output,'node.exe'));
   copyFileSync(license,join(output,'LICENSE.node.txt'));
-  writeFileSync(join(output,'apicc.cmd'),'@echo off\r\n"%~dp0node.exe" "%~dp0dist\\bin.js" %*\r\nexit /b %errorlevel%\r\n');
+  const launcher='@echo off\r\n"%~dp0node.exe" "%~dp0dist\\bin.js" %*\r\nexit /b %errorlevel%\r\n';
+  for(const name of ['apitern.cmd','apicc.cmd'])writeFileSync(join(output,name),launcher);
   writeFileSync(join(output,'dependencies.json'),JSON.stringify({version,node:process.versions.node,platform:'win32-x64',packages:records},null,2)+'\n');
   return {version,instances:records.length};
 }

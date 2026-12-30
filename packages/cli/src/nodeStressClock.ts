@@ -1,1 +1,1 @@
-export { localStressClock } from "@apicc/execution/host";
+export { localStressClock } from "@apitern/execution/host";

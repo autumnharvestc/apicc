@@ -1,7 +1,7 @@
 import { responseSummary } from "../shared/responseSummary.js";
 import { displayCollections } from "../shared/directoryOrder.js";
-import type { ApiAsset, ContractCollection, ContractFolder, ContractProject, ContractWorkspace } from "@apicc/core";
-import { isDefaultCollectionId } from "@apicc/core/schema";
+import type { ApiAsset, ContractCollection, ContractFolder, ContractProject, ContractWorkspace } from "@apitern/core";
+import { isDefaultCollectionId } from "@apitern/core/schema";
 import type { ApiLocator, CollectionLocator, FolderLocator, GroupLocator, ProjectLocator, WorkflowLocator, WorkspaceLocator } from "../shared/locations.js";
 import { localTreeNodeKey, type LocalRootTreeNodeDTO, type LocalTreeNodeDTO, type TreeNodeDTO } from "../shared/tree-dto.js";
 

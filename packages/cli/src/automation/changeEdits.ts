@@ -5,10 +5,10 @@ import {
   ContractProjectSchema, createProjectSnapshot, DatasetAssetSchema, EnvironmentSchema, SuiteAssetSchema,
   WorkflowSchema, SavedStressPlanSchema, redactAiText, inspectWorkflowClosure, compileStressPlan, isDefaultCollectionId, parseDatasetContent,
   type ContractProject, type ContractFolder, type ApiAsset, type ApiRequest, type AuthBinding,
-} from "@apicc/core";
-import { applyDirectoryChange, locateContainer, subtreeAssets } from "@apicc/execution/client/directory";
-import { guardPublishedWorkflows } from "@apicc/core/schema";
-import { ChangeMaterialEditSchema, type SelectedChangeMaterial, type ChangeItem } from "@apicc/execution/host";
+} from "@apitern/core";
+import { applyDirectoryChange, locateContainer, subtreeAssets } from "@apitern/execution/client/directory";
+import { guardPublishedWorkflows } from "@apitern/core/schema";
+import { ChangeMaterialEditSchema, type SelectedChangeMaterial, type ChangeItem } from "@apitern/execution/host";
 
 const uid=z.string().uuid();
 const directory=z.string().max(8192).refine(path=>path.split("/").every(id=>uid.safeParse(id).success)).describe("模块根目录为 collectionId，子目录为 collectionId/folderId/…，均使用项目目录的实际 UUID。");

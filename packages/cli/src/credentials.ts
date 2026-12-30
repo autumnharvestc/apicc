@@ -32,8 +32,8 @@ import {
   type SecretStore,
   type Workspace,
   type PreparedNetworkRun,
-} from "@apicc/core";
-import type { ProjectExecutionRun, ProjectSnapshot } from "@apicc/core";
+} from "@apitern/core";
+import type { ProjectExecutionRun, ProjectSnapshot } from "@apitern/core";
 
 export interface CredentialHostOptions {
   secretStore?: SecretStore;
@@ -242,7 +242,7 @@ export function stableCredentialError(error: unknown): Error {
   const ref = error.refId;
   switch (error.code) {
     case "CREDENTIAL_MISSING":
-      return new StableCredentialError(error.code, ref, `凭据 ${ref} 不存在；请运行 apicc credentials save <projectPath> ${ref} 从标准输入重新绑定`);
+      return new StableCredentialError(error.code, ref, `凭据 ${ref} 不存在；请运行 apitern credentials save <projectPath> ${ref} 从标准输入重新绑定`);
     case "CREDENTIAL_FORMAT_UNSUPPORTED":
       return new StableCredentialError(error.code, ref, `凭据 ${ref} 的存储格式无法识别；请重新绑定`);
     case "CREDENTIAL_POLICY_UNSUPPORTED":
@@ -250,7 +250,7 @@ export function stableCredentialError(error: unknown): Error {
     case "CREDENTIAL_VERSION_CONFLICT":
       return new StableCredentialError(error.code, ref, `凭据 ${ref} 在运行准备期间发生变化；本次运行未使用新值，请重新绑定后重试`);
     case "CREDENTIAL_UNAVAILABLE":
-      return new StableCredentialError(error.code, ref, `凭据 ${ref} 的系统存储当前不可用；请运行 apicc credentials status <projectPath> ${ref} 检查`);
+      return new StableCredentialError(error.code, ref, `凭据 ${ref} 的系统存储当前不可用；请运行 apitern credentials status <projectPath> ${ref} 检查`);
     case "CREDENTIAL_READ_FAILED":
       return new StableCredentialError(error.code, ref, `读取凭据 ${ref} 失败；请检查凭据状态后重试`);
     case "CREDENTIAL_SAVE_FAILED":

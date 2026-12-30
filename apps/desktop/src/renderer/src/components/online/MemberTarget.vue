@@ -2,7 +2,7 @@
 import {computed,ref,shallowRef,watch,onBeforeUnmount} from "vue";
 import {Modal as AModal,Button as AButton} from "ant-design-vue";
 import {useI18n} from "vue-i18n";
-import type { CollaborationPublication } from "@apicc/execution/client/collaboration";
+import type { CollaborationPublication } from "@apitern/execution/client/collaboration";
 import type { ApiccApi } from "../../../../shared/types.js";
 import {matchesMemberTarget,parseMemberTarget} from "../../../../shared/memberTarget.js";
 import {OnlineProjectViewSchema,type OnlineExecutionContext} from "../../../../shared/online/execution.js";

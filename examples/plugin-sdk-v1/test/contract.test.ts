@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { RequestViewV1 } from "@apicc/plugin-sdk";
-import { checkPluginContract } from "@apicc/plugin-sdk/testing";
+import type { RequestViewV1 } from "@apitern/plugin-sdk";
+import { checkPluginContract } from "@apitern/plugin-sdk/testing";
 import { plugin } from "../src/index.js";
 
-describe("apicc-plugin-demo 契约", () => {
+describe("apitern-plugin-demo 契约", () => {
   it("清单一致且断言贡献可执行", () => {
-    const staticManifest = JSON.parse(readFileSync(new URL("../apicc-plugin.json", import.meta.url), "utf8"));
+    const staticManifest = JSON.parse(readFileSync(new URL("../apitern-plugin.json", import.meta.url), "utf8"));
     const checked = checkPluginContract(plugin, { config: {}, hostVersion: "0.1.1-alpha", staticManifest });
     expect(checked.problems).toEqual([]);
     const assertion = checked.contributions.find(item => item.kind === "assert");
@@ -51,7 +51,9 @@ describe("apicc-plugin-demo 契约", () => {
   });
   it("builds a draft HTTP project and reports invalid URLs at the authored row",()=>{
     const importer=contributions.find(item=>item.kind==="importer")!;
+    expect(importer.detect("orders.apitern-http","")).toBe(true);
     expect(importer.detect("orders.apicc-http","")).toBe(true);
+    expect(importer.detect("orders.apitern-http.bak","")).toBe(false);
     expect(importer.parse("GET https://example.test/orders").diagnostics).toEqual([]);
     expect(importer.parse("GET https://example.test/orders?q=1").diagnostics[0]?.path).toBe("requests.0.url");
   });

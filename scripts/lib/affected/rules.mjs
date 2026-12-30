@@ -6,6 +6,7 @@ const store = name => desktop('renderer/stores/' + name);
 const core = test('packages/core/tests/');
 const execution = test('packages/execution/tests/');
 const admin = test('apps/admin-web/tests/');
+const cli = test('packages/cli/tests/');
 const agent = test('apps/runner-agent/tests/');
 const runtime = test('apps/collaboration-runtime/tests/');
 const java = name => 'server/src/test/java/com/autumnharvestc/server/' + name + 'Test.java';
@@ -21,6 +22,24 @@ export const deploymentTemplates = Object.freeze([
 ]);
 const templatePattern = new RegExp('^(?:' + deploymentTemplates.map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
 export const rules = [
+  rule('桌面产物实际入口', /^apps\/desktop\/(?:electron-builder\.yml|scripts\/check-packed\.mjs)$/,
+    'scripts/tests/brand-assets.test.mjs','scripts/tests/release-inventory.test.mjs',desktop('smoke-dir')),
+  rule('桌面公开 IPC 类型约束', /^apps\/desktop\/tests\/main\/contract-ipc-types\.test-d\.ts$/,
+    desktop('main/contract-ipc'),desktop('main/preload-contract')),
+  rule('真实 Electron 在线执行探针', /^apps\/desktop\/tests\/main\/online\/electron-execution-probe\.mjs$/,
+    agent('f7f-acceptance')),
+  rule('代理测试运行时契约', /^apps\/runner-agent\/tests\/runtime-semantics\.(?:mjs|d\.mts)$/,
+    agent('f7f-acceptance'),cli('f7e-acceptance')),
+  rule('代理压测子进程', /^apps\/runner-agent\/src\/stressWorkerChild\.ts$/,agent('recovery'),agent('stress')),
+  rule('协调进程测试入口', /^apps\/runner-agent\/tests\/fixtures\/observed-coordinator\.mjs$/,agent('processObservation')),
+  rule('命令行实际入口与宿主', /^packages\/cli\/src\/bin\.ts$/,cli('cli-package'),cli('mcp-server'),cli('stress-subprocess')),
+  rule('命令行压测进程夹具', /^packages\/cli\/tests\/fixtures\/(?:oauth-worker-child|stress-diagnostic-cli|v3-exit-worker|v3-native-clock-worker)\.mjs$/,
+    cli('stress-subprocess')),
+  rule('Git TLS 进程夹具', /^packages\/execution\/tests\/sourceHost\/git-tls-failure-child\.mjs$/,
+    execution('sourceHost/gitHttps')),
+  rule('同步部署冒烟', /^scripts\/smoke-synchronization\.mjs$/,'scripts/tests/ci-stage.test.mjs','scripts/tests/f7g-acceptance.test.mjs'),
+  rule('包名与交付验证', /^(?:scripts\/lib\/affected\/(?:namespace|plan|importer)\.mjs|packages\/cli\/scripts\/pack-platform\.mjs)$/,
+    'scripts/tests/package-rename.test.mjs'),
   rule('第三方声明与实际构建', /^(?:(?:packages\/core\/)?NOTICE|apps\/brand\/notices\.(?:mjs|d\.mts)|apps\/(?:desktop|admin-web|share-viewer)\/vite(?:\.preload)?\.config\.ts|scripts\/release-inventory\.mjs)$/,
     'scripts/tests/distribution-notices.test.mjs','scripts/tests/release-inventory.test.mjs','scripts/tests/release-deployment.test.mjs'),
   rule('桌面条件依赖与随包声明', /^(?:(?:packages\/core\/)?NOTICE|apps\/brand\/notices\.mjs)$/,

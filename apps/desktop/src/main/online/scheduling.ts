@@ -1,16 +1,16 @@
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
-import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,findProjectApi,resolveExecutionEnvironment,type CompiledWorkflowPlan} from '@apicc/core';
-import {prepareProjectFiles,selectRunMaterials,type PreparedProjectFiles} from '@apicc/execution/host';
-import {readBuildIdentity} from '@apicc/execution/buildIdentity';
-import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apicc/execution/contract';
+import {collectCredentialRefsForRequests,selectCredentialRequests,collectNetworkDependencies,compileWorkflowPlan,validateWorkflowRunOptions,findProjectApi,resolveExecutionEnvironment,type CompiledWorkflowPlan} from '@apitern/core';
+import {prepareProjectFiles,selectRunMaterials,type PreparedProjectFiles} from '@apitern/execution/host';
+import {readBuildIdentity} from '@apitern/execution/buildIdentity';
+import {ConfigVersionSchema,EntityIdSchema,TaskTargetSchema,RunConfigSchema,AttachmentSelectionSchema,AttachmentPathsSchema,ScheduleCredentialBindingSchema,ScheduleExecutionSchema,ScheduleMaterialOptionsSchema,ExecutionSnapshotSchema,ProjectExecutionAgentsSchema,FixedNetworkInputSchema,resolveEffectiveConfig,logicalNetworkPath,type ScheduleExecution} from '@apitern/execution/contract';
 import { OnlineSchedulePreparationInputSchema as InputSchema, OnlineScheduleReviewSchema, scheduleOrigin, type OnlineScheduleReview, type OnlineSchedulePreparation, type OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
 export type { OnlineSchedulePreparation, OnlineSchedulePreparationInput } from '../../shared/online/scheduling.js';
 import {createExecutionRequest} from './client.js';
 import {assertAssetsScope} from './projectAssets.js';
 import type {OnlineSession} from './session.js';
 import type { OnlineSchedulingInput } from '../../shared/online/scheduling.js';
-import { createSchedulingClient, ExecutionHttpError } from '@apicc/execution/client';
+import { createSchedulingClient, ExecutionHttpError } from '@apitern/execution/client';
 import { OnlineJobSchema, onlineJobScope, isFullOnlineJob } from '../../shared/online/execution.js';
 
 export async function handleOnlineScheduling(deps: { session: OnlineSession; fetch?: typeof fetch }, input: OnlineSchedulingInput) {

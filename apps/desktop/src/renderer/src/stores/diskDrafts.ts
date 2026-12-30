@@ -1,4 +1,4 @@
-import type { ApiAsset, ContractProject, ContractWorkspace } from "@apicc/core";
+import type { ApiAsset, ContractProject, ContractWorkspace } from "@apitern/core";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { LocalWorkspaceFailure } from "../../../shared/workspace-refresh.js";
 

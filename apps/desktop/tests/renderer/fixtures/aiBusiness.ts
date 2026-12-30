@@ -1,5 +1,5 @@
-import { resolveAiInvocation } from '@apicc/core/ai/config';
-import type { AiConfigDocument, AiBusinessResult } from '@apicc/core';
+import { resolveAiInvocation } from '@apitern/core/ai/config';
+import type { AiConfigDocument, AiBusinessResult } from '@apitern/core';
 import type { AiContextPreviewDto, AiPrepareInput, AiStartInput, AiChoicesDto, AiChoicesPageDto } from '../../../src/shared/ai/contract.js';
 import { AiPrepareSchema, AiStartSchema } from '../../../src/shared/ai/contract.js';
 import { AI_FIXTURE_SUGGESTIONS } from '../../../src/renderer/src/api/memory.js';

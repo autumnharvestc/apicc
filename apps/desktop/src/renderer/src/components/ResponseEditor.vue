@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef, toRaw, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ComponentAsset, ModelAsset, ResponseBinding, ResponseDefinition } from "@apicc/core";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { ComponentAsset, ModelAsset, ResponseBinding, ResponseDefinition } from "@apitern/core";
+import type { SchemaNode } from "@apitern/core/schema";
 import { clearAssetControlDrafts, moveAssetControlDrafts, setAssetControlDraft } from "../stores/assetDrafts.js";
 import SchemaEditor from "./SchemaEditor.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";

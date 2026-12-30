@@ -1,10 +1,10 @@
-import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, validateWorkflowRunOptions, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, scopedRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apicc/core";
+import { collectionScriptRequirements, workflowScriptRequirements, mergeScriptRequirements, compileWorkflowPlan, validateWorkflowRunOptions, resolveSuitePlan, prepareDebugExecution, selectCredentialRequests, suiteCaseRequests, workflowPlanRequests, scopedRequestSettings, RequestSettingsOverrideSchema, assertRequestSettingsApplicable, createEvidenceBudget, type ProjectSnapshot, type DebugExecutionPlan, type ResolvedSuitePlan, type CompiledWorkflowPlan, type CredentialRequestSelection, type RequestSettingsOverride, type CoreScriptRequirement, type EvidenceLimits } from "@apitern/core";
 import { TaskTargetSchema, ExecutionProfileSchema, type TaskTarget, type ExecutionProfile, type ServerProjectScope } from "../contract/index.js";
 import { executionCapabilities } from "./capabilities.js";
 import { ProjectAssetsSchema, type ProjectAssets, type ScriptRequirement } from "../contract/index.js";
 import { createHash } from "node:crypto";
-import { decodeContractProjectFiles, createProjectSnapshot, apiCaseFilePath, collectionMetadataFilePath, folderMetadataFilePath, projectDirectoryPath, type ContractFolder } from "@apicc/core";
-import { compileStressPlan, type CompiledStressPlan, type StressCompileOptions } from "@apicc/core";
+import { decodeContractProjectFiles, createProjectSnapshot, apiCaseFilePath, collectionMetadataFilePath, folderMetadataFilePath, projectDirectoryPath, type ContractFolder } from "@apitern/core";
+import { compileStressPlan, type CompiledStressPlan, type StressCompileOptions } from "@apitern/core";
 import { validStressTrial, resolveStressExecutionConfig, StressCompiledBindingSchema, StressRunConfigSchema, type StressAdmissionConfiguration, type StressCompiledBinding, type StressRunConfig } from "../contract/index.js";
 
 export interface PreparedProjectFiles {

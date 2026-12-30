@@ -1,4 +1,4 @@
-import type { SyncCandidateView, SyncFixedDetailRequest, SyncFixedDetail, SyncDecisions, SyncHistoryEntry, SyncPolicyValues, SyncReceipt, SyncSource } from '@apicc/core/sync/shared';
+import type { SyncCandidateView, SyncFixedDetailRequest, SyncFixedDetail, SyncDecisions, SyncHistoryEntry, SyncPolicyValues, SyncReceipt, SyncSource } from '@apitern/core/sync/shared';
 import type { ProjectLocator } from './locations.js';
 import type { OnlineExecutionContext } from './online/execution.js';
 
@@ -20,8 +20,8 @@ export type SynchronizationInput = { scope: SyncScope; locale?: 'zh-CN' | 'en' }
   | { operation: 'operation'; intentId: string }
   | { operation: 'checkStatus'; checkId: string }
   | { operation: 'checks' | 'schedule'; sourceId: string }
-  | { operation: 'saveSchedule'; validUntilUtc?: string; sourceId: string; expectedSourceRevision: string; expectedGeneration: string; enabled: boolean; rule: import('@apicc/core/sync/shared').SyncSource['schedule']['rule'] }
-  | { operation: 'previewSchedule'; sourceId: string; rule: import('@apicc/core/sync/shared').SyncSource['schedule']['rule']; afterUtc: string }
+  | { operation: 'saveSchedule'; validUntilUtc?: string; sourceId: string; expectedSourceRevision: string; expectedGeneration: string; enabled: boolean; rule: import('@apitern/core/sync/shared').SyncSource['schedule']['rule'] }
+  | { operation: 'previewSchedule'; sourceId: string; rule: import('@apitern/core/sync/shared').SyncSource['schedule']['rule']; afterUtc: string }
   | { operation: 'configureTools'; tool: 'git' | 'ssh' }
   | { operation: 'saveSettings'; maxRedirects: number; policy: SyncPolicyValues }
 );
@@ -29,10 +29,10 @@ export interface SyncHostSettings { revision?: string; maxRedirects: number; pol
 export type SynchronizationResult = SyncBindingImpact | SyncRollbackPreview | z.infer<typeof SyncIntentOutcomeSchema> | SyncFixedDetail | SyncSource[] | SyncSource | SyncCandidateView | SyncHistoryEntry[] | SyncReceipt | SyncHostSettings | z.infer<typeof SyncCheckAcceptedSchema> | z.infer<typeof SyncCheckStatusSchema> | z.infer<typeof SyncCheckLookupSchema> | SyncScheduleView | SyncPolicyView | SyncMaterialStatus[] | z.infer<typeof SchedulePreviewSchema> | z.infer<typeof ProjectCollaborationAccessSchema> | null;
 export interface SynchronizationPort { synchronization(input: SynchronizationInput): Promise<unknown> }
 import { z } from 'zod';
-import { SyncStampSchema, SyncRollbackChangesSchema, SyncSourceSchema, SyncDecisionsSchema, SyncCandidateViewSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncPolicyValuesSchema, SyncRevisionSchema, SyncHashSchema, SyncFixedDetailRequestSchema, SyncFixedDetailSchema, SyncCronRuleSchema, SyncPolicySchema, SyncEffectivePolicySchema, SyncDeploymentLimitsSchema } from '@apicc/core/sync/shared';
-import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema } from '@apicc/execution/contract';
-import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
-import { SchedulePreviewSchema } from '@apicc/execution/contract';
+import { SyncStampSchema, SyncRollbackChangesSchema, SyncSourceSchema, SyncDecisionsSchema, SyncCandidateViewSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncPolicyValuesSchema, SyncRevisionSchema, SyncHashSchema, SyncFixedDetailRequestSchema, SyncFixedDetailSchema, SyncCronRuleSchema, SyncPolicySchema, SyncEffectivePolicySchema, SyncDeploymentLimitsSchema } from '@apitern/core/sync/shared';
+import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema } from '@apitern/execution/contract';
+import { ProjectCollaborationAccessSchema } from '@apitern/execution/client/collaboration';
+import { SchedulePreviewSchema } from '@apitern/execution/contract';
 import { ProjectLocatorSchema } from './locations.js';
 import { OnlineExecutionContextSchema } from './online/execution.js';
 const scope = { locale: z.enum(['zh-CN', 'en']).optional(), scope: z.discriminatedUnion('kind', [z.object({ kind: z.literal('local'), root: z.string().min(1), locator: ProjectLocatorSchema }).strict(), z.object({ kind: z.literal('online'), context: OnlineExecutionContextSchema }).strict()]) };

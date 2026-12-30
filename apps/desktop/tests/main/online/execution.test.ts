@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 const secretNamespaces = vi.hoisted(() => new Map<string, Map<string, string>>());
-vi.mock('@apicc/core', async original => {
-  const core = await original<typeof import('@apicc/core')>();
+vi.mock('@apitern/core', async original => {
+  const core = await original<typeof import('@apitern/core')>();
   return { ...core, createSystemSecretStore: (options: { privateRoot: string }) => {
     const values = secretNamespaces.get(options.privateRoot) ?? new Map<string, string>(); secretNamespaces.set(options.privateRoot, values);
     return { async put(scope: object, ref: { id: string }, value: string) { values.set(`${JSON.stringify(scope)}:${ref.id}`, value); }, async resolve(scope: object, ref: { id: string }) { return values.get(`${JSON.stringify(scope)}:${ref.id}`) ?? ''; }, async version() { return '1'; }, async remove(scope: object, ref: { id: string }) { values.delete(`${JSON.stringify(scope)}:${ref.id}`); }, async status() { return 'available'; } };
@@ -13,14 +13,14 @@ import { createDesktopDebugHistoryStore } from "../../../src/main/debugHistory.j
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import type { OnlineDirectoryWrite, OnlineExecutionContext, OnlineExecutionInput } from "../../../src/shared/online/execution.js";
-import { ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema, encodeContractProjectFiles } from "@apicc/core";
-import { projectSaveDependencies } from "@apicc/core/collaboration/project-save";
+import { ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema, encodeContractProjectFiles } from "@apitern/core";
+import { projectSaveDependencies } from "@apitern/core/collaboration/project-save";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
-import { projectAssetsManifestHash } from "@apicc/execution/host";
+import { projectAssetsManifestHash } from "@apitern/execution/host";
 import { createHash, randomUUID } from "node:crypto";
-import { defaultAgentConfig, defaultPolicyConfig, runtimeCompatibilityIdForRuntime } from "@apicc/execution/contract";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import type { ContractProject, ResponseBinding } from "@apicc/core";
+import { defaultAgentConfig, defaultPolicyConfig, runtimeCompatibilityIdForRuntime } from "@apitern/execution/contract";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
+import type { ContractProject, ResponseBinding } from "@apitern/core";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onl
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import type { ApiccApi } from "../../../src/shared/types.js";
 import { stressV2Report } from '../../helpers/stressV2.js';
-import { StressPlanSchema } from '@apicc/core/schema';
+import { StressPlanSchema } from '@apitern/core/schema';
 import { execFileSync } from 'node:child_process';
 
 // OS observation stays in the test harness; no product-only testing API or private argv output.

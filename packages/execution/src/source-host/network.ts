@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { getCACertificates, type ConnectionOptions } from "node:tls";
-import type { PreparedNetworkResolution } from "@apicc/core";
+import type { PreparedNetworkResolution } from "@apitern/core";
 import type { SourceAddress, SourceHostOptions, SourceMaterialLease, SourceNetworkContext } from "./types.js";
 import { SourceHostError } from "./limits.js";
 

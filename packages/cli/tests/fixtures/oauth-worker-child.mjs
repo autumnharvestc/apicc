@@ -1,4 +1,4 @@
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { runCli } from "../../dist/main.js";
 
 const accessRef = "synthetic-oauth-access";

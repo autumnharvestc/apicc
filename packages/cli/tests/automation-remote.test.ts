@@ -58,9 +58,9 @@ async function service(execution?:Awaited<ReturnType<typeof executionFixture>>,i
     await new Promise<void>(resolve => http.close(() => resolve()));
     rmSync(f.home,{recursive:true,force:true});
   });
-  const connect = async () => {
+  const connect = async (name = "enterprise-assistant") => {
     const transport = new StreamableHTTPClientTransport(endpoint,{requestInit:{headers:{ authorization: "Bearer " + token }}});
-    const client = new Client({name:"enterprise-assistant", version:"1"});
+    const client = new Client({name, version:"1"});
     await client.connect(transport);
     cleanup.push(async () => { await client.close(); });
     return {client, transport};
@@ -90,6 +90,28 @@ it("R02 records successful reads of an unknown result separately from the origin
       expect(result.structuredContent,name).toMatchObject({data});
       expect(f.decisions.at(-1),name).toMatchObject({state:name==="changes-apply"?"unknown":"ok"});
     }finally{inspect.mockRestore();}
+  }
+});
+
+it("keeps project locks and approval requirements for legacy and current remote clients", async () => {
+  const execution = await executionFixture();
+  cleanup.push(execution.close);
+  const f = await service(execution);
+  let previous: unknown;
+  for (const id of ["apitern-remote", "apicc-remote"]) {
+    const { client } = await f.connect(id);
+    expect(client.getServerVersion()?.name).toBe("apitern-remote");
+    const tools = (await client.listTools()).tools.map(({ name, inputSchema }) => ({ name, inputSchema }));
+    expect(tools.map(tool => tool.name).sort()).toEqual(["get-asset","list-assets","prepare-run","start-run"]);
+    if (previous) expect(tools).toEqual(previous);
+    previous = tools;
+    expect((await client.callTool({ name: "list-assets", arguments: { projectId: "999", kind: "case" } })).isError).toBe(true);
+    const preview = await client.callTool({name:"prepare-run",arguments:{...execution.input}});
+    expect(preview.isError, JSON.stringify(preview.content)).toBeFalsy();
+    const {ticketId} = (preview.structuredContent as { data: { ticketId: string } }).data;
+    const denied = await client.callTool({name:"start-run",arguments:{ticketId,intentId:id}});
+    expect(denied.structuredContent).toMatchObject({data:{error:"approval_required"}});
+    expect(execution.counts).toMatchObject({submissions:0,business:0});
   }
 });
 
@@ -125,7 +147,7 @@ it("R01-2 keeps sessions separate on close and never reuses a revoked grant", as
     "mcp-session-id":c.transport.sessionId!,"content-type":"application/json",accept:"application/json, text/event-stream"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});
   expect(denied.status).toBe(401);
-  expect(denied.headers.get("www-authenticate")).toContain("Bearer");
+  expect(denied.headers.get("www-authenticate")).toBe('Bearer realm="apitern"');
   expect((await denied.json()).error.message).toContain("重新授权");
   expect(f.decisions).toHaveLength(0);
 });
@@ -312,6 +334,25 @@ it("R01 deployment binds only to loopback, requires explicit HTTPS endpoints and
   expect((await fetch(url)).status).toBe(403);
   await service.close();
   await expect(fetch(url)).rejects.toThrow();
+});
+
+it("reads current and equivalent legacy operator settings, refusing conflicts without showing values", async () => {
+  const f = await onlineFixture();
+  cleanup.push(async () => rmSync(f.home,{recursive:true,force:true}));
+  const env = {
+    APITERN_MCP_SERVER:"https://service.example",APITERN_MCP_PUBLIC_ORIGIN:"https://mcp.example",
+    APITERN_AUTOMATION_GATEWAY:gateway,APITERN_MCP_PRIVATE_ROOT:f.home,APITERN_MCP_PORT:"0",
+  };
+  const legacy = Object.fromEntries(Object.entries(env).map(([key, value]) => [key.replace("APITERN_", "APICC_"), value]));
+  for (const settings of [env, {...env, ...legacy}]) {
+    const service = await startRemoteMcp(settings);
+    try { expect(service.address.address).toBe("127.0.0.1"); } finally { await service.close(); }
+  }
+  for (const key of Object.keys(legacy)) {
+    const call = startRemoteMcp({...env, [key]: "DO_NOT_PRINT_CONFLICT"});
+    await expect(call).rejects.toThrow(/冲突/);
+    await expect(call).rejects.not.toThrow(/DO_NOT_PRINT|isolated-synthetic|service\.example|mcp\.example/);
+  }
 });
 
 it("R01-2 expires an idle connection and requires a fresh handshake for the same authorized subject",async()=>{

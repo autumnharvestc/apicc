@@ -49,14 +49,17 @@ export function validatePluginManifest(input: unknown): PluginManifestValidation
   if (input.manifestVersion !== 1) problem("manifest.manifestVersion", "Manifest version must be 1");
   if (input.apiVersion !== 1) problem("manifest.apiVersion", "API version must be 1");
   if (typeof input.id !== "string" || !namespace.test(input.id)
-      || input.id === "apicc" || input.id.startsWith("apicc.")) {
-    problem("manifest.id", "Plugin id must be a lowercase dotted namespace outside apicc");
+      || /^(?:apitern|apicc)\./.test(input.id)) {
+    problem("manifest.id", "Plugin id must be a lowercase dotted namespace outside apitern and apicc");
   }
   for (const field of ["name", "version", "entry"] as const) {
     if (!nonempty(input[field])) problem(`manifest.${field}`, `${field} must be a nonempty string`);
   }
-  if (!isObject(input.engines) || !nonempty(input.engines.apicc)) {
-    problem("manifest.engines.apicc", "Host range must be a nonempty string");
+  const engines = input.engines;
+  if (!isObject(engines) || !nonempty(Object.hasOwn(engines, "apitern") ? engines.apitern : engines.apicc)) {
+    problem("manifest.engines.apitern", "Host range must be a nonempty string");
+  } else if (Object.hasOwn(engines, "apitern") && Object.hasOwn(engines, "apicc") && engines.apitern !== engines.apicc) {
+    problem("manifest.engines.apitern", "engines.apitern and engines.apicc must agree");
   }
   const declaredCapabilities = Array.isArray(input.capabilities) ? input.capabilities : [];
   if (!Array.isArray(input.capabilities)) problem("manifest.capabilities", "Capabilities must be an array");

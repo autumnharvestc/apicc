@@ -5,7 +5,7 @@ import SchemaEditor from "./SchemaEditor.vue";
 import ConstraintRules from "./ConstraintRules.vue";
 import { fieldRules } from "./fieldConstraints.js";
 import { within } from "./schemaTree.js";
-import type { SchemaNode, ModelAsset } from "@apicc/core/schema";
+import type { SchemaNode, ModelAsset } from "@apitern/core/schema";
 import type { Drafts } from "./schemaTree.js";
 
 const props = withDefaults(defineProps<{

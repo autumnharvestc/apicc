@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createDefaultRegistry, type RunResult, type WorkflowRunResult } from "@apicc/core";
+import { createDefaultRegistry, type RunResult, type WorkflowRunResult } from "@apitern/core";
 import { createWorkflowController } from "../../../src/main/workflow.js";
 import { createSession, type DraftWriteContext } from "../../../src/main/session.js";
 import { createCredentialHost } from "../../../src/main/credentialHost.js";

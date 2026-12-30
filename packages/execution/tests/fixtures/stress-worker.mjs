@@ -1,4 +1,4 @@
-import { createProjectSnapshot, bindPreparedStressExecution, createExecutionEvidenceCollector, collectCredentialMarkersForRequests, selectCredentialRequests, createPreparedStressHost, serveLocalStressWorker } from "@apicc/core";
+import { createProjectSnapshot, bindPreparedStressExecution, createExecutionEvidenceCollector, collectCredentialMarkersForRequests, selectCredentialRequests, createPreparedStressHost, serveLocalStressWorker } from "@apitern/core";
 import { prepareExecution, createExecutionRegistry, processStressWorkerChannel, localStressClock, localStressClockDomain } from "../../dist/host/index.js";
 
 const identity = { runId: process.argv[2], workerId: process.argv[3] };

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, rename
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { SavedStressPlanSchema, type SavedStressPlan } from "@apicc/core";
+import { SavedStressPlanSchema, type SavedStressPlan } from "@apitern/core";
 import { assertStressPlanBaseline } from "../shared/stressPlanBaseline.js";
 import { StressPlanSaveInputSchema, type StressPlanBaseline } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";

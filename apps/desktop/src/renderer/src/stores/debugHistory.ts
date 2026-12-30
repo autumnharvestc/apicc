@@ -1,6 +1,6 @@
 import { createPinia, defineStore } from "pinia";
 import type { ApiccApi } from "../../../shared/types.js";
-import type { DebugHistoryListFilter, DebugHistoryPreferences, DebugHistoryReadResult, DebugHistorySummary } from "@apicc/core";
+import type { DebugHistoryListFilter, DebugHistoryPreferences, DebugHistoryReadResult, DebugHistorySummary } from "@apitern/core";
 
 const DEFAULT_PREFERENCES: DebugHistoryPreferences = { enabled: true, retentionDays: 30, maxRecords: 1000 };
 

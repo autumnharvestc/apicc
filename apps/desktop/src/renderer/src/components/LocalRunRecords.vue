@@ -11,8 +11,8 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue
 import { useI18n } from "vue-i18n";
 import { FileSearchOutlined, HistoryOutlined } from "@ant-design/icons-vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
-import type { EvidenceIdentity, RunResult, StressComparison } from "@apicc/core";
-import { reportingUnits, reportEntryEvidence } from "@apicc/core/report/units";
+import type { EvidenceIdentity, RunResult, StressComparison } from "@apitern/core";
+import { reportingUnits, reportEntryEvidence } from "@apitern/core/report/units";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { RunSummary, StressReportDTO, CaseRunRecord } from "../../../shared/types.js";
 import type { CollaborationLocalSource } from "../../../shared/online/collaboration.js";

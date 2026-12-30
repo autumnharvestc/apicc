@@ -46,8 +46,8 @@ import {
   type WorkflowStatus,
   type StressTargetPolicy,
   type NetworkConfiguration,
-} from "@apicc/core";
-import { ContractProjectSchema, emptyNetworkConfiguration, NetworkConfigurationSchema, SavedStressPlanSchema } from "@apicc/core/schema";
+} from "@apitern/core";
+import { ContractProjectSchema, emptyNetworkConfiguration, NetworkConfigurationSchema, SavedStressPlanSchema } from "@apitern/core/schema";
 import { localWorkspaceError, type WorkspaceObservationInput, type WorkspaceRefreshInput } from "../../../shared/workspace-refresh.js";
 import { z } from "zod";
 import { assertStressPlanBaseline } from "../../../shared/stressPlanBaseline.js";
@@ -55,7 +55,7 @@ import { StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputS
 import { createSession } from "../../../main/session.js";
 import { toTreeNode } from "../../../main/tree.js";
 import { createCredentialHost } from "../../../main/credentialHost.js";
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { createTestingController } from "../../../main/testing.js";
 import { createWorkflowController } from "../../../main/workflow.js";
 import { createStressControllerWithHost } from "../../../main/stressController.js";
@@ -178,7 +178,7 @@ export const ONLINE_SEED_PROJECT_ID = "300";
 
 /**
  * 渲染层测试替身：内存数据 + 与主进程 session 相同语义的树构建与落盘时机。
- * 持久化复用 @apicc/core 的 fileStorage（与 session 同一适配器）；内存态是唯一事实源，
+ * 持久化复用 @apitern/core 的 fileStorage（与 session 同一适配器）；内存态是唯一事实源，
  * 落盘只是为 reopen/validate 同语义做的最佳努力。wsOpen 目标目录若没有
  * apicc.workspace.yaml，则回退为直接打开当前内存工作区（路径仅作展示，不迁移落盘根）；
  * 目录确为工作区时仍从盘加载，保持与 session 一致的重开语义。

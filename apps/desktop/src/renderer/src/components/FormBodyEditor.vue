@@ -4,8 +4,8 @@ const alternateSchemas = new WeakMap<object, SchemaNode>();
 <script setup lang="ts">
 import { computed, ref, shallowRef, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { SchemaNode, ModelAsset, MultipartEntry } from "@apicc/core";
-import { formDefinitionIssues, reconcileFormBody, type FormBody } from "@apicc/core/schema";
+import type { SchemaNode, ModelAsset, MultipartEntry } from "@apitern/core";
+import { formDefinitionIssues, reconcileFormBody, type FormBody } from "@apitern/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
 import { changePartKind } from "../lib/requestBody.js";
 import ConstraintField from "./ConstraintField.vue";

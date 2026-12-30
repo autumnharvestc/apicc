@@ -2,7 +2,7 @@
 import { vi, afterEach, describe, expect, it } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { reactive } from "vue";
-import { ContractWorkspaceSchema, StressPlanSchema, StressReportV2Schema } from '@apicc/core/schema';
+import { ContractWorkspaceSchema, StressPlanSchema, StressReportV2Schema } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { preflightStressPlan } from '../../../src/main/stressPreflight.js';
 import { createOnlineExecutionStore } from '../../../src/renderer/src/stores/onlineExecution.js';
@@ -13,7 +13,7 @@ import { FullOnlineJobSchema } from '../../../src/shared/online/execution.js';
 import { stressV2Report } from '../../helpers/stressV2.js';
 import OnlineExecutionDetails from '../../../src/renderer/src/components/online/OnlineExecutionDetails.vue';
 import OnlineExecutionPanel from '../../../src/renderer/src/components/online/OnlineExecutionPanel.vue';
-import { defaultAgentConfig,defaultPolicyConfig,ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
+import { defaultAgentConfig,defaultPolicyConfig,ProjectExecutionAgentsSchema } from '@apitern/execution/contract';
 enableAutoUnmount(afterEach);
 function panelFixture(port: Parameters<typeof createOnlineExecutionStore>[0], empty = false, phases = false) {
   const store = createOnlineExecutionStore(port);

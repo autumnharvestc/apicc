@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createDefaultRegistry, fileStorage, type Workspace } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, type Workspace } from "@apitern/core";
 import { runCli } from "../src/main.js";
 import { localReportDirectory, readLocalReport } from "../src/mcp/reports.js";
 import { CliInputError, CliMachineOutput } from "../src/machineOutput.js";
@@ -102,7 +102,7 @@ describe("CLI report preflight", () => {
     const registry=createDefaultRegistry();
     const seen:string[]=[];
     const format="local.demo/reporter.orders";
-    const base={format,async render(report:import("@apicc/core").RunResult,dir:string) {
+    const base={format,async render(report:import("@apitern/core").RunResult,dir:string) {
       const file=join(dir,"orders.txt");
       const kind=report.suite?"suite":report.workflow?"workflow":"collection";
       seen.push(kind);

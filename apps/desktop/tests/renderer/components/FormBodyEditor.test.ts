@@ -4,7 +4,7 @@ import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { shallowReactive } from "vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import FormBodyEditor from "../../../src/renderer/src/components/FormBodyEditor.vue";
-import type { FormBody } from "@apicc/core/schema";
+import type { FormBody } from "@apitern/core/schema";
 enableAutoUnmount(afterEach);
 function setup() {
   const body:FormBody=shallowReactive({kind:"urlencoded" as const,

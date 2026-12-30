@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { Select as ASelect } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ModelAsset, ParameterBinding, ParameterComponentAsset, ParameterLocation } from "@apicc/core/schema";
+import type { ModelAsset, ParameterBinding, ParameterComponentAsset, ParameterLocation } from "@apitern/core/schema";
 import type { Drafts } from "./schemaTree.js";
 import ConstraintField from "./ConstraintField.vue";
 

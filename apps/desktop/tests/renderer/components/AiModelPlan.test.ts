@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { WorkflowSchema } from "@apicc/core/schema";
+import { WorkflowSchema } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import AiModelPlan from "../../../src/renderer/src/components/ai/AiModelPlan.vue";
 import type { AiStore } from "../../../src/renderer/src/stores/ai.js";

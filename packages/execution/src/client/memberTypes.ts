@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AttachmentPathsSchema } from "../contract/materials.js";
-import { ContractProjectSchema, JsonValueSchema, DebugResultSchema, DebugOutcomeSchema, StressReportV2Schema } from "@apicc/core/schema";
-import type { SecretStore, UserPluginHost } from "@apicc/core";
+import { ContractProjectSchema, JsonValueSchema, DebugResultSchema, DebugOutcomeSchema, StressReportV2Schema } from "@apitern/core/schema";
+import type { SecretStore, UserPluginHost } from "@apitern/core";
 import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, CandidateMaterialSelectionSchema, FixedNetworkInputSchema, ConfigVersionSchema, ProjectAssetsSchema, TaskEnvelopeV1Schema, StressExecutionMetadataSchema, RuntimeRegistrationSchema, StressProcessObservationSchema, StressCapacityWaitSchema, processObservationFitsBudget } from "../contract/index.js";
 import type { InvocationOutput } from "../host/invoke.js";
 export const OnlineExecutionContextSchema = z.object({ serverId: z.string().url(), ownerId: EntityIdSchema, scope: ServerProjectScopeSchema }).strict();
@@ -91,7 +91,7 @@ export interface MemberSession { captureExecution(context: MemberExecutionContex
 export interface MemberExecutionDependencies {
   /** Host-local identity follows actual cache admission/eviction, including failed preparation. */
   localRunLifetime?: (runId: string, retained: boolean) => void;
-  protocolHomeDir?:string; privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apicc/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
+  protocolHomeDir?:string; privateVariables?:(context:MemberExecutionContext,projectId:string)=>readonly import("@apitern/core").PrivateVariable[]; session: MemberSession; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: Pick<UserPluginHost, 'snapshot'> }
 declare const preparedMemberRun: unique symbol;
 export interface MemberPreparationSummary {
   readonly runId:string; readonly location:ExecutionLocation; readonly snapshotId:string; readonly manifestHash:string;
@@ -110,7 +110,7 @@ export type MemberLocalStatus = { runId: string; location: { kind: 'local' }; st
 export interface MemberExecutionClient {
   assets(context: MemberExecutionContext, signal: AbortSignal): Promise<OnlineProjectView>;
   prepare(input: MemberRunInput, signal: AbortSignal): Promise<PreparedMemberRun & { summary: { targetKind: MemberRunInput["target"]["kind"] } }>;
-  prepareStress(inputs: readonly MemberStressInput[], signal: AbortSignal, onProgress?: (progress: import("@apicc/core").StressProgress) => void): Promise<PreparedMemberRun[]>;
+  prepareStress(inputs: readonly MemberStressInput[], signal: AbortSignal, onProgress?: (progress: import("@apitern/core").StressProgress) => void): Promise<PreparedMemberRun[]>;
   startStressBatch(tickets: readonly PreparedMemberRun[], intentId: string, signal: AbortSignal): Promise<OnlineJob[]>;
   discardPrepared(prepared: PreparedMemberRun): Promise<void>;
   stopOwnedLocalRun(prepared: PreparedMemberRun): Promise<void>;

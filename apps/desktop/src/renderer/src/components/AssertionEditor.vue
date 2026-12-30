@@ -4,9 +4,9 @@ import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
 import { Input as AInput, Select as ASelect, Button as AButton } from "ant-design-vue";
 import { DeleteOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-vue";
-import { builtinAssertDescriptors } from "@apicc/core/schema";
-import { compileRegex } from "@apicc/core/assert/regex";
-import type { Assertion } from "@apicc/core";
+import { builtinAssertDescriptors } from "@apitern/core/schema";
+import { compileRegex } from "@apitern/core/assert/regex";
+import type { Assertion } from "@apitern/core";
 import type { AssertionOperatorDTO } from "../../../shared/testing.js";
 import { useCaseJsonDrafts, type CaseJsonOwner } from "../stores/caseJsonDrafts.js";
 

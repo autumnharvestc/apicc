@@ -1,11 +1,11 @@
 import { toStressTrial } from "../../../shared/stressTrial.js";
 import { archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { createPinia, defineStore } from "pinia";
-import type { StressThresholds } from "@apicc/core";
+import type { StressThresholds } from "@apitern/core";
 import type { StressPreflightResult } from "../../../shared/types.js";
-import type { SavedStressPlan, StressPlan, StressTarget, StressComparison, StressReportV2 } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import type { SavedStressPlan, StressPlan, StressTarget, StressComparison, StressReportV2 } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import { stressTargetIdentity, type ApiccApi, type DesktopStressReport, type StressRunInput, type StressProgressDTO, type StressRunSummaryDTO } from "../../../shared/types.js";
 import { apiSessionKey, projectSessionKey } from "./localIdentity.js";

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive, ref, watch, computed, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { SyncSourceSchema, type SyncSource } from '@apicc/core/sync/shared';
-import { SyncNetworkCredentialSchema } from '@apicc/execution/contract';
+import { SyncSourceSchema, type SyncSource } from '@apitern/core/sync/shared';
+import { SyncNetworkCredentialSchema } from '@apitern/execution/contract';
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from '../../../../shared/credentials.js';
 import type { ApiccApi } from '../../../../shared/types.js';
 import type { SyncScope, SyncMaterialStatus } from '../../../../shared/synchronization.js';

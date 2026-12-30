@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { WorkflowRunResult } from "@apicc/core";
+import type { WorkflowRunResult } from "@apitern/core";
 import type { OnlineWorkflowAnalysis } from "../stores/navigationReports.js";
 export type { OnlineWorkflowAnalysis };
 type ReportFocus = { test?: string; step?: string; index: number };
@@ -12,12 +12,12 @@ import { computed, nextTick, onBeforeUnmount, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Drawer as ADrawer } from "ant-design-vue";
 import { CheckOutlined, ClockCircleOutlined, CloseOutlined, DesktopOutlined, DownOutlined, GlobalOutlined, RightOutlined, UpOutlined, MinusOutlined } from "@ant-design/icons-vue";
-import type { CaseOutcome, EvidenceIdentity, WorkflowTraceEvent } from "@apicc/core";
-import type { AiEvidence } from "@apicc/core";
+import type { CaseOutcome, EvidenceIdentity, WorkflowTraceEvent } from "@apitern/core";
+import type { AiEvidence } from "@apitern/core";
 import { focusReportTarget } from "../ai/evidenceNavigation.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { EvidenceTarget } from "../../../shared/testing.js";
-import { workflowCaseRows } from "@apicc/core/workflow/adapter";
+import { workflowCaseRows } from "@apitern/core/workflow/adapter";
 import { caseEvidenceIdentity } from "../ai/evidenceNavigation.js";
 import { assertionFailure, failureReason, terminalRow, workflowReport, type Step } from "../wf/workflowReport.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";

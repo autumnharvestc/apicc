@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { withSourceServer } from "./fixtures.js";
 import { createSourceHost, type SourceHostOptions, type SourceValidatedContent } from "../../src/source-host/index.js";
-import { SourceReadInputSchema } from "@apicc/core/sync";
+import { SourceReadInputSchema } from "@apitern/core/sync";
 import { createHash } from "node:crypto";
 
 describe("URL source host", () => {

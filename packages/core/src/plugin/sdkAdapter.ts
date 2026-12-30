@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AuthKindV1, CapabilityV1, PluginContributionV1, ProtocolKindV1, ReadonlyJsonValue, ResponseViewV1 } from "@apicc/plugin-sdk";
+import type { AuthKindV1, CapabilityV1, PluginContributionV1, ProtocolKindV1, ReadonlyJsonValue, ResponseViewV1 } from "@apitern/plugin-sdk";
 import type { PluginCatalog } from "./catalog.js";
 import type { PluginRegistry, SdkRegistryResolver } from "./registry.js";
 import type { AssertOperator, AuthProvider, Importer, ProtocolClient, ExecutionResponse } from "./types.js";
@@ -46,7 +46,7 @@ export function prepareSdkContribution(contribution: PluginContributionV1): SdkA
       if (descriptor?.targets) descriptor.targets.forEach(target => ResponseSelectorFields.target.parse(target));
       const value: AssertOperator = { op: id, ...(descriptor ? { descriptor: descriptor as AssertOperator["descriptor"] } : {}), evaluate(actual, expected, context) {
         const result = evaluate(actual === undefined ? undefined : jsonView(actual), expected, freezeDto({ found: context?.found ?? actual !== undefined,
-          ...(context?.options === undefined ? {} : { options: jsonView(context.options) as import("@apicc/plugin-sdk").ReadonlyJsonObject }),
+          ...(context?.options === undefined ? {} : { options: jsonView(context.options) as import("@apitern/plugin-sdk").ReadonlyJsonObject }),
           ...(context?.schema === undefined ? {} : { schema: jsonView(context.schema) }),
           getModel: (modelId: string) => getModelView(context?.assets, modelId) }));
         return assertionResultSchema.parse(result);
@@ -113,7 +113,7 @@ export function prepareSdkContribution(contribution: PluginContributionV1): SdkA
         let count = 0; let closed = false; let violated = false;
         let pending: Promise<ResponseViewV1> | undefined;
         let actual: ExecutionResponse | undefined;
-        const delegate = (input: import("@apicc/plugin-sdk").RequestViewV1): Promise<ResponseViewV1> => {
+        const delegate = (input: import("@apitern/plugin-sdk").RequestViewV1): Promise<ResponseViewV1> => {
           const operation = (async () => {
             if (closed || count !== 0) { violated = true; throw contributionInvalid("SDK protocol must delegate exactly once during execute"); }
             count++;

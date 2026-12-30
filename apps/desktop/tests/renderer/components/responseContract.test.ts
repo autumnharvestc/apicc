@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { reactive, shallowReactive } from "vue";
-import type { ApiAsset, ComponentAsset, DebugResult, InlineResponse, ResponseBinding } from "@apicc/core";
+import type { ApiAsset, ComponentAsset, DebugResult, InlineResponse, ResponseBinding } from "@apitern/core";
 import ResponseEditor from "../../../src/renderer/src/components/ResponseEditor.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { clearAssetControlDrafts, moveAssetControlDrafts, setAssetControlDraft } from "../../../src/renderer/src/stores/assetDrafts.js";

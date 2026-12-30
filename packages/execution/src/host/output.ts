@@ -1,4 +1,4 @@
-import { createExecutionEvidenceCollector, type EvidenceIdentity, type EvidenceLimits, type RunResult, type WorkflowRunResult } from "@apicc/core";
+import { createExecutionEvidenceCollector, type EvidenceIdentity, type EvidenceLimits, type RunResult, type WorkflowRunResult } from "@apitern/core";
 export function createHostOutput(identity: EvidenceIdentity, markers: readonly string[], limits?: EvidenceLimits): {
   collector: ReturnType<typeof createExecutionEvidenceCollector>;
   projectRun(value: RunResult): RunResult;

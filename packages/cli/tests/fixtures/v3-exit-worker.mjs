@@ -1,4 +1,4 @@
-import { serveLocalStressWorker, legacyStressMetricPlan, createExecutionEvidenceCollector } from "@apicc/core";
+import { serveLocalStressWorker, legacyStressMetricPlan, createExecutionEvidenceCollector } from "@apitern/core";
 import { processStressWorkerChannel } from "../../dist/stressWorkerTransport.js";
 const mode = process.argv[2], channel = processStressWorkerChannel();
 const finish = channel.finish.bind(channel);

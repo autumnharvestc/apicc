@@ -1,4 +1,4 @@
-import { createExecutionEvidenceCollector, legacyStressMetricPlan, serveLocalStressWorker } from "@apicc/core";
+import { createExecutionEvidenceCollector, legacyStressMetricPlan, serveLocalStressWorker } from "@apitern/core";
 import { localStressClock } from "../../dist/stressPlanCommand.js";
 import * as transport from "../../dist/stressWorkerTransport.js";
 

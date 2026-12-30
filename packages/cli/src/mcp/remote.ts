@@ -7,8 +7,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, SUPPORTED_PROTOCOL_VERSIONS, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { createMemberExecutionRequest, ExecutionHttpError } from "@apicc/execution/client";
-import { version } from "@apicc/core";
+import { createMemberExecutionRequest, ExecutionHttpError } from "@apitern/execution/client";
+import { version } from "@apitern/core";
 import { z } from "zod";
 import { automationIdentitySchema, automationProfile, type AutomationIdentity } from "./profiles.js";
 import { createMcpSource } from "./source.js";
@@ -56,7 +56,7 @@ function failure(code: string, message: string, callId?: string) {
 }
 function reject(res: ServerResponse, status: number, message: string) {
   if (res.headersSent) { res.end(); return; }
-  if (status===401) res.setHeader("www-authenticate",'Bearer realm="apicc"');
+  if (status===401) res.setHeader("www-authenticate",'Bearer realm="apitern"');
   res.writeHead(status, { "content-type":"application/json", "cache-control":"no-store" });
   res.end(JSON.stringify({ jsonrpc:"2.0", id:null, error:{code: -32000, message} }));
 }
@@ -123,9 +123,9 @@ export function createRemoteMcp(options: RemoteMcpOptions) {
     const scoped=createScopedMcpServer(source,{...permissions,
       onOnlineTicketDiscarded:ticketId=>{prepared.delete(ticketId);},
     });
-    const inner=new Client({name:"apicc-remote",version});
+    const inner=new Client({name:"apitern-remote",version});
     const [left,right]=InMemoryTransport.createLinkedPair();
-    const outer=new Server({name:"apicc-remote",version},{capabilities:{tools:{}}});
+    const outer=new Server({name:"apitern-remote",version},{capabilities:{tools:{}}});
     const id=randomUUID();
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>id,enableJsonResponse:true});
     let closed=false;

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { AiEvidence } from "@apicc/core";
+import type { AiEvidence } from "@apitern/core";
 import { debugEvidence, stressSection } from "../../../src/renderer/src/ai/evidenceNavigation.js";
 const evidence = (kind: string, location: string, value: unknown = null): AiEvidence =>
   ({ purpose: "report-analysis", id: "e", state: "collected", kind, location, value });

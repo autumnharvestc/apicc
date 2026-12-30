@@ -8,7 +8,7 @@ importers:
 
   apps/admin-web:
     dependencies:
-      '@apicc/execution':
+      '@apitern/execution':
         specifier: workspace:*
         version: link:../../packages/execution
       '@ant-design/icons-vue':
@@ -60,10 +60,10 @@ importers:
 
   apps/collaboration-runtime:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@apicc/execution':
+      '@apitern/execution':
         specifier: workspace:*
         version: link:../../packages/execution
       zod:
@@ -82,10 +82,10 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@apicc/execution':
+      '@apitern/execution':
         specifier: workspace:*
         version: link:../../packages/execution
       yaml:
@@ -155,10 +155,10 @@ importers:
 
   apps/runner-agent:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@apicc/execution':
+      '@apitern/execution':
         specifier: workspace:*
         version: link:../../packages/execution
       undici:
@@ -180,7 +180,7 @@ importers:
 
   apps/share-viewer:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../../packages/core
       vue:
@@ -214,13 +214,13 @@ importers:
 
   packages/cli:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../core
-      '@apicc/execution':
+      '@apitern/execution':
         specifier: workspace:*
         version: link:../execution
-      '@apicc/plugin-sdk':
+      '@apitern/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
       '@modelcontextprotocol/sdk':
@@ -257,7 +257,7 @@ importers:
 
   packages/core:
     dependencies:
-      '@apicc/plugin-sdk':
+      '@apitern/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
       '@napi-rs/keyring':
@@ -330,7 +330,7 @@ importers:
 
   packages/execution:
     dependencies:
-      '@apicc/core':
+      '@apitern/core':
         specifier: workspace:*
         version: link:../core
       zod:

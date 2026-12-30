@@ -1,4 +1,4 @@
-import { PublicArtifactDtoSchema } from '@apicc/core/collaboration/shared';
+import { PublicArtifactDtoSchema } from '@apitern/core/collaboration/shared';
 import { safeDocument, safeReport } from '../../../packages/core/tests/collaboration/fixtures.js';
 export const xss = '<script>globalThis.pwned=1</script><img src="https://remote.invalid/x" onerror="alert(1)">';
 export function reportFixture(points = 1) {

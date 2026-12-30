@@ -1,10 +1,11 @@
 {
-  "name": "@apicc/cli",
+  "name": "@apitern/cli",
   "license": "MIT",
   "version": "0.1.1-alpha",
   "type": "module",
   "files": ["dist", "examples/stdio-project.mjs", "LICENSE", "NOTICE"],
   "bin": {
+    "apitern": "./dist/bin.js",
     "apicc": "./dist/bin.js"
   },
   "engines": {
@@ -17,9 +18,9 @@
   },
   "dependencies": {
     "@napi-rs/keyring": "2.1.0",
-    "@apicc/core": "workspace:*",
-    "@apicc/execution": "workspace:*",
-    "@apicc/plugin-sdk": "workspace:*",
+    "@apitern/core": "workspace:*",
+    "@apitern/execution": "workspace:*",
+    "@apitern/plugin-sdk": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "commander": "^15.0.0",
     "yaml": "^2.9.0",

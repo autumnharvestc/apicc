@@ -12,7 +12,7 @@ import type { PluginLoaderOptions, PluginLoadResult, PluginLoadState, PluginRunt
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const version = z.string().refine(validProductVersion);
-const pluginId = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/).refine(id => id !== "apicc" && !id.startsWith("apicc."));
+const pluginId = z.string().regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/).refine(id => !/^(?:apitern|apicc)\./.test(id));
 const config = z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean()]));
 const bindings = z.object({
   protocols: z.object({ http: z.string().optional(), websocket: z.string().optional(), soap: z.string().optional() }).strict(),

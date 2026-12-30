@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan } from "@apicc/core";
+import type { StressPlan } from "@apitern/core";
 import {
   color,
   durationLabel,

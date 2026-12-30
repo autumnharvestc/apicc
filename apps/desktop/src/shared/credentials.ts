@@ -1,5 +1,5 @@
-import type { CredentialErrorCode } from "@apicc/core";
-import { SecretRefSchema } from "@apicc/core/schema";
+import type { CredentialErrorCode } from "@apitern/core";
+import { SecretRefSchema } from "@apitern/core/schema";
 import { z } from "zod";
 import { ProjectLocatorSchema } from "./locations.js";
 

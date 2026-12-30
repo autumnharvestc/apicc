@@ -3,14 +3,14 @@ import {outputSchema} from "../automation/toolResult.js";
 import { scopeFailure, selectedProject, resolveProject,projectReference } from "../automation/scope.js";
 import { selectTarget } from "../automation/catalog.js";
 import { z } from "zod";
-import { DebugInvocationSchema } from "@apicc/core/schema";
-import { ExecutionLocationSchema, RunConfigSchema, TaskTargetSchema } from "@apicc/execution/contract";
+import { DebugInvocationSchema } from "@apitern/core/schema";
+import { ExecutionLocationSchema, RunConfigSchema, TaskTargetSchema } from "@apitern/execution/contract";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpExecutionOutcomeUncertainError, type McpExecutionHost } from "./execution.js";
-import { CredentialError, HttpFileError, NetworkProfileError } from "@apicc/core";
+import { CredentialError, HttpFileError, NetworkProfileError } from "@apitern/core";
 import type { McpSource } from "./source.js";
 import { boundedJson } from "./pagination.js";
-import { ExecutionHttpError } from "@apicc/execution/client";
+import { ExecutionHttpError } from "@apitern/execution/client";
 import { preparationIssue } from "./executionMaterials.js";
 
 // Reuse the saved-target contracts, but never expose free requests, stress or operator permissions.

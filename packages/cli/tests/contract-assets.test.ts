@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CredentialError, createDefaultRegistry, createProjectSnapshot, createNetworkProfileHost, createOAuthProfileHost, fileStorage, type AuthBinding, type HttpRequest, type PluginRegistry, type RunResult, type SecretStore, type Workspace } from "@apicc/core";
+import { CredentialError, createDefaultRegistry, createProjectSnapshot, createNetworkProfileHost, createOAuthProfileHost, fileStorage, type AuthBinding, type HttpRequest, type PluginRegistry, type RunResult, type SecretStore, type Workspace } from "@apitern/core";
 import { createMcpServer } from "../src/mcp/server.js";
 import { prepareExecutionRun, stableCredentialError } from "../src/credentials.js";
 import { formatOAuthActionFailure, runCli as runCliActual, registerLegacyStressWorkerAdapter, type RunCliDeps } from "../src/main.js";
@@ -259,7 +259,7 @@ describe("contract workspace CLI/MCP consumption", () => {
     } finally { process.exitCode = 0; process.chdir(previousCwd); rmSync(fixtureRoot, { recursive: true, force: true }); }
   });
   it("validates workflow run inputs before credentials and cancels through signals with safe partial JSON", async () => {
-    const core = await import("@apicc/core"); const ws = workspace(); const project = ws.groups[0]!.projects[0]!;
+    const core = await import("@apitern/core"); const ws = workspace(); const project = ws.groups[0]!.projects[0]!;
     project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.contract.request.auth = { kind: "bearer", token: { id: "cancel-prepare", policy: "test-auto" } };
     const id = "00000000-0000-4000-8000-000000000096";
     project.workflows = [core.WorkflowSchema.parse({ id, name: "C1", status: "enabled", executionVersion: 2, inputs: { required: { required: true } },
@@ -342,7 +342,7 @@ describe("contract workspace CLI/MCP consumption", () => {
     asset.contract.request.path = "/b1-child";
     asset.contract.request.auth = { kind: "bearer", token: { id: "child-token", policy: "test-auto" } };
     const childId = "00000000-0000-4000-8000-000000000094"; const parentId = "00000000-0000-4000-8000-000000000095";
-    const core = await import("@apicc/core");
+    const core = await import("@apitern/core");
     project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: childId, name: "child", status: "enabled", nodes: [{ id: "request", kind: "request", apiId: deepApiId, caseId }], edges: [] }, core.WorkflowSchema.parse({ id: parentId, name: "parent", status: "enabled", executionVersion: 2, nodes: [{ id: "loop", kind: "loop", workflowId: childId, count: 2, inputs: {}, outputs: {} }], edges: [] })];
     const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-b1-cli-"));
     const initial = await fileStorage.load(fixtureRoot); await fileStorage.save(fixtureRoot, fixtureWorkspace, { expectedRevision: initial.revision, deletions: [] });
@@ -383,7 +383,7 @@ describe("contract workspace CLI/MCP consumption", () => {
       const lines: string[] = []; const projectPath = `groups/${groupA}/projects/${projectId}`;
       const code = await runCli(["test", "preview", suiteId, "--project", projectPath, "--fail-fast"], createDefaultRegistry(), (line) => lines.push(line), { loadPlugins: false, secretStore: store });
       expect(code).toBe(0); expect(credentialReads).toBe(0); expect(observedRequests).toEqual([]);
-      const core = await import("@apicc/core"); const snapshot = createProjectSnapshot(stored.workspace.groups[0]!.projects[0]!);
+      const core = await import("@apitern/core"); const snapshot = createProjectSnapshot(stored.workspace.groups[0]!.projects[0]!);
       const plan = core.resolveSuitePlan(snapshot, suiteId, { failFast: true });
       const data = await core.prepareTestData(snapshot, plan.selections, { workspaceRoot: fixtureRoot });
       expect(JSON.parse(lines[0]!)).toEqual(core.validateSuiteData(plan, data));
@@ -424,7 +424,7 @@ describe("contract workspace CLI/MCP consumption", () => {
     expect(partial).toContain('"expiresAt":1800000123000');
     expect(reauthorization).toContain('"status":"reauthorization_required"');
     expect(reauthorization).toContain("重新授权");
-    expect(reauthorization).toContain("apicc oauth authorize");
+    expect(reauthorization).toContain("apitern oauth authorize");
     expect(reauthorization).not.toContain("桌面端");
     expect(partial).not.toMatch(/access_token|refresh_token|synthetic-client-secret/i);
     expect(reauthorization).not.toMatch(/access_token|refresh_token|synthetic-client-secret/i);

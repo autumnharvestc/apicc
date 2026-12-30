@@ -1,4 +1,4 @@
-import type { presentSyncCandidate, SyncCandidate, SyncPolicyValues } from '@apicc/core/sync/shared';
+import type { presentSyncCandidate, SyncCandidate, SyncPolicyValues } from '@apitern/core/sync/shared';
 type Change = SyncCandidate['changes'][number];
 export function apiRoute(change: Change) {
   const key = change.externalKey;

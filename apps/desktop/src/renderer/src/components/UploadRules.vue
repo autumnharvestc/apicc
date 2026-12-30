@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import {
   BinaryUploadConstraintsSchema, UploadConstraintsSchema, uploadSampleLimits,
   type MultipartEntry, type RequestBody, type UploadConstraints,
-} from "@apicc/core/schema";
+} from "@apitern/core/schema";
 import { useRuleDrafts, type RuleControls, type RuleEvents } from "./bodyRuleDrafts.js";
 
 type Target = Extract<RequestBody, { kind: "binary" }> | Extract<MultipartEntry, { kind: "file" }>;

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import type { ApiRequest, ComponentAsset, ParameterBinding } from "@apicc/core";
-import { ContractProjectSchema } from "@apicc/core/schema";
-import { parseRequestAddress } from "@apicc/core/request/address";
+import type { ApiRequest, ComponentAsset, ParameterBinding } from "@apitern/core";
+import { ContractProjectSchema } from "@apitern/core/schema";
+import { parseRequestAddress } from "@apitern/core/request/address";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 import { previewRequest } from "../../../src/renderer/src/lib/requestPreview.js";
 import RequestPreview from "../../../src/renderer/src/components/RequestPreview.vue";

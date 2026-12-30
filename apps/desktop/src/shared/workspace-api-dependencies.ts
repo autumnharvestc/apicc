@@ -1,5 +1,5 @@
-import { containerDependencies, projectSaveDependencies } from "@apicc/core/collaboration/project-save";
-import type { ApiRequest, ApiTestCase, ContractCollection, ContractFolder, ContractWorkspace } from "@apicc/core";
+import { containerDependencies, projectSaveDependencies } from "@apitern/core/collaboration/project-save";
+import type { ApiRequest, ApiTestCase, ContractCollection, ContractFolder, ContractWorkspace } from "@apitern/core";
 import type { ApiLocator, ProjectLocator } from "./locations.js";
 
 function findProject(workspace: ContractWorkspace, locator: ProjectLocator) {

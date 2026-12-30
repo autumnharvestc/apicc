@@ -1,4 +1,4 @@
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { StressPlanBaseline } from "./types.js";
 
 export function assertStressPlanBaseline(current: StressPlanBaseline | null | undefined, baseline?: StressPlanBaseline) {

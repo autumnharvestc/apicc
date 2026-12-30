@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { MaterialRefSchema } from "@apicc/execution/contract";
+import { MaterialRefSchema } from "@apitern/execution/contract";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
 import CredentialEditor from "../CredentialEditor.vue";

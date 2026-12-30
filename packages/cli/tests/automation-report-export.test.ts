@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createDefaultRegistry, createProjectSnapshot, fileStorage } from "@apicc/core";
+import { createDefaultRegistry, createProjectSnapshot, fileStorage } from "@apitern/core";
 import { scopeFailure } from "../src/automation/scope.js";
 import { runCli } from "../src/main.js";
 import { localReportDirectory, localReportId } from "../src/mcp/reports.js";

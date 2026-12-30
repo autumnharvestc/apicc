@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findProjectApi, redactAiText, type AiContextPreview, type AiResolvedInvocation, type AiBusinessResult, type runAiAssistance } from "@apicc/core";
+import { findProjectApi, redactAiText, type AiContextPreview, type AiResolvedInvocation, type AiBusinessResult, type runAiAssistance } from "@apitern/core";
 import type { CapturedAiSource } from "./sources.js";
 import { generationCatalog, GenerationWire, checkRows, type GenerationCatalog, type GenerationTask, type GenerationResult } from "../../shared/ai/generation.js";
 
@@ -39,7 +39,7 @@ export function prepareGeneration(context:CapturedAiSource, task:GenerationTask,
   const contract=context.currentDraft?.contract??findProjectApi(context.snapshot.project,context.business.target.apiId)?.api.contract;
   if(!contract)throw new Error("ai-generation-source");
   const dataset=task.kind==="bind"?context.snapshot.project.datasets?.find(d=>d.id===task.datasetId):undefined;
-  const info=generationCatalog(contract as import("@apicc/core").ApiContract,task,excludeFields,dataset as import("@apicc/core").DatasetAsset|undefined,resolved.budgets.candidateCount);
+  const info=generationCatalog(contract as import("@apitern/core").ApiContract,task,excludeFields,dataset as import("@apitern/core").DatasetAsset|undefined,resolved.budgets.candidateCount);
   const messages=generationMessages(info);
   const schema=task.kind==='extract'
     ? variableCell.extend({field:z.enum(info.fields.map(f=>f.id))})

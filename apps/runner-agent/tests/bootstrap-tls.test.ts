@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootstrapAgent } from "../src/bootstrap.js";
-import { defaultAgentConfig } from "@apicc/execution/contract";
+import { defaultAgentConfig } from "@apitern/execution/contract";
 
 it.each(["2", undefined])("does not poll or upload when registration reports another or absent agent ID (%s)",async agentId=>{
   const root=await mkdtemp(join(tmpdir(),"apicc-runtime-id-")),tokenFile=join(root,"token");

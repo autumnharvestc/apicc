@@ -1,4 +1,4 @@
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import type { ProjectLocator } from "../../../shared/locations.js";
 
 export const consoleRunLimit = 20;

@@ -1,8 +1,8 @@
-import type { ApiRequest, ContractProject, ParameterBinding, ParameterLocation } from "@apicc/core";
-import { resolveExecutionEnvironment } from "@apicc/core/domain/execution-selection";
-import { effectiveAuth, parameterLayers, pathPrefixes, type ContainerSettings } from "@apicc/core/schema";
-import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
-import { normalizeResolvedBaseUrl, renderQueryValue, validateRequestAddress } from "@apicc/core/request/address";
+import type { ApiRequest, ContractProject, ParameterBinding, ParameterLocation } from "@apitern/core";
+import { resolveExecutionEnvironment } from "@apitern/core/domain/execution-selection";
+import { effectiveAuth, parameterLayers, pathPrefixes, type ContainerSettings } from "@apitern/core/schema";
+import { isCredentialFieldName } from "@apitern/core/import/schema-mapping";
+import { normalizeResolvedBaseUrl, renderQueryValue, validateRequestAddress } from "@apitern/core/request/address";
 
 type Source = "parameter" | "environment" | "collection" | "project" | "dynamic" | "missing" | "cycle";
 type Row = { key:string; scope:Source; name?:string };

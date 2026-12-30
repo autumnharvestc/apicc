@@ -1,4 +1,4 @@
-import {createDebugHistoryOwnerKey,createDebugHistoryStore,defaultDebugHistoryRoot,redactAiText} from "@apicc/core";
+import {createDebugHistoryOwnerKey,createDebugHistoryStore,defaultDebugHistoryRoot,redactAiText} from "@apitern/core";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {realpathSync} from "node:fs";

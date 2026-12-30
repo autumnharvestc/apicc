@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 import {oid, onlineFixture} from "./mcp-online.fixture.js";
 import {createMcpSource} from "../src/mcp/source.js";

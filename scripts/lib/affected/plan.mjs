@@ -8,6 +8,7 @@ import { posix } from 'node:path';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { rules, deploymentTemplates, runnerTemplates } from './rules.mjs';
+import { scopeReview } from './namespace.mjs';
 import { sdkImporterReview } from './importer.mjs';
 import { imageFiles,releaseReviewFiles } from './release-images.mjs';
 export { rules };
@@ -75,11 +76,16 @@ const deployment = new Set(['server/pom.xml', 'deploy/.env.example', 'deploy/doc
 // Project documentation can be read by packaged examples. Keep it in the plan.
 export const documentation = f => /^(?:docs\/|LICENSE$|(?:[^/]+|deploy\/[^/]+\/README|server\/README)\.md$)/i.test(f);
 
-export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], localFailures=[], partial = [], quick = false, allAffected = false,deliveryBaseline}) {
+export function plan({root, files, changes, base, content = {}, reviewedInfrastructure, extra = [], history = {}, ciFailures = [], localFailures=[], partial = [], quick = false, allAffected = false,reviewBatch = false,deliveryBaseline}) {
   const present = new Set(files);
   const importerTests = [sdk+'/tests/contracts.test.ts',cli+'/tests/cli-package.test.ts'];
   const importer = allAffected && !quick && base && importerTests.every(f=>present.has(f)) &&
     sdkImporterReview({root,base,changes,content});
+  const batchReview=reviewBatch && !allAffected && !quick;
+  const scopedTests=[...importerTests,'scripts/tests/package-rename.test.mjs','scripts/tests/release-inventory.test.mjs',
+    cli+'/tests/platform-artifact.test.ts'];
+  const migration=(allAffected||batchReview) && !quick && !importer && scopedTests.every(f=>present.has(f))
+    && scopeReview({root,base,changes,content,files,allAffected});
   const tests = {};
   const quickPriority = new Set();
   const hosts = new Map();
@@ -103,6 +109,10 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
       else gaps.push('测试已删除或改名，需核对替代覆盖 ' + file);
     }
     let hit = isTest(file);
+    if (migration && file===migration.lock) {
+      for (const test of scopedTests) add(test,'工作区改名保留依赖，复核起点 '+migration.source+' ← '+file);
+      hit=true;
+    }
     if (importer && (file === importer.lock || file === importer.manifest)) {
       for (const test of importerTests)
         add(test,'SDK 新增已锁定的 semver@'+importer.version+' 直接依赖 ← '+file);
@@ -193,15 +203,15 @@ export function plan({root, files, changes, base, content = {}, reviewedInfrastr
     if (workspace.length && workspace.every(f => Object.hasOwn(tests, f))) blocked.push('禁止自动运行全工作区测试');
   }
   const infra = changes.filter(f => deployment.has(f) || (infrastructure.test(f) && !skipped.includes(f))).sort();
-  const reviewSet = importer ? [...infra,importer.manifest] : infra;
-  const releaseInputs=allAffected&&!quick&&base ? releaseReviewFiles(root,base,changes,present,content) : new Set();
-  const reviewDigest = allAffected && !quick && base && infra.length && infra.every(f => deployment.has(f) || f===importer?.lock || releaseInputs.has(f)) &&
+  const reviewSet = importer ? [...infra,importer.manifest] : migration ? [...infra,...migration.manifests] : infra;
+  const releaseInputs=(allAffected||batchReview)&&!quick&&base ? releaseReviewFiles(root,base,changes,present,content) : new Set();
+  const reviewDigest = (allAffected||batchReview) && !quick && base && infra.length && infra.every(f => deployment.has(f) || f===importer?.lock || f===migration?.lock || releaseInputs.has(f)) &&
     reviewSet.every(f => present.has(f) && /^[a-f0-9]{64}$/.test(content[f]))
-    ? hash(JSON.stringify([base, reviewSet.map(f => [f, content[f]])])) : undefined;
+    ? hash(JSON.stringify([...(batchReview?['development']:[]),base, reviewSet.map(f => [f, content[f]])])) : undefined;
   const reviewed = !!reviewDigest && reviewedInfrastructure === reviewDigest;
-  if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 -AllAffected -Explain');
+  if (reviewedInfrastructure && !reviewed) blocked.push('基础设施复核摘要无效或不适用，请重新核对 '+(batchReview?'-Base '+base+' -ReviewBatch':'-AllAffected')+' -Explain');
   if (!reviewed) for (const file of infra) blocked.push('基础设施变更需单独评估 ' + file);
-  return { changes, reviewDigest, reviewed, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected, localFailures,
+  return { changes, reviewDigest, reviewed, reviewBatch, modules: [...modules].sort(), tests, skipped, pending, deferredPriorities, gaps, blocked, allAffected, localFailures,
     processTests:processMembers(root,files,Object.keys(tests).filter(f=>workload(f)==='ordinary')) };
 }
 

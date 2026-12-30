@@ -1,7 +1,7 @@
 import { open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ContractProjectSchema, ContractWorkspaceSchema, fileStorage, readStableContractWorkspace } from "@apicc/core";
+import { ContractProjectSchema, ContractWorkspaceSchema, fileStorage, readStableContractWorkspace } from "@apitern/core";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { createSession } from "../../src/main/session.js";
 import { IpcChannel } from "../../src/shared/channels.js";

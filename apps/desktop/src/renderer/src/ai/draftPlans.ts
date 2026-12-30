@@ -1,5 +1,5 @@
-import type { StressPlan, Workflow } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { StressPlan, Workflow } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { placeStep } from "../wf/steps.js";
 import type { WfBindIndex } from "../wf/wfBindings.js";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";

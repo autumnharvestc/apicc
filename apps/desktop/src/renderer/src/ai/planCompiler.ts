@@ -1,5 +1,5 @@
-import type { Workflow, WorkflowNode, StressPlan } from "@apicc/core";
-import { StressPlanSchema, WorkflowSchema, stressScheduleDurationMs } from "@apicc/core/schema";
+import type { Workflow, WorkflowNode, StressPlan } from "@apitern/core";
+import { StressPlanSchema, WorkflowSchema, stressScheduleDurationMs } from "@apitern/core/schema";
 import { WorkflowDraftSchema, StressDraftSchema, PlanLimitsSchema,
   type AiPlanResult, type PlanFact, type PlanLimits, type StressDraft } from "../../../shared/ai/plan.js";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";

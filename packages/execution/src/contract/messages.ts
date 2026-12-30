@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AgentConfigSchema, PolicyConfigSchema, PositiveIntegerSchema, ConfigVersionSchema } from "./config.js";
 import { EntityIdSchema, OpaqueIdSchema, HashSchema, TaskEnvelopeV1Schema, ScriptDispatchShape, ScriptRequirementSchema, checkScriptGrant } from "./task.js";
-import { StressPhaseSchema, StressRequestsSchema, StressCompletenessSchema } from "@apicc/core/schema";
+import { StressPhaseSchema, StressRequestsSchema, StressCompletenessSchema } from "@apitern/core/schema";
 import { StressCompiledBindingSchema,StressProcessObservationSchema } from "./stress.js";
 
 const nonNegative = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);

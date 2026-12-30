@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { createHash } from "node:crypto";
-import { CredentialError, createProjectSnapshot, prepareTestData, testDataSelectionsForRequests, type SecretRef } from "@apicc/core";
+import { CredentialError, createProjectSnapshot, prepareTestData, testDataSelectionsForRequests, type SecretRef } from "@apitern/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { createOnlineProjectSecretStore, prepareRunCredentials, createDeclaredAttachmentReader, withDeclaredInputFiles, selectedUploadInputs, type OnlineMaterialBinding } from "../src/host/credentials.js";
 import { prepareExecution, invokeExecution, createInputBudget } from "../src/host/index.js";

@@ -1,4 +1,4 @@
-import type { AuthKindV1, ProtocolKindV1, ReadonlyJsonObject } from "@apicc/plugin-sdk";
+import type { AuthKindV1, ProtocolKindV1, ReadonlyJsonObject } from "@apitern/plugin-sdk";
 import type { LoadProblem } from "../plugin/types.js";
 import type { PluginCatalog } from "../plugin/catalog.js";
 import type { PluginRegistry } from "../plugin/registry.js";
@@ -19,7 +19,7 @@ export interface PluginContributionSummary {
 }
 export interface PluginLoadEntry {
   source: string; pluginId: string; name: string; version: string; apiVersion: number;
-  engines: { apicc: string }; contributions: PluginContributionSummary;
+  engines: { apitern: string; apicc: string }; contributions: PluginContributionSummary;
   contributionIds: string[];
 }
 export interface PluginLoadResult {

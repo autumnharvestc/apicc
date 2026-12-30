@@ -1,7 +1,7 @@
-import { createProjectAssetContext } from "@apicc/core/assets/context";
-import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
-import { findProjectApi, workflowCalls } from "@apicc/core/workflow/references";
-import type { ApiAsset, ContractFolder, ContractProject, ContractWorkspace, SuiteAsset, Workflow } from "@apicc/core";
+import { createProjectAssetContext } from "@apitern/core/assets/context";
+import { findProjectSaveApi } from "@apitern/core/collaboration/project-save";
+import { findProjectApi, workflowCalls } from "@apitern/core/workflow/references";
+import type { ApiAsset, ContractFolder, ContractProject, ContractWorkspace, SuiteAsset, Workflow } from "@apitern/core";
 import type { ProjectLocator } from "./locations.js";
 import { workspaceRequestDependencies } from "./workspace-api-dependencies.js";
 

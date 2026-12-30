@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { createBuiltinExecutionRegistry, type RunResult } from "@apicc/core";
+import { createBuiltinExecutionRegistry, type RunResult } from "@apitern/core";
 import type { OnlineExecutionContext, SuiteExportSource } from "../../shared/online/execution.js";
 
 interface ExportAccess {

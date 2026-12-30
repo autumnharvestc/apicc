@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import LinkedCaseDialog from "./LinkedCaseDialog.vue";
-import type { ApiAsset, ApiTestCase } from "@apicc/core";
+import type { ApiAsset, ApiTestCase } from "@apitern/core";
 import type { useEditorStore } from "../stores/editor.js";
 import type { useCasesStore } from "../stores/cases.js";
 import { isPersistedCase, type RequestTabDebugState, type useDebugStore } from "../stores/debug.js";

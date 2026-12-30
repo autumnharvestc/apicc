@@ -1,5 +1,5 @@
-import type { StressTarget } from "@apicc/core";
-import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
+import type { StressTarget } from "@apitern/core";
+import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
 import type { TestingAssets, TestingEnvironment } from "../../../shared/testing.js";
 
 export interface StressChoice {

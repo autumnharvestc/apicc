@@ -26,7 +26,7 @@ COPY packages/execution/scripts/ packages/execution/scripts/
 COPY apps/collaboration-runtime/scripts/ apps/collaboration-runtime/scripts/
 COPY server/src/main/resources/collaboration-runtime-boundary.json server/src/main/resources/collaboration-runtime-boundary.json
 COPY server/src/main/resources/sync-input-boundary.json server/src/main/resources/sync-input-boundary.json
-RUN --mount=type=cache,id=apicc-pnpm11,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apicc/collaboration-runtime... install --frozen-lockfile \
+RUN --mount=type=cache,id=apicc-pnpm11,target=/root/.local/share/pnpm/store pnpm --config.verify-deps-before-run=false --filter @apitern/collaboration-runtime... install --frozen-lockfile \
  && pnpm -C packages/plugin-sdk build \
  && pnpm -C packages/core build \
  && pnpm -C packages/execution build \

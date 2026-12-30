@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { cp, realpath, rename, stat, symlink, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { createProjectSnapshot, projectRevisions, fileStorage } from "@apicc/core";
-import { decodeContractWorkspace, defaultSyncPolicyValues } from "@apicc/core/sync";
+import { createProjectSnapshot, projectRevisions, fileStorage } from "@apitern/core";
+import { decodeContractWorkspace, defaultSyncPolicyValues } from "@apitern/core/sync";
 import { deferred, id, withLocalSync } from "./fixtures.js";
 import { createLocalSyncAdmission, openLocalSync } from "../../../src/main/sync/local.js";
 import { createSession } from "../../../src/main/session.js";

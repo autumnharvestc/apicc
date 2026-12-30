@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { RunResult } from "@apicc/core";
+import type { RunResult } from "@apitern/core";
 import { useI18n } from "vue-i18n";
 defineProps<{ scope: NonNullable<RunResult["moduleScope"]> }>();
 const { t } = useI18n();

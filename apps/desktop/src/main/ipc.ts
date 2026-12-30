@@ -1,7 +1,7 @@
 import type { RevisionInput } from "../shared/revisions.js";
 import { automationProposal } from "./automationProposals.js";
 import type { ProposalCommand } from "../shared/automationProposals.js";
-import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import { findProjectSaveApi } from "@apitern/core/collaboration/project-save";
 import { OnlineProjectViewSchema } from "../shared/online/execution.js";
 import { onlineRevision } from "./online/revisions.js";
 import {localAddress,remoteAddress,privateStore,validatePrivateTarget} from "./privateVariables.js";
@@ -14,9 +14,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { createTestingController } from "./testing.js";
 import { createWorkflowController } from "./workflow.js";
 import { stat } from "node:fs/promises";
-import { StressSafetyError, buildImportMergePlan, deduplicateImportDiagnostics, normalizeImportDiagnostics, projectAssetImportDiagnostics, findProjectApi, createProjectSnapshot, buildDocumentProjection, exportOpenapi, renderDocumentHtml, renderDocumentMarkdown, createDebugHistoryOwnerKey, createDebugReplayInvocation, restoreDebugHistoryExchange, renderContractMarkdown, resolveExecutionEnvironment, selectEffectiveCases, getSourceApiRevision, type Importer, type RunResult, type ApiAsset, type Environment, type Workflow, type WorkflowStatus, type DebugHistoryRecord, type DebugInvocation, type DebugHistoryOwnerIdentity, type ContractProject } from "@apicc/core";
-import { WorkspaceStorageError } from "@apicc/core";
-import { ContractProjectSchema } from "@apicc/core/schema";
+import { StressSafetyError, buildImportMergePlan, deduplicateImportDiagnostics, normalizeImportDiagnostics, projectAssetImportDiagnostics, findProjectApi, createProjectSnapshot, buildDocumentProjection, exportOpenapi, renderDocumentHtml, renderDocumentMarkdown, createDebugHistoryOwnerKey, createDebugReplayInvocation, restoreDebugHistoryExchange, renderContractMarkdown, resolveExecutionEnvironment, selectEffectiveCases, getSourceApiRevision, type Importer, type RunResult, type ApiAsset, type Environment, type Workflow, type WorkflowStatus, type DebugHistoryRecord, type DebugInvocation, type DebugHistoryOwnerIdentity, type ContractProject } from "@apitern/core";
+import { WorkspaceStorageError } from "@apitern/core";
+import { ContractProjectSchema } from "@apitern/core/schema";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import { IpcChannel, IpcEvent, type IpcChannelName } from "../shared/channels.js";
@@ -27,14 +27,14 @@ import { LocalWorkspaceError, localWorkspaceFailureChannels, type LocalWorkspace
 import type { ApiLocator, ApiParentLocator, CaseLocator, CollectionLocator, ComponentLocator, EnvironmentLocator, FolderLocator, GroupLocator, ModelLocator, ProjectLocator, WorkflowLocator, WorkspaceLocator } from "../shared/locations.js";
 import { localTreeNodeKey } from "../shared/tree-dto.js";
 import type { OnlineFilesBatchInput, OnlineProjectMappingInput, OnlineWorkspaceOpenInput } from "../shared/online/types.js";
-import type { ApiTestCase, ComponentAsset, DebugFieldState, ModelAsset } from "@apicc/core";
+import type { ApiTestCase, ComponentAsset, DebugFieldState, ModelAsset } from "@apitern/core";
 import { createOnlineSession, type OnlineSession } from "./online/session.js";
 import { createOnlineExecutionHost } from "./online/execution.js";
 import { createCollaborationHost } from './online/collaboration.js';
 import { CollaborationResultSchema, type CollaborationInput } from '../shared/online/collaboration.js';
 import { handleOnlineScheduling } from './online/scheduling.js';
 import { parseOnlineSchedulingResult, type OnlineSchedulingInput } from '../shared/online/scheduling.js';
-import { createSystemSecretStore, defaultCredentialPrivateRoot } from "@apicc/core";
+import { createSystemSecretStore, defaultCredentialPrivateRoot } from "@apitern/core";
 import { OnlineExecutionResultSchema, OnlineLocalResultSchema, type OnlineExecutionInput, type OnlineExecutionContext } from "../shared/online/execution.js";
 import { scanDirFiles, writeFiles } from "./online/migrate.js";
 import type { OnlineClient } from "./online/client.js";
@@ -47,7 +47,7 @@ import { createDesktopDebugHistoryStore } from "./debugHistory.js";
 import { listWorkspaceRuns, readRun, readScopedStressRun, listScopedStressRuns } from "./runs.js";
 import { createStressPlanRepository } from "./stressPlans.js";
 import { preflightStressPlan } from "./stressPreflight.js";
-import { compareStressReports, renderStressHtml } from "@apicc/core";
+import { compareStressReports, renderStressHtml } from "@apitern/core";
 import { createStressController } from "./stress.js";
 import type { createSession } from "./session.js";
 import { toTreeNode } from "./tree.js";
@@ -358,7 +358,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
     return debugHistoryStore;
   }
   const debugHistoryAppender = options.debugHistory
-    ? { append: (result: import("@apicc/core").DebugResult, appendOptions: { ownerKey: string; parentHistoryId?: string }) => requireDebugHistory().append(result, appendOptions) }
+    ? { append: (result: import("@apitern/core").DebugResult, appendOptions: { ownerKey: string; parentHistoryId?: string }) => requireDebugHistory().append(result, appendOptions) }
     : undefined;
   const debug = createDebugController(session, () => pluginsRuntime.registry(), credentials, debugHistoryAppender);
   function taskProjectKey(where: {workspaceId:string;groupId:string;projectId:string}) {
@@ -773,7 +773,7 @@ export function createIpcDeps(options: IpcDepsOptions) {
         return result satisfies IpcResultMap[typeof IpcChannel.ApiSave];
       }
       case IpcChannel.ApiRequestDraftSave: {
-        const [locator, request, expectedRevision, fields] = a as [ApiLocator, import("@apicc/core").ApiRequest, string, DebugFieldState[]];
+        const [locator, request, expectedRevision, fields] = a as [ApiLocator, import("@apitern/core").ApiRequest, string, DebugFieldState[]];
         if (fields.some((field) => field.needsInput)) throw new Error("请先补齐调试恢复字段，再保存请求草稿。");
         const draftWriteContext = session.captureDraftWriteContext();
         const knownCredentialLiterals = await credentials.getKnownCredentialLiterals(locator, request, draftWriteContext);

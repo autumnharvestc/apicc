@@ -6,7 +6,7 @@ import type { ApiccApi } from '../../../src/shared/types.js';
 import { scheduleContext as context, scheduleOptions, scheduleView, schedulePreparation } from '../../helpers/scheduling.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { NotificationPageSchema } from '@apicc/execution/contract';
+import { NotificationPageSchema } from '@apitern/execution/contract';
 const other = { ...context, ownerId: '8', scope: { ...context.scope, projectId: '44' } };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 it('does not save prepared attachment versions without an explicit review', async () => {

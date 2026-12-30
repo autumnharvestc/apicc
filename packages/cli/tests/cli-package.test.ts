@@ -38,7 +38,7 @@ function pinRuntime(lock: Lockfile, roots: string[]) {
   }
   for (const root of roots) {
     for (const [name, { version }] of Object.entries(lock.importers["packages/" + root].dependencies)) {
-      if (!version.startsWith("link:")) pin("@apicc/" + root, name, version);
+      if (!version.startsWith("link:")) pin("@apitern/" + root, name, version);
     }
   }
   return overrides;
@@ -55,7 +55,7 @@ it("keeps parent-specific transitive and optional versions, including peer-quali
     packages: {},
   };
   expect(pinRuntime(lock, ["cli"])).toEqual({
-    "@apicc/cli>a": "1.0.0", "a@1.0.0>b": "2.0.0",
+    "@apitern/cli>a": "1.0.0", "a@1.0.0>b": "2.0.0",
     "a@1.0.0>shared": "1.0.0", "b@2.0.0>shared": "2.0.0",
   });
   delete lock.snapshots["shared@2.0.0"];
@@ -98,7 +98,7 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     for (const name of roots) {
       const source = fileURLToPath(new URL("../../" + name + "/", import.meta.url));
       const info = JSON.parse(readFileSync(join(source, "package.json"), "utf8"));
-      const file = "apicc-" + name + "-" + info.version + ".tgz";
+      const file = "apitern-" + name + "-" + info.version + ".tgz";
       const candidate=name==="execution"?process.env.APICC_EXECUTION_CANDIDATE:undefined;
       if(candidate){
         expect(isAbsolute(candidate)).toBe(true);
@@ -129,7 +129,7 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
       dependencies[info.name] = "file:./" + file;
     }
     const sdkArchive = run(process.execPath, [fileURLToPath(new URL("../scripts/pack-platform.mjs", import.meta.url)), cwd]).trim();
-    dependencies["@apicc/platform-sdk"] = "file:./" + sdkArchive.slice(cwd.length + 1);
+    dependencies["@apitern/platform-sdk"] = "file:./" + sdkArchive.slice(cwd.length + 1);
     dependencies["@modelcontextprotocol/sdk"] = JSON.parse(readFileSync(
       fileURLToPath(new URL("../node_modules/@modelcontextprotocol/sdk/package.json", import.meta.url)), "utf8")).version;
     writeFileSync(join(cwd, "package.json"), JSON.stringify({ type: "module", private: true, dependencies }));
@@ -142,11 +142,11 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     }
     const installed: Lockfile = parse(readFileSync(join(cwd, "pnpm-lock.yaml"), "utf8"));
     for (const [key, entry] of Object.entries(installed.packages)) {
-      if (key.startsWith("@apicc/")) continue;
+      if (key.startsWith("@apitern/")) continue;
       expect(lock.packages[key]?.resolution.integrity, key).toBeTruthy();
       expect(entry.resolution.integrity, key).toBe(lock.packages[key].resolution.integrity);
     }
-    const bin = join(cwd, "node_modules", "@apicc", "cli", "dist", "bin.js");
+    const bin = join(cwd, "node_modules", "@apitern", "cli", "dist", "bin.js");
     const stdout = execFileSync(process.execPath, [bin, "--no-plugins", "--help"], { cwd, encoding: "utf8", windowsHide: true,
       env: { ...process.env, HOME: cwd, USERPROFILE: cwd, NODE_PATH: "" }, timeout: 30000 });
     expect(stdout).toContain("run-stress-plan");
@@ -154,10 +154,35 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     const standalone = (...args:string[]) => execFileSync(process.execPath, [bin, ...args],
       { cwd, windowsHide:true, encoding:"utf8", timeout:30_000,
         env:{...process.env,HOME:cwd,USERPROFILE:cwd,APPDATA:cwd,LOCALAPPDATA:cwd,NODE_PATH:""} });
-    const manifest = JSON.parse(readFileSync(join(cwd,"node_modules/@apicc/cli/package.json"),"utf8"));
+    const manifest = JSON.parse(readFileSync(join(cwd,"node_modules/@apitern/cli/package.json"),"utf8"));
     expect(standalone("--version").trim()).toBe(manifest.version);
     const diagnostic = JSON.parse(standalone("--output","json","doctor"));
     expect(diagnostic.data).toMatchObject({node:process.versions.node,v8:process.versions.v8});
+    for (const name of ["apitern", "apicc"]) {
+      const invoke = (...args: string[]) => {
+        const command = join("node_modules", ".bin", name);
+        const windows = process.platform === "win32";
+        const result = spawnSync(windows ? "cmd.exe" : join(cwd, command),
+          [...(windows ? ["/d", "/c", command + ".cmd"] : []), "--no-plugins", ...args],
+          { cwd, windowsHide:true, encoding:"utf8", timeout:30_000,
+            env:{...process.env,HOME:cwd,USERPROFILE:cwd,APPDATA:cwd,LOCALAPPDATA:cwd,NODE_PATH:""} });
+        expect(result.error).toBeUndefined();
+        return result;
+      };
+      const version = invoke("--version");
+      expect(version.status).toBe(0);
+      expect(version.stdout.trim()).toBe(manifest.version);
+      const help = invoke("--help");
+      expect(help.status).toBe(0);
+      expect(help.stdout).toMatch(/Usage: apitern .*\s+ApiTern /);
+      const doctor = invoke("--output", "json", "doctor");
+      expect(doctor.status).toBe(0);
+      expect(JSON.parse(doctor.stdout)).toEqual(diagnostic);
+      const error = invoke("--output", "json", "invalid-command");
+      expect(error.status).toBe(2);
+      expect(JSON.parse(error.stdout)).toMatchObject({ exitCode: 2, error: { message: expect.stringContaining("apitern --help") } });
+      expect(error.stderr).toContain("apitern --help");
+    }
     const sync=join(cwd,"installed-source-sync.mjs");
     cpSync(fileURLToPath(new URL("./fixtures/installed-source-sync.mjs",import.meta.url)),sync);
     for(const file of ["synthetic-target-ca.pem","synthetic-target-server.pem","synthetic-target-server.key"])
@@ -172,7 +197,7 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     expect(JSON.parse(receipt)).toMatchObject({platform:process.platform,windowsResource:portable||process.platform==="win32",status:"read",released:1});
     const demo=join(cwd,"author-demo");
     mkdirSync(demo);
-    for (const name of ["package.json","apicc-plugin.json","tsconfig.json","src"])
+    for (const name of ["package.json","apitern-plugin.json","tsconfig.json","src"])
       cpSync(fileURLToPath(new URL("../../../examples/plugin-sdk-v1/"+name,import.meta.url)),join(demo,name),{recursive:true});
     const modules=fileURLToPath(new URL("../node_modules",import.meta.url));
     run(process.execPath,[join(modules,"typescript/bin/tsc"),"-p",demo,"--typeRoots",join(modules,"@types")]);
@@ -180,8 +205,8 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
       import {readFileSync} from 'node:fs';
       import assert from 'node:assert/strict';
       import {plugin} from './author-demo/dist/index.js';
-      import {checkPluginContract} from '@apicc/plugin-sdk/testing';
-      const staticManifest=JSON.parse(readFileSync('author-demo/apicc-plugin.json','utf8'));
+      import {checkPluginContract} from '@apitern/plugin-sdk/testing';
+      const staticManifest=JSON.parse(readFileSync('author-demo/apitern-plugin.json','utf8'));
       const checked=checkPluginContract(plugin,{staticManifest,config:{},hostVersion:${JSON.stringify(manifest.version)}});
       assert.deepEqual(checked.problems,[]);
       assert.equal(checked.contributions.some(item=>item.kind==='reporter'),true);
@@ -193,7 +218,7 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
       return JSON.parse(standalone("plugins","list","--json"));
     };
     expect(inspect([{source:demo}])).toMatchObject({hostVersion:manifest.version,
-      loaded:[{source:demo,pluginId:"local.apicc-plugin-demo",apiVersion:1}],problems:[]});
+      loaded:[{source:demo,pluginId:"local.apitern-plugin-demo",apiVersion:1}],problems:[]});
     expect(inspect([{source:demo,enabled:false}])).toMatchObject({loaded:[],disabled:[{source:demo}]});
     expect(inspect([])).toMatchObject({loaded:[],disabled:[],problems:[]});
     const example = join(cwd, "stdio-project.mjs");
@@ -203,6 +228,7 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     writeFileSync(receiptServer,`
       import {createInterface} from "node:readline";
       import {appendFileSync} from "node:fs";
+      if (process.env.APITERN_AUTOMATION_GATEWAY || process.env.APICC_AUTOMATION_GATEWAY) process.exit(41);
       for await (const line of createInterface({input:process.stdin})) {
         const {id,method,params}=JSON.parse(line);
         if(id===undefined)continue;
@@ -227,7 +253,8 @@ it("Q01-6 installs the five real tarballs offline and starts the CLI outside the
     `);
     for (const [mode,exit] of Object.entries({passed:0,failed:1,cancelled:1,expired:2,missing:2,incomplete:2,unknown:2,timeout:2})) {
       const result=spawnSync(process.execPath,[example,"--cli",receiptServer,"--workspace",cwd,
-        "--project","project:"+"a".repeat(43),"--run",mode],{cwd,encoding:"utf8",timeout:15000,windowsHide:true});
+        "--project","project:"+"a".repeat(43),"--run",mode],{cwd,encoding:"utf8",timeout:15000,windowsHide:true,
+          env:{...process.env,APITERN_AUTOMATION_GATEWAY:"synthetic",APICC_AUTOMATION_GATEWAY:"synthetic"}});
       expect(result.status,result.stderr).toBe(exit);
       expect(result.stdout+result.stderr).toContain(mode);
     }

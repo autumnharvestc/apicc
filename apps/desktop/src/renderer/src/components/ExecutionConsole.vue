@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { CopyOutlined, SearchOutlined } from "@ant-design/icons-vue";
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import type { ConsoleRun } from "../execution/consoleRun.js";
 import { recordTime } from "../execution/recordMessages.js";
 

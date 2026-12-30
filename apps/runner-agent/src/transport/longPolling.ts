@@ -1,5 +1,5 @@
-import { AgentMessageV1Schema, ControlExchangeSchema, MessageAcknowledgementSchema, TaskDeliveryV1Schema, AgentCommandV1Schema, validateAgentConfig, type AgentConfig, type AgentControlTransport, type ControlExchange, type ControlBatchV1 } from "@apicc/execution/contract";
-import { ExecutionHttpError } from "@apicc/execution/client";
+import { AgentMessageV1Schema, ControlExchangeSchema, MessageAcknowledgementSchema, TaskDeliveryV1Schema, AgentCommandV1Schema, validateAgentConfig, type AgentConfig, type AgentControlTransport, type ControlExchange, type ControlBatchV1 } from "@apitern/execution/contract";
+import { ExecutionHttpError } from "@apitern/execution/client";
 export interface LongPollingOptions { baseUrl: string; token: () => string | Promise<string>; fetch: typeof fetch; config: () => AgentConfig; onInvalidEntry?: (kind: "delivery" | "command", index: number, entry: unknown) => void }
 export function createLongPollingTransport(options: LongPollingOptions): AgentControlTransport & { heartbeat(input: ControlExchange, signal: AbortSignal): ReturnType<AgentControlTransport["exchange"]> } {
   const base = new URL(options.baseUrl);

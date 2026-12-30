@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fileStorage, type ComponentAsset, type ModelAsset, type StorageAdapter } from "@apicc/core";
+import { fileStorage, type ComponentAsset, type ModelAsset, type StorageAdapter } from "@apitern/core";
 import { isProxy, reactive } from "vue";
 import { useAssetsStore } from "../../../src/renderer/src/stores/assets.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";

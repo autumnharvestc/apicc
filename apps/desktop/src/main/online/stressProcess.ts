@@ -1,12 +1,12 @@
 import { fileURLToPath } from 'node:url';
-import { spawnLocalStressWorker, type NativeStressWorkerChannel, type InvocationOutput, type PrepareExecutionInput } from '@apicc/execution/host';
-import type { ProjectAssets,StressProcessObservation } from '@apicc/execution/contract';
-import type { PreparedTestData, PluginRuntimeSnapshotV1, CredentialScope } from '@apicc/core';
+import { spawnLocalStressWorker, type NativeStressWorkerChannel, type InvocationOutput, type PrepareExecutionInput } from '@apitern/execution/host';
+import type { ProjectAssets,StressProcessObservation } from '@apitern/execution/contract';
+import type { PreparedTestData, PluginRuntimeSnapshotV1, CredentialScope } from '@apitern/core';
 import { InvocationOutputSchema, type OnlineExecutionContext, type OnlineExecutionInput } from '../../shared/online/execution.js';
 
 /** Private parent-created wire only. Functions, server tokens and renderer filesystem paths never cross it. */
 export interface DesktopStressConfiguration {
-  privateVariables?: readonly import("@apicc/core").PrivateVariable[];
+  privateVariables?: readonly import("@apitern/core").PrivateVariable[];
   protocolVersion: 1;
   identity: { context: OnlineExecutionContext; runId: string; snapshotId: string; manifestHash: string; coreBuildId: string; scriptApiId: string; runtimeCompatibilityId: string; scriptPlanDigest: string };
   assets: ProjectAssets;

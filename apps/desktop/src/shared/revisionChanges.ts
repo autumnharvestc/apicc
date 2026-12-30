@@ -1,1 +1,1 @@
-export * from "@apicc/execution/client/directory";
+export * from "@apitern/execution/client/directory";

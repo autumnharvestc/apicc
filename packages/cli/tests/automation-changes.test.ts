@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createDefaultRegistry, fileStorage, WorkspaceStorageError } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, WorkspaceStorageError } from "@apitern/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changeOperations } from "../src/automation/changes.js";
 import { perform } from "../src/automation/operations.js";

@@ -2,7 +2,7 @@ import {runFilters} from "../automation/runQuery.js";
 import {outputSchema,textDetail} from "../automation/toolResult.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { contractAiView, prepareAiContext, redactAiText, renderContractMarkdown } from "@apicc/core";
+import { contractAiView, prepareAiContext, redactAiText, renderContractMarkdown } from "@apitern/core";
 import { createHash } from "node:crypto";
 import { readAsset, agentList } from "../automation/assets.js";
 import { accessFailure } from "../automation/accessFailure.js";

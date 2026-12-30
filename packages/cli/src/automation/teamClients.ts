@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {createMemberCollaborationClient,createMemberExecutionRequest,createMemberMaterialsClient,createSchedulingClient,
-  type MemberExecutionContext} from "@apicc/execution/client";
+  type MemberExecutionContext} from "@apitern/execution/client";
 import type {openMcpProfile} from "../mcp/profiles.js";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
 import type {OperationContext} from "./operations.js";

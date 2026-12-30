@@ -1,12 +1,12 @@
 import { cancelRecoveredAgent } from "./onlineSource.js";
 import {runTargetKey} from "../automation/runQuery.js";
 import { checkedInput, selectionFacts } from "../automation/catalog.js";
-import type { ProjectSnapshot, DebugInvocation, NetworkSelection } from "@apicc/core";
-import type { ExecutionLocation, MemberRunInput, MemberPreparationSummary, PreparedMemberRun } from "@apicc/execution/client";
-import { ExecutionHttpError, isFullOnlineJob } from "@apicc/execution/client";
-import type { PreparedExecution, InvocationOutput } from "@apicc/execution/host";
-import type { ExecutionProfile } from "@apicc/execution/contract";
-import { resolveEffectiveConfig } from "@apicc/execution/contract";
+import type { ProjectSnapshot, DebugInvocation, NetworkSelection } from "@apitern/core";
+import type { ExecutionLocation, MemberRunInput, MemberPreparationSummary, PreparedMemberRun } from "@apitern/execution/client";
+import { ExecutionHttpError, isFullOnlineJob } from "@apitern/execution/client";
+import type { PreparedExecution, InvocationOutput } from "@apitern/execution/host";
+import type { ExecutionProfile } from "@apitern/execution/contract";
+import { resolveEffectiveConfig } from "@apitern/execution/contract";
 import type { McpProjectRead, McpSource } from "./source.js";
 import { randomUUID } from "node:crypto";
 import { executionCapabilityFor, type LocalCollectionSnapshot } from "./executionCapabilities.js";

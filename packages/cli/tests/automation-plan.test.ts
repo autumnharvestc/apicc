@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {randomUUID} from "node:crypto";
-import {createDefaultRegistry,StressPlanSchema,WorkflowSchema} from "@apicc/core";
+import {createDefaultRegistry,StressPlanSchema,WorkflowSchema} from "@apitern/core";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 import {catalog} from "../src/automation/catalog.js";
 import {runCli} from "../src/main.js";

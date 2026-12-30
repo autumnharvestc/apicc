@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto} from 'node:crypto';
-import {createProjectSnapshot} from '@apicc/core';
+import {createProjectSnapshot} from '@apitern/core';
 import {OnlineExecutionResultSchema} from '../../../src/shared/online/execution.js';
 import {enableAutoUnmount,flushPromises,mount} from '@vue/test-utils';
-import {ContractWorkspaceSchema, StressPlanSchema, SuiteAssetSchema} from '@apicc/core/schema';
+import {ContractWorkspaceSchema, StressPlanSchema, SuiteAssetSchema} from '@apitern/core/schema';
 import {workspaceFixture} from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import {createMemoryApi} from '../../../src/renderer/src/api/memory.js';
 import {createOnlineStore} from '../../../src/renderer/src/stores/online.js';

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import type { DebugResult, SafeExecutionEvidence } from '@apicc/core';
-import { resolveRequestSettings } from '@apicc/core/schema';
+import type { DebugResult, SafeExecutionEvidence } from '@apitern/core';
+import { resolveRequestSettings } from '@apitern/core/schema';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import ResponseViewer from '../../../src/renderer/src/components/ResponseViewer.vue';
 import CaseEvidencePanel from '../../../src/renderer/src/components/CaseEvidencePanel.vue';

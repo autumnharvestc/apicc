@@ -4,10 +4,10 @@ import {
   buildImportMergePlan, collectionV21Importer, ContractProjectSchema, createProjectSnapshot, normalizeImportDiagnostics,
   openapiImporter, projectAssetImportDiagnostics, redactAiText, sanitizeNodeName, WorkspaceStorageError, type ContractProject,
   type ImportMergeItemDecision,
-} from "@apicc/core";
-import { AssetDeltaSchema } from "@apicc/execution/contract";
-import { ExecutionHttpError } from "@apicc/execution/client";
-import { projectChangeDelta, proposalCandidate } from "@apicc/execution/host";
+} from "@apitern/core";
+import { AssetDeltaSchema } from "@apitern/execution/contract";
+import { ExecutionHttpError } from "@apitern/execution/client";
+import { projectChangeDelta, proposalCandidate } from "@apitern/execution/host";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";
 import { assertWorkspaceUsable, loadWorkspace } from "../workspace.js";
 import { prepareSave } from "./changes.js";

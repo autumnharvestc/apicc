@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createDefaultRegistry, type SecretStore } from "@apicc/core";
+import { createDefaultRegistry, type SecretStore } from "@apitern/core";
 import { runCli } from "../src/main.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { fixedBinding } from "../src/automation/reservations.js";

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { createHash } from "node:crypto";
-import { createProjectSnapshot, createHttpSession, WorkflowSchema, StressPlanSchema, createBuiltinExecutionRegistry, runDebugExecution, collectionScriptRequirements, type DebugInvocation } from "@apicc/core";
+import { createProjectSnapshot, createHttpSession, WorkflowSchema, StressPlanSchema, createBuiltinExecutionRegistry, runDebugExecution, collectionScriptRequirements, type DebugInvocation } from "@apitern/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { prepareExecution, invokeExecution, createExecutionRegistry, type PrepareExecutionInput } from "../src/host/index.js";
 import { resolveEffectiveConfig } from "../src/contract/index.js";

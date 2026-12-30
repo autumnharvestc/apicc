@@ -1,4 +1,4 @@
-import type { SyncCandidate, SyncCandidateView, SyncFixedDetailRequest, SyncFixedDetail, SyncDecisions, SyncHistoryEntry, SyncPolicyValues, SyncReceipt, SyncSource, SourceMaterialLease, SyncStorageLimits, WriteFaultInjector } from "@apicc/core/sync";
+import type { SyncCandidate, SyncCandidateView, SyncFixedDetailRequest, SyncFixedDetail, SyncDecisions, SyncHistoryEntry, SyncPolicyValues, SyncReceipt, SyncSource, SourceMaterialLease, SyncStorageLimits, WriteFaultInjector } from "@apitern/core/sync";
 import type { SourceHostOptions } from "../../source-host/index.js";
 import type { LocalSyncSession } from "./contracts.js";
 

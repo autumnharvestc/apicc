@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mount, enableAutoUnmount, flushPromises } from "@vue/test-utils";
 import { reactive } from "vue";
-import type { SchemaNode, ModelAsset } from "@apicc/core/schema";
+import type { SchemaNode, ModelAsset } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import JsonBodyValues from "../../../src/renderer/src/components/JsonBodyValues.vue";
 import TextRules from "../../../src/renderer/src/components/TextRules.vue";

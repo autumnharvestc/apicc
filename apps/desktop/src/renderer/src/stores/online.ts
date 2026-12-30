@@ -5,10 +5,10 @@ import { watch } from 'vue';
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 // core 主入口含 native 索引面（better-sqlite3）——渲染层沙箱求值即崩（白屏，2026-09-06 用户报告）。
 // 纯 schema 一律走 ./schema 子路径（依赖闭包仅 zod）。
-import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema, applyEditedContractChoices } from "@apicc/core/schema";
-import { createProjectAssetContext } from "@apicc/core/assets/context";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import type { ApiAsset, ComponentAsset, ContractProject, ModelAsset } from "@apicc/core";
+import { ComponentAssetSchema, ModelAssetSchema, ApiAssetSchema, applyEditedContractChoices } from "@apitern/core/schema";
+import { createProjectAssetContext } from "@apitern/core/assets/context";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import type { ApiAsset, ComponentAsset, ContractProject, ModelAsset } from "@apitern/core";
 import { OnlineBaseUrlSchema, type OnlineRole, type OnlineTreeProject, type OnlineUser, type OnlineVersionConflict, type OnlineWorkspaceSummary } from "../../../shared/online/contract.js";
 import { chunk, planPull, planPush, restoreLocalPaths, toEntityPath, type LocalFileRow, type ProjectDirRef } from "../../../shared/online/migrate.js";
 import type { OnlineGroup } from "../../../shared/online/contract.js";
@@ -72,7 +72,7 @@ function writePersisted(storage: Storage, state: PersistedOnlineServers): void {
 export interface OnlineEditorBuffer extends ProtocolDraftOwner {
   // Tab-only debug inputs. Never send these as part of the shared API definition.
   debugParameters?: Record<string,string>;
-  debugSettings?: import("@apicc/core").RequestSettingsOverride;
+  debugSettings?: import("@apitern/core").RequestSettingsOverride;
   debugDraftId?: string;
   /** Edits made after deleting this path was confirmed. Retain for review, never reuse as an active API. */
   removed?: boolean;

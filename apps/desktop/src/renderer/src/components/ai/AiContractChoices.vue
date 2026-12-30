@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import type { AiSuggestedCase } from "@apicc/core";
+import type { AiSuggestedCase } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 
 const props = defineProps<{ ai: AiStore; row: AiSuggestedCase }>();

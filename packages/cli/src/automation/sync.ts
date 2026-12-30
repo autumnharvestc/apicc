@@ -1,11 +1,11 @@
 import {z} from "zod";
-import {redactAiText} from "@apicc/core";
+import {redactAiText} from "@apitern/core";
 import {hash,SyncSourceSchema,SyncRevisionSchema,SyncHistoryEntrySchema,SyncReceiptSchema,SyncCandidateViewSchema,
-  SyncDecisionsSchema,SyncCronRuleSchema,type SyncSource,type SyncReceipt} from "@apicc/core/sync";
+  SyncDecisionsSchema,SyncCronRuleSchema,type SyncSource,type SyncReceipt} from "@apitern/core/sync";
 import {SyncSourceSaveInputSchema,SyncCheckRequestSchema,SyncCheckAcceptedSchema,SyncCheckStatusSchema,
-  SyncApplicationInputSchema,SyncRollbackRequestSchema} from "@apicc/execution/contract";
-import {SyncBindingImpactSchema,SyncRollbackPreviewSchema} from "@apicc/execution/host/synchronization";
-import {ExecutionHttpError} from "@apicc/execution/client";
+  SyncApplicationInputSchema,SyncRollbackRequestSchema} from "@apitern/execution/contract";
+import {SyncBindingImpactSchema,SyncRollbackPreviewSchema} from "@apitern/execution/host/synchronization";
+import {ExecutionHttpError} from "@apitern/execution/client";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
 import {projectReference} from "./scope.js";
 import {localSync,requireLocalBinding} from "./syncLocal.js";

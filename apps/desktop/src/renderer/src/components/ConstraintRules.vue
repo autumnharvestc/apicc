@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { compileRegex } from "@apicc/core/assert/regex";
-import { numericBounds, type JsonValue, type SchemaNode } from "@apicc/core/schema";
+import { compileRegex } from "@apitern/core/assert/regex";
+import { numericBounds, type JsonValue, type SchemaNode } from "@apitern/core/schema";
 import { bounds, cloneNode, type Bound } from "./schemaTree.js";
 import { typeLabel } from "./fieldConstraints.js";
 

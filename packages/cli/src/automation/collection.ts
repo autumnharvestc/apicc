@@ -1,8 +1,8 @@
 import {createHash} from "node:crypto";
 import {setTimeout as sleep} from "node:timers/promises";
 import {z} from "zod";
-import {prepareTestData,resolveExecutionEnvironment,selectEffectiveCases,TestDataError} from "@apicc/core";
-import {ExecutionLocationSchema} from "@apicc/execution/contract";
+import {prepareTestData,resolveExecutionEnvironment,selectEffectiveCases,TestDataError} from "@apitern/core";
+import {ExecutionLocationSchema} from "@apitern/execution/contract";
 import {createMcpCollectionHost,createMcpExecutionHost,type McpExecutionHost} from "../mcp/execution.js";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";
 import {localRun,localRunList} from "../mcp/retainedRuns.js";

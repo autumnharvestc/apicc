@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { reactive } from "vue";
-import type { RequestBody, SchemaNode } from "@apicc/core/schema";
+import type { RequestBody, SchemaNode } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import GraphqlRules from "../../../src/renderer/src/components/GraphqlRules.vue";
 import XmlRules from "../../../src/renderer/src/components/XmlRules.vue";

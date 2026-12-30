@@ -1,5 +1,5 @@
-import type { StressReportV2 } from "@apicc/core";
-import { StressReportV2Schema } from "@apicc/core/schema";
+import type { StressReportV2 } from "@apitern/core";
+import { StressReportV2Schema } from "@apitern/core/schema";
 import { z } from "zod";
 import { stressDigest } from "./stressCatalog.js";
 

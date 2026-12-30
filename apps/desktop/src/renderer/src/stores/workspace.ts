@@ -1,6 +1,6 @@
 import { createPinia, defineStore } from "pinia";
 import { ref } from "vue";
-import type { ContractWorkspace, LoadProblem, StressTargetPolicy } from "@apicc/core";
+import type { ContractWorkspace, LoadProblem, StressTargetPolicy } from "@apitern/core";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { ApiccApi, OpenResult, WorkspaceRefreshResult } from "../../../shared/types.js";
 import { LocalWorkspaceError, localWorkspaceError, type LocalWorkspaceFailureReason, type WorkspaceObservationResult } from "../../../shared/workspace-refresh.js";

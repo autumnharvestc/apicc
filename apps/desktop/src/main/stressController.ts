@@ -22,13 +22,13 @@ import {
   type StressReport,
   StressPlanSchema, compileStressPlan, bindPreparedStressExecution, createExecutionEvidenceCollector, createPreparedStressHost, createStressRequestGate, createStressAccumulator, runStressPlan,
   type StressClock,
-} from "@apicc/core";
+} from "@apitern/core";
 import { resolveSnapshotEnvironment, findSnapshotApi, workspaceRunsDir, prepareDesktopTestData } from "./executionContext.js";
 import type { DebugCredentialHost, PreparedDesktopExecutionRun } from "./credentialHost.js";
 import { createExecutionOutputBoundary, executionOutputForEvidence, persistExecutionJson } from "./executionOutput.js";
 import { writeStressRunScope } from "./runs.js";
 import type { createSession } from "./session.js";
-import { validStressTrial } from "@apicc/execution/contract";
+import { validStressTrial } from "@apitern/execution/contract";
 import type { StressRunInput, StressRunOutput, LegacyStressRunInput, StressPlanRunInput, AnyStressRunOutput, StressPlanRunOutput, StressStopInput, StressProgressDTO } from "../shared/types.js";
 import { authorizeFixedOrigins, fixedTargets } from "./stressPreflight.js";
 import { stressTargetIdentity } from "../shared/types.js";
@@ -37,7 +37,7 @@ type Session = ReturnType<typeof createSession>;
 export type ManagedProtocolClient = ProtocolClient & { close(): Promise<void> };
 
 export interface StressControllerDeps {
-  readSavedPlan?: (root:string, scope:StressPlanRunInput["projectLocator"], id:string)=>import("@apicc/core").SavedStressPlan | null;
+  readSavedPlan?: (root:string, scope:StressPlanRunInput["projectLocator"], id:string)=>import("@apitern/core").SavedStressPlan | null;
   registry?: () => Promise<PluginRegistry>;
   createManagedClient?: (workerId: number, connectionMode: "pooled" | "fresh") => ManagedProtocolClient;
   createGeneratorCollector?: () => GeneratorMetricsCollector;
@@ -66,14 +66,14 @@ export function createStressControllerWithHost(
   let generation = 0;
   const progress = (runId: string, root: string, projectLocator: StressStopInput["projectLocator"], owner?: object, correlation?: Pick<StressProgressDTO, "invocationId" | "target" | "sourceRoot">) => {
     const capturedGeneration = ++generation; let last = -Infinity, timer: ReturnType<typeof setTimeout> | undefined;
-    let pending: import("@apicc/core").StressProgress | undefined, disposed = false;
+    let pending: import("@apitern/core").StressProgress | undefined, disposed = false;
     const emit = () => {
       timer = undefined; const value = pending; pending = undefined; if (!value) return;
       last = performance.now();
       try { deps.onProgress?.({ ...value, runId, root, projectLocator: { ...projectLocator }, generation: capturedGeneration, ...correlation }, owner); } catch { /* UI transport failure cannot alter execution facts. */ }
     };
     const dispose = () => { disposed = true; if (timer) clearTimeout(timer); timer = undefined; pending = undefined; };
-    return Object.assign((value: import("@apicc/core").StressProgress) => {
+    return Object.assign((value: import("@apitern/core").StressProgress) => {
       if (disposed) return;
       pending = value;
       // Core finished covers resources, but the host still owes persistence and its active slot.

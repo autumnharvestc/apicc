@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { decodeContractProjectFiles, encodeContractProjectFiles, type ContractProject } from "@apicc/core";
-import { applyProjectSave, findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import { decodeContractProjectFiles, encodeContractProjectFiles, type ContractProject } from "@apitern/core";
+import { applyProjectSave, findProjectSaveApi } from "@apitern/core/collaboration/project-save";
 import type { SaveRecovery } from "../saveRecovery.js";
-import { createMemberExecutionRequest, ExecutionHttpError } from "@apicc/execution/client";
-import { ProjectAssetsSchema, type AssetDelta, type ProjectAssets } from "@apicc/execution/contract";
-import { projectAssetsManifestHash } from "@apicc/execution/host";
+import { createMemberExecutionRequest, ExecutionHttpError } from "@apitern/execution/client";
+import { ProjectAssetsSchema, type AssetDelta, type ProjectAssets } from "@apitern/execution/contract";
+import { projectAssetsManifestHash } from "@apitern/execution/host";
 import type { OnlineAssetEditResult, OnlineAssetEditWrite, OnlineAssetSaveRejection, OnlineProjectView } from "../../shared/online/execution.js";
 import { readOnlineProject } from "./projectAssets.js";
 import { deletionReferences } from "./directory.js";

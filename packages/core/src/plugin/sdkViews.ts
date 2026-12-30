@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ReadonlyJsonValue, ReportViewV1, RequestViewV1, ResponseViewV1, StressReportViewV1 } from "@apicc/plugin-sdk";
+import type { ReadonlyJsonValue, ReportViewV1, RequestViewV1, ResponseViewV1, StressReportViewV1 } from "@apitern/plugin-sdk";
 import type { ReadableStressReport } from "../stress/reportV2.js";
 import type { ExecutableRequest, ExecutionResponse, HttpExecuteOptions, ReporterOutputOptions } from "./types.js";
 import type { LocalFileReference } from "../contract/request.js";
@@ -158,7 +158,7 @@ export function reportView(raw: RunResult, output?: ReporterOutputOptions): Read
     rows: { total: result.total, passed: result.passed, failed: result.failed, skipped: result.skipped ?? 0 },
     ...(result.reportingMode ? { logical: { total: units.summary.total, passed: units.summary.passed, failed: units.summary.failed, skipped: units.summary.skipped } } : {}),
     ...(result.requestFacts ? { requestFacts: { started: result.requestFacts.requestStarted, completed: result.requestFacts.requestCompleted, httpExchanges: result.requestFacts.httpExchanges } } : {}),
-    cases: result.cases.map(c => jsonView(c) as import("@apicc/plugin-sdk").ReadonlyJsonObject),
+    cases: result.cases.map(c => jsonView(c) as import("@apitern/plugin-sdk").ReadonlyJsonObject),
     diagnostics: [...(result.warnings ?? []), ...units.diagnostics.map(d => d.error ?? d.status)],
-    details: jsonView({ reportingMode: result.reportingMode, workflowUnits: result.workflowUnits, workflow: result.workflow, suite: result.suite, reportFailure: result.reportFailure }) as import("@apicc/plugin-sdk").ReadonlyJsonObject });
+    details: jsonView({ reportingMode: result.reportingMode, workflowUnits: result.workflowUnits, workflow: result.workflow, suite: result.suite, reportFailure: result.reportFailure }) as import("@apitern/plugin-sdk").ReadonlyJsonObject });
 }

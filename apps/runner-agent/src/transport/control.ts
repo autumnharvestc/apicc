@@ -1,4 +1,4 @@
-import type { AgentControlTransport, ControlExchange, ControlBatchV1 } from "@apicc/execution/contract";
+import type { AgentControlTransport, ControlExchange, ControlBatchV1 } from "@apitern/execution/contract";
 import type { AgentSupervisor } from "../supervisor.js";
 export interface ControlLoopOptions { transport: AgentControlTransport; heartbeat(input: ControlExchange, signal: AbortSignal): Promise<ControlBatchV1>; supervisor: AgentSupervisor; sessionId: string; beforeExchange?(): Promise<void> }
 function wait(ms: number, signal: AbortSignal): Promise<void> { return new Promise(resolve => { if (signal.aborted) { resolve(); return; } const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); }; const timer = setTimeout(finish, ms); signal.addEventListener("abort", finish, { once: true }); }); }

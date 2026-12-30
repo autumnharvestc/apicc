@@ -18,7 +18,7 @@ import { createDesktopDebugHistoryStore } from "./debugHistory.js";
 import { attachQuitGuard } from "./quitGuard.js";
 import { lossyExportDialog } from "./designExportDialog.js";
 import { atomicWriteFile } from "./atomicFile.js";
-import { defaultCredentialPrivateRoot, defaultNetworkPrivateRoot, defaultOAuthPrivateRoot } from "@apicc/core";
+import { defaultCredentialPrivateRoot, defaultNetworkPrivateRoot, defaultOAuthPrivateRoot } from "@apitern/core";
 import { WindowChromeChannel, windowChromeColors, type WindowChromeTheme } from "../shared/window-chrome.js";
 
 // package.json 为 type:module，编译产物是 ESM，须用 import.meta 推导 __dirname。

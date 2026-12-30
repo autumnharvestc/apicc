@@ -4,7 +4,7 @@ import {join,dirname,resolve} from "node:path";
 import {writeFile} from "node:fs/promises";
 import {readFileSync,statSync} from "node:fs";
 import {Command,CommanderError} from "commander";
-import {redactAiText,type PluginRegistry} from "@apicc/core";
+import {redactAiText,type PluginRegistry} from "@apitern/core";
 import {inspectWorkspace} from "./validation.js";
 import {runtimeInfo} from "./capabilities.js";
 import {CliInputError,type CliMachineOutput} from "../machineOutput.js";
@@ -23,6 +23,7 @@ import {operations,closeOperations} from "./registry.js";
 import {workspaceTransfer,workspaceTransferTools} from "./transfer.js";
 import {perform} from "./operations.js";
 import {accessFailure} from "./accessFailure.js";
+import {readSyncOrigins} from "../environment.js";
 
 interface Routing {workspace?:string;onlineProfile?:string;project?:string}
 const routing=new Map<string,keyof Routing>([["--workspace","workspace"],["--online-profile","onlineProfile"],["--project","project"]]);
@@ -49,7 +50,7 @@ function route(argv:string[]) {
 
 const page=(cmd:Command)=>cmd.option("--limit <count>","每页 1–200 项",Number,50).option("--cursor <ref>","上页返回的续读引用");
 const digest=(v:unknown)=>createHash("sha256").update(boundedJson(v,16*1024*1024)).digest("hex");
-type CliDeps={pluginsEnabled?:boolean;debug?:(args:string[],binding:NonNullable<RunCliDeps["debugBinding"]>)=>Promise<number>;pluginSnapshot?:()=>Promise<import("@apicc/core").PluginRuntimeSnapshotV1>;registry:PluginRegistry;log:(text:string)=>void;deps:RunCliDeps;machine?:CliMachineOutput};
+type CliDeps={pluginsEnabled?:boolean;debug?:(args:string[],binding:NonNullable<RunCliDeps["debugBinding"]>)=>Promise<number>;pluginSnapshot?:()=>Promise<import("@apitern/core").PluginRuntimeSnapshotV1>;registry:PluginRegistry;log:(text:string)=>void;deps:RunCliDeps;machine?:CliMachineOutput};
 import {humanOutput} from "./human.js";
 export async function runAutomation(argv:string[],{registry,log,deps,machine,pluginsEnabled,pluginSnapshot,debug}:CliDeps):Promise<number> {
   const life=new AbortController(), signal=life.signal;
@@ -68,6 +69,7 @@ export async function runAutomation(argv:string[],{registry,log,deps,machine,plu
       return 0;
     }
     const {options,args}=route(argv);
+    const syncOrigins=readSyncOrigins(deps.mcpEnv);
     if(options.workspace && args.length===1 && args[0]==="validate"){
       const report=await inspectWorkspace(registry,options.workspace,options.project);
       if(report){
@@ -84,7 +86,7 @@ export async function runAutomation(argv:string[],{registry,log,deps,machine,plu
     const select=options.project?.startsWith("project:")?{projectRef:options.project}:{projectId:options.project};
     const project=()=>selectedProject(s,select,signal);
     const check=(p:McpProjectRead)=>projectReference(s,p);
-    const program=new Command("apicc").description("授权来源内的项目操作").exitOverride().configureOutput({writeOut:log,writeErr:()=>{}});
+    const program=new Command("apitern").description("授权来源内的项目操作").exitOverride().configureOutput({writeOut:log,writeErr:()=>{}});
     page(program.command("projects").command("list")).option("--name <text>").action(async opts=>{
       if(options.project) throw new Error("project-scope-mismatch");
       const rows=(await listProjects(s,signal)).map(row=>({...row,name:redactAiText(row.name)}))
@@ -226,7 +228,7 @@ export async function runAutomation(argv:string[],{registry,log,deps,machine,plu
         permissions:{read:true,run:false,write:allowWrite,stress:false},cli:true,onDispatch:ref=>machine?.started(ref)},op.name,input):
         await perform(op as import("./operations.js").Operation,{source:s,registry,signal,privateRoot,workspace:options.workspace,remote:false,readSecret:deps.secretInput,pluginsEnabled,pluginSnapshot,
         secretStore:deps.secretStore,credentialPrivateRoot:deps.credentialPrivateRoot,
-        networkPrivateRoot:deps.networkPrivateRoot,syncOrigins:(process.env.APICC_SYNC_ORIGINS??"").split(",").map(origin=>origin.trim()).filter(Boolean),
+        networkPrivateRoot:deps.networkPrivateRoot,syncOrigins,
         writeArtifact:opts.outputFile?async(_name,bytes)=>{
           const path=resolve(opts.outputFile!);
           assertCustomDirectory(dirname(path));

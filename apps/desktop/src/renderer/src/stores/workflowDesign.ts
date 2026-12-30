@@ -1,6 +1,6 @@
 import { createPinia, defineStore } from "pinia";
 import { shallowReactive, shallowRef } from "vue";
-import type { JsonValue, Workflow, WorkflowRunResult, WorkflowStatus } from "@apicc/core";
+import type { JsonValue, Workflow, WorkflowRunResult, WorkflowStatus } from "@apitern/core";
 import type { ApiccApi, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import { projectSessionKey } from "./localIdentity.js";

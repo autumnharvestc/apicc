@@ -1,5 +1,5 @@
 import {ref,computed,reactive,toRaw} from 'vue';
-import {SyncPolicySchema,SyncPolicySaveInputSchema,type SyncPolicySaveInput} from '@apicc/execution/contract';
+import {SyncPolicySchema,SyncPolicySaveInputSchema,type SyncPolicySaveInput} from '@apitern/execution/contract';
 import type {AdminClient} from '../api/client.js';
 import {createCollaborationApi,type AccessScope} from '../api/collaboration.js';
 import {createSynchronizationApi,type SyncPolicyView,type SyncPolicyField} from '../api/synchronization.js';

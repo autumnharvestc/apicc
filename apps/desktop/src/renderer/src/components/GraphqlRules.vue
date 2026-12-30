@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { graphqlOperationKey, inferGraphqlVariables, type RequestBody, type SchemaNode } from "@apicc/core/schema";
+import { graphqlOperationKey, inferGraphqlVariables, type RequestBody, type SchemaNode } from "@apitern/core/schema";
 import { useRuleDrafts, type RuleControls, type RuleEvents } from "./bodyRuleDrafts.js";
 import BodyRulesPreview from "./BodyRulesPreview.vue";
 import SchemaEditor from "./SchemaEditor.vue";

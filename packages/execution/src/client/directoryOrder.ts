@@ -1,5 +1,5 @@
-import type { ContractProject, ContractFolder } from "@apicc/core";
-import { isDefaultCollectionId } from "@apicc/core/schema";
+import type { ContractProject, ContractFolder } from "@apitern/core";
+import { isDefaultCollectionId } from "@apitern/core/schema";
 
 // Presentation only. Consumers must never put the sorted arrays back into the execution snapshot.
 export function displayCollections(project: ContractProject) {

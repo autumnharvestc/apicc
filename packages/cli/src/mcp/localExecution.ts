@@ -1,8 +1,8 @@
 import { collectCredentialRefsForRequests, prepareTestData, selectCredentialRequests, testDataSelectionsForRequests,
   collectNetworkDependencies, createFileNetworkProfileStore, defaultNetworkPrivateRoot, readNetworkCertificateFile, prepareCredentialBindings, prepareNetworkRun, CredentialError, HttpFileError, NetworkProfileError,
-  prepareRequestFiles, type PreparedRequestFiles, type PreparedTestData, type CredentialScope, type SecretRef, type SecretStore, type NetworkConfiguration, type NetworkScope, type NetworkSelection, type NetworkTLSSettings } from "@apicc/core";
-import { invokeExecution, prepareExecution, type PreparedExecution } from "@apicc/execution/host";
-import { RunConfigSchema } from "@apicc/execution/contract";
+  prepareRequestFiles, type PreparedRequestFiles, type PreparedTestData, type CredentialScope, type SecretRef, type SecretStore, type NetworkConfiguration, type NetworkScope, type NetworkSelection, type NetworkTLSSettings } from "@apitern/core";
+import { invokeExecution, prepareExecution, type PreparedExecution } from "@apitern/execution/host";
+import { RunConfigSchema } from "@apitern/execution/contract";
 import type { McpLocalExecutionHost } from "./execution.js";
 import { createCredentialHostStore, type CredentialHostOptions } from "../credentials.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";

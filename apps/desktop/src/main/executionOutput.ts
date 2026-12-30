@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { CollectionRunError, CredentialError, StressSafetyError, createCredentialOutputSanitizer, createEvidenceBudget, createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceBudget, type EvidenceIdentity } from "@apicc/core";
+import { CollectionRunError, CredentialError, StressSafetyError, createCredentialOutputSanitizer, createEvidenceBudget, createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceBudget, type EvidenceIdentity } from "@apitern/core";
 
 const credentialMessages: Record<CredentialError["code"], string> = {
   CREDENTIAL_MISSING: "Credential is not available.",
@@ -46,7 +46,7 @@ export function createExecutionOutputBoundary(markers: readonly string[], limits
   return executionOutputForEvidence(createCredentialOutputSanitizer(markers), limits);
 }
 
-export function executionOutputForEvidence(sanitizer: import("@apicc/core").EvidenceOutputBoundary, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}): ExecutionOutputBoundary {
+export function executionOutputForEvidence(sanitizer: import("@apitern/core").EvidenceOutputBoundary, limits: Partial<Omit<EvidenceBudget, "remaining">> = {}): ExecutionOutputBoundary {
   return {
     maxBytes: createEvidenceBudget(limits).reportBytes,
     value<T>(value: T): T {

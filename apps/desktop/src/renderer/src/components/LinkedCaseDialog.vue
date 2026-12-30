@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Modal as AModal, Select as ASelect } from "ant-design-vue";
-import type { ApiRequest, ApiTestCase, HttpRequest, SoapRequest, WebSocketRequest } from "@apicc/core";
+import type { ApiRequest, ApiTestCase, HttpRequest, SoapRequest, WebSocketRequest } from "@apitern/core";
 import { sameDiskValue } from "../stores/diskDrafts.js";
 
 const props = defineProps<{

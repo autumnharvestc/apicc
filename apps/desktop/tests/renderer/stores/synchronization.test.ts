@@ -3,7 +3,7 @@ import { it, expect, vi } from 'vitest';
 import { createSynchronizationStore } from '../../../src/renderer/src/stores/synchronization.js';
 import { candidateView, source, receipt, localScope, onlineScope, scheduleView, policyView, id, deferred } from '../components/sync/fixtures.js';
 import type { SynchronizationInput } from '../../../src/shared/synchronization.js';
-import { defaultSyncPolicyValues, SyncCheckStatusSchema, SyncCheckLookupSchema } from '@apicc/execution/contract';
+import { defaultSyncPolicyValues, SyncCheckStatusSchema, SyncCheckLookupSchema } from '@apitern/execution/contract';
 function fixture(action: (input: SynchronizationInput) => Promise<unknown>, refresh?: () => Promise<void>) {
   const applications: SynchronizationInput[] = [];
   const store = createSynchronizationStore({ synchronization: async input => { if (input.operation === 'apply') applications.push(input); if (input.operation === 'sources') return [source]; if (input.operation === 'activate') return null; return action(input); } }, refresh, null);

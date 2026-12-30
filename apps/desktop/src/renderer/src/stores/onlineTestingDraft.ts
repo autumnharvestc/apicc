@@ -1,4 +1,4 @@
-import type { DatasetAsset, SuiteAsset } from "@apicc/core";
+import type { DatasetAsset, SuiteAsset } from "@apitern/core";
 import { jsonCopy, sameDiskValue as same } from "./diskDrafts.js";
 
 type Asset = DatasetAsset | SuiteAsset;

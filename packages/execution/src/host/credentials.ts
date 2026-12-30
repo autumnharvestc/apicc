@@ -1,12 +1,12 @@
-import { prepareCredentialBindings, collectCredentialRefsForRequests, selectCredentialRequests, CredentialError, type CredentialBindings, type CredentialScope, type SecretStore } from "@apicc/core";
-import { inspectUploadFiles } from "@apicc/core/schema";
+import { prepareCredentialBindings, collectCredentialRefsForRequests, selectCredentialRequests, CredentialError, type CredentialBindings, type CredentialScope, type SecretStore } from "@apitern/core";
+import { inspectUploadFiles } from "@apitern/core/schema";
 import { EntityIdSchema, ServerProjectScopeSchema, ProjectRunMaterialsSchema, ProjectRelativePathSchema, MaterialRefSchema, type MaterialSelection, type ProjectRunMaterials, type ServerProjectScope } from "../contract/index.js";
 import { assertPreparedExecution, type PreparedExecution } from "./prepare.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, statfs, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { collectNetworkDependencies } from "@apicc/core";
+import { collectNetworkDependencies } from "@apitern/core";
 import { AttachmentPreparationError, logicalNetworkPath, type FixedNetworkInputSchema } from "../contract/index.js";
 import type { z } from "zod";
 
@@ -39,7 +39,7 @@ function materialError(error: unknown, ref: string): CredentialError {
 /** A remote-only, read-only SecretStore. It has no access to a desktop fallback. */
 export function createOnlineProjectSecretStore(input: OnlineMaterialBinding, load: MaterialLoader): OnlineProjectSecretStore {
   const binding = fixedBinding(input);
-  const get = async (scope: CredentialScope, ref: import("@apicc/core").SecretRef, expectedVersion?: string) => {
+  const get = async (scope: CredentialScope, ref: import("@apitern/core").SecretRef, expectedVersion?: string) => {
     if (!sameScope(scope, binding.contractScope)) throw new CredentialError("CREDENTIAL_UNAVAILABLE", ref.id);
     if (ref.policy !== "test-auto") throw new CredentialError("CREDENTIAL_POLICY_UNSUPPORTED", ref.id);
     try {
@@ -56,11 +56,11 @@ export function createOnlineProjectSecretStore(input: OnlineMaterialBinding, loa
     } catch (error) { throw materialError(error, ref.id); }
   };
   return Object.freeze({ onlineBinding: binding,
-    async put(_scope: CredentialScope, ref: import("@apicc/core").SecretRef) { throw new CredentialError("CREDENTIAL_SAVE_FAILED", ref.id); },
-    async remove(_scope: CredentialScope, ref: import("@apicc/core").SecretRef) { throw new CredentialError("CREDENTIAL_REMOVE_FAILED", ref.id); },
-    async resolve(scope: CredentialScope, ref: import("@apicc/core").SecretRef, expected?: string) { return (await get(scope, ref, expected)).value; },
-    async version(scope: CredentialScope, ref: import("@apicc/core").SecretRef) { return (await get(scope, ref)).version; },
-    async status(scope: CredentialScope, ref: import("@apicc/core").SecretRef) { try { await get(scope, ref); return "available" as const; } catch (error) { return error instanceof CredentialError && error.code === "CREDENTIAL_MISSING" ? "missing" as const : "unavailable" as const; } },
+    async put(_scope: CredentialScope, ref: import("@apitern/core").SecretRef) { throw new CredentialError("CREDENTIAL_SAVE_FAILED", ref.id); },
+    async remove(_scope: CredentialScope, ref: import("@apitern/core").SecretRef) { throw new CredentialError("CREDENTIAL_REMOVE_FAILED", ref.id); },
+    async resolve(scope: CredentialScope, ref: import("@apitern/core").SecretRef, expected?: string) { return (await get(scope, ref, expected)).value; },
+    async version(scope: CredentialScope, ref: import("@apitern/core").SecretRef) { return (await get(scope, ref)).version; },
+    async status(scope: CredentialScope, ref: import("@apitern/core").SecretRef) { try { await get(scope, ref); return "available" as const; } catch (error) { return error instanceof CredentialError && error.code === "CREDENTIAL_MISSING" ? "missing" as const : "unavailable" as const; } },
   });
 }
 export async function prepareRunCredentials(prepared: PreparedExecution, binding: OnlineMaterialBinding, store: SecretStore): Promise<PreparedRunCredentials> {
@@ -79,7 +79,7 @@ export async function prepareRunCredentials(prepared: PreparedExecution, binding
       const resolved = await prepareCredentialBindings(fixed.contractScope, refs, store, versions);
       if (disposed) throw new CredentialError("CREDENTIAL_UNAVAILABLE", "");
       for (const ref of refs) values.set(ref.id, resolved.resolve(ref));
-      return Object.freeze({ versions, resolve(ref: import("@apicc/core").SecretRef) {
+      return Object.freeze({ versions, resolve(ref: import("@apitern/core").SecretRef) {
         if (disposed || !values.has(ref.id)) throw new CredentialError("CREDENTIAL_MISSING", ref.id);
         if (ref.policy !== "test-auto") throw new CredentialError("CREDENTIAL_POLICY_UNSUPPORTED", ref.id);
         return values.get(ref.id)!;
@@ -139,7 +139,7 @@ export function createInputBudget(
     return bytes;
   }
   function track(store: SecretStore): SecretStore {
-    return Object.freeze({ ...store, async resolve(scope: CredentialScope, ref: import("@apicc/core").SecretRef, expected?: string) {
+    return Object.freeze({ ...store, async resolve(scope: CredentialScope, ref: import("@apitern/core").SecretRef, expected?: string) {
       const value = await store.resolve(scope, ref, expected);
       remember([{ refId: ref.id, value }]);
       return value;

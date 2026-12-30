@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, toRaw, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ComponentAsset, ExampleBinding, JsonValue, ModelAsset, ResponseBinding, ResponseContent } from "@apicc/core";
-import { JsonValueSchema, validateSchemaValue, type SchemaNode } from "@apicc/core/schema";
+import type { ComponentAsset, ExampleBinding, JsonValue, ModelAsset, ResponseBinding, ResponseContent } from "@apitern/core";
+import { JsonValueSchema, validateSchemaValue, type SchemaNode } from "@apitern/core/schema";
 import { contractFailure } from "../contractAssertionText.js";
 import { within, type Drafts, type FieldType } from "./schemaTree.js";
 import { exampleSource, previewExample } from "./responseExamples.js";

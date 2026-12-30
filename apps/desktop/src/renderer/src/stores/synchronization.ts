@@ -1,7 +1,7 @@
 import { shallowReactive } from 'vue';
-import { SyncCandidateViewSchema, SyncFixedDetailSchema, SyncDecisionsSchema, SyncReceiptSchema, SyncSourceSchema, SyncHistoryEntrySchema, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions, type SyncReceipt, type SyncSource, type SyncHistoryEntry } from '@apicc/core/sync/shared';
-import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, SchedulePreviewSchema, syncErrorCodeValues, type SyncCheckStatus, type SyncCheckLookup } from '@apicc/execution/contract';
-import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
+import { SyncCandidateViewSchema, SyncFixedDetailSchema, SyncDecisionsSchema, SyncReceiptSchema, SyncSourceSchema, SyncHistoryEntrySchema, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions, type SyncReceipt, type SyncSource, type SyncHistoryEntry } from '@apitern/core/sync/shared';
+import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, SchedulePreviewSchema, syncErrorCodeValues, type SyncCheckStatus, type SyncCheckLookup } from '@apitern/execution/contract';
+import { ProjectCollaborationAccessSchema } from '@apitern/execution/client/collaboration';
 import { IpcChannel } from '../../../shared/channels.js';
 import { SyncBindingImpactSchema, type BindingAction, type SyncBindingImpact, SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, type SyncRollbackPreview, SyncHostSettingsSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, SyncMaterialStatusSchema, type SynchronizationInput, type SynchronizationPort, type SyncScope, type SyncHostSettings, type SyncScheduleView, type SyncPolicyView, type SyncMaterialStatus } from '../../../shared/synchronization.js';
 import type { z } from 'zod';

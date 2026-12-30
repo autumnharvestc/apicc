@@ -15,7 +15,8 @@ export type ConfigFieldV1 =
   | { type: "enum"; values: readonly string[]; required?: boolean; default?: string };
 export interface PluginManifestV1 {
   manifestVersion: 1; id: string; name: string; version: string; apiVersion: 1;
-  engines: { apicc: string }; entry: string;
+  engines: { apitern: string; apicc?: string } | { apitern?: undefined; apicc: string };
+  entry: string;
   capabilities: readonly CapabilityV1[];
   contributions: readonly { kind: CapabilityV1; id: ContributionIdV1 }[];
   configSchema?: { fields: Readonly<Record<string, ConfigFieldV1>> };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DebugInvocationSchema, JsonValueSchema, StressPlanSchema, SuiteRerunSchema } from "@apicc/core/schema";
+import { DebugInvocationSchema, JsonValueSchema, StressPlanSchema, SuiteRerunSchema } from "@apitern/core/schema";
 import { ConfigVersionSchema } from "./config.js";
 
 export const EntityIdSchema = z.string().regex(/^[1-9]\d*$/).refine(v => /^[1-9]\d*$/.test(v) && BigInt(v) <= 9223372036854775807n, "ID exceeds BIGINT");

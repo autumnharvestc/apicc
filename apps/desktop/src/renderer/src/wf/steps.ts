@@ -1,4 +1,4 @@
-import type { Workflow, WorkflowNode } from "@apicc/core";
+import type { Workflow, WorkflowNode } from "@apitern/core";
 import { applyEdgeAdd, applyNodeAdd } from "./wfCanvas.js";
 
 type Point = { x: number; y: number };

@@ -10,14 +10,14 @@ import type { RequestTab } from "../stores/requestTabs.js";
 const props = defineProps<{
   open: boolean;
   api: ApiccApi;
-  protocol?: import("@apicc/core").ApiRequest["protocol"];
+  protocol?: import("@apitern/core").ApiRequest["protocol"];
   agent?: boolean;
-  overrides?: import("@apicc/core").RequestSettingsOverride;
+  overrides?: import("@apitern/core").RequestSettingsOverride;
   debug?: ReturnType<typeof useDebugStore>;
   editor?: ReturnType<typeof useEditorStore>;
   requestTab?: RequestTab | null;
 }>();
-const emit = defineEmits<{ (event: "update:overrides", value: import("@apicc/core").RequestSettingsOverride): void; (event: "close"): void }>();
+const emit = defineEmits<{ (event: "update:overrides", value: import("@apitern/core").RequestSettingsOverride): void; (event: "close"): void }>();
 const { t, locale } = useI18n();
 const cookies = ref<Awaited<ReturnType<ApiccApi["debugCookiesList"]>>>([]);
 const cookieError = ref("");

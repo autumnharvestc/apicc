@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import { recordedAssertions } from "../contractAssertionText.js";
 
 const props = defineProps<{ outcomes: DebugResult["outcomes"]; failuresOnly?: boolean }>();

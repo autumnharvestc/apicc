@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { StressPlanSchema, WorkflowSchema } from "@apicc/core/schema";
+import { StressPlanSchema, WorkflowSchema } from "@apitern/core/schema";
 import { compilePlan, defaultLimits } from "../../../src/renderer/src/ai/planCompiler.js";
 import type { PlanFact, WorkflowDraft, StressDraft } from "../../../src/shared/ai/plan.js";
 

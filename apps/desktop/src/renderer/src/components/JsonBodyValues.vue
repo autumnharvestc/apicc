@@ -2,8 +2,8 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { inspectJsonFields, jsonChoices, replaceJsonField, type JsonField } from "./jsonFieldInputs.js";
-import type { JsonValue } from "@apicc/core/schema";
-import type { ModelAsset, RequestBody } from "@apicc/core/schema";
+import type { JsonValue } from "@apitern/core/schema";
+import type { ModelAsset, RequestBody } from "@apitern/core/schema";
 
 const props = defineProps<{ body: Extract<RequestBody, { content: string }>; models: ModelAsset[]; readOnly: boolean }>();
 const { locale } = useI18n();

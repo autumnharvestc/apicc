@@ -1,6 +1,6 @@
-import type { ApiAsset, ApiTestCase } from "@apicc/core";
-import { ApiAssetSchema } from "@apicc/core/schema";
-import { sameProjectSaveValue as same } from "@apicc/core/collaboration/project-save";
+import type { ApiAsset, ApiTestCase } from "@apitern/core";
+import { ApiAssetSchema } from "@apitern/core/schema";
+import { sameProjectSaveValue as same } from "@apitern/core/collaboration/project-save";
 import { jsonCopy } from "./diskDrafts.js";
 
 export type FieldChoice = "mine" | "latest";

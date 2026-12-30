@@ -1,4 +1,4 @@
-import { ScheduleViewSchema, ScheduleOptionsSchema, defaultSchedulePolicy, defaultPolicyConfig, defaultAgentConfig, ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
+import { ScheduleViewSchema, ScheduleOptionsSchema, defaultSchedulePolicy, defaultPolicyConfig, defaultAgentConfig, ProjectExecutionAgentsSchema } from '@apitern/execution/contract';
 
 export const scheduleContext = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
 export const workflowId = '00000000-0000-4000-8000-000000000091';

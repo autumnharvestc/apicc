@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { sanitizeNodeName } from "@apicc/core/node-name";
-import { validateRequestAddress } from "@apicc/core/request/address";
-import { ContainerSettingsSchema, OperationSchema, StringRecordSchema, type ContractProject } from "@apicc/core/schema";
+import { sanitizeNodeName } from "@apitern/core/node-name";
+import { validateRequestAddress } from "@apitern/core/request/address";
+import { ContainerSettingsSchema, OperationSchema, StringRecordSchema, type ContractProject } from "@apitern/core/schema";
 import { ProjectLocatorSchema } from "./locations.js";
 import { locateContainer } from "./directoryChange.js";
 

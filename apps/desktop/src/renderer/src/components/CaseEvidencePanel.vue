@@ -3,7 +3,7 @@ import { contractFailure, inconclusive } from "../contractAssertionText.js";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DebugResult, EvidenceIdentity, SafeExecutionEvidence } from "@apicc/core";
+import type { DebugResult, EvidenceIdentity, SafeExecutionEvidence } from "@apitern/core";
 import type { EvidenceTarget } from "../../../shared/testing.js";
 import { addressPreview, evidenceMilliseconds, headerPreview, selectorPreview } from "./evidencePresentation.js";
 

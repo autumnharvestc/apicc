@@ -4,13 +4,21 @@ import {lstat, mkdir, realpath} from "node:fs/promises";
 import {isAbsolute, resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {createRemoteMcp} from "./remote.js";
+import {publicSetting} from "../environment.js";
+import {CliInputError} from "../machineOutput.js";
 
 /** The operator's HTTPS proxy forwards only /mcp and preserves the public Host and Origin. */
 export async function startRemoteMcp(env:Record<string,string|undefined>){
-  const {APICC_MCP_SERVER:server,APICC_MCP_PUBLIC_ORIGIN:publicOrigin,APICC_AUTOMATION_GATEWAY:gateway,
-    APICC_MCP_PRIVATE_ROOT:privateRoot,APICC_MCP_PORT:port="3901"}=env;
+  const server=publicSetting(env,"MCP_SERVER"), publicOrigin=publicSetting(env,"MCP_PUBLIC_ORIGIN");
+  const gateway=publicSetting(env,"AUTOMATION_GATEWAY"), privateRoot=publicSetting(env,"MCP_PRIVATE_ROOT");
+  const port=publicSetting(env,"MCP_PORT")??"3901";
   if(!server||!publicOrigin||!gateway||!privateRoot||!isAbsolute(privateRoot)||!/^\d{1,5}$/.test(port)||Number(port)>65535)
     throw new Error("远程服务配置不完整");
+  // Never send an inherited credential to a server selected under a different prefix.
+  if (!(env.APITERN_MCP_SERVER === server && env.APITERN_AUTOMATION_GATEWAY === gateway) &&
+      !(env.APICC_MCP_SERVER === server && env.APICC_AUTOMATION_GATEWAY === gateway)) {
+    throw new CliInputError("environment_conflict", "远程 MCP 配置冲突，MCP_SERVER 和 AUTOMATION_GATEWAY 须同时使用 APITERN_ 或 APICC_ 前缀。");
+  }
   await mkdir(privateRoot,{recursive:true,mode:0o700});
   const stat=await lstat(privateRoot);
   if(!stat.isDirectory()||stat.isSymbolicLink()||await realpath(privateRoot)!==resolve(privateRoot)||
@@ -39,7 +47,8 @@ export async function startRemoteMcp(env:Record<string,string|undefined>){
 }
 
 export async function runRemoteMcp(){
-  const service=await startRemoteMcp(process.env).catch(()=>{
+  const service=await startRemoteMcp(process.env).catch(error=>{
+    if(error instanceof CliInputError && error.code==="environment_conflict")throw error;
     throw new Error("远程 MCP 无法启动，请核对服务地址、公开源、网关配置、私有目录和监听端口。");
   });
   process.stderr.write("远程 MCP 已监听回环端口 "+service.address.port+"，请通过指定的 HTTPS 入口访问。\n");

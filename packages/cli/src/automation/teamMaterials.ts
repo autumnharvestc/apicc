@@ -1,6 +1,6 @@
 import {z} from "zod";
 import {AttachmentPathsSchema,AttachmentSelectionSchema,AssetVersionSchema,MaterialRefSchema,
-  EntityIdSchema,ProjectRelativePathSchema} from "@apicc/execution/contract";
+  EntityIdSchema,ProjectRelativePathSchema} from "@apitern/execution/contract";
 import type {Operation,OperationContext} from "./operations.js";
 import {team,confirmed,confirmation} from "./teamClients.js";
 

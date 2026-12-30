@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { Socket } from "node:net";
 import { gzipSync, deflateSync, brotliCompressSync } from "node:zlib";
 import { createServer as createTcpServer } from "node:net";
-import { prepareNetworkRun, type PreparedNetworkRun } from "@apicc/core";
-import { SourceReadInputSchema } from "@apicc/core/sync";
+import { prepareNetworkRun, type PreparedNetworkRun } from "@apitern/core";
+import { SourceReadInputSchema } from "@apitern/core/sync";
 import { createSourceHost, type SourceHostOptions, type SourceReadInput, type SourceMaterialLease, type SourceCacheEntry } from "../../src/source-host/index.js";
 
 const cert = (name: string) => readFile(new URL(`../../../core/tests/http/fixtures/network/${name}`, import.meta.url), "utf8");

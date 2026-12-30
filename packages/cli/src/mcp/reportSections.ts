@@ -1,5 +1,5 @@
 import { assertAiReportOwnership, reportingUnits, safeAiValue, type AiReadableReport, type CaseOutcome,
-  type DebugOutcome, type DebugResult, type EvidencePreview, type SafeExecutionEvidence } from "@apicc/core";
+  type DebugOutcome, type DebugResult, type EvidencePreview, type SafeExecutionEvidence } from "@apitern/core";
 import { pageLimit, type createPager } from "./pagination.js";
 import { z } from "zod";
 import type { McpPage, McpReport } from "./source.js";

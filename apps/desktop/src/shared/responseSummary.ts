@@ -1,4 +1,4 @@
-import type { ComponentAsset, ResponseBinding, ResponseDefinition } from "@apicc/core";
+import type { ComponentAsset, ResponseBinding, ResponseDefinition } from "@apitern/core";
 
 export function responseDefinition(binding: ResponseBinding, components: readonly ComponentAsset[]): ResponseDefinition | undefined {
   if (binding.kind === "inline") return binding;

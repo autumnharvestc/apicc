@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { RequestBody } from "@apicc/core";
+import type { RequestBody } from "@apitern/core";
 import { bodyExampleText } from "../lib/requestBody.js";
 type Source = Extract<RequestBody,{kind:"xml"|"json"|"text"}>;
 const props = defineProps<{ body: Source; readOnly: boolean }>();

@@ -1,7 +1,7 @@
 // Test-only entry: same built CLI and real workers; persist only selected fixed diagnostics.
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createDefaultRegistry, StressRunner } from "@apicc/core";
+import { createDefaultRegistry, StressRunner } from "@apitern/core";
 import { runCli } from "../../dist/main.js";
 import { spawnLocalStressWorker } from "../../dist/stressWorkerTransport.js";
 import { createDiagnosticRecorder } from "../helpers/stressDiagnosticTrace.mjs";

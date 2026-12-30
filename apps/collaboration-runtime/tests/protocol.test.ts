@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { CompiledMockPlanSchema, CompileMockInputWireSchema, CompileMockResultSchema, MockEvaluationResultWireSchema, SharedMockPolicySchema, PublicationInputSchema, ProjectionPolicySchema } from "@apicc/core/collaboration/shared";
-import { evaluateMock } from "@apicc/core/collaboration";
-import { ContractProjectSchema } from "@apicc/core/schema";
+import { CompiledMockPlanSchema, CompileMockInputWireSchema, CompileMockResultSchema, MockEvaluationResultWireSchema, SharedMockPolicySchema, PublicationInputSchema, ProjectionPolicySchema } from "@apitern/core/collaboration/shared";
+import { evaluateMock } from "@apitern/core/collaboration";
+import { ContractProjectSchema } from "@apitern/core/schema";
 import { handleOperation } from "../src/handlers.js";
 import { PlanCache } from "../src/cache.js";
 import { digestJson } from "../src/protocol.js";

@@ -1,4 +1,4 @@
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 
 // One case may produce many data rows. Neither the first nor last row represents the run.
 export function debugVerdict({ outcomes = [], run, error, failureKind }: DebugResult) {

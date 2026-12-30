@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { publicationSections } from '@apicc/execution/client/collaboration';
+import { publicationSections } from '@apitern/execution/client/collaboration';
 
 const props = defineProps<{ artifact: Parameters<typeof publicationSections>[0] }>();
 const { t, locale } = useI18n();

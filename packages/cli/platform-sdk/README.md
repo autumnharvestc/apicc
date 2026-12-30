@@ -1,16 +1,16 @@
-# @apicc/platform-sdk
+# @apitern/platform-sdk
 
-Node.js 22.19 或以上。使用已安装的 apicc CLI 或已连接、已授权的 MCP 客户端。包含客户端、可执行示例、声明和许可证，运行时不依赖桌面程序。CLI 和控制服务需支持版本 1 的自动化操作。插件作者另装 `@apicc/plugin-sdk`。
+Node.js 22.19 或以上。使用已安装的 ApiTern CLI 或已连接、已授权的 MCP 客户端。包含客户端、可执行示例、声明和许可证，运行时不依赖桌面程序。CLI 和控制服务需支持版本 1 的自动化操作。插件作者另装 `@apitern/plugin-sdk`。
 
 示例中的接口为“健康检查”，请求为 `GET /health`，用例名可以是“正常响应”。先用 `client.projects()` 选定 `PROJECT_REF`，再在该项目的 `project.list({kind:"case"})` 各页核对模块、接口和用例，取所需 `targetRef` 作为 `CASE_REF`。用例查询的 `name` 匹配用例名，接口名在 `apiName`。下例用小页演示跨页查找，首次运行不设 `APPROVED`，只预览并释放票据。
 
 ```ts
-import { createPlatform, cliTransport, PlatformError } from "@apicc/platform-sdk";
+import { createPlatform, cliTransport, PlatformError } from "@apitern/platform-sdk";
 
 const client = createPlatform(cliTransport({
-  cli: process.env.APICC_CLI_JS!, // 安装目录下的 dist/bin.js 绝对路径
+  cli: process.env.APITERN_CLI_JS!, // 安装目录下的 dist/bin.js 绝对路径
   allowRun: true, // 仅在调用方已启用运行的场景打开
-  workspace: process.env.APICC_WORKSPACE!
+  workspace: process.env.APITERN_WORKSPACE!
 }));
 async function select<T>(
   read: (cursor?: string) => Promise<{items:T[], nextCursor?:string, revision?:string}>,
@@ -55,7 +55,7 @@ if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
 
 ## 在独立项目安装
 
-从已安装依赖的源码根目录运行 `node packages/cli/scripts/pack-platform.mjs <输出目录>`，把生成的 tgz 交给调用方。调用方在自己的 Node 工程运行 `npm install --offline ./apicc-platform-sdk-0.1.1-alpha.tgz`。SDK 不会自动安装 CLI。cliTransport 需要另行安装配套 CLI，mcpTransport 只需调用方提供已经建立连接的 MCP 客户端。两者的项目和运行方法相同。
+从已安装依赖的源码根目录运行 `node packages/cli/scripts/pack-platform.mjs <输出目录>`，把生成的 tgz 交给调用方。调用方在自己的 Node 工程运行 `npm install --offline ./apitern-platform-sdk-0.1.1-alpha.tgz`。SDK 不会自动安装 CLI。cliTransport 需要另行安装配套 CLI，mcpTransport 只需调用方提供已经建立连接的 MCP 客户端。两者的项目和运行方法相同。
 
 ## 版本、授权与恢复
 
@@ -63,7 +63,7 @@ if (process.env.APPROVED === "1" && process.env.INTENT_ID) {
 | --- | --- | --- |
 | 平台 SDK 0.1.1-alpha | Node.js 22.19.0 起，CLI JSON 或 MCP 结构化回执 schemaVersion 1 | 旧版缺少结构化回执会得到 `invalid_receipt` 或 `protocol_version`。升级配套 CLI 或 MCP 宿主，重新列出项目。 |
 | 服务与执行 | 在线通过已连接宿主访问服务，先查询 `capabilities`，再按项目检查代理与运行时 | CLI、服务与代理应使用同一交付版本。旧版只读命令能列资产不代表能执行。切换匹配的运行时并重新预览。 |
-| 插件 | 插件作者另装 `@apicc/plugin-sdk` 0.1.1-alpha，插件 API 主版本 1 | 不匹配时停用插件，回到上一份兼容制品并复查绑定。插件包不能代替平台包。 |
+| 插件 | 插件作者另装 `@apitern/plugin-sdk` 0.1.1-alpha，插件 API 主版本 1 | 不匹配时停用插件，回到上一份兼容制品并复查绑定。插件包不能代替平台包。 |
 
 CLI 传输在创建时固定工作区绝对路径。默认只读，`allowRun` 同时控制准备、发起、取消和丢弃票据。只开 AI、写入或压测权限不会授予普通运行权限。远程 MCP 的能力以服务的项目授权和逐次审批为准。
 
@@ -77,13 +77,13 @@ CLI 传输在创建时固定工作区绝对路径。默认只读，`allowRun` �
 
 ## 增加反例并验证
 
-随包子路径 `@apicc/platform-sdk/negative-suite` 导出 `regression`。它在同一份变更提案中创建一个异常状态码用例和一个引用该用例的新套件。先调用 `client.projects()` 选择唯一项目，再通过 `project.list({kind:"api"})` 核对模块、请求方法、路径并选定一个 `assetRef`。各页都要沿用原查询。CLI 传输须显式启用 `allowWrite` 和 `allowRun`。
+随包子路径 `@apitern/platform-sdk/negative-suite` 导出 `regression`。它在同一份变更提案中创建一个异常状态码用例和一个引用该用例的新套件。先调用 `client.projects()` 选择唯一项目，再通过 `project.list({kind:"api"})` 核对模块、请求方法、路径并选定一个 `assetRef`。各页都要沿用原查询。CLI 传输须显式启用 `allowWrite` 和 `allowRun`。
 
 在授权的隔离项目中，可以用下面的函数验证一个按约定返回 404 的订单地址。调用方传入已选项目、接口引用、本次测试服务地址和两个复核函数。保存提交意图后再调函数。
 
 ```ts
-import type { ProjectClient } from "@apicc/platform-sdk";
-import { regression } from "@apicc/platform-sdk/negative-suite";
+import type { ProjectClient } from "@apitern/platform-sdk";
+import { regression } from "@apitern/platform-sdk/negative-suite";
 
 type Review = Pick<Parameters<typeof regression>[1], "approveChange" | "approveRun">;
 export async function verifyMissingOrder(project: ProjectClient, apiRef: string,

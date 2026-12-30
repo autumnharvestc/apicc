@@ -9,8 +9,8 @@ import {
   ExclamationCircleOutlined,
   InfoCircleOutlined,
 } from "@ant-design/icons-vue";
-import { redactAiText, safeAiValue } from "@apicc/core/ai/contract-view";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { redactAiText, safeAiValue } from "@apitern/core/ai/contract-view";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import DraftConflictReview from "../DraftConflictReview.vue";
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan, StressReportV2 } from "@apicc/core";
+import type { StressPlan, StressReportV2 } from "@apitern/core";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 
 const props = defineProps<{ plan: StressPlan; targets?: StressChoice[]; disabled?: boolean; prefix?: string;

@@ -104,10 +104,24 @@ it("prioritizes explicit profile selection without reading legacy file input", a
 it("uses the complete legacy environment triple before a legacy file", async () => {
   expect(await selectAiCompatibilityInput({ environment: { APICC_AI_BASE_URL: "https://env.test/v1", APICC_AI_API_KEY: "env-secret", APICC_AI_MODEL: "env-model" }, async readLegacyFile() { throw new Error("must not read lower source"); } })).toEqual({ kind: "legacy", source: "environment", configuration: { baseUrl: "https://env.test/v1", apiKey: "env-secret", model: "env-model" } });
 });
+it("keeps an AI key bound to the endpoint configured under its own prefix", async () => {
+  const current = { APITERN_AI_BASE_URL: "https://private.test/v1", APITERN_AI_API_KEY: "private-key", APITERN_AI_MODEL: "private-model" };
+  const legacy = { APICC_AI_BASE_URL: "https://private.test/v1", APICC_AI_API_KEY: "private-key", APICC_AI_MODEL: "private-model" };
+  for (const environment of [current, legacy, { ...current, ...legacy }]) {
+    expect(await selectAiCompatibilityInput({ environment })).toEqual({ kind: "legacy", source: "environment",
+      configuration: { baseUrl: "https://private.test/v1", apiKey: "private-key", model: "private-model" } });
+  }
+  for (const key of Object.keys(legacy)) {
+    await expect(selectAiCompatibilityInput({ environment: { ...current, ...legacy, [key]: "secret-conflict" } }))
+      .rejects.toMatchObject({ code: "conflicting-legacy-configuration", message: expect.not.stringMatching(/secret-conflict|private/) });
+  }
+});
 // Catches a partial environment silently borrowing a key/model from the old file.
 it.each([
   { APICC_AI_BASE_URL: "https://env.test/v1" },
   { APICC_AI_API_KEY: "env-secret", APICC_AI_MODEL: "env-model" },
+  { APITERN_AI_BASE_URL: "https://env.test/v1", APICC_AI_API_KEY: "env-secret", APITERN_AI_MODEL: "env-model" },
+  { APICC_AI_BASE_URL: "https://env.test/v1", APITERN_AI_API_KEY: "env-secret", APICC_AI_MODEL: "env-model" },
 ])("rejects a mixed/partial legacy environment source: %j", async environment => {
   await expect(selectAiCompatibilityInput({ environment, async readLegacyFile() { return { baseUrl: "https://file.test/v1", apiKey: "file-secret", model: "file-model" }; } })).rejects.toMatchObject({ code: "incomplete-legacy-configuration" });
 });

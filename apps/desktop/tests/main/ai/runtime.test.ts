@@ -12,14 +12,14 @@ import { createSession } from "../../../src/main/session.js";
 import { IDS, makeWorkspace, persistWorkspace } from "../helpers/contract-assets.js";
 import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import type { AiPrepareInput } from "../../../src/shared/ai/contract.js";
-import type { RunResult } from "@apicc/core";
-import { createProjectSnapshot, findProjectApi, getSourceApiRevision } from "@apicc/core";
+import type { RunResult } from "@apitern/core";
+import { createProjectSnapshot, findProjectApi, getSourceApiRevision } from "@apitern/core";
 import { planSelection } from "../../../src/shared/ai/plan.js";
 
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";
-import { encodeContractProjectFiles } from "@apicc/core";
+import { encodeContractProjectFiles } from "@apitern/core";
 const directories: string[] = [];
 function directory() { const dir = mkdtempSync(join(tmpdir(), "apicc-t9-runtime-")); directories.push(dir); return dir; }
 afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -28,7 +28,7 @@ const connection = { id: "c", revision: 1, name: "Personal", owner: { kind: "per
 export const selection = { source: { kind: "local" as const, project: { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne } }, editGeneration: 1, business: { purpose: "case-suggestion" as const, target: { collectionId: IDS.collectionOne, folderIds: [], apiId: IDS.sharedApi } } };
 export const validOutput = JSON.stringify({ cases: [{ name: "suggested", scope: "base", parameters: [], assertions: [], preOperations: [], postOperations: [], reason: "contract", evidenceIds: [`contract:${IDS.sharedApi}`] }] });
 export function response(text = validOutput) { return new Response(JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }] }), { status: 200 }); }
-export async function setup(transport?: typeof fetch, onProgress?: (event: import("@apicc/core").AiProgress & { operationId: string }, owner: object) => void) {
+export async function setup(transport?: typeof fetch, onProgress?: (event: import("@apitern/core").AiProgress & { operationId: string }, owner: object) => void) {
   const root = directory(), privateRoot = directory(), session = createSession();
   await persistWorkspace(root, makeWorkspace()); await session.open(root);
   const personal = createDesktopAiPersonal({ privateRoot, storage, platform: "win32" });
@@ -76,7 +76,7 @@ it("rejects a mixed plan and generation request and never dispatches a supersede
   await expect(runtime.prepare({ ...plan, generation }, owner)).rejects.toThrow("ai-generation-purpose");
   const first = await runtime.prepare(plan, owner);
   const api = findProjectApi(session.locateProject(selection.source.project)!.project, IDS.sharedApi)!.api;
-  const copy = structuredClone(api) as import("@apicc/core").ApiAsset;
+  const copy = structuredClone(api) as import("@apitern/core").ApiAsset;
   const sourceApiRevision = getSourceApiRevision(copy);
   const contract = copy.contract;
   if (contract.request.protocol !== "http") throw new Error("requires-http");
@@ -737,7 +737,7 @@ describe("desktop AI runtime", () => {
     const f=await setup(async()=>{
       sent++;
       await promisify(execFile)(process.execPath,["--input-type=module","-e",`
-        import {createAiConfigRepository} from "@apicc/core";
+        import {createAiConfigRepository} from "@apitern/core";
         const store=createAiConfigRepository({privateRoot:process.argv[1]});
         const doc=await store.read();
         doc.bindings=[];

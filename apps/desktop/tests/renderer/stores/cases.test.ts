@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { fileStorage } from "@apicc/core";
+import { fileStorage } from "@apitern/core";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";

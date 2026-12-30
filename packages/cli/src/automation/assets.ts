@@ -1,6 +1,6 @@
-import {projectAiAsset,redactAiText,resolveExecutionEnvironment} from "@apicc/core";
-import {readBuildIdentity} from "@apicc/execution/buildIdentity";
-import {runtimeCompatibilityIdForRuntime} from "@apicc/execution/contract";
+import {projectAiAsset,redactAiText,resolveExecutionEnvironment} from "@apitern/core";
+import {readBuildIdentity} from "@apitern/execution/buildIdentity";
+import {runtimeCompatibilityIdForRuntime} from "@apitern/execution/contract";
 import type {McpSource,McpProjectRead} from "../mcp/source.js";
 import {relations} from "./relations.js";
 import {apis,caseId,catalog,type CatalogFilter} from "./catalog.js";

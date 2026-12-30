@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { createAiConfigRepository, createDefaultAiConfigDocument, createDefaultRegistry, createProjectSnapshot, fileStorage, aiCredentialAudience, type AiConfigDocument, type AiSecretBackend, type Workspace } from "@apicc/core";
+import { createAiConfigRepository, createDefaultAiConfigDocument, createDefaultRegistry, createProjectSnapshot, fileStorage, aiCredentialAudience, type AiConfigDocument, type AiSecretBackend, type Workspace } from "@apitern/core";
 import { runCli, type RunCliDeps } from "../src/main.js";
 import { readLocalAiReports } from "../src/ai/commands.js";
 import { localReportId } from "../src/mcp/reports.js";

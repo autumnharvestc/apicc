@@ -2,8 +2,8 @@
 import { computed, ref, inject, type ComputedRef } from "vue";
 import type { WorkflowPropertyDraft } from "../stores/workflowDesign.js";
 import { useI18n } from "vue-i18n";
-import type { JsonValue, WorkflowNode, WorkflowPredicate, WorkflowValue, WorkflowV2 } from "@apicc/core";
-import { JsonValueSchema, WorkflowPredicateSchema, WorkflowValueSchema } from "@apicc/core/schema";
+import type { JsonValue, WorkflowNode, WorkflowPredicate, WorkflowValue, WorkflowV2 } from "@apitern/core";
+import { JsonValueSchema, WorkflowPredicateSchema, WorkflowValueSchema } from "@apitern/core/schema";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
 
 // Recursive structured editors share one vocabulary and never execute expressions.

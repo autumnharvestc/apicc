@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test } from "vitest";
-import { createDefaultRegistry, memberProtocolScope, protocolMarket } from "@apicc/core";
+import { createDefaultRegistry, memberProtocolScope, protocolMarket } from "@apitern/core";
 import { runCli } from "../src/main.js";
 import { protocolHome } from "../src/protocolHome.js";
 

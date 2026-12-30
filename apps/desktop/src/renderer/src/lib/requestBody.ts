@@ -1,7 +1,7 @@
 import { toRaw } from "vue";
-import { graphqlOperationKey } from "@apicc/core/schema";
-import type { ApiAsset, MultipartEntry } from "@apicc/core";
-import type { ApiRequest } from "@apicc/core";
+import { graphqlOperationKey } from "@apitern/core/schema";
+import type { ApiAsset, MultipartEntry } from "@apitern/core";
+import type { ApiRequest } from "@apitern/core";
 type Body = Extract<ApiRequest,{protocol:"http"}>["body"];
 export const bodyKinds = ["none","json","xml","text","graphql","urlencoded","multipart","binary"] as const;
 

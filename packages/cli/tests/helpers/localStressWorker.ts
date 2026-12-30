@@ -1,4 +1,4 @@
-import { serveLocalStressWorker, type StressWorkerChannel } from "@apicc/core";
+import { serveLocalStressWorker, type StressWorkerChannel } from "@apitern/core";
 import type { RunCliDeps } from "../../src/main.js";
 
 /** Real v3 protocol/host with an in-process private IPC-equivalent boundary. */

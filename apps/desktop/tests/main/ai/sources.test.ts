@@ -8,7 +8,7 @@ import { IDS, makeWorkspace, persistWorkspace } from "../helpers/contract-assets
 import { createOnlineSession } from "../../../src/main/online/session.js";
 import { createOnlineClient } from "../../../src/main/online/client.js";
 import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";
-import { encodeContractProjectFiles, getSourceApiRevision, type ApiAsset } from "@apicc/core";
+import { encodeContractProjectFiles, getSourceApiRevision, type ApiAsset } from "@apitern/core";
 import { createHash } from "node:crypto";
 import { createOnlineProjectAdapter } from "../../../src/renderer/src/stores/onlineProjectAdapter.js";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";

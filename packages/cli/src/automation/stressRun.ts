@@ -1,10 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import type { StressProgress, StressReportV2 } from "@apicc/core";
-import { isFullOnlineJob, OnlineJobSchema, onlineJobScope, type OnlineJob } from "@apicc/execution/client";
+import type { StressProgress, StressReportV2 } from "@apitern/core";
+import { isFullOnlineJob, OnlineJobSchema, onlineJobScope, type OnlineJob } from "@apitern/execution/client";
 import { z } from "zod";
 import { stressDigest } from "./stressCatalog.js";
-import { runNodeStressPlan } from "@apicc/execution/host";
+import { runNodeStressPlan } from "@apitern/execution/host";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";
 import type { McpSource } from "../mcp/source.js";
 import type { OperationContext } from "./operations.js";

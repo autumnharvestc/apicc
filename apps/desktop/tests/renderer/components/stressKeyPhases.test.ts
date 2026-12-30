@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { nextTick, reactive } from "vue";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import {
   prepareTransfer,

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DebugInvocationSchema, StressPlanSchema } from "@apicc/core/schema";
+import { DebugInvocationSchema, StressPlanSchema } from "@apitern/core/schema";
 import { TaskEnvelopeV1Schema, TaskTargetSchema, AssetVersionSchema, AgentMessageV1Schema, AgentCommandV1Schema, ControlBatchV1Schema, DebugSessionHandleSchema, StressReservationSchema, StressExecutionMetadataSchema, validateDispatchBinding, resolveEffectiveConfig, runtimeCompatibilityIdForRuntime } from "../src/contract/index.js";
 import { fingerprintSources } from "../src/buildIdentity.js";
 import { createAgentControlTransport } from "../src/client/index.js";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SubmitJobSchema, ExecutionInputsSchema, executionInputsDigestText, ProjectExecutionAgentsSchema, resolveStressExecutionConfig } from "../src/contract/index.js";
-import { createProjectSnapshot } from "@apicc/core";
+import { createProjectSnapshot } from "@apitern/core";
 import { createContractExecutionProject } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { prepareExecution, executionCapabilities } from "../src/host/index.js";
 

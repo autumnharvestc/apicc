@@ -3,7 +3,7 @@ import { constants, lstatSync, realpathSync } from "node:fs";
 import { copyFile, mkdtemp, rename, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
-import { isStressReportV2, parseStressReport } from "@apicc/core";
+import { isStressReportV2, parseStressReport } from "@apitern/core";
 import type { ArchiveReporterInput, ArchiveReporterResult } from "../../shared/types.js";
 import { readRun } from "../runs.js";
 import { workspaceRunsDir } from "../executionContext.js";

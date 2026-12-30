@@ -1,4 +1,4 @@
-import type {PluginRegistry} from "@apicc/core";
+import type {PluginRegistry} from "@apitern/core";
 import {z} from "zod";
 import type {McpProjectRead, McpSource} from "../mcp/source.js";
 import {selectedProject} from "./scope.js";
@@ -17,7 +17,7 @@ export interface OperationContext {
   localProfile?:string;
   remoteTools?:readonly string[];
   cli?: boolean;
-  secretStore?:import("@apicc/core").SecretStore;
+  secretStore?:import("@apitern/core").SecretStore;
   credentialPrivateRoot?:string;
   networkPrivateRoot?:string;
   syncOrigins?:readonly string[];
@@ -25,7 +25,7 @@ export interface OperationContext {
   writeArtifact?:(name:string,bytes:Uint8Array)=>Promise<void>;
   readSecret?:()=>Promise<string>;
   pluginsEnabled?:boolean;
-  pluginSnapshot?:()=>Promise<import("@apicc/core").PluginRuntimeSnapshotV1>;
+  pluginSnapshot?:()=>Promise<import("@apitern/core").PluginRuntimeSnapshotV1>;
 }
 export interface Operation {
   name: string;

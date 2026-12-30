@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { createOAuthPkceChallenge } from "@apicc/core";
+import { createOAuthPkceChallenge } from "@apitern/core";
 
 export interface BrowserGrantOptions {
   mcpOpenBrowser?: (url: string) => Promise<void>;

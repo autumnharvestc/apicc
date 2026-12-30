@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {SyncPolicySchema,SyncPolicyValuesSchema,SyncRevisionSchema,SyncEffectivePolicySchema,SyncDeploymentLimitsSchema,SyncPolicySaveInputSchema,SyncSourceSchema,SyncCheckLookupSchema,CredentialMetadataSchema} from '@apicc/execution/contract';
+import {SyncPolicySchema,SyncPolicyValuesSchema,SyncRevisionSchema,SyncEffectivePolicySchema,SyncDeploymentLimitsSchema,SyncPolicySaveInputSchema,SyncSourceSchema,SyncCheckLookupSchema,CredentialMetadataSchema} from '@apitern/execution/contract';
 import type {AdminClient} from './client.js';
 import {accessPath,type AccessScope} from './collaboration.js';
 

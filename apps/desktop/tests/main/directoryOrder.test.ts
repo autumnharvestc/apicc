@@ -1,8 +1,8 @@
 import { directoryFocus, directoryPreview, places, checkMoveSources } from "../../src/renderer/src/directoryPreview.js";
 import { directoryEntries } from "../../src/renderer/src/directoryTools.js";
 import { describe, expect, it } from "vitest";
-import { createProjectSnapshot, createDefaultCollectionId } from "@apicc/core";
-import { encodeContractProjectFiles, decodeContractProjectFiles } from "@apicc/core";
+import { createProjectSnapshot, createDefaultCollectionId } from "@apitern/core";
+import { encodeContractProjectFiles, decodeContractProjectFiles } from "@apitern/core";
 import { toTreeNode } from "../../src/main/tree.js";
 import { previewCollectionLaunch } from "../../src/main/collectionLaunch.js";
 import { onlineTreeToDto } from "../../src/shared/online/tree.js";

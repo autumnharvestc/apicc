@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import StressPanel from "../../../src/renderer/src/components/StressPanel.vue";
 import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";

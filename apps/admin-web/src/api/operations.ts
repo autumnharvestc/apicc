@@ -1,9 +1,9 @@
 import {z} from 'zod';
-import {EntityIdSchema,ScheduleHistoryPageSchema,SchedulePageSchema} from '@apicc/execution/contract';
+import {EntityIdSchema,ScheduleHistoryPageSchema,SchedulePageSchema} from '@apitern/execution/contract';
 import {createAgentsApi} from './agents.js';
 import {AdminApiError,AdminProtocolError,type AdminClient} from './client.js';
 import {accessPath,createCollaborationApi} from './collaboration.js';
-import {grantDownloadFacts} from '@apicc/execution/client/collaboration';
+import {grantDownloadFacts} from '@apitern/execution/client/collaboration';
 import {createSynchronizationApi} from './synchronization.js';
 
 const DeliverySchema=z.object({

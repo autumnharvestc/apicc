@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { nextTick, reactive } from "vue";
-import type { StressPlan, StressTarget } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { StressPlan, StressTarget } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import StressPlanConfig from "../../../src/renderer/src/components/StressPlanConfig.vue";
 

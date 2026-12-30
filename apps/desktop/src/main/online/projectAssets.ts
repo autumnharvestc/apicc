@@ -1,5 +1,5 @@
-import { decodeContractProjectFiles, encodeContractProjectFiles, type ContractProject } from "@apicc/core";
-import { ProjectAssetsSchema, type ProjectAssets, type AssetDelta } from "@apicc/execution/contract";
+import { decodeContractProjectFiles, encodeContractProjectFiles, type ContractProject } from "@apitern/core";
+import { ProjectAssetsSchema, type ProjectAssets, type AssetDelta } from "@apitern/execution/contract";
 import type { OnlineExecutionContext, OnlineProjectView } from "../../shared/online/execution.js";
 
 export function assertAssetsScope(assets: ProjectAssets, context: OnlineExecutionContext) {

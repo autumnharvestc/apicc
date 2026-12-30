@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { vi, afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { computeReport } from '@apicc/core';
-import { StressReportV2Schema, StressReportSchema } from '@apicc/core/schema';
+import { computeReport } from '@apitern/core';
+import { StressReportV2Schema, StressReportSchema } from '@apitern/core/schema';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import StressReportView from '../../../src/renderer/src/components/StressReportView.vue';
 import { stressV2Report } from '../../helpers/stressV2.js';

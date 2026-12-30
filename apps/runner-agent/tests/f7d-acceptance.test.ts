@@ -7,7 +7,7 @@ import { until, command } from './server-fixture.js';
 import { createOnlineSession } from '../../desktop/src/main/online/session.js';
 import { createOnlineClient } from '../../desktop/src/main/online/client.js';
 import { prepareOnlineSchedule } from '../../desktop/src/main/online/scheduling.js';
-import { prepareProjectFiles } from '@apicc/execution/host';
+import { prepareProjectFiles } from '@apitern/execution/host';
 import { semanticProject } from './runtime-semantics.mjs';
 
 // Regression targets: mutable snapshot use; duplicate/replayed scheduled Jobs;

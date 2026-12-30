@@ -5,7 +5,7 @@ import { createAgentsStore } from "../../src/stores/agents.js";
 import { createAdminClient } from "../../src/api/client.js";
 import { createAdminI18n } from "../../src/i18n/index.js";
 import AgentsView from "../../src/views/AgentsView.vue";
-import { defaultAgentConfig, defaultDeploymentConfig,defaultPolicyConfig } from "@apicc/execution/contract";
+import { defaultAgentConfig, defaultDeploymentConfig,defaultPolicyConfig } from "@apitern/execution/contract";
 import type { AgentDetail,AgentPatch } from "../../src/api/agents.js";
 enableAutoUnmount(afterEach);
 const node = { id: "1", name: "共享节点", acceptingJobs: true, revoked: false };

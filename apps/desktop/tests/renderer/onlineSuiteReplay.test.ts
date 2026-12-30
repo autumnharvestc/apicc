@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import type {RunResult} from "@apicc/core";
+import type {RunResult} from "@apitern/core";
 import { suiteReplayTarget } from "../../src/renderer/src/execution/onlineSuiteReplay.js";
 
 const locator = { collectionId:"c", folderIds:[], apiId:"api", caseId:"paid", scope:"base" };

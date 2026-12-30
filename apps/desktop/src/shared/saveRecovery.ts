@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { ApiLocatorSchema } from "./locations.js";
-import { OnlineExecutionContextSchema } from "@apicc/execution/client/memberTypes";
-import { PhysicalCaseSchema, ProjectApiTargetSchema } from "@apicc/core/collaboration/project-save";
-import { ApiAssetSchema } from "@apicc/core/schema";
+import { OnlineExecutionContextSchema } from "@apitern/execution/client/memberTypes";
+import { PhysicalCaseSchema, ProjectApiTargetSchema } from "@apitern/core/collaboration/project-save";
+import { ApiAssetSchema } from "@apitern/core/schema";
 
 export const RecoveryScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("local"), root: z.string().min(1), locator: ApiLocatorSchema }).strict(),

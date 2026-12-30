@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MockProjectConfigSchema } from "@apicc/core/schema";
+import { MockProjectConfigSchema } from "@apitern/core/schema";
 import { ProjectLocatorSchema } from "./locations.js";
 
 export const MockRequestLogSchema = z.object({

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { Workflow, StressPlan } from "@apicc/core";
+import type { Workflow, StressPlan } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 import type { ProjectLocator } from "../../../../shared/locations.js";
 import type { AiContextPreviewDto, AiPrepareInput } from "../../../../shared/ai/contract.js";

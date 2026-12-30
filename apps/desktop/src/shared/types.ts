@@ -29,7 +29,7 @@ import type {
   DebugHistoryPage,
   DebugHistoryPreferences,
   DebugHistoryReadResult,
-} from "@apicc/core";
+} from "@apitern/core";
 import type { OnlineExecutionInput, OnlineExecutionResult } from "./online/execution.js";
 import type { CollaborationInput, CollaborationResult } from './online/collaboration.js';
 import type { OnlineSchedulingInput, OnlineSchedulingResult } from './online/scheduling.js';
@@ -51,9 +51,9 @@ import type {
 } from "./locations.js";
 import type { LocalRootTreeNodeDTO, LocalTreeNodeDTO } from "./tree-dto.js";
 import type { TestingApi } from "./testing.js";
-import type { KeyValuePair } from "@apicc/core";
+import type { KeyValuePair } from "@apitern/core";
 import { ProjectLocatorSchema } from "./locations.js";
-import { ContractProjectSchema, CurrentStressReportSchema, StressReportSchema, StressPlanSchema, StressReportV2Schema, SavedStressPlanSchema, StressRequestsSchema, StressCompletenessSchema } from "@apicc/core/schema";
+import { ContractProjectSchema, CurrentStressReportSchema, StressReportSchema, StressPlanSchema, StressReportV2Schema, SavedStressPlanSchema, StressRequestsSchema, StressCompletenessSchema } from "@apitern/core/schema";
 import { z } from "zod";
 import type { CredentialMutationResult, CredentialPutInput, CredentialRefInput, CredentialStatusResult } from "./credentials.js";
 import type {
@@ -88,7 +88,7 @@ type ExactLocator<Locator> = Locator extends object
 export interface CreateApiInput {
   name: string;
   protocol?: "http" | "websocket" | "soap";
-  method?: import("@apicc/core").HttpMethod;
+  method?: import("@apitern/core").HttpMethod;
   baseUrl?: string;
   path?: string;
 }
@@ -129,7 +129,7 @@ export interface ProjectGlobalSettings {
   cookies: KeyValuePair[];
   body: KeyValuePair[];
 }
-import type { AiSuggestedCase } from "@apicc/core";
+import type { AiSuggestedCase } from "@apitern/core";
 import type { AiKeyStatus, AiSaveConfigInput, AiSuggestInput, AiTestConfigInput, AiTestConfigResult } from "./ai/contract.js";
 import type * as PersonalAi from "./ai/contract.js";
 import type { PluginsListResult } from "./plugins/contract.js";
@@ -187,7 +187,7 @@ export interface CreateApiFromRequestDraftInput {
 }
 export interface CreateApiFromRequestDraftResult { locator: ApiLocator; detail: ApiDetail }
 export interface DebugProjectContext { project: ProjectLocator; sourceProjectRevision: string; envs: Array<{ id: string; name: string; locator: EnvironmentLocator }> }
-export interface ApiRequestDraftSaveResult { request: import("@apicc/core").ApiRequest; sourceApiRevision: string; sourceProjectRevision: string }
+export interface ApiRequestDraftSaveResult { request: import("@apitern/core").ApiRequest; sourceApiRevision: string; sourceProjectRevision: string }
 export interface ApiSaveResult { api: ApiAsset; sourceApiRevision: string; sourceProjectRevision: string }
 export interface CaseDraftSaveResult { testCase: ApiTestCase; sourceApiRevision: string; sourceProjectRevision: string }
 export interface CaseDraftDeletion { caseId: string; scope: string }
@@ -246,7 +246,7 @@ export interface ProtocolMarketInput {
   target:{mode:"local";root:string;scope:ProjectLocator}|{mode:"online";context:import("./online/execution.js").OnlineExecutionContext};
   change?:{action:"install"|"upgrade"|"rollback"|"uninstall";issuer:string;digest:string};
 }
-export type ProtocolEntry=import("@apicc/core").InstalledProtocol & {
+export type ProtocolEntry=import("@apitern/core").InstalledProtocol & {
   issuer:string;source:string;installed:boolean;enabled:boolean;status:"approved"|"withdrawn";agents:string[];
 };
 export interface ArchiveReporterResult {
@@ -259,7 +259,7 @@ export interface RunSummaryDTO { claimDigest?: string; archiveProject?: ProjectL
  * ISO 字符串，与集合行的 startedAt 同口径排序。
  */
 export interface StressRunSummaryDTO { runId?: string; planId?: string; planName?: string; planRevision?: string; archiveProject?: ProjectLocator; archiveDigest?: string; kind: "stress"; projectId?: string; file: string; startedAt: string; totalRequests: number; ok: number; failed: number; rps: number | null;
-  formatVersion?: 2; trial?: true; targetLabel?: string; verdict?: import("@apicc/core").StressReportV2["verdict"]["status"]; target?: import("@apicc/core").StressTarget; completeness?: import("@apicc/core").StressCompleteness; rpsMetric?: import("@apicc/core").StressNumericMetric }
+  formatVersion?: 2; trial?: true; targetLabel?: string; verdict?: import("@apitern/core").StressReportV2["verdict"]["status"]; target?: import("@apitern/core").StressTarget; completeness?: import("@apitern/core").StressCompleteness; rpsMetric?: import("@apitern/core").StressNumericMetric }
 export type RunSummary = RunSummaryDTO | StressRunSummaryDTO;
 
 /** stress:run 入参：maxIterations/durationMs 至少给其一（都给先到先停），二者可传 null（渲染层「清空」惯例）。 */
@@ -275,7 +275,7 @@ export interface LegacyStressRunInput {
   /** Explicit, canonical origins approved only for this run. */
   confirmedTargetOrigins?: string[];
 }
-export interface StressPlanRunInput { savedPlanId?: string; savedPlanVersion?:number; trial?: true; previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apicc/core").StressPlan; confirmedTargetOrigins?: string[] }
+export interface StressPlanRunInput { savedPlanId?: string; savedPlanVersion?:number; trial?: true; previewRevision?: string; kind: "plan"; root: string; invocationId: string; projectLocator: ProjectLocator; plan: import("@apitern/core").StressPlan; confirmedTargetOrigins?: string[] }
 export type StressRunInput = LegacyStressRunInput | StressPlanRunInput;
 // A client-provided snapshot can only be compiled by the read-only check. It is never a run locator.
 export const StressCheckScopeSchema = z.union([ProjectLocatorSchema,
@@ -300,10 +300,10 @@ export const StressPreflightSchema = z.discriminatedUnion("ok", [
 export type StressPreflightResult = z.infer<typeof StressPreflightSchema>;
 export interface StressStopInput { runId: string; root: string; projectLocator: ProjectLocator }
 export type StressTargetIdentity = { kind: "case"; collectionId: string; apiId: string; caseId: string } | { kind: "workflow"; workflowId: string };
-export function stressTargetIdentity(target: import("@apicc/core").StressTarget): StressTargetIdentity {
+export function stressTargetIdentity(target: import("@apitern/core").StressTarget): StressTargetIdentity {
   return target.kind === "case" ? { kind: "case", collectionId: target.collectionId, apiId: target.apiId, caseId: target.caseId } : { kind: "workflow", workflowId: target.workflowId };
 }
-export type StressProgressDTO = import("@apicc/core").StressProgress & { root: string; sourceRoot?: string; projectLocator: ProjectLocator; generation: number; invocationId?: string; target?: StressTargetIdentity };
+export type StressProgressDTO = import("@apitern/core").StressProgress & { root: string; sourceRoot?: string; projectLocator: ProjectLocator; generation: number; invocationId?: string; target?: StressTargetIdentity };
 export const StressProgressDTOSchema = z.object({ runId: z.string().uuid(), root: z.string(), sourceRoot: z.string().optional(), projectLocator: z.object({ workspaceId: z.string(), groupId: z.string(), projectId: z.string() }).strict(),
   generation: z.number().int().nonnegative(), invocationId: z.string().uuid().optional(), target: z.discriminatedUnion("kind", [z.object({ kind: z.literal("case"), collectionId: z.string(), apiId: z.string(), caseId: z.string() }).strict(), z.object({ kind: z.literal("workflow"), workflowId: z.string() }).strict()]).optional(), state: z.enum(["preparing", "ready", "running", "stopping", "finished"]),
   phase: z.enum(["setup", "vu-setup", "warmup", "measurement", "drain", "vu-teardown", "teardown"]).nullable(), stageId: z.string().nullable(), atMs: z.number().finite().nonnegative(),
@@ -364,7 +364,7 @@ export type DesktopStressReport = Omit<StressReport, "failures" | "scriptLatency
   scriptLatency?: StressReport["scriptLatency"];
   iterationLatency?: StressReport["iterationLatency"];
 };
-export interface StressReportDTO { kind: "stress"; report: DesktopStressReport | import("@apicc/core").StressReportV2 }
+export interface StressReportDTO { kind: "stress"; report: DesktopStressReport | import("@apitern/core").StressReportV2 }
 export const StressReportFileSchema = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/);
 export const StressReportDTOSchema = z.object({ kind: z.literal('stress'), report: z.union([StressReportV2Schema, StressReportSchema]) }).strict();
 export const StressRunSummaryDTOSchema = z.object({ runId:z.string().min(1).optional(), planId:z.string().optional(), planName:z.string().optional(), planRevision:z.string().optional(), kind: z.literal('stress'), projectId: z.string().optional(), file: StressReportFileSchema,
@@ -419,7 +419,7 @@ export interface ImportUndoInput { undoToken: string }
 
 /** wf:list 行摘要：工作流列表（侧树「工作流」分组与列表视图共用，规格 §3）。 */
 export interface WorkflowSummary {
-  consumers?: (import("@apicc/core/workflow/references").WorkflowConsumer & {
+  consumers?: (import("@apitern/core/workflow/references").WorkflowConsumer & {
     sites?: ReturnType<typeof import("./workflowUsages.js").workflowUsages>[number]["sites"];
     definitionOnly?: boolean;
   })[];
@@ -438,7 +438,7 @@ export interface WfSetStatusResult { workflow: Workflow; errors: string[]; warni
 /** wf:impact 入参：按用例/接口 id 反查工作流引用（规格 §3.1 影响分析）。 */
 export type WfImpactInput = WorkflowImpactLocator;
 /** wf:run 入参：envName 按环境名引用（与 DebugInput 同语义，规格 §6）。 */
-export interface WfRunInput { previewRevision?: string; locator: WorkflowLocator; envName?: string | null; invocationId?: string; root?: string; inputs?: Readonly<Record<string, import("@apicc/core").JsonValue>> }
+export interface WfRunInput { previewRevision?: string; locator: WorkflowLocator; envName?: string | null; invocationId?: string; root?: string; inputs?: Readonly<Record<string, import("@apitern/core").JsonValue>> }
 export interface WfCancelInput { locator: WorkflowLocator; invocationId: string; root: string }
 
 export interface ApiccApi extends TestingApi {
@@ -474,7 +474,7 @@ export interface ApiccApi extends TestingApi {
   apiCreateFromRequestDraft(input: CreateApiFromRequestDraftInput): Promise<CreateApiFromRequestDraftResult>;
   debugProjectContext(locator: ProjectLocator): Promise<DebugProjectContext>;
   apiSave(locator: ApiLocator, api: ApiAsset, expectedSourceApiRevision: string, preview?: import("./contractPreview.js").ApiSavePreview): Promise<ApiSaveResult>;
-  apiRequestDraftSave(locator: ApiLocator, request: import("@apicc/core").ApiRequest, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<ApiRequestDraftSaveResult>;
+  apiRequestDraftSave(locator: ApiLocator, request: import("@apitern/core").ApiRequest, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<ApiRequestDraftSaveResult>;
   caseSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;
   caseDraftSave(locator: CaseLocator, testCase: ApiTestCase, expectedSourceApiRevision: string, deletedCases: CaseDraftDeletion[], fields: DebugFieldState[]): Promise<CaseDraftSaveResult>;
   caseDelete(locator: CaseLocator): Promise<void>;
@@ -492,7 +492,7 @@ export interface ApiccApi extends TestingApi {
   mockStop(input: MockControlInput): Promise<MockStatus>;
   mockReload(input: MockControlInput): Promise<MockStatus>;
   mockProjectClose(input: MockProjectCloseInput): Promise<void>;
-  assetReferences(locator: ProjectLocator, assetId: string): Promise<import("@apicc/core").AssetDiagnostic[]>;
+  assetReferences(locator: ProjectLocator, assetId: string): Promise<import("@apitern/core").AssetDiagnostic[]>;
   debugSend(input: DebugInput): Promise<DebugOutput>;
   debugStart(input: DebugStartInput, context?: import("./testing.js").TestingContext): Promise<DebugStartResult>;
   debugWait(input: DebugRunIdInput & { includeHistoryId?: true }): Promise<DebugResult & { historyId?: string; historyUncertain?:true }>;
@@ -519,14 +519,14 @@ export interface ApiccApi extends TestingApi {
   protocolMarket(input:ProtocolMarketInput):Promise<ProtocolEntry[]>;
   /** stress:run（M2-D3 任务 1）：main 进程执行压测，返回最终报告 + 落盘文件名；单活动约束（「已有压测进行中」）。 */
   stressRun: ReturnType<typeof createStressRunInvoker>;
-  stressPreflight(scope: StressCheckScope, plan: import("@apicc/core").StressPlan): Promise<StressPreflightResult>;
-  stressPlansList(scope: ProjectLocator): Promise<import("@apicc/core").SavedStressPlan[]>;
+  stressPreflight(scope: StressCheckScope, plan: import("@apitern/core").StressPlan): Promise<StressPreflightResult>;
+  stressPlansList(scope: ProjectLocator): Promise<import("@apitern/core").SavedStressPlan[]>;
   stressRunsList(scope: ProjectLocator): Promise<StressRunSummaryDTO[]>;
   stressRunsGet(scope: ProjectLocator, file: string): Promise<StressReportDTO>;
-  stressPlansGet(scope: ProjectLocator, id: string): Promise<import("@apicc/core").SavedStressPlan | null>;
-  stressPlansSave(scope: ProjectLocator, input: StressPlanSaveInput): Promise<import("@apicc/core").SavedStressPlan>;
-  stressPlansRemove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline): Promise<import("@apicc/core").SavedStressPlan | null>;
-  stressCompare(scope: ProjectLocator, input: StressCompareInput): Promise<import("@apicc/core").StressComparison>;
+  stressPlansGet(scope: ProjectLocator, id: string): Promise<import("@apitern/core").SavedStressPlan | null>;
+  stressPlansSave(scope: ProjectLocator, input: StressPlanSaveInput): Promise<import("@apitern/core").SavedStressPlan>;
+  stressPlansRemove(scope: ProjectLocator, id: string, baseline: StressPlanBaseline): Promise<import("@apitern/core").SavedStressPlan | null>;
+  stressCompare(scope: ProjectLocator, input: StressCompareInput): Promise<import("@apitern/core").StressComparison>;
   stressExport(scope: ProjectLocator, input: StressExportInput): Promise<StressExportResult>;
   /** stress:stop：abort 活动运行（停发新采样、等在途完成），返回部分报告；无活动运行抛「没有进行中的压测」。 */
   stressStop(input?: StressStopInput): Promise<AnyStressRunOutput>;

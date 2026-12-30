@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import RevisionLink from "./RevisionLink.vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
-import type { KeyValuePair } from "@apicc/core";
+import type { KeyValuePair } from "@apitern/core";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import { baseUrlPayload, duplicateVariables, environmentDraftsFor, normalizedVariables, parameterPayload, paramsToRows, recordToRows, variablePayload,
   type EnvironmentDraft, type FailureStep, type ParamRow, type ProjectDraft, type SaveFeedback, type VarRow } from "../stores/environmentDrafts.js";

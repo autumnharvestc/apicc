@@ -1,5 +1,5 @@
 import { createPinia, defineStore } from "pinia";
-import type { Workflow } from "@apicc/core";
+import type { Workflow } from "@apitern/core";
 import type { ApiccApi, WorkflowSummary } from "../../../shared/types.js";
 import type { ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";
 import type { LocalWorkspaceContext } from "./localIdentity.js";

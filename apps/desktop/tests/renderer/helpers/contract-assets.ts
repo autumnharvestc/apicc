@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ContractWorkspaceSchema, fileStorage } from "@apicc/core";
+import { ContractWorkspaceSchema, fileStorage } from "@apitern/core";
 import type { CreateComponentInput, CreateModelInput } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import type { ApiLocator, ProjectLocator } from "../../../src/shared/locations.js";

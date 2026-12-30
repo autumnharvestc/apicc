@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
-import type { AiEvidence } from "@apicc/core";
+import type { AiEvidence } from "@apitern/core";
 import { fixtureBusinessResult } from "../fixtures/aiBusiness.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import AiReportAnalysis from "../../../src/renderer/src/components/ai/AiReportAnalysis.vue";

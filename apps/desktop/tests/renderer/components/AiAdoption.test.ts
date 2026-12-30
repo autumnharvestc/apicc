@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import type { Assertion } from "@apicc/core";
+import type { Assertion } from "@apitern/core";
 import { seedAiBusinessFixture } from "../fixtures/aiBusiness.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { createAiStore } from "../../../src/renderer/src/stores/ai.js";

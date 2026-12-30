@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { computed } from 'vue';
 import { newWorkbenchPosition, workbenchPositionKey } from '../../../src/renderer/src/stores/workbenchPosition.js';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { ContractWorkspaceSchema } from '@apicc/core/schema';
+import { ContractWorkspaceSchema } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';
 import { createOnlineProjectAdapter } from '../../../src/renderer/src/stores/onlineProjectAdapter.js';
@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { scheduleOptions, schedulePreparation, scheduleView, scheduleAgents, workflowId } from '../../helpers/scheduling.js';
 import { OnlineJobSchema } from '../../../src/shared/online/execution.js';
-import { ProjectExecutionAgentsSchema } from '@apicc/execution/contract';
+import { ProjectExecutionAgentsSchema } from '@apitern/execution/contract';
 
 enableAutoUnmount(afterEach);
 function projectFixture(saved: boolean | ReturnType<typeof scheduleView> = false, updateFailure: boolean | string = false, notificationCapture = 'history', historyCapture = 'history',

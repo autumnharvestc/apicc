@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, rmSync, readdirSync, readFileSync, mkdirSync, writ
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StressPlanSchema } from "@apicc/core";
+import { StressPlanSchema } from "@apitern/core";
 import { createStressPlanRepository } from "../../src/main/stressPlans.js";
 import { IDS } from "./helpers/contract-assets.js";
 const roots: string[] = [];

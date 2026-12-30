@@ -5,12 +5,12 @@ import { connect } from "node:net";
 import { createServer as createHttpsServer } from "node:https";
 import { readFile } from "node:fs/promises";
 import type { TLSSocket } from "node:tls";
-import { encodeContractProjectFiles, type ContractProject, type DebugInvocation } from "@apicc/core";
-import { WorkflowSchema } from '@apicc/core/schema';
+import { encodeContractProjectFiles, type ContractProject, type DebugInvocation } from "@apitern/core";
+import { WorkflowSchema } from '@apitern/core/schema';
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../../packages/core/tests/helpers/contractExecutionFixtures.js";
-import { prepareProjectFiles } from "@apicc/execution/host";
-import { readBuildIdentity, type BuildIdentity } from "@apicc/execution/buildIdentity";
-import { defaultAgentConfig, defaultPolicyConfig, executionInputsDigestText, runtimeCompatibilityIdForRuntime, declaredNetworkPath, type AgentConfig, type AgentCommandV1, type AgentMessageV1, type ExecutionInputs, type ProjectRunMaterials, type TaskDeliveryV1 } from "@apicc/execution/contract";
+import { prepareProjectFiles } from "@apitern/execution/host";
+import { readBuildIdentity, type BuildIdentity } from "@apitern/execution/buildIdentity";
+import { defaultAgentConfig, defaultPolicyConfig, executionInputsDigestText, runtimeCompatibilityIdForRuntime, declaredNetworkPath, type AgentConfig, type AgentCommandV1, type AgentMessageV1, type ExecutionInputs, type ProjectRunMaterials, type TaskDeliveryV1 } from "@apitern/execution/contract";
 import { AgentSupervisor, type SettledExecution } from "../src/supervisor.js";
 import { createLongPollingTransport } from "../src/transport/longPolling.js";
 import { stressFixture, stressHarness } from "./helpers/stressFixture.js";
@@ -91,7 +91,7 @@ async function task(id: number, path: string, kind: "debug" | "workflow" | "suit
   return { delivery, inputs, materials, prepared };
 }
 type Fixture = Awaited<ReturnType<typeof task>>;
-function harness(fixtures: Fixture[], overrides: Partial<AgentConfig> = {}, permitChange?: (permit: Extract<AgentCommandV1, { kind: "start-permit" }>) => void, inputDelayMs = 0, hostSessionId = "host-1", loadProtocols?:()=>Promise<import("@apicc/core").ProtocolRelease[]>) {
+function harness(fixtures: Fixture[], overrides: Partial<AgentConfig> = {}, permitChange?: (permit: Extract<AgentCommandV1, { kind: "start-permit" }>) => void, inputDelayMs = 0, hostSessionId = "host-1", loadProtocols?:()=>Promise<import("@apitern/core").ProtocolRelease[]>) {
   const completed: SettledExecution[] = []; const messages: AgentMessageV1[] = [];
   const config = { ...defaultAgentConfig, minFreeDiskBytes: 1, sharedDebugIdleMs: 150, ...overrides };
   const supervisor = new AgentSupervisor({ serverId: "https://control.test/api/v1", agentId: "7", sessionId: hostSessionId, runtimeCompatibilityId: compatibility, identity, config, configVersion: "1",

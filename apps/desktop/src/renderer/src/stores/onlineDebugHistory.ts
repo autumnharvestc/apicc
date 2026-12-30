@@ -1,4 +1,4 @@
-import type { DebugHistorySummary, DebugResult } from "@apicc/core";
+import type { DebugHistorySummary, DebugResult } from "@apitern/core";
 import { isFullOnlineJob, OnlineReportSchema, type OnlineExecutionContext, type OnlineExecutionPort, type OnlineJob } from "../../../shared/online/execution.js";
 import { consoleRun, consoleRunLimit, type ConsoleRun } from "../execution/consoleRun.js";
 import { apiLocatorKey } from "../wf/wfBindings.js";

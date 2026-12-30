@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import { useProjectDialog } from "./projectDialog.js";
 import { useI18n } from "vue-i18n";
-import type { StressTargetPolicy } from "@apicc/core";
+import type { StressTargetPolicy } from "@apitern/core";
 const props = defineProps<{ policy?: StressTargetPolicy; readOnly?: boolean; save: (policy: StressTargetPolicy) => Promise<void> }>();
 const emit = defineEmits<{ close: []; saved: [] }>();
 const { t } = useI18n();

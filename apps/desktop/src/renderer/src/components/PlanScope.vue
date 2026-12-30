@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
-import type { StressPlan, StressTarget } from "@apicc/core";
+import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
+import type { StressPlan, StressTarget } from "@apitern/core";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 const props=defineProps<{plan:StressPlan; showCaps?:boolean;workflows?:readonly {id:string;name:string}[];

@@ -1,5 +1,5 @@
-import { computeReport } from "@apicc/core";
-import { StressPlanSchema, StressReportV2Schema } from "@apicc/core/schema";
+import { computeReport } from "@apitern/core";
+import { StressPlanSchema, StressReportV2Schema } from "@apitern/core/schema";
 export function stressV2Report() {
   const old = computeReport([{ requestStarted: true, requestCompleted: true, requestTimeMs: 10, status: 200, ok: true }], { concurrency: 1, startedAt: 0, finishedAt: 1000 });
   const target = { kind: "workflow", workflowId: "workflow" };

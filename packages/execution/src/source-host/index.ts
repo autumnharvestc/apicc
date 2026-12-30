@@ -1,4 +1,5 @@
 export * from "./types.js";
+export { createPrivateSourceDirectory } from "./tools.js";
 import { createSourceHost as createUrlSourceHost } from "./url.js";
 import { readGitSource } from "./git.js";
 import type { SourceHost, SourceHostOptions } from "./types.js";

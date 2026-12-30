@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { encodeContractWorkspace, fileStorage, readStableContractWorkspace } from "@apicc/core";
-import { commitWritePlan } from "@apicc/core/sync";
+import { encodeContractWorkspace, fileStorage, readStableContractWorkspace } from "@apitern/core";
+import { commitWritePlan } from "@apitern/core/sync";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createIpcDeps } from "../../src/main/ipc.js";

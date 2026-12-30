@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createDefaultRegistry, type SecretStore } from "@apicc/core";
+import { createDefaultRegistry, type SecretStore } from "@apitern/core";
 import { describe,expect,it,vi } from "vitest";
 import { changeOperations } from "../src/automation/changes.js";
 import { perform } from "../src/automation/operations.js";
@@ -10,7 +10,7 @@ import { textDetail } from "../src/automation/toolResult.js";
 
 describe("D04 declared material references",()=>{
   it("binds only the selected project's available version, without resolving a credential or reading file content",async()=>{
-    const config={configureProject(project:import("@apicc/core").ContractProject){
+    const config={configureProject(project:import("@apitern/core").ContractProject){
       const api=structuredClone(project.collections[0]!.apis[0]!);
       api.contract.id=oid(32);
       api.contract.metadata.name="other";

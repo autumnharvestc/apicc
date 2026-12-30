@@ -3,7 +3,7 @@ import { directoryPreview, places, type DirectoryView } from "./directoryPreview
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { useProjectRefreshHelp } from "./projectRefreshHelp.js";
 import { useI18n } from "vue-i18n";
-import type { ApiAsset } from "@apicc/core";
+import type { ApiAsset } from "@apitern/core";
 import type { TreeNodeDTO } from "../../shared/tree-dto.js";
 import type { DirectoryChange, DirectoryReceipt } from "../../shared/directoryChange.js";
 

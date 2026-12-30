@@ -1,7 +1,7 @@
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { TestingAssets, TestingContext } from "../../../shared/testing.js";
-import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
-import type { ResolvedSuitePlan } from "@apicc/core/testing/selection";
+import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
+import type { ResolvedSuitePlan } from "@apitern/core/testing/selection";
 import { computed, watch, type Ref } from "vue";
 import type { EditorSession, useEditorStore } from "../stores/editor.js";
 import type { CaseIdentity, useCasesStore } from "../stores/cases.js";

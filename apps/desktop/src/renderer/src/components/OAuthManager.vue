@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest, SecretRef } from "@apicc/core";
-import type { OAuthProfile, OAuthProfileSummary, OAuthPublicResult } from "@apicc/core/schema";
+import type { ApiRequest, SecretRef } from "@apitern/core";
+import type { OAuthProfile, OAuthProfileSummary, OAuthPublicResult } from "@apitern/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { OAuthAuthorizationSessionView, OAuthProfileMutationResult } from "../../../shared/oauth.js";

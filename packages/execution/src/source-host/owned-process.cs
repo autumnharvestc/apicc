@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Diagnostics;
@@ -147,10 +149,54 @@ public static class ApiccOwnedProcess
             Close(ref child.thread); Close(ref child.process); Close(ref stdoutRead); Close(ref stdoutWrite); Close(ref stderrRead); Close(ref stderrWrite); Close(ref stdinNull); Close(ref job); Marshal.FreeHGlobal(environment);
         }
     }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool CreateDirectoryW(string path, ref SECURITY_ATTRIBUTES attributes);
+
+    // Apply a protected DACL at creation time, before there is any material on disk.
+    // Never change permissions on an existing file, directory, or link.
+    static int NewReadDirectory(string root) {
+        if (!Path.IsPathRooted(root) || !Directory.Exists(root)) return 1;
+        string leaf = "read-" + Guid.NewGuid().ToString("N");
+        string path = Path.Combine(root, leaf);
+        SecurityIdentifier user;
+        using (var identity = WindowsIdentity.GetCurrent()) user = identity.User;
+        if (user == null) return 1;
+        var inheritance = InheritanceFlags.ObjectInherit | InheritanceFlags.ContainerInherit;
+        var acl = new DirectorySecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.SetOwner(user);
+        acl.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, inheritance,
+            PropagationFlags.None, AccessControlType.Allow));
+        byte[] descriptor = acl.GetSecurityDescriptorBinaryForm();
+        var attrs = new SECURITY_ATTRIBUTES { length = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
+            descriptor = Marshal.AllocHGlobal(descriptor.Length) };
+        try {
+            Marshal.Copy(descriptor, 0, attrs.descriptor, descriptor.Length);
+            if (!CreateDirectoryW(path, ref attrs)) return 1;
+        } finally { Marshal.FreeHGlobal(attrs.descriptor); }
+        try {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException();
+            var actual = Directory.GetAccessControl(path);
+            var rules = actual.GetAccessRules(true, true, typeof(SecurityIdentifier));
+            if (!actual.AreAccessRulesProtected || rules.Count != 1 || !user.Equals(actual.GetOwner(typeof(SecurityIdentifier))))
+                throw new IOException();
+            var rule = (FileSystemAccessRule)rules[0];
+            if (rule.IsInherited || !user.Equals(rule.IdentityReference) || rule.AccessControlType != AccessControlType.Allow ||
+                rule.FileSystemRights != FileSystemRights.FullControl || rule.InheritanceFlags != inheritance ||
+                rule.PropagationFlags != PropagationFlags.None) throw new IOException();
+            Console.Write(leaf);
+            return 0;
+        } catch {
+            Directory.Delete(path, false);
+            throw;
+        }
+    }
+
     public static int Main(string[] args) {
         string mode = Environment.GetEnvironmentVariable("APICC_SOURCE_BRIDGE_MODE");
         try {
             Console.InputEncoding = new UTF8Encoding(false); Console.OutputEncoding = new UTF8Encoding(false);
+            if (mode == "private-directory") return args.Length == 1 ? NewReadDirectory(args[0]) : 1;
             if (mode == "askpass") {
                 string path = Environment.GetEnvironmentVariable("APICC_SOURCE_ASKPASS_FILE");
                 if (String.IsNullOrEmpty(path) || !File.Exists(path) || new FileInfo(path).Length > 65536) return 1;

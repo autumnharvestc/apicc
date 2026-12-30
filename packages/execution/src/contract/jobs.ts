@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ConfigVersionSchema, RunConfigSchema, PolicyConfigSchema } from "./config.js";
 import { ExecutionSnapshotSchema } from "./assets.js";
 import { MaterialSelectionSchema } from "./materials.js";
-import { NetworkConfigurationSchema, NetworkSelectionSchema } from "@apicc/core/schema";
+import { NetworkConfigurationSchema, NetworkSelectionSchema } from "@apitern/core/schema";
 import { DebugSessionHandleSchema } from "./task.js";
 import { StressCompiledBindingSchema, validStressTrial } from "./stress.js";
 import { EntityIdSchema, HashSchema, OpaqueIdSchema, ServerProjectScopeSchema, TaskTargetSchema, ScriptRequirementSchema, ExecutionProfileSchema, DispatchKindSchema, checkScriptGrant } from "./task.js";

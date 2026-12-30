@@ -1,11 +1,11 @@
-import { projectRevisions, encodeContractWorkspace } from "@apicc/core";
+import { projectRevisions, encodeContractWorkspace } from "@apitern/core";
 import type { PendingRestore, RevisionInput, RevisionResult } from "../shared/revisions.js";
 import {subtreeAssets} from "../shared/directoryTransfer.js";
 import { assertContractPreview, contractPreview, type ApiSavePreview } from "../shared/contractPreview.js";
 import { rankDuplicate, applyDirectoryChange, type DirectoryChange, type DirectoryReceipt } from "../shared/directoryChange.js";
-import { loadSyncState } from "@apicc/core/sync";
-import { applyEditedContractChoices, guardPublishedWorkflows } from "@apicc/core/schema";
-import { guardWorkflowRemoval as guardWorkflowCallers } from "@apicc/core/workflow/references";
+import { loadSyncState } from "@apitern/core/sync";
+import { applyEditedContractChoices, guardPublishedWorkflows } from "@apitern/core/schema";
+import { guardWorkflowRemoval as guardWorkflowCallers } from "@apitern/core/workflow/references";
 import { createStressPlanRepository, localWorkflowUsages } from "./stressPlans.js";
 import { stressCallers } from "./removalReferences.js";
 import type { ApiRequestDraftSaveResult, CaseDraftSaveResult, WorkflowSummary } from "../shared/types.js";
@@ -74,10 +74,10 @@ import {
   type StressTargetPolicy,
   type Workflow,
   type WorkflowStatus,
-} from "@apicc/core";
-import { ApiRequestSchema, hasValidCaseBindings, MockProjectConfigSchema } from "@apicc/core/schema";
-import { commitWritePlan } from "@apicc/core/sync";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+} from "@apitern/core";
+import { ApiRequestSchema, hasValidCaseBindings, MockProjectConfigSchema } from "@apitern/core/schema";
+import { commitWritePlan } from "@apitern/core/sync";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import { resolveWorkspaceDirectory, sameWorkspaceDirectory, type WorkspaceDirectory } from "./workspaceDirectory.js";
 import { localWorkspaceError, type WorkspaceObservationInput, type WorkspaceObservationResult, type WorkspaceRefreshInput } from "../shared/workspace-refresh.js";
 import { assertIndependentWorkspaceSave, observedProjectChanges,
@@ -1910,7 +1910,7 @@ function setContainerOperations(
     }, { kind: "project-asset", locator: input.locator, selected: project => project.datasets?.find(item => item.id === input.locator.datasetId) });
   }
 
-  function saveSuite(value: SuiteSaveInput): Promise<import("@apicc/core").SuiteAsset> {
+  function saveSuite(value: SuiteSaveInput): Promise<import("@apitern/core").SuiteAsset> {
     const input = SuiteSaveInputSchema.parse(clone(value));
     return mutate((candidate) => {
       assertTestingContext(input.context, input.locator);

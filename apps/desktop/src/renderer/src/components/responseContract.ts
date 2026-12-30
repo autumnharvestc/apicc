@@ -1,5 +1,5 @@
 import { reactive, toRaw } from "vue";
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import type { ExampleTarget } from "./responseExamples.js";
 
 export interface ActualResponse {

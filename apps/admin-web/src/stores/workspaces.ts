@@ -1,7 +1,7 @@
 import { readExecutionAccess, type MemberExecution } from "../api/memberExecution.js";
 import {z} from "zod";
 import {AdminRoleSchema,AdminAclRoleSchema} from "../api/contract.js";
-import { CollaborationCapabilitySchema } from "@apicc/execution/client/collaboration";
+import { CollaborationCapabilitySchema } from "@apitern/execution/client/collaboration";
 const OverridePage=z.object({total:z.number().int().nonnegative(),items:z.array(z.object({
   userId:z.string(), username:z.string(), displayName:z.string(), role:AdminAclRoleSchema,
   overrideState:z.string(), revision:z.number().int().nonnegative()

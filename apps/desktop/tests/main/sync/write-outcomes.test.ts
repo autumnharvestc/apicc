@@ -6,7 +6,7 @@ import { createOnlineClient } from '../../../src/main/online/client.js';
 import { createSession } from '../../../src/main/session.js';
 import { createSynchronizationStore } from '../../../src/renderer/src/stores/synchronization.js';
 import { candidateView, source, receipt, onlineScope, id } from '../../renderer/components/sync/fixtures.js';
-import { SyncHistoryEntrySchema } from '@apicc/core/sync/shared';
+import { SyncHistoryEntrySchema } from '@apitern/core/sync/shared';
 
 type Refusal = { status: number; code: string } | 'transport-lost' | 'drop-after-commit';
 function onlineCandidate(candidateId = id(6), digest = 'f'.repeat(64)) {

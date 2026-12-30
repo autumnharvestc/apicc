@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { PlanCache } from "../src/cache.js";
-import { CompiledMockPlanSchema } from "@apicc/core/collaboration/shared";
+import { CompiledMockPlanSchema } from "@apitern/core/collaboration/shared";
 
 const plan = (revision: string) => ({ sourceProjectRevision: revision, routes: [] });
 const digestA = "a".repeat(64), digestB = "b".repeat(64), digestC = "c".repeat(64);

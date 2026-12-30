@@ -1,4 +1,4 @@
-import { PublicArtifactDtoSchema, type PublicArtifactDto } from '@apicc/core/collaboration/shared';
+import { PublicArtifactDtoSchema, type PublicArtifactDto } from '@apitern/core/collaboration/shared';
 export type ReadResult = { ok: true; artifact: PublicArtifactDto; downloadAllowed: boolean; version: string } | { ok: false; code: string; reason?: string };
 export async function readPublic(origin: string, publicId: string, key: string, download = false, fetcher: typeof fetch = fetch): Promise<ReadResult> {
   if (!key || !/^[A-Za-z0-9_-]{22}$/.test(publicId)) return { ok: false, code: 'share_unavailable' };

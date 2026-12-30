@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { WorkflowSchema } from "@apicc/core/schema";
+import { WorkflowSchema } from "@apitern/core/schema";
 import { encodeEntry, inputIssue, variableChoices, variablesInScope, sampleMatchesContext, latestPreview } from "../../../src/renderer/src/wf/inputs.js";
 
 describe("typed input sets",()=>{

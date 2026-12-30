@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { InboxOutlined } from '@ant-design/icons-vue';
-import type { NotificationDelivery } from '@apicc/execution/contract';
+import type { NotificationDelivery } from '@apitern/execution/contract';
 import { collaborationTime as time } from './collaborationPresentation.js';
 
 defineProps<{ deliveries: NotificationDelivery[] }>();

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { useI18n } from "vue-i18n";
-import { previewContainerSettings, resolveRequestSettings, type ContainerPreviewRow, type RequestSettingsOverride } from "@apicc/core/schema";
+import { previewContainerSettings, resolveRequestSettings, type ContainerPreviewRow, type RequestSettingsOverride } from "@apitern/core/schema";
 import { settingsKey } from "../stores/containerSettings.js";
 const props = defineProps<{
   target: { requestSettings?: RequestSettingsOverride };

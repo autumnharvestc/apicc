@@ -10,7 +10,7 @@ import { createDesktopDebugHistoryStore } from "../../src/main/debugHistory.js";
 import { createSession } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
 import { IDS, uuid } from "./helpers/contract-assets.js";
-import { computeReport, StressPlanSchema } from "@apicc/core";
+import { computeReport, StressPlanSchema } from "@apitern/core";
 
 const unreadable = vi.hoisted(() => ({ directory: "", code: "" }));
 vi.mock("node:fs", async (original) => {

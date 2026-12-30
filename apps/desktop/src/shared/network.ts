@@ -1,5 +1,5 @@
-import type { NetworkConfiguration, SecretRef } from "@apicc/core/schema";
-import { NetworkConfigurationSchema, SecretRefSchema } from "@apicc/core/schema";
+import type { NetworkConfiguration, SecretRef } from "@apitern/core/schema";
+import { NetworkConfigurationSchema, SecretRefSchema } from "@apitern/core/schema";
 import { z } from "zod";
 import { ProjectLocatorSchema } from "./locations.js";
 

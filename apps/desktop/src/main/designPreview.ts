@@ -5,8 +5,8 @@ import {
   type ApiAsset,
   type ContractFolder,
   type ContractProject,
-} from "@apicc/core";
-import { ApiAssetSchema } from "@apicc/core/schema";
+} from "@apitern/core";
+import { ApiAssetSchema } from "@apitern/core/schema";
 import { DesignPreviewResultSchema, type DesignExportInput, type DesignPreviewInput, type DesignPreviewResult } from "../shared/design.js";
 import type { ApiLocator } from "../shared/locations.js";
 import type { createSession } from "./session.js";

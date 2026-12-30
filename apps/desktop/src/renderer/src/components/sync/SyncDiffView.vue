@@ -2,7 +2,7 @@
 import { computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, EditOutlined, ExclamationCircleOutlined, InboxOutlined, MinusCircleOutlined, PlusCircleOutlined, WarningOutlined } from '@ant-design/icons-vue';
-import { presentSyncCandidate, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions } from '@apicc/core/sync/shared';
+import { presentSyncCandidate, type SyncCandidateView, type SyncFixedDetail, type SyncFixedDetailRequest, type SyncDecisions } from '@apitern/core/sync/shared';
 import { apiRoute, changeLabel, typedTargets, matchesChange, readableReason, shortIdentity } from './presentation.js';
 import { schemaDiagnosticText } from '../../schemaDiagnostic.js';
 const props = defineProps<{ view: SyncCandidateView; readOnly?: boolean; conflictsOnly?: boolean; moduleName?: string; decisions: SyncDecisions['entries']; search?: string; details?: Record<string, SyncFixedDetail>; detailChangeId?: string; detailBusy?: string[]; detailErrors?: Record<string, string> }>();

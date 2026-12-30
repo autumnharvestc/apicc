@@ -17,17 +17,17 @@ import { useWorkflowDesignStore } from "../../../src/renderer/src/stores/workflo
 import { buildBindIndex, type WfBindIndex, type BindOption } from "../../../src/renderer/src/wf/wfBindings.js";
 import type { WfNodeData } from "../../../src/renderer/src/wf/wfCanvas.js";
 import { applyEdgeAdd, applyNodeUpdate } from "../../../src/renderer/src/wf/wfCanvas.js";
-import type { Workflow, WorkflowNode } from "@apicc/core";
+import type { Workflow, WorkflowNode } from "@apitern/core";
 import WfDesigner from "../../../src/renderer/src/components/WfDesigner.vue";
 import WfList from "../../../src/renderer/src/components/WfList.vue";
 import WfPropertyPanel from "../../../src/renderer/src/components/WfPropertyPanel.vue";
 import WfResultDrawer from "../../../src/renderer/src/components/WfResultDrawer.vue";
-import type { WorkflowRunResult } from "@apicc/core";
+import type { WorkflowRunResult } from "@apitern/core";
 import RunsHistory from "../../../src/renderer/src/components/RunsHistory.vue";
 import { useRunStore } from "../../../src/renderer/src/stores/run.js";
 import { localLaunchProps } from "../../helpers/localLaunchProps.js";
 import RunView from "../../../src/renderer/src/components/RunView.vue";
-import { workflowToRunResult } from "@apicc/core/workflow/adapter";
+import { workflowToRunResult } from "@apitern/core/workflow/adapter";
 import { VueFlow } from "@vue-flow/core";
 import { Cascader as ACascader } from "ant-design-vue";
 
@@ -428,6 +428,7 @@ describe("WfDesigner 装配", () => {
   it("synchronizes run input values and errors with edited definitions and same-locator reloads", async () => {
     const ctx = await mountDesigner();
     await newWorkflow(ctx.wrapper, 'input session');
+    await waitForTrackedPromise(ctx.getLastWfCreate);
     await waitForWorkflowLoad(ctx);
     const definition = (name: string) => {
       const field = ctx.wrapper.findAll('[data-editor="definitions"] > fieldset').find(field => (field.get('input').element as HTMLInputElement).value === name);
@@ -489,6 +490,7 @@ describe("WfDesigner 装配", () => {
   it("shows AND output conflicts and keeps structured predicates retry confirmation and root definitions", async () => {
     const ctx = await mountDesigner();
     await newWorkflow(ctx.wrapper, "structured");
+    await waitForTrackedPromise(ctx.getLastWfCreate);
     await waitForWorkflowLoad(ctx);
     await ctx.wrapper.get('[data-testid="wf-input-add"]').trigger("click");
     const definitions = ctx.wrapper.get('[data-editor="definitions"]').findAll('input');
@@ -598,6 +600,7 @@ describe("WfDesigner 装配", () => {
   it("creates v2 from the real UI and edits parallel loop and subflow payloads through save/reopen", async () => {
     const ctx = await mountDesigner();
     await newWorkflow(ctx.wrapper, "v2 controls");
+    await waitForTrackedPromise(ctx.getLastWfCreate);
     await waitForWorkflowLoad(ctx);
     expect(ctx.design.workflow?.executionVersion).toBe(2);
     const child = await ctx.wfList.create("nested child", ctx.projectLocator);

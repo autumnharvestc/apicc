@@ -10,7 +10,7 @@ import {
   type ApiAsset,
   type GeneratorMetricsCollector,
   type ProtocolClient,
-} from "@apicc/core";
+} from "@apitern/core";
 import { createSession, sameName } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
 import { readScopedStressRun } from "../../src/main/runs.js";

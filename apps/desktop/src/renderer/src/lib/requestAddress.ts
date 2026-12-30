@@ -1,5 +1,5 @@
-import type { ApiRequest } from "@apicc/core";
-import { parseRequestAddress, validateRequestAddress } from "@apicc/core/request/address";
+import type { ApiRequest } from "@apitern/core";
+import { parseRequestAddress, validateRequestAddress } from "@apitern/core/request/address";
 
 type Query = ApiRequest["query"];
 type Loaded = Extract<ReturnType<typeof parseRequestAddress>, { ok:true }>;

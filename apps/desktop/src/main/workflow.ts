@@ -2,7 +2,7 @@ import { workflowArchive, workflowDisplay } from "./workflowArchive.js";
 import { randomUUID } from "node:crypto";
 import { writeRunScopeDigest } from "./runs.js";
 import { basename, join } from "node:path";
-import { compileWorkflowPlan, workflowPlanRequests, validateWorkflowRunOptions, createExecutionEvidenceCollector, createHttpSession, createProjectSnapshot, WorkflowRunner, type PluginRegistry, type RunResult, type WorkflowRunResult } from "@apicc/core";
+import { compileWorkflowPlan, workflowPlanRequests, validateWorkflowRunOptions, createExecutionEvidenceCollector, createHttpSession, createProjectSnapshot, WorkflowRunner, type PluginRegistry, type RunResult, type WorkflowRunResult } from "@apitern/core";
 import type { createSession } from "./session.js";
 import type { DebugCredentialHost } from "./credentialHost.js";
 import { prepareDesktopTestData } from "./executionContext.js";

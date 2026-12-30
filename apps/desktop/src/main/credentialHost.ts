@@ -1,4 +1,4 @@
-import { bindPrivateVariables,applicablePrivateVariables } from "@apicc/core";
+import { bindPrivateVariables,applicablePrivateVariables } from "@apitern/core";
 import { privateStore, localAddress } from "./privateVariables.js";
 import {
   ApiAssetSchema,
@@ -25,7 +25,7 @@ import {
   type PreparedNetworkRun,
   type SecretRef,
   type SecretStore,
-} from "@apicc/core";
+} from "@apitern/core";
 import { ProjectLocatorSchema } from "../shared/locations.js";
 import type { ApiLocator, ProjectLocator } from "../shared/locations.js";
 import {

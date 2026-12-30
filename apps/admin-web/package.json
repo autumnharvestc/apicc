@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/admin-web",
+  "name": "@apitern/admin-web",
   "license": "MIT",
   "version": "0.1.1-alpha",
   "private": true,
@@ -18,7 +18,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@apicc/execution": "workspace:*",
+    "@apitern/execution": "workspace:*",
     "@ant-design/icons-vue": "^7.0.1",
     "ant-design-vue": "^4.2.6",
     "pinia": "^4.0.3",

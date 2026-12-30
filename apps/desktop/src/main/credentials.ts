@@ -1,4 +1,4 @@
-import { loadSyncState } from "@apicc/core/sync";
+import { loadSyncState } from "@apitern/core/sync";
 import {
   prepareNetworkRun,
   createNetworkProfileHost,
@@ -14,13 +14,13 @@ import {
   type SecretStore,
   type NetworkConfiguration,
   type SecretRef,
-} from "@apicc/core";
+} from "@apitern/core";
 import { readFile, stat } from "node:fs/promises";
 import type { createSession } from "./session.js";
 import { createCredentialHost } from "./credentialHost.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
-import { NetworkConfigurationSchema } from "@apicc/core";
-import { OAuthError, type OAuthProfile } from "@apicc/core";
+import { NetworkConfigurationSchema } from "@apitern/core";
+import { OAuthError, type OAuthProfile } from "@apitern/core";
 import { createOAuthAuthorizationSessionManager } from "./oauth.js";
 import type { OAuthAuthorizationBeginInput, OAuthProfileActionInput, OAuthProfileMutationResult, OAuthProfileSaveInput, OAuthProfileUnlinkInput, OAuthProfilesGetInput } from "../shared/oauth.js";
 
@@ -147,7 +147,7 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
     return await host.listProfilesSnapshot();
   }
 
-  async function oauthMutationResult(host: Awaited<ReturnType<typeof oauthHost>>["host"], result: import("@apicc/core").OAuthPublicResult): Promise<OAuthProfileMutationResult> {
+  async function oauthMutationResult(host: Awaited<ReturnType<typeof oauthHost>>["host"], result: import("@apitern/core").OAuthPublicResult): Promise<OAuthProfileMutationResult> {
     try {
       const snapshot = await host.listProfilesSnapshot();
       return { result, profileSnapshot: { status: "available", ...snapshot } };

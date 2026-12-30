@@ -1,4 +1,4 @@
-import { ExecutionHttpError } from '@apicc/execution/client';
+import { ExecutionHttpError } from '@apitern/execution/client';
 import { stat, realpath } from 'node:fs/promises';
 import { SynchronizationInputSchema, parseSynchronizationResult, type SynchronizationInput } from '../../shared/synchronization.js';
 import type { LocalSync } from './types.js';

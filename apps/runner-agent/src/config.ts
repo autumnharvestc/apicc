@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import { AgentConfigSchema, EntityIdSchema, defaultAgentConfig } from "@apicc/execution/contract";
+import { AgentConfigSchema, EntityIdSchema, defaultAgentConfig } from "@apitern/execution/contract";
 export function canonicalControlBaseUrl(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname.replace(/\/$/, "") !== "/api/v1") throw new Error("Agent control base URL must be canonical HTTPS /api/v1");

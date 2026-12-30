@@ -1,4 +1,4 @@
-import type { ParameterBinding } from "@apicc/core";
+import type { ParameterBinding } from "@apitern/core";
 
 type Inline = Extract<ParameterBinding, { kind: "inline" }>;
 type Row = { name: string; value: string; binding?: Inline };

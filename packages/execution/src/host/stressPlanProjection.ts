@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { CompiledStressPlan, StressReportV2 } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { CompiledStressPlan, StressReportV2 } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
 
 type Plan = CompiledStressPlan["plan"];
 

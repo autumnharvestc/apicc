@@ -4,7 +4,7 @@ import { mkdirSync,mkdtempSync,readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createPlatform,mcpTransport } from '@apicc/platform-sdk';
+import { createPlatform,mcpTransport } from '@apitern/platform-sdk';
 import { prepareWorkspace,startMock } from '../manual-check.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { checkIsolation,checkDiscard,historySnapshot,checkRunHistory } from './read-guards.mjs';

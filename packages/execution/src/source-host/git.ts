@@ -1,5 +1,5 @@
 import type { SourceHostOptions, SourceReadInput, SourceReadResult, SourceMaterialLease } from "./types.js";
-import { SourceReadInputSchema } from "@apicc/core/sync";
+import { SourceReadInputSchema } from "@apitern/core/sync";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile, readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";

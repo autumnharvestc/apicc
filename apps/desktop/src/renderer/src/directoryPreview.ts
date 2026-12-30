@@ -1,6 +1,6 @@
 import { directoryModuleLabel, distinguishDestinations } from "./directoryLabels.js";
-import { isDefaultCollectionId } from "@apicc/core/schema";
-import type { ContractProject, ContractFolder, ApiAsset } from "@apicc/core";
+import { isDefaultCollectionId } from "@apitern/core/schema";
+import type { ContractProject, ContractFolder, ApiAsset } from "@apitern/core";
 import { locateContainer, duplicateAsset } from "../../shared/directoryChange.js";
 import { missingModuleVariables, subtreeAssets, transferDependencies, type Transfer } from "../../shared/directoryTransfer.js";
 import { displayCollections } from "../../shared/directoryOrder.js";

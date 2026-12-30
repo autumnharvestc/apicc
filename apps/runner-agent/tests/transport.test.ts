@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
-import { defaultAgentConfig, type ControlExchange } from "@apicc/execution/contract";
+import { defaultAgentConfig, type ControlExchange } from "@apitern/execution/contract";
 import { createLongPollingTransport } from "../src/transport/longPolling.js";
 import { runAgentControl } from "../src/transport/control.js";
-import { ExecutionHttpError } from '@apicc/execution/client';
+import { ExecutionHttpError } from '@apitern/execution/client';
 import type { AgentSupervisor } from "../src/supervisor.js";
 const exchange: ControlExchange = { sessionId: "host-1", appliedConfigVersion: "1", availableSlots: 0, availableSharedDebugSlots: 0, acknowledgements: [] };
 

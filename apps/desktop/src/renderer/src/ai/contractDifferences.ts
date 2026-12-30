@@ -1,4 +1,4 @@
-import type { HttpRequest } from "@apicc/core/schema";
+import type { HttpRequest } from "@apitern/core/schema";
 
 export function withoutAuthentication(request: HttpRequest): HttpRequest {
   return { ...request, auth: { kind: "none" }, disableInheritedAuth: true };

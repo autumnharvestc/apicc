@@ -1,8 +1,8 @@
 import {createHash} from "node:crypto";
 import {z} from "zod";
 import {compileWorkflowPlan,prepareTestData,resolveSuitePlan,validateSuiteData,validateWorkflowRunOptions,
-  testDataSelectionsForRequests,workflowPlanRequests,redactAiText,resolveExecutionEnvironment,selectEffectiveCases,type JsonValue} from "@apicc/core";
-import {ExecutionLocationSchema} from "@apicc/execution/contract";
+  testDataSelectionsForRequests,workflowPlanRequests,redactAiText,resolveExecutionEnvironment,selectEffectiveCases,type JsonValue} from "@apitern/core";
+import {ExecutionLocationSchema} from "@apitern/execution/contract";
 import {apis,catalog,caseId,resolveTarget} from "./catalog.js";
 import type {Operation} from "./operations.js";
 import {projectReference} from "./scope.js";

@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { createMemberExecutionRequest, ExecutionHttpError, type MemberSession, type MemberExecutionContext } from "@apicc/execution/client";
-import { EntityIdSchema, ServerProjectScopeSchema } from "@apicc/execution/contract";
+import { createMemberExecutionRequest, ExecutionHttpError, type MemberSession, type MemberExecutionContext } from "@apitern/execution/client";
+import { EntityIdSchema, ServerProjectScopeSchema } from "@apitern/execution/contract";
 import type { Command } from "commander";
 import { browserGrant, type BrowserGrantOptions } from "./browserGrant.js";
 

@@ -9,7 +9,7 @@ import { ContractWorkspaceSchema } from "../../src/contract/workspace.js";
 import { workspaceFixture } from "../helpers/contractFixtures.js";
 import { createPluginCatalog } from "../../src/plugin/catalog.js";
 import { installSdkContributions } from "../../src/plugin/sdkAdapter.js";
-import type { AssertContributionV1, PluginManifestV1 } from "@apicc/plugin-sdk";
+import type { AssertContributionV1, PluginManifestV1 } from "@apitern/plugin-sdk";
 
 const demoManifest: PluginManifestV1 = {
   manifestVersion: 1, id: "example.demo", name: "apicc-plugin-demo", version: "0.1.0",

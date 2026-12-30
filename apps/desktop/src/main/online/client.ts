@@ -55,7 +55,7 @@ import {
   type OnlineWorkspaceSummary,
 } from "../../shared/online/contract.js";
 import { z } from "zod";
-import { createMemberExecutionRequest, ExecutionHttpError } from "@apicc/execution/client";
+import { createMemberExecutionRequest, ExecutionHttpError } from "@apitern/execution/client";
 
 /** 服务端统一错误（HTTP 层）：status=0 且 code=network_error 表示网络层失败（含超时）。 */
 export class OnlineApiError extends Error {

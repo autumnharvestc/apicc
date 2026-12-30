@@ -1,19 +1,32 @@
 # CLI 快速入门与命令手册
 
-本手册覆盖本地文件工作区、登录后的在线项目、在线本机执行及已授权代理。使用 Node.js 22.19.0 和接入方提供的 CLI 安装包。下文的 `apicc` 表示安装后的命令，等价于使用 Node 启动已安装的 `@apicc/cli/dist/bin.js`。从源码完成构建后，入口是 `packages/cli/dist/bin.js`。
+本手册覆盖本地文件工作区、登录后的在线项目、在线本机执行及已授权代理。使用 Node.js 22.19.0 和接入方提供的 CLI 安装包。下文的 `apitern` 表示安装后的命令，等价于使用 Node 启动已安装的 `@apitern/cli/dist/bin.js`。从源码完成构建后，入口是 `packages/cli/dist/bin.js`。
 
-运行 `apicc --help` 查看传统命令，运行 `apicc --output json doctor` 核对实际运行的 Node、V8、兼容性和能力。另见 [TypeScript 平台 SDK](../packages/cli/platform-sdk/README.md) 和 [AI 与 MCP 使用说明](f7e-ai-mcp.md)。
+运行 `apitern --help` 查看传统命令，运行 `apitern --output json doctor` 核对实际运行的 Node、V8、兼容性和能力。另见 [TypeScript 平台 SDK](../packages/cli/platform-sdk/README.md) 和 [AI 与 MCP 使用说明](f7e-ai-mcp.md)。
+
+当前使用本地分发包，未确认 npm 公共安装权限。Windows 便携版只把含有 `apitern.cmd` 和 `node.exe` 的 CLI 目录加入 PATH。桌面程序是 `ApiTern-Desktop.exe`。安装后的 `apicc` 及便携版 `apicc.cmd` 保留为旧脚本的兼容入口，两个命令共用一份运行库。两者的 `--version` 都只输出相同版本号，帮助和错误建议使用主命令 `apitern`。
+
+源码开发可先在已安装锁定依赖的仓库根目录执行以下 PowerShell 命令。最后一行显式跳过本机插件以核对 CLI 本身。
+
+```powershell
+pnpm -C packages/plugin-sdk build
+pnpm -C packages/core build
+pnpm -C packages/execution build
+pnpm -C packages/cli build
+$env:APITERN_CLI_ENTRY = (Resolve-Path -LiteralPath ./packages/cli/dist/bin.js).Path
+node $env:APITERN_CLI_ENTRY --no-plugins --output json doctor
+```
 
 ## 从空目录读出第一份接口说明
 
-下面一段 PowerShell 7 可直接在空目录运行。先将环境变量 `APICC_CLI_ENTRY` 设为已安装的 `bin.js` 绝对路径，确认 `node` 可执行。脚本在临时目录新建一个独立工作区，导入合成订单规范，按真实引用取回接口，导出一份 Markdown 并校验摘要。没有业务请求、登录、模型调用或外部依赖下载。完成后最后一行是输出路径。
+下面一段 PowerShell 7 可直接在空目录运行。先将环境变量 `APITERN_CLI_ENTRY` 设为已安装的 `bin.js` 绝对路径，确认 `node` 可执行。脚本在临时目录新建一个独立工作区，导入合成订单规范，按真实引用取回接口，导出一份 Markdown 并校验摘要。没有业务请求、登录、模型调用或外部依赖下载。完成后最后一行是输出路径。
 
 示例只会批准自己刚生成的、无损且项目名为 Orders 的输入。替换成自己的资料后，请先核对新增、跳过和覆盖的定义。遇到有损提示时要单独核对损失项。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$bin = (Resolve-Path -LiteralPath $env:APICC_CLI_ENTRY).Path
-$demo = Join-Path ([IO.Path]::GetTempPath()) ("apicc-orders-" + [guid]::NewGuid())
+$bin = (Resolve-Path -LiteralPath $env:APITERN_CLI_ENTRY).Path
+$demo = Join-Path ([IO.Path]::GetTempPath()) ("apitern-orders-" + [guid]::NewGuid())
 $root = (New-Item -ItemType Directory -Path (Join-Path $demo 'assets') -Force).FullName
 @"
 formatVersion: 1
@@ -100,7 +113,7 @@ if ((Get-FileHash $document).Hash -ne $receipt.digest) { throw '已存在的说�
 
 ### 查找与定位
 
-以下为命令签名。尖括号里的量要从上一步返回值或自己的授权输入取得。全局参数按 `apicc --output json --workspace <目录> --project <projectRef> <子命令>` 排列，在线时替换来源。`--no-plugins` 可放在来源之前禁用个人插件。
+以下为命令签名。尖括号里的量要从上一步返回值或自己的授权输入取得。全局参数按 `apitern --output json --workspace <目录> --project <projectRef> <子命令>` 排列，在线时替换来源。`--no-plugins` 可放在来源之前禁用个人插件。
 
 | 任务 | 子命令和重要参数 | 结果与限制 |
 | --- | --- | --- |
@@ -324,7 +337,9 @@ if ((Get-FileHash $document).Hash -ne $receipt.digest) { throw '已存在的说�
 
 ### 修订和同步
 
-本地 CLI 与 stdio 的手动同步需由可信启动者预先设置 `APICC_SYNC_ORIGINS`。按协议、主机和显式端口列出获准来源，多个用逗号分隔，例如 `https://specs.example.test:443,ssh://git.example.test:22`。只填写实际获准地址。允许访问来源并不授予凭据。SSH、需要身份认证或网络配置的 stdio 同步，应先在同一项目通过 CLI 建立有效绑定或由启动者预置受信配置。在线任务按服务端策略执行。
+本地 CLI 与 stdio 的手动同步需由可信启动者预先设置 `APITERN_SYNC_ORIGINS`。按协议、主机和显式端口列出获准来源，多个用逗号分隔，例如 `https://specs.example.test:443,ssh://git.example.test:22`。只填写实际获准地址。允许访问来源并不授予凭据。SSH、需要身份认证或网络配置的 stdio 同步，应先在同一项目通过 CLI 建立有效绑定或由启动者预置受信配置。在线任务按服务端策略执行。
+
+旧配置可继续使用 `APICC_SYNC_ORIGINS`。两个名称同时出现时原始值必须一致，冲突会在读取来源前阻止操作。AI 环境配置使用同一前缀的一整组 `APITERN_AI_BASE_URL`、`APITERN_AI_API_KEY`、`APITERN_AI_MODEL`。原有 `APICC_AI_*` 整组仍可用。两组中同一设置有冲突会拒绝使用，不会把一组的地址与另一组的密钥拼接。显式选择的个人模型档案优先。用户自己指定的令牌变量名仍按登记名称读取。
 
 | 操作 | 权限 | 用途 | 可用输入字段 |
 | --- | --- | --- | --- |

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
-import { JsonValueSchema, SchemaNodeSchema, type ModelAsset, type SchemaNode } from "@apicc/core/schema";
+import { JsonValueSchema, SchemaNodeSchema, type ModelAsset, type SchemaNode } from "@apitern/core/schema";
 import { schemaDiagnosticText } from "../schemaDiagnostic.js";
 import { inferSchema, importSchema, schemaDiff } from "./schemaImport.js";
 import { constraintSummary, fieldType, type FieldType, type SchemaRow } from "./schemaTree.js";

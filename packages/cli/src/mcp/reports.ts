@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync, opendirSync, openSync, fstatSync, readSync, closeSync, mkdirSync } from "node:fs";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { redactAiText, StressReportSchema, ReadableStressReportSchema, type RunResult, type ReadableStressReport } from "@apicc/core";
+import { redactAiText, StressReportSchema, ReadableStressReportSchema, type RunResult, type ReadableStressReport } from "@apitern/core";
 import { z } from "zod";
 import type { McpReportDiagnostic, McpRun } from "./source.js";
 

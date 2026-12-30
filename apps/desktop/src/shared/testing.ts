@@ -1,10 +1,10 @@
 import { displayCollections } from "./directoryOrder.js";
 import { z } from "zod";
-import { DatasetAssetSchema, SuiteAssetSchema } from "@apicc/core/schema";
-import type { ContractProject, ContractCollection, ContractFolder, AssertOperatorDescriptor, DatasetAsset, SuiteAsset, SuitePreview, SuiteRunOverrides, RunResult } from "@apicc/core";
+import { DatasetAssetSchema, SuiteAssetSchema } from "@apitern/core/schema";
+import type { ContractProject, ContractCollection, ContractFolder, AssertOperatorDescriptor, DatasetAsset, SuiteAsset, SuitePreview, SuiteRunOverrides, RunResult } from "@apitern/core";
 import { DatasetLocatorSchema, ProjectLocatorSchema, SuiteLocatorSchema } from "./locations.js";
 import type { ApiLocator } from "./locations.js";
-import { resolveExecutionEnvironment } from "@apicc/core/domain/execution-selection";
+import { resolveExecutionEnvironment } from "@apitern/core/domain/execution-selection";
 
 export type TestingPane = "api-cases" | "scenario" | "datasets" | "suites";
 export const TestingReadInputSchema = z.object({ root: z.string().min(1), project: ProjectLocatorSchema }).strict();
@@ -28,7 +28,7 @@ export const EvidenceIdentitySchema = z.object({ projectId: z.string(), definiti
   invocationPath: z.array(z.object({ workflowId: z.string(), nodeId: z.string().optional(), branchId: z.string().optional(), iteration: z.number().int().nonnegative().optional(), handler: z.enum(["onError", "finally"]).optional() }).strict()).optional(),
   suiteRunId: z.string().optional(), entryId: z.string().optional(), suiteRow: z.number().int().nonnegative().optional(), rowIndex: z.number().int().nonnegative().optional(), nodeId: z.string().optional(), workflowId: z.string().optional(), environmentId: z.string().optional(), dataDigest: z.string().optional(), datasetId: z.string().uuid().optional() }).strict();
 export const EvidenceInvocationSchema = z.object({ context: TestingContextSchema, identity: EvidenceIdentitySchema, invocationId: z.string().uuid(), expectedPreviewDigest:z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
-export type EvidenceInvocation = Omit<z.infer<typeof EvidenceInvocationSchema>, "identity"> & { identity: import("@apicc/core").EvidenceIdentity };
+export type EvidenceInvocation = Omit<z.infer<typeof EvidenceInvocationSchema>, "identity"> & { identity: import("@apitern/core").EvidenceIdentity };
 export interface EvidenceTarget {
   available: boolean; rowUnavailable?: boolean; changed: boolean; definitionRevision: string; reason?: string;
   previewDigest?:string; dataChanged?:boolean;

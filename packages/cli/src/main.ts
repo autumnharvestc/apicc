@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
-import { createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceOutputBoundary } from "@apicc/core";
+import { createExecutionEvidenceCollector, redactExecutionOutput, type EvidenceOutputBoundary } from "@apitern/core";
 import { homedir, platform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { checkLegacyOwner, legacyEnvironment, legacyError, legacyExecution, readLegacyRequest } from "./legacyScope.js";
@@ -11,6 +11,7 @@ import { registerStressPlanCommands } from "./stressPlanCommand.js";
 import { registerAiCommands } from "./ai/commands.js";
 import type { CliAiConfigDeps } from "./ai/config.js";
 import type { McpProfileDeps } from "./mcp/profiles.js";
+import { readSyncOrigins } from "./environment.js";
 import { registerMcpProfileCommands } from "./mcp/profiles.js";
 import { registerProtocolMarket } from "./protocolMarket.js";
 export { resolveAiConfig } from "./ai/config.js";
@@ -96,7 +97,7 @@ import {
   validateStressRunOptions as validateCoreStressRunOptions,
   StressSafetyError,
   withBaseUrl,
-} from "@apicc/core";
+} from "@apitern/core";
 import {
   apiAssetsInCollection,
   apiAssetsWithExecutableCases,
@@ -264,7 +265,7 @@ async function locateApiTarget(registry: PluginRegistry, root: string, apiPath: 
 export interface RunCliDeps extends CliAiConfigDeps, McpProfileDeps {
   /** @deprecated Library-only v2 adapter. The executable never supplies this registration function. */
   legacyStressWorkerAdapter?: typeof registerLegacyStressWorkerAdapter;
-  spawnLocalStressWorker?: (identity: { runId: string; workerId: string }, timeoutMs: number, prepare: (configuration: unknown, signal?: AbortSignal) => Promise<import("@apicc/core").StressWorkerRuntime>) => Promise<import("@apicc/core").StressWorkerChannel>;
+  spawnLocalStressWorker?: (identity: { runId: string; workerId: string }, timeoutMs: number, prepare: (configuration: unknown, signal?: AbortSignal) => Promise<import("@apitern/core").StressWorkerRuntime>) => Promise<import("@apitern/core").StressWorkerChannel>;
   /** stress-worker 协议行输出通道（默认真实 stdout——协调器按行解析的契约通道，裁定 B）。 */
   workerOut?: (line: string) => void;
   /** stress-worker 人类日志通道（默认 console.error → stderr；stdout 只许末行 JSON）。 */
@@ -282,7 +283,7 @@ export interface RunCliDeps extends CliAiConfigDeps, McpProfileDeps {
   /** 插件加载注入：false 关闭加载（--no-plugins 之外的编程关闭通道，供嵌入方与测试零扰动）。 */
   loadPlugins?: boolean;
   /** CLI 凭据宿主注入：测试可提供合成值 store；不暴露系统后端装载缝。 */
-  secretStore?: import("@apicc/core").SecretStore;
+  secretStore?: import("@apitern/core").SecretStore;
   /** CLI 凭据宿主注入：指定独立 privateRoot，默认 Core 提供的用户级 privateRoot。 */
   credentialPrivateRoot?: string;
   /** CLI OAuth profile/coordinator root; tests and embedded hosts should own this path. */
@@ -305,7 +306,7 @@ export function formatOAuthActionFailure(action: "acquire" | "refresh", result: 
     ...(result.expiresAt === undefined ? {} : { expiresAt: result.expiresAt }),
   };
   const guidance = result.status === "reauthorization_required"
-    ? "刷新链不可继续。授权码配置请运行 apicc oauth authorize 重新授权。"
+    ? "刷新链不可继续。授权码配置请运行 apitern oauth authorize 重新授权。"
     : result.status === "partial_success"
       ? "部分操作已生效，请检查 OAuth profile 状态后再继续。"
       : "操作失败。";
@@ -497,11 +498,11 @@ async function resolveStressTarget(
     finalizeEvidence?: (markers: readonly string[]) => Promise<readonly string[]>;
     onEvidenceMarkers?: (markers: readonly string[]) => void;
     onEvidenceOutputBoundary?: (boundary: EvidenceOutputBoundary) => void;
-    runSchedule?: import("@apicc/core").StressRunnerOptions["runSchedule"];
-    additionalFailureEvidence?: import("@apicc/core").StressRunnerOptions["additionalFailureEvidence"];
-    distributed?: import("@apicc/core").StressRunnerOptions["distributed"];
-    richOutputComplete?: import("@apicc/core").StressRunnerOptions["richOutputComplete"];
-    generatorOverride?: import("@apicc/core").StressRunnerOptions["generatorOverride"];
+    runSchedule?: import("@apitern/core").StressRunnerOptions["runSchedule"];
+    additionalFailureEvidence?: import("@apitern/core").StressRunnerOptions["additionalFailureEvidence"];
+    distributed?: import("@apitern/core").StressRunnerOptions["distributed"];
+    richOutputComplete?: import("@apitern/core").StressRunnerOptions["richOutputComplete"];
+    generatorOverride?: import("@apitern/core").StressRunnerOptions["generatorOverride"];
   }) => StressRunner;
 }> {
   const location = await locateApiTarget(registry, root, apiPath);
@@ -541,7 +542,7 @@ async function resolveStressTarget(
   if (!testCase) throw new Error(`配置错误: 项目快照中接口 ${apiId} 不存在适用于当前环境的用例 ${caseId}`);
   const preparedApi = preparedLocation.api;
   const preparedCollection = preparedLocation.collection;
-  const { StressRunner, createVariableResolver } = await import("@apicc/core");
+  const { StressRunner, createVariableResolver } = await import("@apitern/core");
   const envVars = preparedEnvironment.variables;
   const resolver = createVariableResolver({ layers: [envVars, preparedCollection.variables, preparedProject.variables] });
   const request = preparedApi.contract.request;
@@ -554,7 +555,7 @@ async function resolveStressTarget(
     method: request.protocol === "http" ? request.method : "POST",
     url: staticTarget.url,
     headers: {}, query: [], protocol: request.protocol, auth: { kind: "none" as const },
-  } as import("@apicc/core").ExecutableRequest;
+  } as import("@apitern/core").ExecutableRequest;
   const defaultClient = registry.getProtocol(probe);
   if (!defaultClient) throw new Error(`未找到可处理该接口的协议客户端（protocol: ${probe.protocol ?? "http"}）`);
   const target = {
@@ -630,19 +631,19 @@ function ownedStressProtocols(registry: PluginRegistry, defaultClient: NonNullab
   let http: ReturnType<typeof createHttpClient> | undefined, soap: ReturnType<typeof createSoapClient> | undefined;
   const httpSession = createHttpSession(), ownedHttp = () => http ??= createHttpClient({ connectionMode });
   return { httpSession,
-    resolveSdkProtocol: (request: import("@apicc/core").ExecutableRequest) => registry.getSdkProtocol(request),
-    resolveProtocol: (request: import("@apicc/core").ExecutableRequest) => request.protocol === "soap" && defaultClient.name === "soap"
+    resolveSdkProtocol: (request: import("@apitern/core").ExecutableRequest) => registry.getSdkProtocol(request),
+    resolveProtocol: (request: import("@apitern/core").ExecutableRequest) => request.protocol === "soap" && defaultClient.name === "soap"
       ? soap ??= createSoapClient(ownedHttp()) : registry.getProtocol(request),
     createManagedClient: () => defaultClient.sdkProtocol ? {
-      name: "sdk-owned-transport", canHandle: (request: import("@apicc/core").ExecutableRequest) => ["http", "soap", "websocket"].includes(request.protocol),
-      execute: (request: import("@apicc/core").ExecutableRequest, options: import("@apicc/core").HttpExecuteOptions) => request.protocol === "soap"
+      name: "sdk-owned-transport", canHandle: (request: import("@apitern/core").ExecutableRequest) => ["http", "soap", "websocket"].includes(request.protocol),
+      execute: (request: import("@apitern/core").ExecutableRequest, options: import("@apitern/core").HttpExecuteOptions) => request.protocol === "soap"
         ? (soap ??= createSoapClient(ownedHttp())).execute(request, options) : request.protocol === "websocket" ? wsClient.execute(request, options) : ownedHttp().execute(request, options),
       close: async () => { await http?.close(); },
     } : defaultClient.name === "http" || defaultClient.name === "soap" ? ownedHttp() : { ...defaultClient, close: async () => {} },
   };
 }
 
-function authBindingDiagnostics(summary: import("@apicc/core").PluginLoadResult | undefined, registry: PluginRegistry) {
+function authBindingDiagnostics(summary: import("@apitern/core").PluginLoadResult | undefined, registry: PluginRegistry) {
   const diagnostics: { code: "auth_unbound" | "binding_invalid"; target?: string; contributionId?: string; message: string }[] = [];
   if (!summary) return diagnostics;
   if (summary.problems.some(problem => problem.stage === "bindings")) {
@@ -714,7 +715,7 @@ async function runCliCommand(
         pluginsEnabled:enabled,pluginSnapshot:()=>automationPlugins.snapshot()});
     }
   }
-  program.name("apicc").description("apicc 命令行——接口定义与测试驱动开发").version(hostVersion);
+  program.name("apitern").description("ApiTern 命令行——接口定义与测试驱动开发").version(hostVersion);
   registerTestingCommands(program, { registry, log, machine, workspaceRoot: executionRoot, projectSelector:legacy?.project, credentialOptions: credentialHostOptions(deps) });
   const prepareLocalWorker = registerStressPlanCommands(program, { registry, hostVersion, pluginSnapshot: () => getPluginHost().snapshot(), log, machine, root: () => executionRoot() ?? undefined, projectSelector:legacy?.project, credentials: credentialHostOptions(deps),
     workerArgs: (identity) => [cliEntryPath(), "stress-plan-worker", "--run-id", identity.runId, "--worker-id", identity.workerId], spawnWorker: deps.spawnLocalStressWorker,
@@ -722,7 +723,7 @@ async function runCliCommand(
       const registry = workerRegistry;
       const config = configuration;
       const target = await resolveStressTarget(registry, config.workspaceRoot, config.apiPath, config.caseId, config.envName, credentialHostOptions(deps), config, signal);
-      const { createStressCaseVuSession, legacyStressMetricPlan } = await import("@apicc/core");
+      const { createStressCaseVuSession, legacyStressMetricPlan } = await import("@apitern/core");
       const evidence = createExecutionEvidenceCollector({ projectId: target.prepared.snapshot.project.id, definitionRevision: target.prepared.snapshot.definitionRevision }, target.prepared.secrets, { maxSamples: 20, privateMarkers: true });
       return { clock: (await import("./stressPlanCommand.js")).localStressClock, metricPlan: legacyStressMetricPlan, evidence, host: {
         async createVu(vuId, initialInputs, host) {
@@ -744,7 +745,7 @@ async function runCliCommand(
   // M7-A D4：命令分发前加载用户级插件（~/.apicc/plugins.json）。--no-plugins 逃生开关（commander
   // 布尔取反：缺省 opts.plugins === true，传旗标即 false）；deps.loadPlugins=false 为编程关闭通道
   // （嵌入方/既有测试零扰动，裁定①）。加载失败已隔离为 problems，不阻断启动；摘要供 plugins list 展示。
-  let pluginLoad: import("@apicc/core").PluginLoadResult | undefined;
+  let pluginLoad: import("@apitern/core").PluginLoadResult | undefined;
   let pluginsDisabled = false;
   program.option("--no-plugins", "跳过用户级插件加载（逃生开关）");
   program.hook("preAction", async (_program, action) => {
@@ -908,7 +909,7 @@ async function runCliCommand(
       const summary = (await host.listProfiles()).find((item) => item.profile.profileId === profileId);
       if (summary === undefined) throw new Error("[OAUTH_PROFILE_NOT_FOUND] 未找到指定 profile");
       if (summary.profile.flow !== "client_credentials") {
-        throw new Error("[OAUTH_AUTHORIZATION_REQUIRED] CLI acquire 仅支持 client_credentials，请使用 apicc oauth authorize 完成授权码首次授权");
+        throw new Error("[OAUTH_AUTHORIZATION_REQUIRED] CLI acquire 仅支持 client_credentials，请使用 apitern oauth authorize 完成授权码首次授权");
       }
       const network = await prepareOAuthNetwork(context);
       const coordinator = createOAuthProfileCoordinator({
@@ -1013,15 +1014,15 @@ async function runCliCommand(
       const sanitizer = createOutputSanitizer(runPrepared.secrets);
       const safeLog = (line: string): void => log(sanitizer.redactText(line));
 
-      const { CollectionRunner } = await import("@apicc/core");
+      const { CollectionRunner } = await import("@apitern/core");
       const runner = new CollectionRunner({
-        registry, bus: (await import("@apicc/core")).createEventBus(),
+        registry, bus: (await import("@apitern/core")).createEventBus(),
         timeouts: { connectTimeoutMs: 10_000, totalTimeoutMs: 30_000 },
         failFast: opts.failFast,
       });
       // Host persists only the projected result; do not let Core write an unredacted raw result.
       const requestFacts = { requestStarted: 0, requestCompleted: 0, httpExchanges: 0 };
-      let result: import("@apicc/core").RunResult;
+      let result: import("@apitern/core").RunResult;
       const evidence = createExecutionEvidenceCollector({ projectId: runPrepared.snapshot.project.id, definitionRevision: runPrepared.snapshot.definitionRevision, environmentId: env.id, dataDigest: runPrepared.run.preparedTestData?.digest }, runPrepared.secrets, { mode: opts.evidence });
       let runFailure = false;
       let runError: string | undefined;
@@ -1081,8 +1082,8 @@ async function runCliCommand(
       if (workflow.status === "draft" && !opts.forceDraft) {
         throw new Error("工作流为草稿，请先发布启用或加 --force-draft");
       }
-      const { WorkflowRunner, validateWorkflowRunOptions, createWorkflowInvocation } = await import("@apicc/core");
-      const overrides = { ...(opts.inputs === undefined ? {} : { inputs: parseJsonOption(opts.inputs, "--inputs") as Readonly<Record<string, import("@apicc/core").JsonValue>> }), maxConcurrency: opts.concurrency, timeoutMs: opts.timeoutMs };
+      const { WorkflowRunner, validateWorkflowRunOptions, createWorkflowInvocation } = await import("@apitern/core");
+      const overrides = { ...(opts.inputs === undefined ? {} : { inputs: parseJsonOption(opts.inputs, "--inputs") as Readonly<Record<string, import("@apitern/core").JsonValue>> }), maxConcurrency: opts.concurrency, timeoutMs: opts.timeoutMs };
       validateWorkflowRunOptions(workflow, overrides);
       const snapshot = createProjectSnapshot(project);
       const plan = compileWorkflowPlan(snapshot, workflow.id, { environmentId: env?.id, allowDraft: opts.forceDraft });
@@ -1112,7 +1113,7 @@ async function runCliCommand(
       const sanitizer = createOutputSanitizer(runPrepared?.secrets ?? []);
       let finalBoundary = sanitizer;
       const safeLog = (line: string): void => log(finalBoundary.redactText(line));
-      let wfr: import("@apicc/core").WorkflowRunResult;
+      let wfr: import("@apitern/core").WorkflowRunResult;
       const evidence = createExecutionEvidenceCollector({ projectId: snapshot.project.id, definitionRevision: snapshot.definitionRevision, workflowId: workflow.id, environmentId: env?.id, dataDigest: runPrepared?.run.preparedTestData?.digest }, runPrepared?.secrets ?? [], { mode: opts.evidence });
       if (!runPrepared) {
         const now = new Date().toISOString();
@@ -1227,11 +1228,11 @@ async function runCliCommand(
       process.on("SIGINT", cancel);
       process.on("SIGTERM", cancel);
       let httpSession: ReturnType<typeof createHttpSession> | undefined;
-      let result: import("@apicc/core").DebugResult;
+      let result: import("@apitern/core").DebugResult;
       let preparedSecrets: string[] = [];
       let projectionReliable = false;
       try {
-        result = await (async (): Promise<import("@apicc/core").DebugResult> => {
+        result = await (async (): Promise<import("@apitern/core").DebugResult> => {
           if (controller.signal.aborted) return abortedDebugResult(plan, runId, startedAt);
           let prepared: Awaited<ReturnType<typeof prepareExecutionRunFromSnapshot>>;
           try {
@@ -1424,7 +1425,7 @@ async function runCliCommand(
         });
       } else {
         // 多 shard：构造 specBase（workspaceRoot 显式传给子进程 worker），协调器拆分/并发/汇聚。
-        const { createLocalStressWorkerDeps, runStressSchedule } = await import("@apicc/core");
+        const { createLocalStressWorkerDeps, runStressSchedule } = await import("@apitern/core");
         const specBase: StressWorkerSpecBase = {
           apiPath: targetInfo.apiPath,
           caseId: opts.case,
@@ -1894,6 +1895,7 @@ async function runCliCommand(
       const { createScopedMcpServer } = await import("./mcp/server.js");
       const { createMcpSource } = await import("./mcp/source.js");
       const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+      const syncOrigins = readSyncOrigins(deps.mcpEnv);
       const privateRoot=join(deps.mcpHomeDir ?? homedir(), ".apicc", "mcp", "execution");
       const source = await createMcpSource({ ...deps, registry, privateRoot, workspace: opts.workspace, onlineProfile: opts.onlineProfile } as import("./mcp/source.js").McpSourceOptions);
       let server: ReturnType<typeof createScopedMcpServer>;
@@ -1903,7 +1905,7 @@ async function runCliCommand(
           lockProjectScope(source,opts.project);
           await listProjects(source,new AbortController().signal);
         }
-        server = createScopedMcpServer(source, { ...credentialHostOptions(deps),debugHistoryAppDataDirectory:deps.debugHistoryAppDataDirectory, syncOrigins:(process.env.APICC_SYNC_ORIGINS??"").split(",").map(origin=>origin.trim()).filter(Boolean),allowRun: opts.allowRun, allowAi:opts.allowAi,aiDeps:deps,allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,pluginsEnabled:!pluginsDisabled,pluginSnapshot:()=>getPluginHost().snapshot(),
+        server = createScopedMcpServer(source, { ...credentialHostOptions(deps),debugHistoryAppDataDirectory:deps.debugHistoryAppDataDirectory, syncOrigins,allowRun: opts.allowRun, allowAi:opts.allowAi,aiDeps:deps,allowStress:opts.allowStress,allowWrite:opts.allowWrite,registry,pluginsEnabled:!pluginsDisabled,pluginSnapshot:()=>getPluginHost().snapshot(),
         maxOutputBytes: opts.maxOutputBytes, localProfile: opts.localProfile,
         privateRoot,
         limits: { localRetentionMs:opts.localRetentionMs,ticketTtlMs: opts.ticketTtlMs, maxTickets: opts.maxTickets, activeLocalRuns: opts.activeLocalRuns,
@@ -2096,7 +2098,7 @@ async function runCliCommand(
           );
         }
       }
-      for (const p of pluginLoad?.loaded ?? []) log(`  ${p.pluginId} · API ${p.apiVersion} · 需要宿主 ${p.engines.apicc} · 来源 ${p.source}`);
+      for (const p of pluginLoad?.loaded ?? []) log(`  ${p.pluginId} · API ${p.apiVersion} · 需要宿主 ${p.engines.apitern} · 来源 ${p.source}`);
       for (const pr of problems) log(`[加载失败] ${pr.pluginId ?? pr.file}: ${pr.message} · 阶段 ${pr.stage ?? "未知"} · 代码 ${pr.code ?? "未知"}${pr.actual === undefined ? "" : ` · 实际 ${pr.actual}`}${pr.required === undefined ? "" : ` · 要求 ${pr.required}`} · 检查清单、版本和配置后重启`);
       for (const p of pluginLoad?.disabled ?? []) log(`[已停用] ${p.source}`);
       for (const kind of ["protocols", "auths"] as const) for (const [target, id] of Object.entries(pluginLoad?.bindings[kind] ?? {})) log(`[显式绑定] ${kind === "protocols" ? "协议" : "认证"} ${target} → ${id}`);
@@ -2107,8 +2109,8 @@ async function runCliCommand(
   // M7-A D6：插件脚手架——生成本地目录（模板内联字符串，裁定①），名称前缀警告不阻断（约定非强制）。
   program
     .command("create-plugin")
-    .description("生成 apicc 插件包脚手架（package.json/src/test/tsconfig/README）")
-    .argument("<name>", "插件包名（约定 apicc-plugin- 前缀）")
+    .description("生成 ApiTern 插件包脚手架（package.json/src/test/tsconfig/README）")
+    .argument("<name>", "插件包名（约定 apitern-plugin- 前缀）")
     .option("--dir <path>", "生成目标目录（缺省当前目录）", process.cwd())
     .action(async (name: string, opts: { dir: string }) => {
       const result = generatePluginPackage(name, opts.dir);

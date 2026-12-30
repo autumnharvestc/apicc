@@ -10,7 +10,7 @@ import {
   Select as ASelect,
 } from "ant-design-vue";
 import { FileTextOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons-vue";
-import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apicc/core";
+import type { StressTarget, StressTargetPolicy, SavedStressPlan } from "@apitern/core";
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { StressRunSummaryDTO } from "../../../shared/types.js";
 import { archiveReadFailure } from "../execution/archiveReadFailure.js";

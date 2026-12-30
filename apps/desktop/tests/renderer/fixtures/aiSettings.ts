@@ -1,5 +1,5 @@
-import { createDefaultAiConfigDocument, loadAiProviderCatalog, type AiProviderTemplate } from "@apicc/core";
-import { AiConfigDocumentSchema } from "@apicc/core/schema";
+import { createDefaultAiConfigDocument, loadAiProviderCatalog, type AiProviderTemplate } from "@apitern/core";
+import { AiConfigDocumentSchema } from "@apitern/core/schema";
 import { AiCatalogImportSchema, AiSettingsWriteSchema, type AiCredentialState, type AiSettingsView } from "../../../src/shared/ai/contract.js";
 import type { ApiccApi } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";

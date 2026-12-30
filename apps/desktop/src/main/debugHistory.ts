@@ -1,4 +1,4 @@
-import { createDebugHistoryStore, defaultDebugHistoryRoot } from "@apicc/core";
+import { createDebugHistoryStore, defaultDebugHistoryRoot } from "@apitern/core";
 import { join } from 'node:path';
 
 export interface DesktopDebugHistoryOptions {

@@ -1,11 +1,11 @@
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import { TaskEnvelopeV1Schema, AgentCommandV1Schema } from "@apicc/execution/contract";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
+import { TaskEnvelopeV1Schema, AgentCommandV1Schema } from "@apitern/execution/contract";
 import { executeInvocation, equal, type InvocationDTO, type StartPermit } from "./invocationContext.js";
-import type { HttpSession } from "@apicc/core";
+import type { HttpSession } from "@apitern/core";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { ChildLease } from "./ledger.js";
-import { spawnLocalStressWorker, type NativeStressWorkerChannel, type NodeStressRunOptions } from "@apicc/execution/host";
+import { spawnLocalStressWorker, type NativeStressWorkerChannel, type NodeStressRunOptions } from "@apitern/execution/host";
 import { fileURLToPath } from "node:url";
 let generation: string | undefined; let shared = false; let heartbeat: ReturnType<typeof setInterval> | undefined;
 let childLease: ChildLease | undefined;

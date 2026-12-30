@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { CredentialError, prepareTestData, testDataSelectionsForRequests, type SecretStore } from "@apicc/core";
+import { CredentialError, prepareTestData, testDataSelectionsForRequests, type SecretStore } from "@apitern/core";
 import { join } from "node:path";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { executionFixture, localCaseExecutionFixture, outcome, signal } from "./mcp-execution.fixture.js";

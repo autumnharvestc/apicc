@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { durationLabel, endLabel, loadLabel, phaseLabel, phased, type Scenario } from "../execution/scenarioLoad.js";
 import { useI18n } from "vue-i18n";
-import type { SavedStressPlan, StressPlan } from "@apicc/core";
+import type { SavedStressPlan, StressPlan } from "@apitern/core";
 import type { TestingEnvironment } from "../../../shared/testing.js";
 import { effectiveStressChoices, type StressChoice } from "../execution/stressTargets.js";
 import { prepareTransfer, readTransfer, referenceKey, references, resolveTransfer, transferLimit, type StressTransfer } from "../execution/stressTransfer.js";

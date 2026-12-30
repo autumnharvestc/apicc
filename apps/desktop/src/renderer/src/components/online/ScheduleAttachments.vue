@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ScheduleSave } from "@apicc/execution/contract";
+import type { ScheduleSave } from "@apitern/execution/contract";
 
 const props = defineProps<{ materials: Pick<ScheduleSave["execution"]["materials"],"attachmentPaths"|"attachments"> }>();
 const { locale } = useI18n();

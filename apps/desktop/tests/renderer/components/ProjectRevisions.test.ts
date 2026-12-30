@@ -2,7 +2,7 @@
 import { mount,flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import { describe,it,expect,vi } from "vitest";
-import { ContractWorkspaceSchema } from "@apicc/core/schema";
+import { ContractWorkspaceSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import ProjectRevisions from "../../../src/renderer/src/components/ProjectRevisions.vue";
 import { localEventTime } from "../../../src/renderer/src/execution/recordMessages.js";

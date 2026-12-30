@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDefaultCollectionId, createDefaultRegistry, createProjectSnapshot, fileStorage, getSourceApiRevision, isDefaultCollectionId, listContractWorkspaceDefinitionFiles, type ApiRequest, type StorageAdapter } from "@apicc/core";
+import { createDefaultCollectionId, createDefaultRegistry, createProjectSnapshot, fileStorage, getSourceApiRevision, isDefaultCollectionId, listContractWorkspaceDefinitionFiles, type ApiRequest, type StorageAdapter } from "@apitern/core";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { IpcChannel } from "../../src/shared/channels.js";
 import { createTestingController } from "../../src/main/testing.js";
@@ -120,7 +120,7 @@ describe("desktop contract workspace session", () => {
       await session.open(temporary.path);
       const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
       const context = () => ({ root: temporary.path, project, revision: session.revision! });
-      const dataset: import("@apicc/core").DatasetAsset = { formatVersion: 1, id: uuid(230), name: "typed", columns: ["value", "optional"], rows: [{ value: { nested: [0, false, null] } }, { value: "", optional: null }] };
+      const dataset: import("@apitern/core").DatasetAsset = { formatVersion: 1, id: uuid(230), name: "typed", columns: ["value", "optional"], rows: [{ value: { nested: [0, false, null] } }, { value: "", optional: null }] };
       const first = context();
       await session.saveDataset({ context: first, locator: { ...project, datasetId: dataset.id }, asset: dataset, create: true });
       await expect(session.saveDataset({ context: first, locator: { ...project, datasetId: dataset.id }, asset: dataset })).rejects.toThrow(/context|revision|上下文/i);
@@ -341,7 +341,7 @@ describe("desktop contract workspace session", () => {
   it("creates a formal workspace with exactly one successful initial save", async () => {
     const temporary = await makeTempRoot();
     try {
-      const baseStorage = await import("@apicc/core").then((core) => core.fileStorage);
+      const baseStorage = await import("@apitern/core").then((core) => core.fileStorage);
       const calls: string[] = [];
       const session = createSession({
         storage: {
@@ -416,14 +416,14 @@ describe("desktop contract workspace session", () => {
       const writes: string[] = [];
       let failNextWrite = false;
       const storage: StorageAdapter = {
-        load: (root) => import("@apicc/core").then((core) => core.fileStorage.load(root)),
+        load: (root) => import("@apitern/core").then((core) => core.fileStorage.load(root)),
         async save(root, workspace, options) {
           writes.push(root);
           if (failNextWrite) {
             failNextWrite = false;
             throw new Error("injected storage failure");
           }
-          return import("@apicc/core").then((core) => core.fileStorage.save(root, workspace, options));
+          return import("@apitern/core").then((core) => core.fileStorage.save(root, workspace, options));
         },
       };
       const session = createSession({ storage });
@@ -443,7 +443,7 @@ describe("desktop contract workspace session", () => {
         headers: [], cookies: [], auth: { kind: "none" }, body: { kind: "none" },
       };
       const input = { project, targetParent, name: "project one API", request, sourceProjectRevision, fields: [] };
-      const before = await import("@apicc/core").then((core) => core.fileStorage.load(temporary.path));
+      const before = await import("@apitern/core").then((core) => core.fileStorage.load(temporary.path));
       const beforeFiles = listContractWorkspaceDefinitionFiles(before.workspace);
 
       failNextWrite = true;
@@ -452,7 +452,7 @@ describe("desktop contract workspace session", () => {
       expect(session.workspace).toEqual(before.workspace);
       expect(session.locateProject(project)?.project.collections[0]?.apis).toHaveLength(1);
       expect(listContractWorkspaceDefinitionFiles(session.workspace!)).toEqual(beforeFiles);
-      expect(await import("@apicc/core").then((core) => core.fileStorage.load(temporary.path))).toMatchObject({
+      expect(await import("@apitern/core").then((core) => core.fileStorage.load(temporary.path))).toMatchObject({
         workspace: before.workspace,
         revision: before.revision,
       });
@@ -520,7 +520,7 @@ describe("desktop contract workspace session", () => {
     const temporary = await makeTempRoot();
     try {
       await persistWorkspace(temporary.path, makeWorkspace());
-      const core = await import("@apicc/core");
+      const core = await import("@apitern/core");
       let writes = 0;
       const session = createSession({ storage: {
         load: (root) => core.fileStorage.load(root),

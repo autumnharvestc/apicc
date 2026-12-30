@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { runCli } from "../src/main.js";
 
 const fixturesDir = fileURLToPath(new URL("./fixtures", import.meta.url));

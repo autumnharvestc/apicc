@@ -5,7 +5,7 @@ import type { ApiccApi } from "../../../src/shared/types.js";
 import type { ProjectLocator } from "../../../src/shared/locations.js";
 import type { MockStatus } from "../../../src/shared/mock.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
-import { MockProjectConfigSchema } from "@apicc/core/schema";
+import { MockProjectConfigSchema } from "@apitern/core/schema";
 import MockPanel from "../../../src/renderer/src/components/MockPanel.vue";
 
 enableAutoUnmount(afterEach);

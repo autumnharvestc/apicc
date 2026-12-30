@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { compileRegex } from "@apicc/core/assert/regex";
-import { SchemaNodeSchema, type SchemaNode, type ModelAsset } from "@apicc/core/schema";
+import { compileRegex } from "@apitern/core/assert/regex";
+import { SchemaNodeSchema, type SchemaNode, type ModelAsset } from "@apitern/core/schema";
 import { bounds, applicableBounds, cloneNode, type Drafts, type SchemaRow } from "./schemaTree.js";
 
 const props = defineProps<{ row: SchemaRow; drafts: Drafts; models: ModelAsset[]; readOnly: boolean }>();

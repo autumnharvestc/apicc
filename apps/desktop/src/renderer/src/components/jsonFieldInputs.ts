@@ -1,7 +1,7 @@
 import {
   checkConstraintInput, constraintSamples, type JsonValue, type ModelAsset, type SchemaNode,
-} from "@apicc/core/schema";
-import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
+} from "@apitern/core/schema";
+import { isCredentialFieldName } from "@apitern/core/import/schema-mapping";
 import { candidateLabel, fieldRules, typeLabel } from "./fieldConstraints.js";
 import { fieldType } from "./schemaTree.js";
 

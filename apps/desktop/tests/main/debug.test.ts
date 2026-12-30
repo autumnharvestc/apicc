@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDefaultRegistry, CredentialError, getSourceApiRevision } from "@apicc/core";
+import { createDefaultRegistry, CredentialError, getSourceApiRevision } from "@apitern/core";
 import { createSession } from "../../src/main/session.js";
 import { previewCollectionLaunch } from "../../src/main/collectionLaunch.js";
 import { runCollection, sendDebug } from "../../src/main/debug.js";

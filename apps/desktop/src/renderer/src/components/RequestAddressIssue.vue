@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest } from "@apicc/core";
-import { parseRequestAddress } from "@apicc/core/request/address";
+import type { ApiRequest } from "@apitern/core";
+import { parseRequestAddress } from "@apitern/core/request/address";
 import { addressError, splitPath } from "../lib/requestAddress.js";
 
 const props = defineProps<{ request: ApiRequest; disabled?: boolean }>();

@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/desktop",
+  "name": "@apitern/desktop",
   "productName": "ApiTern",
   "license": "MIT",
   "version": "0.1.1-alpha",
@@ -27,8 +27,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@apicc/core": "workspace:*",
-    "@apicc/execution": "workspace:*",
+    "@apitern/core": "workspace:*",
+    "@apitern/execution": "workspace:*",
     "yaml": "^2.9.0",
     "zod": "^4.5.4"
   },

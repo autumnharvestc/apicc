@@ -1,4 +1,4 @@
-import { parseDatasetContent, type DatasetAsset } from "@apicc/core";
+import { parseDatasetContent, type DatasetAsset } from "@apitern/core";
 
 /** Host-only dataset exchange shared by local and online editors. No session or path access. */
 export function importDatasetContent(content: string, format: "csv" | "json") {

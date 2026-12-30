@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { DownloadOutlined } from '@ant-design/icons-vue';
 import type { AiBusinessResultDto } from '../../../../shared/ai/contract.js';
-import type { AiEvidence } from '@apicc/core';
+import type { AiEvidence } from '@apitern/core';
 import { aiFactRows, aiFactTitle, aiProgramFacts } from '../../ai/presentation.js';
 import { reportLimitations } from '../../ai/reportLimitations.js';
 import { computed, onMounted, ref } from 'vue';

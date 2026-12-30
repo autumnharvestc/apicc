@@ -19,23 +19,23 @@ files:
   - package.json
   # pnpm workspace symlinks are not all collected by the dependency walk.
   - from: ../../packages/execution
-    to: node_modules/@apicc/execution
+    to: node_modules/@apitern/execution
     filter:
       - package.json
       - dist/**/*
-  # workspace 包 @apicc/core 被 electron-builder 沿符号链接整包复制，排除其本地产物垃圾
-  - "!node_modules/@apicc/core/coverage"
-  - "!node_modules/@apicc/*/tests{,/**/*}"
-  - "!node_modules/@apicc/*/examples{,/**/*}"
+  # workspace 包 @apitern/core 被 electron-builder 沿符号链接整包复制，排除其本地产物垃圾
+  - "!node_modules/@apitern/core/coverage"
+  - "!node_modules/@apitern/*/tests{,/**/*}"
+  - "!node_modules/@apitern/*/examples{,/**/*}"
   # electron-builder 默认剔除依赖中的 .d.ts；独立文件集保留公开 SDK 的声明闭包。
   - from: ../../packages/plugin-sdk/dist
-    to: node_modules/@apicc/plugin-sdk/dist
+    to: node_modules/@apitern/plugin-sdk/dist
     filter:
       - "*.d.ts"
 asarUnpack:
   - "**/*.node"
-  - "**/@apicc/execution/dist/source-host/owned-process.exe"
-  - "**/@apicc/execution/dist/source-host/owned-process.resource.json"
+  - "**/@apitern/execution/dist/source-host/owned-process.exe"
+  - "**/@apitern/execution/dist/source-host/owned-process.resource.json"
 extraResources:
   - from: ../../LICENSE
     to: apicc/LICENSE

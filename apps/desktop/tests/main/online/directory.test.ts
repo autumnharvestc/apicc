@@ -1,8 +1,8 @@
 import { randomUUID, createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { encodeContractProjectFiles, type ContractProject } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
-import { projectAssetsManifestHash } from "@apicc/execution/host";
+import { encodeContractProjectFiles, type ContractProject } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
+import { projectAssetsManifestHash } from "@apitern/execution/host";
 import { prepareOnlineDirectoryWrite, recoverOnlineDirectoryWrite } from "../../../src/main/online/directory.js";
 import { onlineDirectoryDelta } from "../../../src/main/online/projectAssets.js";
 import { projectDirectoryReceipt } from "../../../src/renderer/src/stores/onlineDirectoryReceipt.js";

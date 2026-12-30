@@ -2,7 +2,7 @@ import {z} from "zod";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import type {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import type {McpServerOptions} from "../mcp/server.js";
 import type {McpSource} from "../mcp/source.js";
 import {executionCapabilityFor} from "../mcp/executionCapabilities.js";

@@ -1,4 +1,4 @@
-import type { MemberExecutionClient, MemberExecutionContext, OnlineJob } from "@apicc/execution/client";
+import type { MemberExecutionClient, MemberExecutionContext, OnlineJob } from "@apitern/execution/client";
 import type { McpSource, McpRun, McpReport, McpProjectRead } from "./source.js";
 
 interface OnlineCapability {
@@ -6,7 +6,7 @@ interface OnlineCapability {
   readonly copySourceProjectId?: string;
   team?(projectId:string): ReturnType<typeof import("../automation/teamClients.js").teamClients>;
   generation: string;
-  projectRequest?(projectId:string, signal:AbortSignal):ReturnType<typeof import("@apicc/execution/client").createMemberExecutionRequest>;
+  projectRequest?(projectId:string, signal:AbortSignal):ReturnType<typeof import("@apitern/execution/client").createMemberExecutionRequest>;
   authenticate(signal: AbortSignal): Promise<void>;
   isInvalid(): boolean;
   contextFor(projectId: string): MemberExecutionContext;

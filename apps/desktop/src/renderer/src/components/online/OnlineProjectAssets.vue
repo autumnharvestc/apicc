@@ -6,7 +6,7 @@ import { privateRevision } from "../../execution/privateRevision.js";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { useHistoryReadMessage, useRecordMessages } from "../../execution/recordMessages.js";
 import { debugEvidence } from "../../ai/evidenceNavigation.js";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import { computed, watchEffect, nextTick, onBeforeUnmount, provide, reactive, ref, shallowReactive, shallowRef, watch } from "vue";
 import { evidenceRow, evidenceRowKey } from "../../execution/evidenceRows.js";
 import { revisionCheck } from "../../execution/resultVersion.js";
@@ -15,9 +15,9 @@ import { hasOnlinePlanEdits } from "../../stores/onlinePlanDrafts.js";
 import { useWorkbenchPosition, workbenchPositionKey } from "../../stores/workbenchPosition.js";
 import type { createOnlineStore } from "../../stores/online.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
-import type { ApiRequest, ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apicc/core";
-import { DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
-import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import type { ApiRequest, ContractProject, JsonValue, Workflow, StressTarget, DebugHistoryPage, DebugHistoryRecord, DebugHistorySummary, DebugResult } from "@apitern/core";
+import { DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apitern/core/schema";
+import { findProjectSaveApi } from "@apitern/core/collaboration/project-save";
 import { buildBindIndex, type WfBindIndex } from "../../wf/wfBindings.js";
 import EnvPanel from "../EnvPanel.vue";
 import TestWorkbench from "../TestWorkbench.vue";
@@ -28,7 +28,7 @@ import type { ApiLocator } from "../../../../shared/locations.js";
 import type { CaseIdentity } from "../../stores/cases.js";
 import { apiSessionKey } from "../../stores/localIdentity.js";
 import { caseUnit } from "../../stores/editorDiskRefresh.js";
-import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
+import { resolveExecutionEnvironment, selectEffectiveCases } from "@apitern/core/domain/execution-selection";
 import WfDesigner from "../WfDesigner.vue";
 import CredentialEditor from "../CredentialEditor.vue";
 import OnlineMaterials from "./OnlineMaterials.vue";
@@ -45,7 +45,7 @@ import DebugSettings from "../DebugSettings.vue";
 import { requestVersion, invocationSettings } from "../../lib/requestVersion.js";
 import { copyLabel } from "../../execution/copyLabel.js";
 import { canRunOnlineSavedCase, type WorkflowRunChoice } from "../../execution/savedCaseGuard.js";
-import type { RequestSettingsOverride } from "@apicc/core";
+import type { RequestSettingsOverride } from "@apitern/core";
 import RequestCapture from "../RequestCapture.vue";
 import { saveNewRequestCase, type RequestSource } from "../../stores/requestCapture.js";
 import ResponseViewer from "../ResponseViewer.vue";
@@ -188,7 +188,7 @@ function issueText(code: string) {
 }
 const pendingApi = ref("");
 let caseRead = 0;
-async function locateRun(identity: import("@apicc/core").EvidenceIdentity) {
+async function locateRun(identity: import("@apitern/core").EvidenceIdentity) {
   if (moduleView.value !== "run" || identity.projectId !== props.adapter.locator().projectId) return;
   if (identity.locator) return visitWorkflowCase(identity);
   const { workflowId, nodeId } = identity;
@@ -223,7 +223,7 @@ async function restoreCase(where: ApiLocator, item: { caseId:string; scope:strin
   emit("update:view","test");
   return true;
 }
-async function visitWorkflowCase(identity:import("@apicc/core").EvidenceIdentity) {
+async function visitWorkflowCase(identity:import("@apitern/core").EvidenceIdentity) {
   const source = moduleView.value;
   const target=identity.locator, owner=contextKey.value;
   if(!target|| (source !== "wf" && source !== "run") || identity.projectId!==props.adapter.locator().projectId)return;

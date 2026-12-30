@@ -1,8 +1,8 @@
-import { bindPrivateVariables } from "@apicc/core";
-import { prepareCredentialBindings, bindPreparedTestData, prepareNetworkRun, collectCredentialRefsForRequests, selectCredentialRequests, collectCredentialMarkersForRequests, bindPreparedStressExecution, createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker, createUserPluginHostFromSnapshot, type SecretStore, type StressWorkerChannel } from '@apicc/core';
-import { prepareProjectFiles, assertStressExecutionDeadline, invokeExecution, createExecutionRegistry, processStressWorkerChannel, localStressClock, localStressClockDomain } from '@apicc/execution/host';
-import { runtimeCompatibilityIdForRuntime, ProjectAssetsSchema } from '@apicc/execution/contract';
-import { readBuildIdentity } from '@apicc/execution/buildIdentity';
+import { bindPrivateVariables } from "@apitern/core";
+import { prepareCredentialBindings, bindPreparedTestData, prepareNetworkRun, collectCredentialRefsForRequests, selectCredentialRequests, collectCredentialMarkersForRequests, bindPreparedStressExecution, createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker, createUserPluginHostFromSnapshot, type SecretStore, type StressWorkerChannel } from '@apitern/core';
+import { prepareProjectFiles, assertStressExecutionDeadline, invokeExecution, createExecutionRegistry, processStressWorkerChannel, localStressClock, localStressClockDomain } from '@apitern/execution/host';
+import { runtimeCompatibilityIdForRuntime, ProjectAssetsSchema } from '@apitern/execution/contract';
+import { readBuildIdentity } from '@apitern/execution/buildIdentity';
 import { OnlineExecutionContextSchema } from '../../shared/online/execution.js';
 import type { DesktopStressConfiguration, DesktopBrokerRequest } from './stressProcess.js';
 

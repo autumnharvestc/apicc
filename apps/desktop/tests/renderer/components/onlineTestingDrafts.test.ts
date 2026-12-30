@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { ContractProjectSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
-import type { DatasetAsset, SuiteAsset } from "@apicc/core";
+import { ContractProjectSchema, ContractWorkspaceSchema } from "@apitern/core/schema";
+import type { DatasetAsset, SuiteAsset } from "@apitern/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";

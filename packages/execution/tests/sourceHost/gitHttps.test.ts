@@ -120,23 +120,41 @@ async function startPausedRpc(adapterUrl: string) {
   req.on("error", () => undefined); req.on("close", close); req.on("response", response => response.resume()); req.end("0000");
   return { req, closed };
 }
-async function waitForSourceRequest(f: GitSourceFixture, before: number) { for (let i = 0; i < 30; i++) { if ((await f.requests()).length > before) return; await new Promise(r => setTimeout(r, 10)); } throw Error("Owned paused HTTPS request did not start"); }
+async function waitForSourceRequest(f: GitSourceFixture, before: number) {
+  for (let i = 0; i < 30; i++) {
+    const count = (await f.requests()).length;
+    if (count > before) return count;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw Error("Owned paused HTTPS request did not start");
+}
 
 it("B2b bounds concurrent HTTP requests", async () => {
-  const f = heldSource.fixture; const adapter = await createGitHttpAdapter(adapterOptions(f)); await f.pauseUploads(); let first: Awaited<ReturnType<typeof startPausedRpc>> | undefined;
+  const f = heldSource.fixture;
+  let adapter: Awaited<ReturnType<typeof createGitHttpAdapter>> | undefined;
+  let first: Awaited<ReturnType<typeof startPausedRpc>> | undefined;
   try {
-    const before = (await f.requests()).length; first = await startPausedRpc(adapter.repositoryUrl); await waitForSourceRequest(f, before);
-    const active = (await f.requests()).length; const status = await localRequest(adapter.repositoryUrl + "/info/refs?service=git-upload-pack");
+    await f.pauseUploads();
+    const before = (await f.requests()).length;
+    adapter = await createGitHttpAdapter(adapterOptions(f));
+    first = await startPausedRpc(adapter.repositoryUrl);
+    // Use the receipt that proved arrival. A second Docker read could hide an extra request.
+    const active = await waitForSourceRequest(f, before);
+    expect(active).toBe(before + 1);
+    const status = await localRequest(adapter.repositoryUrl + "/info/refs?service=git-upload-pack");
     expect({ status, additionalUpstream: (await f.requests()).length - active }).toEqual({ status: 503, additionalUpstream: 0 });
-  } finally { first?.req.destroy(); await adapter.close(); await f.resumeUploads(); }
+  } finally {
+    first?.req.destroy();
+    try { await adapter?.close(); } finally { await f.resumeUploads(); }
+  }
 });
 
 it.each(["cancel", "deadline"])("B2b closes actual request/socket/listener on %s", { timeout: 15000 }, async reason => {
   const f = heldSource.fixture; const controller = new AbortController();
   let active: Awaited<ReturnType<typeof startPausedRpc>> | undefined;
   let adapter: Awaited<ReturnType<typeof createGitHttpAdapter>> | undefined;
-  await f.pauseUploads();
   try {
+    await f.pauseUploads();
     // Fixture control may itself cross a Docker boundary. Arm the adapter only
     // after that I/O, so the deadline acts on the actual paused request.
     const before = (await f.requests()).length;
@@ -268,6 +286,22 @@ it("B3 retains public Git occupancy and lease when private collection cannot be 
   try { await expect(r.read(r.input(), { git })).rejects.toMatchObject({ code: "SYNC_PROCESS_UNCOLLECTED" }); expect(r.retained()).toBe(1); expect(r.released()).toBe(0); expect(await access(r.directories.at(-1)!).then(() => true, () => false)).toBe(true); }
   finally { for (const directory of r.directories) await rm(directory, { recursive: true, force: true }); }
 }, 30000);
+
+it("B3 resumes the fixture even if pause succeeded but its acknowledgment was lost", async () => {
+  const f = heldSource.fixture;
+  const reader = await gitReaderFixture(f, application);
+  const failure = new Error("pause acknowledgment lost");
+  let resumed = false;
+  const fixture = {
+    ...f,
+    pauseUploads: async () => { await f.pauseUploads(); throw failure; },
+    resumeUploads: async () => { const result = await f.resumeUploads(); resumed = true; return result; },
+  };
+  try {
+    await expect(withPausedUpload(fixture, reader, "git-https", "cancel", () => { throw Error("unexpected read"); })).rejects.toBe(failure);
+    expect(resumed).toBe(true);
+  } finally { if (!resumed) await f.resumeUploads(); }
+});
 
 it.each(["cancel", "deadline"] as const)("B3 collects an actual active HTTPS read on %s before releasing material", async reason => {
   const f = heldSource.fixture;

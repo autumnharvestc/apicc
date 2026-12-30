@@ -5,7 +5,7 @@ import { Button as AButton } from "ant-design-vue";
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined, SettingOutlined } from "@ant-design/icons-vue";
 import { useProjectRefreshHelp } from "../projectRefreshHelp.js";
 import { useI18n } from "vue-i18n";
-import { previewContainerSettings, type ContainerSettings, type ContractCollection, type ContractFolder, type Operation } from "@apicc/core/schema";
+import { previewContainerSettings, type ContainerSettings, type ContractCollection, type ContractFolder, type Operation } from "@apitern/core/schema";
 import { dirty, sections, settingsKey, settingsValue, type SettingsTab } from "../stores/containerSettings.js";
 import { duplicateVariables } from "../stores/environmentDrafts.js";
 import RequestSettingFields from "./RequestSettingFields.vue";

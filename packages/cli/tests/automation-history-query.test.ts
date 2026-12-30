@@ -1,5 +1,5 @@
 import {perform} from "../src/automation/operations.js";
-import {createDefaultRegistry,StressPlanSchema} from "@apicc/core";
+import {createDefaultRegistry,StressPlanSchema} from "@apitern/core";
 import {historyOperations} from "../src/automation/history.js";
 import {stressOperations} from "../src/automation/stress.js";
 import {oid} from "./mcp-online.fixture.js";
@@ -91,7 +91,7 @@ it("B05 keeps only numeric HTTP status comparisons and explains omissions in ret
       evidence:{identity:{projectId:owner,definitionRevision:revision,rowIndex:row},state:"collected",truncated:false,
         assertions:[{pass:false,selector:value(JSON.stringify({target})),expected:value(target==="cookie"?"PRIVATE_BODY":"201"),actual:value("200")}]}}));
     const report={projectId:owner,definitionRevision:revision,executionIdentity:{projectId:owner,definitionRevision:revision},
-      collectionId:"col",collectionName:"orders",total:3,failed:3,passed:0,cases} as unknown as import("@apicc/core").AiReadableReport;
+      collectionId:"col",collectionName:"orders",total:3,failed:3,passed:0,cases} as unknown as import("@apitern/core").AiReadableReport;
     const live=projectReportPage({project,report,reportId:"result:synthetic",revision},{section:"failures"},pager);
     expect(live.items[0]).toMatchObject({evidence:{expected:201,actual:200,assertionState:"collected"}});
     const retained=retainReport(report,owner);

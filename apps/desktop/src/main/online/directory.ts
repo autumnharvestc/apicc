@@ -1,6 +1,6 @@
 import { rankDuplicate } from "../../shared/directoryChange.js";
 import { ApiAssetSchema, ContractProjectSchema, createDefaultCollectionId, isDefaultCollectionId, sanitizeNodeName,
-  type ContractCollection, type ContractFolder, type ContractProject } from "@apicc/core";
+  type ContractCollection, type ContractFolder, type ContractProject } from "@apitern/core";
 import { makeDefaultApi } from "../session.js";
 import { stressCallers } from "../removalReferences.js";
 import type { OnlineDirectoryChange, OnlineDirectoryNodeTarget, OnlineDirectoryResult, OnlineDirectoryWrite, OnlineProjectView } from "../../shared/online/execution.js";

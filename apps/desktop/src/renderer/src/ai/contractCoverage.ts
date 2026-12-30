@@ -1,4 +1,4 @@
-import type { ContractRow } from "@apicc/core/schema";
+import type { ContractRow } from "@apitern/core/schema";
 
 const directions = {
   gaps: "Prioritize missing boundaries, required omissions and values outside enums.",

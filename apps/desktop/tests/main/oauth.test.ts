@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createOAuthProfileHost, createNetworkProfileHost, type SecretStore } from "@apicc/core";
+import { createOAuthProfileHost, createNetworkProfileHost, type SecretStore } from "@apitern/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { createOAuthAuthorizationSessionManager } from "../../src/main/oauth.js";
 

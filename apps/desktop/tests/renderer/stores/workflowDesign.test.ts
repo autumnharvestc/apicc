@@ -2,7 +2,7 @@
 // 只验证响应式状态和内存工作区，组件交互仍由 jsdom 用例验证。
 import { describe, expect, it } from "vitest";
 import { isReactive } from "vue";
-import { WorkflowSchema, type Workflow, type WorkflowRunResult } from "@apicc/core";
+import { WorkflowSchema, type Workflow, type WorkflowRunResult } from "@apitern/core";
 import type { ApiLocator, ProjectLocator, WorkflowLocator } from "../../../src/shared/locations.js";
 import type { WfSetStatusResult } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";

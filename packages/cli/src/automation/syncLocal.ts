@@ -1,9 +1,9 @@
 import {join} from "node:path";
 import {readFile} from "node:fs/promises";
 import {isDeepStrictEqual} from "node:util";
-import {createNetworkProfileHost,defaultNetworkPrivateRoot} from "@apicc/core";
-import type {SyncSource} from "@apicc/core/sync";
-import {createDesktopSyncProviders,resolveWorkspaceDirectory,sameWorkspaceDirectory,type LocalSyncSession} from "@apicc/execution/host/synchronization";
+import {createNetworkProfileHost,defaultNetworkPrivateRoot} from "@apitern/core";
+import type {SyncSource} from "@apitern/core/sync";
+import {createDesktopSyncProviders,resolveWorkspaceDirectory,sameWorkspaceDirectory,type LocalSyncSession} from "@apitern/execution/host/synchronization";
 import {createCredentialHostStore} from "../credentials.js";
 import type {OperationContext} from "./operations.js";
 import {selectedProject,projectReference} from "./scope.js";

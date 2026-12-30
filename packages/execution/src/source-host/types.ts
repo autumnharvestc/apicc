@@ -1,8 +1,8 @@
-import type { PreparedNetworkRun, PreparedNetworkRoute } from "@apicc/core";
+import type { PreparedNetworkRun, PreparedNetworkRoute } from "@apitern/core";
 import type { SourceGitTools } from "./tools.js";
 import type { PrivateSourceReadOwner } from "./process.js";
 import type { GitHttpAdapterOptions } from "./gitCredentials.js";
-import type { SourceMaterialLease, SourceReadInput, SourceReadResult, SyncSource, SyncUpstream } from "@apicc/core/sync";
+import type { SourceMaterialLease, SourceReadInput, SourceReadResult, SyncSource, SyncUpstream } from "@apitern/core/sync";
 export type { SourceMaterialLease, SourceReadInput, SourceReadResult };
 
 /** Trusted host policy, separate from routing/TLS profiles. Never comes from wire input. */

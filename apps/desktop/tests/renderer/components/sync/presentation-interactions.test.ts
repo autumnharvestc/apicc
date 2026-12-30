@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { it, expect } from 'vitest';
 import { mountSyncPanel, candidateView, source, id } from './fixtures.js';
-import { SyncHistoryEntrySchema } from '@apicc/core/sync/shared';
+import { SyncHistoryEntrySchema } from '@apitern/core/sync/shared';
 import { mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import SyncHistory from '../../../../src/renderer/src/components/sync/SyncHistory.vue';

@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import { reviewEditedContract, type ApiAsset, type ComponentAsset, type ModelAsset } from "@apicc/core/schema";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { reviewEditedContract, type ApiAsset, type ComponentAsset, type ModelAsset } from "@apitern/core/schema";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import { assetBodyRevision } from "../lib/requestBody.js";
 
 type Session = { api: ApiAsset | null; snapshot: string; generation?: number; sourceApiRevision?: string;

@@ -3,7 +3,7 @@ import { spawn, type Serializable } from "node:child_process";
 import { PRIVATE_EVIDENCE_BYTES, createPreparedStressHost, createStressAccumulator, createStressRequestGate,
   assertStressTargetAllowed, runStressPlan, runLocalStressWorkers,
   type StressClock, type StressClockDomainBinding, type StressWorkerChannel, type PreparedStressExecution,
-  type PreparedStressHostDeps, type StressRequestGate, type StressProgress } from "@apicc/core";
+  type PreparedStressHostDeps, type StressRequestGate, type StressProgress } from "@apitern/core";
 import { localStressClock, nativeStressClockDomain } from "./nodeStressClock.js";
 export { localStressClock } from "./nodeStressClock.js";
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { DebugResultSchema } from '@apicc/core/schema';
+import { DebugResultSchema } from '@apitern/core/schema';
 import { createDesktopDebugHistoryStore } from '../../../src/main/debugHistory.js';
 import { createOnlineDebugHistory } from '../../../src/main/online/debugHistory.js';
 

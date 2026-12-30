@@ -10,7 +10,7 @@
 import { computed, shallowRef, watch, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ExclamationCircleOutlined, LoadingOutlined, LockOutlined, ReloadOutlined, RetweetOutlined, SaveOutlined } from '@ant-design/icons-vue';
-import type { SyncPolicySaveInput } from '@apicc/execution/contract';
+import type { SyncPolicySaveInput } from '@apitern/execution/contract';
 import type { AdminClient } from '../api/client.js';
 import type { SyncPolicyField } from '../api/synchronization.js';
 import { getSyncPolicyEditor, type SyncPolicyEditor } from '../stores/syncPolicy.js';

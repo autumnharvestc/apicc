@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { Button as AButton, Checkbox as ACheckbox, Modal as AModal, Textarea as ATextarea } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ParameterBinding } from "@apicc/core";
+import type { ParameterBinding } from "@apitern/core";
 import { parameterText, planParameterBatch, type ParameterBatch } from "../lib/parameterBatch.js";
 
 const props = defineProps<{

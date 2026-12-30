@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import type { DebugResult, RunResult, SafeExecutionEvidence } from '@apicc/core';
+import type { DebugResult, RunResult, SafeExecutionEvidence } from '@apitern/core';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
 import { useWorkspaceStore } from '../../../src/renderer/src/stores/workspace.js';

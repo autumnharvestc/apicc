@@ -1,8 +1,8 @@
 import { computed, nextTick, provide, reactive, ref, shallowRef, watch, type ComputedRef, type InjectionKey } from "vue";
 import { useI18n } from "vue-i18n";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import { sanitizeNodeName } from "@apicc/core/node-name";
-import type { ApiRequest, ContainerPreviewRow, ContractProject } from "@apicc/core/schema";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import { sanitizeNodeName } from "@apitern/core/node-name";
+import type { ApiRequest, ContainerPreviewRow, ContractProject } from "@apitern/core/schema";
 import { readContainerValue, ContainerValueSchema, validModuleUrl, type ContainerValue } from "../../../shared/containerSettings.js";
 import { duplicateVariables, recordToRows, variablePayload, type VarRow } from "./environmentDrafts.js";
 import type { WorkbenchPosition } from "./workbenchPosition.js";

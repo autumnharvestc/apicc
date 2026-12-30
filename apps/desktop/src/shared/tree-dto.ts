@@ -1,4 +1,4 @@
-import type { StressTargetPolicy, WorkflowStatus } from "@apicc/core";
+import type { StressTargetPolicy, WorkflowStatus } from "@apitern/core";
 import type { OnlineProjectRole } from "./online/contract.js";
 import type {
   ApiLocator,

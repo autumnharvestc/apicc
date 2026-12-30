@@ -2,11 +2,11 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { EditOutlined, InboxOutlined, PlusOutlined } from "@ant-design/icons-vue";
-import { AiModelCapabilitiesSchema, AiModelProfileSchema, AiProtocolSchema } from "@apicc/core/schema";
-import { createInitialAiModelBudgets } from "@apicc/core/ai/config";
-import type { AiModelProfile } from "@apicc/core";
+import { AiModelCapabilitiesSchema, AiModelProfileSchema, AiProtocolSchema } from "@apitern/core/schema";
+import { createInitialAiModelBudgets } from "@apitern/core/ai/config";
+import type { AiModelProfile } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 const props = defineProps<{ ai: AiStore }>();
 const { t } = useI18n();
 const selected = ref("");

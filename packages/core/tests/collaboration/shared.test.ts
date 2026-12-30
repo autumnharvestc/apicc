@@ -8,7 +8,7 @@ import { jsonWireSchema, archiveInput, documentInput, policy, safeDocument } fro
 
 describe("browser and RPC public Core subpaths", () => {
   it("loads the built shared package subpath without any host function exports", async () => {
-    const module = await import("@apicc/core/collaboration/shared");
+    const module = await import("@apitern/core/collaboration/shared");
     expect.soft(typeof module.PublicArtifactDtoSchema.parse).toBe("function");
     expect.soft("projectPublication" in module).toBe(false);
     expect.soft("decodeContractProjectFiles" in module).toBe(false);

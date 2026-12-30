@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { AssetDiagnostic, ComponentAsset, ModelAsset } from "@apicc/core";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { AssetDiagnostic, ComponentAsset, ModelAsset } from "@apitern/core";
+import type { SchemaNode } from "@apitern/core/schema";
 import type { DirectoryEntry } from "../directoryTools.js";
 import { projectAssetText } from "../i18n/projectAssets.js";
 import { type Asset, identity } from "./assetNavigation.js";

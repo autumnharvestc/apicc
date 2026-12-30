@@ -3,7 +3,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { createSystemSecretStore, defaultCredentialPrivateRoot, type ApiRequest, type AuthBinding,
-  type ContractFolder, type ContractProject, type CredentialScope, type SecretStore } from "@apicc/core";
+  type ContractFolder, type ContractProject, type CredentialScope, type SecretStore } from "@apitern/core";
 import { ExecutionLocationSchema, ProjectRelativePathSchema, type ExecutionLocation } from "../contract/task.js";
 import { MaterialRefSchema } from "../contract/materials.js";
 import type { ProjectExecutionAgents } from "../contract/runtime.js";

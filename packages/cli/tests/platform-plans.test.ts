@@ -1,7 +1,7 @@
 import {expect,it,vi} from "vitest";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
-import {WorkflowSchema} from "@apicc/core";
+import {WorkflowSchema} from "@apitern/core";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 import {cliTransport,createPlatform} from "../src/platform/index.js";
 

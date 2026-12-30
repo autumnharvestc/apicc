@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DatasetAsset, SuiteAsset } from "@apicc/core";
+import type { DatasetAsset, SuiteAsset } from "@apitern/core";
 import type { TestingStore } from "../stores/testing.js";
 import { sameDiskValue } from "../stores/diskDrafts.js";
 

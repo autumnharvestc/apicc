@@ -1,5 +1,5 @@
-import type { ApiRequest, ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
-import { ProjectRelativePathSchema } from "@apicc/execution/contract";
+import type { ApiRequest, ContractCollection, ContractFolder, ContractProject } from "@apitern/core";
+import { ProjectRelativePathSchema } from "@apitern/execution/contract";
 
 /** Direct dependencies in the loaded definition only. Do not expand templates with private variables. */
 export function attachmentUsage(project: ContractProject | null) {

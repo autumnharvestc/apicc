@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
-import { bindPreparedStressExecution, collectCredentialMarkersForRequests, selectCredentialRequests, createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker, type StressWorkerRuntime } from "@apicc/core";
-import { createExecutionRegistry, localStressClock, localStressClockDomain, processStressWorkerChannel, assertStressExecutionDeadline } from "@apicc/execution/host";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
+import { bindPreparedStressExecution, collectCredentialMarkersForRequests, selectCredentialRequests, createExecutionEvidenceCollector, createPreparedStressHost, serveLocalStressWorker, type StressWorkerRuntime } from "@apitern/core";
+import { createExecutionRegistry, localStressClock, localStressClockDomain, processStressWorkerChannel, assertStressExecutionDeadline } from "@apitern/execution/host";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 import { withInvocation, validateRuntime, validatePermit, type InvocationDTO, type StartPermit } from "./invocationContext.js";
 import type { ChildLease } from "./ledger.js";
 

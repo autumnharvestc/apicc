@@ -5,7 +5,7 @@ import { mount, enableAutoUnmount } from '@vue/test-utils';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';
 import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
-import { ContractWorkspaceSchema } from '@apicc/core/schema';
+import { ContractWorkspaceSchema } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import OnlineRequestTabs from '../../../src/renderer/src/components/OnlineRequestTabs.vue';
 

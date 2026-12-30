@@ -1,13 +1,13 @@
 import { it, expect } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createProjectSnapshot } from '@apicc/core';
-import { readBuildIdentity } from '@apicc/execution/buildIdentity';
+import { createProjectSnapshot } from '@apitern/core';
+import { readBuildIdentity } from '@apitern/execution/buildIdentity';
 import { createDesktopCredentialHost } from '../../../src/main/credentials.js';
 import { createDesktopSyncProviders } from '../../../src/main/sync/providers.js';
 import { id, withLocalSync } from './fixtures.js';
 import { withGitSource } from '../../../../../packages/execution/tests/sourceHost/git-fixture.mjs';
-import type { SyncSource } from '@apicc/core/sync';
+import type { SyncSource } from '@apitern/core/sync';
 
 type LocalFixture = Parameters<Parameters<typeof withLocalSync>[0]>[0];
 function native(f: LocalFixture) {

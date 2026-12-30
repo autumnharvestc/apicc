@@ -1,7 +1,7 @@
 import { rankDuplicate } from "../../../shared/directoryChange.js";
-import { ContractProjectSchema } from "@apicc/core/schema";
-import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
-import type { ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
+import { ContractProjectSchema } from "@apitern/core/schema";
+import { findProjectSaveApi } from "@apitern/core/collaboration/project-save";
+import type { ContractCollection, ContractFolder, ContractProject } from "@apitern/core";
 import type { OnlineDirectoryResult, OnlineDirectoryWrite } from "../../../shared/online/execution.js";
 
 type SavedDirectory = Extract<OnlineDirectoryResult, { status: "saved" }>;

@@ -1,4 +1,4 @@
-import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from '@apicc/core';
+import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from '@apitern/core';
 import { createHash } from 'node:crypto';
 import type { MemberExecutionContext } from './memberTypes.js';
 

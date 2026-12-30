@@ -1,6 +1,6 @@
 import {rmSync} from "node:fs";
 import {afterEach,expect,it} from "vitest";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {createMcpSource} from "../src/mcp/source.js";
 import {perform} from "../src/automation/operations.js";
 import {oid,onlineFixture} from "./mcp-online.fixture.js";

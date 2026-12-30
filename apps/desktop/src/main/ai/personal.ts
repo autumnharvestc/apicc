@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createAiConfigRepository, createAiPersonalConfigHost, builtinAiProviderCatalog, loadAiProviderCatalog, migrateLegacyAiConfig, type AiConfigRepository, type AiPersonalConfigHost, type AiSecretBackend } from "@apicc/core";
+import { createAiConfigRepository, createAiPersonalConfigHost, builtinAiProviderCatalog, loadAiProviderCatalog, migrateLegacyAiConfig, type AiConfigRepository, type AiPersonalConfigHost, type AiSecretBackend } from "@apitern/core";
 import { aiEncryptionAvailable, createAiKeyStore, type AiSafeStorageLike, type AiKeyStore } from "./config.js";
 import { AiPublicConnectionSchema } from "../../shared/ai/contract.js";
 import type { AiSettingsView, AiSettingsWriteInput, AiMigrationResultDto, AiCatalogDto, AiCatalogImportInput } from "../../shared/ai/contract.js";

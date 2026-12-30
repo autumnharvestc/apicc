@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from "vue";
 import {useI18n} from "vue-i18n";
-import {protocolHeaders,type EnterpriseProtocol} from "@apicc/core/schema";
+import {protocolHeaders,type EnterpriseProtocol} from "@apitern/core/schema";
 import type {ProtocolEntry,ProtocolMarketInput} from "../../../shared/types.js";
 const props=defineProps<{target:ProtocolMarketInput["target"];value?:EnterpriseProtocol;dispatch:(input:ProtocolMarketInput)=>Promise<ProtocolEntry[]>;readOnly?:boolean}>();
 const emit=defineEmits<{close:[];apply:[value?:EnterpriseProtocol]}>();

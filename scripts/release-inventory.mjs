@@ -38,7 +38,7 @@ export function checkSourceSet() {
     if(pkg.private) continue;
     for (const file of notices) {
       assert(pkg.files.includes(file),pkg.name+' missing '+file);
-      if (pkg.name!=='@apicc/platform-sdk') checkText(file,read(root,manifests[index],file));
+      if (pkg.name!=='@apitern/platform-sdk') checkText(file,read(root,manifests[index],file));
     }
   }
   assert(read(root,'packages/core/src/version.ts').includes('version = "' + version + '"'));
@@ -67,13 +67,13 @@ export function assertPackage(actual,expected) {
   assert.deepEqual(bins(actual),bins(expected),expected.name+' bin');
   for(const key of ['dependencies','optionalDependencies','peerDependencies']) {
     const wanted=Object.fromEntries(Object.entries(expected[key]??{}).map(([name,range])=>[
-      name,range==='workspace:*'&&name.startsWith('@apicc/') ? expected.version : range
+      name,range==='workspace:*'&&name.startsWith('@apitern/') ? expected.version : range
     ]));
     assert.deepEqual(actual[key]??{},wanted,expected.name+' '+key);
   }
   for(const [key,range] of Object.entries(actual.dependencies??{})){
     assert(!/^(?:file|link|workspace):/.test(range),key+' requires the source checkout');
-    if (key.startsWith('@apicc/')) assert.equal(range,expected.version,key+' dependency version');
+    if (key.startsWith('@apitern/')) assert.equal(range,expected.version,key+' dependency version');
   }
 }
 export function readImageIdentity(tag,revision,version,config,repoTags) {
@@ -239,7 +239,7 @@ export function checkPortable(dir,closure,packages) {
     const folder=join(dir,item.path);
     const pkg=JSON.parse(read(folder,'package.json'));
     assert.equal(pkg.name,item.name,item.path);assert.equal(pkg.version,item.version,item.path);
-    if(pkg.name.startsWith('@apicc/')) {
+    if(pkg.name.startsWith('@apitern/')) {
       const expected=packages.find(p=>p.name===pkg.name);
       assert(expected,'Unexpected package '+pkg.name);
       assertPackage(pkg,expected);
@@ -254,7 +254,7 @@ export function checkPortable(dir,closure,packages) {
     }
     all.set(item.path,pkg);
   }
-  assert.equal(all.get('.')?.name,'@apicc/cli');
+  assert.equal(all.get('.')?.name,'@apitern/cli');
   for(const [location,pkg] of all) {
     for(const name of Object.keys(pkg.dependencies??{})) {
       if(Object.hasOwn(pkg.optionalDependencies??{},name))continue;
@@ -470,8 +470,8 @@ export function inspect(dir,revision) {
     assertPackage(actual,pkg);
     const names=archiveFiles(file);
     checkEntrypoints(actual,names);
-    if(pkg.name==='@apicc/cli')assert(names.has('package/examples/stdio-project.mjs'),'Missing stdio example');
-    if(pkg.name==='@apicc/execution') {
+    if(pkg.name==='@apitern/cli')assert(names.has('package/examples/stdio-project.mjs'),'Missing stdio example');
+    if(pkg.name==='@apitern/execution') {
       for(const part of ['owned-process.exe','owned-process.cs','owned-process.resource.json'])
         assert(names.has('package/dist/source-host/'+part),'Missing Windows helper '+part);
     }
@@ -481,12 +481,13 @@ export function inspect(dir,revision) {
   assert.deepEqual(sorted(readdirSync(join(dir,'windows-x64'))),['cli','desktop']);
   required(desktop,'ApiTern-Desktop.exe');required(desktop,'LICENSE.electron.txt');required(desktop,'LICENSES.chromium.html');
   required(cli,'node.exe');required(cli,'dist/bin.js');required(cli,'LICENSE.node.txt');
-  required(cli,'apicc.cmd');required(cli,'dependencies.json');
+  required(cli,'apitern.cmd');required(cli,'apicc.cmd');required(cli,'dependencies.json');
+  assert.equal(read(cli,'apitern.cmd'),read(cli,'apicc.cmd'),'CLI alias mismatch');
   checkExecutable(join(desktop,'ApiTern-Desktop.exe'));checkExecutable(join(cli,'node.exe'));
   const closure=JSON.parse(read(cli,'dependencies.json'));
   checkPortable(cli,closure,packages);
   const app=desktopMetadata(join(desktop,'resources/app.asar'));
-  assert.equal(app.name,'@apicc/desktop');assert.equal(app.version,version);
+  assert.equal(app.name,'@apitern/desktop');assert.equal(app.version,version);
   for(const name of notices){
     checkText(name,read(desktop,'resources/apicc',name));
     checkText(name,read(cli,name));

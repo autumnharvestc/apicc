@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { fileStorage, type ContractWorkspace } from "@apicc/core";
+import { fileStorage, type ContractWorkspace } from "@apitern/core";
 import { parse as parseYaml } from "yaml";
 import { spawnOwnedCliProcess } from "./helpers/ownedCliProcess.js";
 

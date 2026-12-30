@@ -2,7 +2,7 @@ import { linkSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { createDefaultRegistry, StressPlanSchema, type ContractProject, type StressPlan } from "@apicc/core";
+import { createDefaultRegistry, StressPlanSchema, type ContractProject, type StressPlan } from "@apitern/core";
 import { expect, it, vi } from "vitest";
 import { perform } from "../src/automation/operations.js";
 import { stressOperations } from "../src/automation/stress.js";

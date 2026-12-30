@@ -5,7 +5,7 @@ import { Command } from "commander";
 import { afterEach, expect, it, vi } from "vitest";
 import { openMcpProfile, registerMcpProfileCommands, type McpProfileDeps } from "../src/mcp/profiles.js";
 import { createMcpSource } from "../src/mcp/source.js";
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createScopedMcpServer } from "../src/mcp/server.js";

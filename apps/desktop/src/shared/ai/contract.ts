@@ -23,8 +23,8 @@ export interface AiTestConfigResult { ok: true }
 
 import { z } from "zod";
 import { PlanningSchema, type AiPlanResult } from "./plan.js";
-import { AiConnectionSchema, AiConfigDocumentSchema, ApiContractSchema, DebugHistoryOwnerIdentitySchema } from "@apicc/core/schema";
-import type { AiBusinessResult, AiContextPreview, AiResolvedInvocation, AiProgress } from "@apicc/core";
+import { AiConnectionSchema, AiConfigDocumentSchema, ApiContractSchema, DebugHistoryOwnerIdentitySchema } from "@apitern/core/schema";
+import type { AiBusinessResult, AiContextPreview, AiResolvedInvocation, AiProgress } from "@apitern/core";
 import { ProjectLocatorSchema } from "../locations.js";
 import { OnlineExecutionContextSchema, ExecutionLocationSchema } from "../online/execution.js";
 
@@ -58,11 +58,11 @@ export type AiSettingsWriteInput = z.infer<typeof AiSettingsWriteSchema>;
 export type AiCredentialState = "available" | "missing" | "unavailable" | "session-only";
 export interface AiSettingsView {
   scope: "desktop-device-personal"; revision: number;
-  application: import("@apicc/core").AiConfigDocument["application"];
+  application: import("@apitern/core").AiConfigDocument["application"];
   connections: (z.infer<typeof AiPublicConnectionSchema> & { credentialState: AiCredentialState })[];
-  models: import("@apicc/core").AiModelProfile[];
-  bindings: import("@apicc/core").AiPurposeBinding[];
-  projectOverrides: import("@apicc/core").AiConfigDocument["projectOverrides"];
+  models: import("@apitern/core").AiModelProfile[];
+  bindings: import("@apitern/core").AiPurposeBinding[];
+  projectOverrides: import("@apitern/core").AiConfigDocument["projectOverrides"];
   backend: "available" | "unavailable"; legacyAvailable: boolean;
 }
 export interface AiMigrationResultDto {
@@ -70,7 +70,7 @@ export interface AiMigrationResultDto {
   credentialState: AiCredentialState; connectionId?: string; modelProfileId?: string;
 }
 export interface AiCatalogDto {
-  catalog: readonly import("@apicc/core").AiProviderTemplate[];
+  catalog: readonly import("@apitern/core").AiProviderTemplate[];
   errors: { file: string; field: string; message: string }[];
   diff: { added: string[]; updated: string[]; removed: string[] }; conflicts?: string[];
 }
@@ -124,8 +124,8 @@ export const AiChoicesPageInputSchema = z.object({ choicesId: z.string().uuid(),
 export type AiChoicesPageInput = z.infer<typeof AiChoicesPageInputSchema>;
 interface AiChoicesPageBase { choicesId: string; total: number; selectable: number; returned: number; omitted: number; complete: boolean; nextCursor?: string }
 export type AiChoicesPageDto = AiChoicesPageBase & (
-  | { section: 'evidence'; items: readonly import('@apicc/core').AiSafeChoice[] }
-  | { section: 'bodies'; items: readonly import('@apicc/core').AiBodyChoice[] }
+  | { section: 'evidence'; items: readonly import('@apitern/core').AiSafeChoice[] }
+  | { section: 'bodies'; items: readonly import('@apitern/core').AiBodyChoice[] }
 );
 export interface AiChoicesDto {
   /** Locally ranked catalogue IDs, never report values. */
@@ -147,7 +147,7 @@ export interface AiContextPreviewDto {
   purpose: AiContextPreview["purpose"]; bytes: number; source: AiContextPreview["source"];
   evidence: AiContextPreview["evidence"]; included: readonly string[]; omitted: AiContextPreview["omitted"]; redaction: AiContextPreview["redaction"];
   limit?: number; evidenceSelection?: AiContextPreview["evidenceSelection"];
-  destination: { baseUrl: string; modelProfileId: string; modelId: string; protocol: import("@apicc/core").AiProtocol };
+  destination: { baseUrl: string; modelProfileId: string; modelId: string; protocol: import("@apitern/core").AiProtocol };
   budgets: AiResolvedInvocation["budgets"]; budgetSources: AiResolvedInvocation["sources"];
   capabilityStatus: AiResolvedInvocation["capabilityStatus"]; warnings: string[];
 }

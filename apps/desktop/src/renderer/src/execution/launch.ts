@@ -1,7 +1,7 @@
-import type { ApiAsset, ContractProject, DebugInvocation, JsonValue, StressPlan, SuiteAsset, Workflow } from "@apicc/core";
-import { createReadonlyProjectAssetContext } from "@apicc/core/assets/context";
-import { resolveSuitePlan, suiteCaseRequests, suiteCaseKey } from "@apicc/core/testing/selection";
-import { isUploadSample, StressPlanSchema } from "@apicc/core/schema";
+import type { ApiAsset, ContractProject, DebugInvocation, JsonValue, StressPlan, SuiteAsset, Workflow } from "@apitern/core";
+import { createReadonlyProjectAssetContext } from "@apitern/core/assets/context";
+import { resolveSuitePlan, suiteCaseRequests, suiteCaseKey } from "@apitern/core/testing/selection";
+import { isUploadSample, StressPlanSchema } from "@apitern/core/schema";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { OnlineExecutionStore } from "../stores/onlineExecution.js";
 import { assertWorkflowCases, type CaseDraftSource, type WorkflowRunChoice } from "./savedCaseGuard.js";
@@ -77,7 +77,7 @@ export function previewOnlineSuite(project: ContractProject, assets: ApiAsset[],
   return {...plan, scale:{outerRows:plan.datasetId ? data.get(plan.datasetId)?.rows.length ?? 0 : 1,
     counts, needsFile, needsFileRows, filePaths: [...filePaths], plannedExecutions:total,sources:[...sources]}};
 }
-export type SuitePlanPreview = import("@apicc/core/testing/selection").ResolvedSuitePlan & {
+export type SuitePlanPreview = import("@apitern/core/testing/selection").ResolvedSuitePlan & {
   scale?: ReturnType<typeof previewOnlineSuite>["scale"];
 }
 

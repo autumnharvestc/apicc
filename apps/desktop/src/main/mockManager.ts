@@ -8,7 +8,7 @@ import {
   type MockProjectConfig,
   type MockServerHandle,
   type MockServerState,
-} from "@apicc/core";
+} from "@apitern/core";
 import type { ProjectLocator } from "../shared/locations.js";
 import type { MockAddress, MockRequestLog, MockStatus } from "../shared/mock.js";
 import type { createSession } from "./session.js";

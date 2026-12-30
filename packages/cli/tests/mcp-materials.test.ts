@@ -2,7 +2,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createServer, request as forwardRequest } from "node:http";
 import { expect, it, vi } from "vitest";
-import { CredentialError, createFileNetworkProfileStore, type CredentialScope, type SecretStore, type NetworkConfiguration } from "@apicc/core";
+import { CredentialError, createFileNetworkProfileStore, type CredentialScope, type SecretStore, type NetworkConfiguration } from "@apitern/core";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createMcpLocalExecutionHost } from "../src/mcp/localExecution.js";
 import { localCaseExecutionFixture, outcome, signal } from "./mcp-execution.fixture.js";

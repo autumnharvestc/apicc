@@ -119,7 +119,7 @@ test('an observed producer without an archived product forces execution without 
 
 test('installed inputs and executable wrappers are frozen independently, symlinks are remapped within the private root only', t=>{
   const {root,put,base}=fixture(t);
-  put('packages/plugin-sdk/package.json','{"name":"@apicc/plugin-sdk","scripts":{"build":"tsc -p tsconfig.build.json"}}');
+  put('packages/plugin-sdk/package.json','{"name":"@apitern/plugin-sdk","scripts":{"build":"tsc -p tsconfig.build.json"}}');
   put('packages/plugin-sdk/src/a.ts','export const x=1');
   put('node_modules/.pnpm/ts/node_modules/typescript/lib/tsc.js','version-a');
   put('packages/plugin-sdk/node_modules/.bin/tsc','run');

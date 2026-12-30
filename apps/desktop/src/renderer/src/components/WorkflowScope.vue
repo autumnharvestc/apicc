@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed} from "vue";
 import {useI18n} from "vue-i18n";
-import type { Workflow } from "@apicc/core";
+import type { Workflow } from "@apitern/core";
 const props=defineProps<{workflow:Workflow; workflows?: readonly {id:string;name:string}[]}>();
 const start = computed(() => {
   const incoming = new Set(props.workflow.edges.map(edge=>edge.to));

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createUserPluginHost, type ExecutableRequest, type UserPluginHost } from "@apicc/core";
+import { createUserPluginHost, type ExecutableRequest, type UserPluginHost } from "@apitern/core";
 import type { PluginContributions, PluginsListResult } from "../../shared/plugins/contract.js";
 
 export interface PluginsRuntimeOptions { homeDir?: string; loadPlugins?: boolean }
@@ -40,7 +40,7 @@ export function createPluginsRuntime(options: PluginsRuntimeOptions = {}): Plugi
             contributions[fields[kind]].push(id);
           }
           return { key: `loaded:${p.pluginId}`, kind: "loaded" as const, name: p.name, pluginId: p.pluginId,
-            source: p.source, version: p.version, apiVersion: p.apiVersion, requiredHost: p.engines.apicc, contributions };
+            source: p.source, version: p.version, apiVersion: p.apiVersion, requiredHost: p.engines.apitern, contributions };
         }),
         ...summary.problems.map((p, index) => ({ key: `failed:${p.file}:${p.code}:${index}`, kind: "failed" as const,
           name: p.pluginId ?? p.file, source: p.file, pluginId: p.pluginId, error: p.message, code: p.code, stage: p.stage,

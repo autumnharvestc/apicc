@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { DebugHistoryOwnerIdentitySchema } from '@apicc/core/schema';
+import { DebugHistoryOwnerIdentitySchema } from '@apitern/core/schema';
 import { OnlineExecutionContextSchema } from './execution.js';
 import { ProjectLocatorSchema } from '../locations.js';
-import { PublicArtifactDtoSchema } from '@apicc/core/collaboration';
-import { PublicationOriginSchema, PublicationRefSchema, ProjectCollaborationAccessSchema, CollaborationPreviewSchema, CollaborationPublicationSchema, CollaborationHistorySchema, CollaborationHistoryBodySchema, CollaborationPublicationsSchema, CollaborationGrantsSchema, CollaborationAuditSchema, CollaborationMockLogsSchema, CollaborationGrantMetadataSchema, PublicationOperationSchema, GrantOperationSchema } from '@apicc/execution/client/collaboration';
-import { CollaborationHistoryQuerySchema, CollaborationHistoryRefSchema, CollaborationPublicationsQuerySchema, CollaborationGrantsQuerySchema, CollaborationMetadataQuerySchema, CollaborationMockLogsQuerySchema, CollaborationCreateGrantCommandSchema, CollaborationRotateGrantSchema, CollaborationRevokeGrantSchema, CollaborationPreviewInputSchema, CollaborationMockEnabledSchema } from '@apicc/execution/client/collaboration';
+import { PublicArtifactDtoSchema } from '@apitern/core/collaboration';
+import { PublicationOriginSchema, PublicationRefSchema, ProjectCollaborationAccessSchema, CollaborationPreviewSchema, CollaborationPublicationSchema, CollaborationHistorySchema, CollaborationHistoryBodySchema, CollaborationPublicationsSchema, CollaborationGrantsSchema, CollaborationAuditSchema, CollaborationMockLogsSchema, CollaborationGrantMetadataSchema, PublicationOperationSchema, GrantOperationSchema } from '@apitern/execution/client/collaboration';
+import { CollaborationHistoryQuerySchema, CollaborationHistoryRefSchema, CollaborationPublicationsQuerySchema, CollaborationGrantsQuerySchema, CollaborationMetadataQuerySchema, CollaborationMockLogsQuerySchema, CollaborationCreateGrantCommandSchema, CollaborationRotateGrantSchema, CollaborationRevokeGrantSchema, CollaborationPreviewInputSchema, CollaborationMockEnabledSchema } from '@apitern/execution/client/collaboration';
 
 export const CollaborationLocalSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('debug'), historyId: z.string().uuid(), owner: DebugHistoryOwnerIdentitySchema, project: ProjectLocatorSchema }).strict(),

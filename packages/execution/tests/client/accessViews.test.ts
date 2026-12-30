@@ -3,7 +3,7 @@ import { OnlineJobSchema, FullOnlineJobSchema } from '../../src/client/memberTyp
 import { createMemberExecutionClient } from '../../src/client/member.js';
 import { ExecutionHttpError } from '../../src/client/http.js';
 import { stressReportFixture } from '../../../core/tests/helpers/stressReport.js';
-import { createExecutionEvidenceCollector } from '@apicc/core';
+import { createExecutionEvidenceCollector } from '@apitern/core';
 import { stressPlanProjectionDigest } from '../../src/host/stressPlanProjection.js';
 
 const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };

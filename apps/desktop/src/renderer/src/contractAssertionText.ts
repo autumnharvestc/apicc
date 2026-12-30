@@ -1,5 +1,5 @@
-import type { Assertion, DebugResult } from "@apicc/core";
-import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
+import type { Assertion, DebugResult } from "@apitern/core";
+import { isCredentialFieldName } from "@apitern/core/import/schema-mapping";
 
 export function responseSelection(row: Assertion, locale: string) {
   const list = row.options?.allowedResponses;

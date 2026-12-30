@@ -2,9 +2,9 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { UndoOutlined, WarningOutlined } from "@ant-design/icons-vue";
-import { AiBudgetOverridesSchema, AiApplicationProtectionSchema, AiPurposeSchema } from "@apicc/core/schema";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import type { AiPurpose, AiBudgetOverrides, AiApplicationProtection } from "@apicc/core";
+import { AiBudgetOverridesSchema, AiApplicationProtectionSchema, AiPurposeSchema } from "@apitern/core/schema";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import type { AiPurpose, AiBudgetOverrides, AiApplicationProtection } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 const props = defineProps<{ ai: AiStore; caseBinding?: boolean }>();
 const { t } = useI18n();

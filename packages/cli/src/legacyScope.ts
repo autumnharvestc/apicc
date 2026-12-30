@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import {closeSync,existsSync,fstatSync,lstatSync,openSync,readFileSync,realpathSync} from "node:fs";
 import {dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
-import {SavedStressPlanSchema,StressPlanSchema,type Workspace} from "@apicc/core";
+import {SavedStressPlanSchema,StressPlanSchema,type Workspace} from "@apitern/core";
 import {projectReference} from "./automation/scope.js";
 import {CliInputError} from "./machineOutput.js";
 import {localSourceIdentity} from "./mcp/localSource.js";

@@ -10,7 +10,7 @@ import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createOnlineStore } from "../../../src/renderer/src/stores/online.js";
 import { useOnlineDirectory } from "../../../src/renderer/src/stores/onlineDirectory.js";
 import { editBodyKind } from "../../../src/renderer/src/lib/requestBody.js";
-import { ContractProjectSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
+import { ContractProjectSchema, ContractWorkspaceSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import type { OnlineExecutionContext, OnlineProjectView } from "../../../src/shared/online/execution.js";
 import type { OnlineTreeNodeDTO } from "../../../src/shared/tree-dto.js";
@@ -448,7 +448,7 @@ describe("online project directory", () => {
 
 it("pins the confirmed default after recovery even while an older view remains active",async()=>{
  const {online,createDirectory}=setup(), directory=createDirectory();
- const {createDefaultCollectionId}=await import("@apicc/core");
+ const {createDefaultCollectionId}=await import("@apitern/core");
  const id=crypto.randomUUID(), def=createDefaultCollectionId(id);
  online.execution.saved=JSON.stringify({id,collections:[{id:def}]});
  directory.start("api",root);

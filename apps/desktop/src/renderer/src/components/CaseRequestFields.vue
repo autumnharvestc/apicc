@@ -3,7 +3,7 @@ import { hasAlternateBody, bodyKinds, editBodyKind, changePartKind, selectGraphq
 import TextBodyFeedback from "./TextBodyFeedback.vue";
 import { computed, inject, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest, ParameterBinding } from "@apicc/core";
+import type { ApiRequest, ParameterBinding } from "@apitern/core";
 import { bodyFilePickerKey } from "./bodyRuleDrafts.js";
 import BodyFileField from "./BodyFileField.vue";
 import ParameterBatchEditor from "./ParameterBatchEditor.vue";

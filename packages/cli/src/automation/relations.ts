@@ -1,7 +1,7 @@
 import {planReference} from "./stressCatalog.js";
 import {projectReference} from "./scope.js";
-import {redactAiText,referencesFromSuite,type SuiteAsset} from "@apicc/core";
-import {workflowCalls} from "@apicc/core/workflow/references";
+import {redactAiText,referencesFromSuite,type SuiteAsset} from "@apitern/core";
+import {workflowCalls} from "@apitern/core/workflow/references";
 import type {McpProjectRead,McpSource} from "../mcp/source.js";
 import {apis,catalog,caseId,type CatalogItem} from "./catalog.js";
 

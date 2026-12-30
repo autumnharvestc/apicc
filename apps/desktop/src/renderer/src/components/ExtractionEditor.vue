@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { reactive } from "vue";
 import { useI18n } from "vue-i18n";
-import { ExtractionListSchema, type ExtractionDefinition } from "@apicc/core/schema";
-import { compileRegex } from "@apicc/core/assert/regex";
+import { ExtractionListSchema, type ExtractionDefinition } from "@apitern/core/schema";
+import { compileRegex } from "@apitern/core/assert/regex";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { useCaseJsonDrafts, type CaseJsonOwner } from "../stores/caseJsonDrafts.js";
 const props = defineProps<{ items: ExtractionDefinition[]; jsonOwner?: CaseJsonOwner; readOnly?: boolean }>();

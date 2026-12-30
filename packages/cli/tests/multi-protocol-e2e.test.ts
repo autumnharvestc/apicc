@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket as WsSocket } from "ws";
-import { fileStorage, type PluginRegistry, type Workspace } from "@apicc/core";
+import { fileStorage, type PluginRegistry, type Workspace } from "@apitern/core";
 import { runCli as runCliActual, type RunCliDeps } from "../src/main.js";
 
 /**
@@ -164,7 +164,7 @@ describe("多协议混合集合端到端（M5 验收）", () => {
   it("apicc run：HTTP + WS + SOAP 三用例全过（各协议由对应客户端承接）", async () => {
     const exit = await runCli(
       ["run", collectionPath, "--env", "dev"],
-      (await import("@apicc/core")).createDefaultRegistry(),
+      (await import("@apitern/core")).createDefaultRegistry(),
       log,
       deps,
     );
@@ -183,7 +183,7 @@ describe("多协议混合集合端到端（M5 验收）", () => {
         "--allow-target", httpBaseUrl,
         "--runs-dir", join(root, "runs"),
       ],
-      (await import("@apicc/core")).createDefaultRegistry(),
+      (await import("@apitern/core")).createDefaultRegistry(),
       log,
       deps,
     );

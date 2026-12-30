@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref } from "vue";
 import { message } from "ant-design-vue";
 import { CheckOutlined, CopyOutlined } from "@ant-design/icons-vue";
-import { generateRequestSnippet } from "@apicc/core/design/document";
-import type { DocumentApi, RequestSnippetLanguage } from "@apicc/core";
+import { generateRequestSnippet } from "@apitern/core/design/document";
+import type { DocumentApi, RequestSnippetLanguage } from "@apitern/core";
 import { useI18n } from "vue-i18n";
 
 const props = defineProps<{ api: DocumentApi }>();

@@ -1,20 +1,20 @@
-import { TaskDeliveryV1Schema, AgentCommandV1Schema, StressProgressMessageSchema, EntityIdSchema, OpaqueIdSchema, validateAgentConfig, MIN_FAULT_REPORT_BYTES, type AgentConfig, type AgentControlTransport, type AgentCommandV1, type TaskDeliveryV1, type ExecutionInputs, type ProjectRunMaterials, type PolicyConfig, type AgentMessageV1 } from "@apicc/execution/contract";
-import type { BuildIdentity } from "@apicc/execution/buildIdentity";
-import { assertStressExecutionDeadline, type InvocationOutput } from "@apicc/execution/host";
-import { requiredProtocols, selectedProtocolReleases } from "@apicc/execution/host";
-import type { ProtocolRelease } from "@apicc/core";
-import { reportingUnits } from "@apicc/core/report/units";
+import { TaskDeliveryV1Schema, AgentCommandV1Schema, StressProgressMessageSchema, EntityIdSchema, OpaqueIdSchema, validateAgentConfig, MIN_FAULT_REPORT_BYTES, type AgentConfig, type AgentControlTransport, type AgentCommandV1, type TaskDeliveryV1, type ExecutionInputs, type ProjectRunMaterials, type PolicyConfig, type AgentMessageV1 } from "@apitern/execution/contract";
+import type { BuildIdentity } from "@apitern/execution/buildIdentity";
+import { assertStressExecutionDeadline, type InvocationOutput } from "@apitern/execution/host";
+import { requiredProtocols, selectedProtocolReleases } from "@apitern/execution/host";
+import type { ProtocolRelease } from "@apitern/core";
+import { reportingUnits } from "@apitern/core/report/units";
 import { performance } from "node:perf_hooks";
 import { TaskSlots } from "./slots.js";
 import { selectDispatch } from "./dispatch.js";
 import { withInvocation, validateRuntime, validatePermit, preparationReason, rejectPreparation, type InvocationDTO, type PreparedMetadata, type StartPermit } from "./invocationContext.js";
 import { TaskWorker, ProcessRecordFailure } from "./debugWorker.js";
 import { DebugSessions } from "./debugSessions.js";
-import type { HttpSession, StressProgress } from "@apicc/core";
+import type { HttpSession, StressProgress } from "@apitern/core";
 import { ExecutionLedger, type ExecutionFact, type ExecutionProcess, type ExecutionProcessIntent } from "./ledger.js";
 import { confirmStressProcessTreeExited, type OwnedStressProcess } from "./stressProcessTree.js";
 import type { ArchiveReceipt } from "./outbox.js";
-import type {StressProcessObservation} from '@apicc/execution/contract';
+import type {StressProcessObservation} from '@apitern/execution/contract';
 import type { LedgerCompactionOptions } from "./config.js";
 export interface SettledExecution { executionId: string; verdict: string; pid?: number; output?: InvocationOutput; reasonCode?: string; executionFact?: ExecutionFact;processObservation?:StressProcessObservation }
 export interface SupervisorOptions {

@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { Button as AButton } from "ant-design-vue";
-import { adoptContractRows, contractAssertion, planContractTests, type ApiAsset, type ApiTestCase, type ContractPlan, type ContractRow, type JsonValue } from "@apicc/core/schema";
+import { adoptContractRows, contractAssertion, planContractTests, type ApiAsset, type ApiTestCase, type ContractPlan, type ContractRow, type JsonValue } from "@apitern/core/schema";
 import type { useEditorStore } from "../stores/editor.js";
 import type { AiStore } from "../stores/ai.js";
 import { assertContractPreview, type ContractPreview } from "../../../shared/contractPreview.js";

@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import { createAdminI18n } from '../../src/i18n/index.js';
-import { CollaborationPublicationSchema } from '@apicc/execution/client/collaboration';
+import { CollaborationPublicationSchema } from '@apitern/execution/client/collaboration';
 import { safeReport } from '../../../../packages/core/tests/collaboration/fixtures.js';
 import { publication } from '../helpers/collaboration.js';
 import type { CollaborationApi } from '../../src/api/collaboration.js';

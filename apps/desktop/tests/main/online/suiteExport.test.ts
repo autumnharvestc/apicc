@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RunResult } from "@apicc/core";
+import type { RunResult } from "@apitern/core";
 import { createSuiteExporter } from "../../../src/main/online/suiteExport.js";
 import { OnlineExecutionInputSchema, SuiteExportResultSchema } from "../../../src/shared/online/execution.js";
 import { createOnlineExecutionHost } from "../../../src/main/online/execution.js";

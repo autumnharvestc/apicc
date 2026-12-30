@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MockServerError, startMockServer, type CompiledMockPlan, type MockServerHandle } from "@apicc/core";
+import { MockServerError, startMockServer, type CompiledMockPlan, type MockServerHandle } from "@apitern/core";
 import { z } from "zod";
 
 const header = z.string().regex(/^[a-zA-Z0-9-]{1,64}$/)

@@ -20,7 +20,7 @@ import {
   ShardResultSchema,
   type StressWorkerSpec,
   type Workspace,
-} from "@apicc/core";
+} from "@apitern/core";
 import { parseShardOutcomeStdout, runCli as runCliActual, registerLegacyStressWorkerAdapter, type RunCliDeps } from "../src/main.js";
 import { createPrivateStressWorkerFactory, createWorkerEvidenceFinalizer, spawnLocalStressWorker } from "../src/stressWorkerTransport.js";
 import { localStressWorker } from "./helpers/localStressWorker.js";
@@ -215,12 +215,12 @@ describe("stress-worker 子命令", () => {
     const initial = await fileStorage.load(isolatedRoot);
     await fileStorage.save(isolatedRoot, workspace, { expectedRevision: initial.revision, deletions: [] });
     writeFileSync(dataPath, "row\nOLD\n");
-    const specs: import("@apicc/core").StressWorkerSpecBase[] = [];
+    const specs: import("@apitern/core").StressWorkerSpecBase[] = [];
     process.chdir(isolatedRoot);
     try {
       const coordinatorCode = await runCli(["run-stress", API_PATH, "--case", CASE_ID, "--env", "dev", "--concurrency", "2", "--iterations", "2", "--shards", "2"], createDefaultRegistry(), () => {}, {
         spawnLocalStressWorker: (identity, timeout, prepare) => localStressWorker(identity, timeout, async (value) => {
-          specs.push(value as import("@apicc/core").StressWorkerSpecBase); writeFileSync(dataPath, "row\nNEW\n"); return prepare(value);
+          specs.push(value as import("@apitern/core").StressWorkerSpecBase); writeFileSync(dataPath, "row\nNEW\n"); return prepare(value);
         }),
       });
       expect(coordinatorCode).toBe(0);
@@ -475,13 +475,13 @@ describe("run-stress --shards", () => {
   });
 
   it("--shards 2 uses v3 remote sessions with a single shared budget and preserves distributed diagnostics", async () => {
-    const specs: import("@apicc/core").StressWorkerSpecBase[] = [];
+    const specs: import("@apitern/core").StressWorkerSpecBase[] = [];
     const workerIds: string[] = [];
     let factoryTimeoutMs = -1;
     const deps: RunCliDeps = {
       spawnLocalStressWorker: (identity, ms, prepare) => {
         factoryTimeoutMs = ms; workerIds.push(identity.workerId);
-        return localStressWorker(identity, ms, async (value) => { specs.push(value as import("@apicc/core").StressWorkerSpecBase); return prepare(value); });
+        return localStressWorker(identity, ms, async (value) => { specs.push(value as import("@apitern/core").StressWorkerSpecBase); return prepare(value); });
       },
     };
     const runsDir = join(root, ".apicc", "runs-shards");

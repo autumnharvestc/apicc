@@ -1,10 +1,31 @@
-import { stat, readFile, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { stat, readFile, mkdtemp, mkdir, rm, rmdir, chmod } from "node:fs/promises";
 import { dirname, isAbsolute, join, delimiter, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { runOwnedProcess } from "./process.js";
 import { SourceHostError } from "./limits.js";
+
+/** Only the source host chooses this existing root. Never pass an imported source path. */
+export async function createPrivateSourceDirectory(root: string): Promise<string> {
+  try {
+    if (!isAbsolute(root)) throw new Error();
+    if (process.platform !== "win32") {
+      const directory = await mkdtemp(join(root, "read-"));
+      try { await chmod(directory, 0o700); return directory; }
+      catch (error) { await rmdir(directory); throw error; }
+    }
+    const helper = await resolveOwnedProcessHelper(import.meta.url);
+    const { stdout } = await promisify(execFile)(helper, [root], {
+      env: { SystemRoot: process.env.SystemRoot, APICC_SOURCE_BRIDGE_MODE: "private-directory" },
+      windowsHide: true, timeout: 5000, maxBuffer: 8192, encoding: "utf8",
+    });
+    if (!/^read-[0-9a-f]{32}$/.test(stdout)) throw new Error();
+    return join(root, stdout);
+  } catch { throw new SourceHostError("SYNC_HOST_CONFIG_INVALID"); }
+}
 
 export interface SourceGitTools {
   readonly gitPath: string;

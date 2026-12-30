@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { InboxOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
-import { MockProjectConfigSchema, MockRuleSchema } from "@apicc/core/schema";
-import type { ComponentAsset, MockProjectConfig, MockRule, ResponseDefinition } from "@apicc/core";
+import { MockProjectConfigSchema, MockRuleSchema } from "@apitern/core/schema";
+import type { ComponentAsset, MockProjectConfig, MockRule, ResponseDefinition } from "@apitern/core";
 import type { ApiccApi, ApiDetail } from "../../../shared/types.js";
 import type { LocalApiTreeNodeDTO, LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { ProjectLocator } from "../../../shared/locations.js";

@@ -14,8 +14,8 @@ const pendingLoadEdits = new WeakMap<StressPlan, PendingLoadEdit>();
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch, onBeforeUnmount, toRaw } from "vue";
 import { useI18n } from "vue-i18n";
-import { JsonValueSchema, StressPlanSchema } from "@apicc/core/schema";
-import type { JsonValue, StressLifecycleRole, StressPlan } from "@apicc/core";
+import { JsonValueSchema, StressPlanSchema } from "@apitern/core/schema";
+import type { JsonValue, StressLifecycleRole, StressPlan } from "@apitern/core";
 import { stressLoadMessages } from "./stressLoadMessages.js";
 
 const props = defineProps<{

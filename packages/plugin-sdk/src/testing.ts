@@ -9,7 +9,8 @@ const semver=createRequire(import.meta.url)("semver") as {
   satisfies(version:string,range:string):boolean;
 };
 function comparable(manifest:PluginManifestV1){
-  return {...manifest,capabilities:[...manifest.capabilities].sort(),
+  const { apitern, apicc, ...other } = manifest.engines;
+  return {...manifest,engines:{...other,apitern:apitern??apicc},capabilities:[...manifest.capabilities].sort(),
     contributions:[...manifest.contributions].sort((a,b)=>a.id.localeCompare(b.id))};
 }
 
@@ -36,11 +37,13 @@ export function checkPluginContract(
   }
   const {version,engines,entry}=manifestCheck.manifest!;
   if(!semver.valid(version)) return fail("manifest_invalid","manifest.version","Expected a SemVer version");
-  if(!semver.validRange(engines.apicc)) return fail("manifest_invalid","manifest.engines.apicc","Expected a SemVer range");
+  const range = engines.apitern === undefined ? engines.apicc : engines.apitern;
+  const path = engines.apitern === undefined ? "manifest.engines.apicc" : "manifest.engines.apitern";
+  if(!semver.validRange(range)) return fail("manifest_invalid",path,"Expected a SemVer range");
   if(!entry.startsWith("./")&&!entry.startsWith("../")) return fail("manifest_invalid","manifest.entry","Expected a relative entry");
   const hostVersion=options.hostVersion??(createRequire(import.meta.url)("../package.json") as {version:string}).version;
-  if(!semver.valid(hostVersion)||!semver.satisfies(hostVersion,engines.apicc))
-    return fail("host_incompatible","manifest.engines.apicc","Host "+hostVersion+" does not satisfy "+engines.apicc);
+  if(!semver.valid(hostVersion)||!semver.satisfies(hostVersion,range))
+    return fail("host_incompatible",path,"Host "+hostVersion+" does not satisfy "+range);
   // Keep declaration identity independent of author objects mutated during setup.
   const manifest = {
     ...manifestCheck.manifest!,

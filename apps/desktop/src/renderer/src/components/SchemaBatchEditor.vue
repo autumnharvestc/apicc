@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive } from "vue";
 import { useI18n } from "vue-i18n";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { SchemaNode } from "@apitern/core/schema";
 import { changeType, cloneNode, fieldType, fieldTypes, losesRules, renameProperty, replaceNode, resolveRow, type FieldType, type SchemaRow } from "./schemaTree.js";
 
 const props = defineProps<{ root: SchemaNode; rows: SchemaRow[]; firstModelId?: string; typeLabel: (type: FieldType) => string }>();

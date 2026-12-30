@@ -1,9 +1,9 @@
 import {z} from "zod";
-import {redactAiText} from "@apicc/core";
-import {PublicationScopeSchema} from "@apicc/core/collaboration";
-import {EntityIdSchema} from "@apicc/execution/contract";
+import {redactAiText} from "@apitern/core";
+import {PublicationScopeSchema} from "@apitern/core/collaboration";
+import {EntityIdSchema} from "@apitern/execution/contract";
 import {CollaborationGrantConstraintsSchema,CollaborationGrantSchema,PublicationAssetsSchema,type CollaborationPublication,
-  type CollaborationPublicationMetadata} from "@apicc/execution/client";
+  type CollaborationPublicationMetadata} from "@apitern/execution/client";
 import type {Operation,OperationContext} from "./operations.js";
 import {team,confirmation,confirmed} from "./teamClients.js";
 

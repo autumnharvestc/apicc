@@ -1,5 +1,5 @@
-import { createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core";
-import type { ContractProject, ProjectSnapshot } from "@apicc/core";
+import { createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases } from "@apitern/core";
+import type { ContractProject, ProjectSnapshot } from "@apitern/core";
 import type { CollectionLaunchPreview } from "../shared/collection-launch.js";
 
 type Collection = ProjectSnapshot["project"]["collections"][number];

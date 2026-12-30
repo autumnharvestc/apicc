@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { createDefaultRegistry, fileStorage, openapiImporter, type ContractProject } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, openapiImporter, type ContractProject } from "@apitern/core";
 import { expect, it, vi } from "vitest";
 import { perform } from "../src/automation/operations.js";
 import { apis } from "../src/automation/catalog.js";

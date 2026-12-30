@@ -7,7 +7,7 @@ import {
   safeAiValue,
   version,
   type PluginRegistry,
-} from "@apicc/core";
+} from "@apitern/core";
 import { type CredentialHostOptions } from "../credentials.js";
 import {randomUUID} from "node:crypto";
 import {setTimeout as sleep} from "node:timers/promises";
@@ -31,7 +31,7 @@ export interface McpServerOptions extends CredentialHostOptions {
   debugHistoryAppDataDirectory?:string;
   remoteTools?:readonly string[];
   pluginsEnabled?:boolean;
-  pluginSnapshot?:()=>Promise<import("@apicc/core").PluginRuntimeSnapshotV1>;
+  pluginSnapshot?:()=>Promise<import("@apitern/core").PluginRuntimeSnapshotV1>;
   allowWrite?: boolean;
   allowStress?: boolean;
   allowAi?: boolean;
@@ -54,7 +54,7 @@ function outputBudget(options: McpServerOptions) {
 export function createScopedMcpServer(source: McpSource, options: McpServerOptions = {}): McpServer {
   const maxBytes = outputBudget(options);
   const host = options.allowRun ? executionHost(source, options) : undefined;
-  const server = new McpServer({ name: "apicc", version });
+  const server = new McpServer({ name: "apitern", version });
   installToolResultBudget(server, maxBytes);
   registerSourceTools(server, async () => source, maxBytes,!options.remote);
   registerOperations(server,source,options,maxBytes);
@@ -106,8 +106,8 @@ export function createMcpServer(root: string, options: McpServerOptions = {}): M
   if (!registry.getStorage()) throw new Error("未注册存储适配器");
   const log = options.log ?? ((line: string) => { console.error(line); });
   const allowRun = options.allowRun === true;
-  log(`[apicc mcp] 工作区: ${root}${allowRun ? "（保存目标执行与兼容 run-case 已启用）" : "（只读模式）"}`);
-  const server = new McpServer({ name: "apicc", version });
+  log(`[apitern mcp] 工作区: ${root}${allowRun ? "（保存目标执行与兼容 run-case 已启用）" : "（只读模式）"}`);
+  const server = new McpServer({ name: "apitern", version });
   let source: Promise<McpSource> | undefined;
   let host: Promise<ReturnType<typeof createMcpExecutionHost>> | undefined;
   const getSource = () => source ??= createMcpSource({ workspace: root, registry,privateRoot:options.privateRoot });

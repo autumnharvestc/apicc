@@ -1,17 +1,17 @@
-import { applicablePrivateVariables, bindPrivateVariables } from "@apicc/core";
-import { ProtocolCatalogueSchema, memberProtocolScope, protocolMarket, type ProtocolRelease } from "@apicc/core";
+import { applicablePrivateVariables, bindPrivateVariables } from "@apitern/core";
+import { ProtocolCatalogueSchema, memberProtocolScope, protocolMarket, type ProtocolRelease } from "@apitern/core";
 import { requiredProtocols, selectedProtocolReleases } from "../host/protocols.js";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from 'node:util';
 import { stressPlanProjectionDigest } from '../host/stressPlanProjection.js';
-import { StressPlanSchema } from '@apicc/core/schema';
-import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, validateSuiteData, testDataSelectionsForRequests, prepareNetworkRun, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
+import { StressPlanSchema } from '@apitern/core/schema';
+import { CredentialError, collectNetworkDependencies, decodeContractProjectFiles, createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData, validateSuiteData, testDataSelectionsForRequests, prepareNetworkRun, createHttpSession, createUserPluginHostFromSnapshot, type SecretStore, type NetworkTLSSettings, type PreparedNetworkRun } from "@apitern/core";
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig, type ProjectAssets } from "../contract/index.js";
 import { prepareProjectFiles, assertStressExecutionDeadline, invokeExecution, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget, createExecutionRegistry } from "../host/index.js";
 import { createMemberMaterialsClient } from "./materials.js";
 import { ExecutionHttpError } from "./http.js";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 import { OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, MemberRunInputSchema, type MemberRunInput, type MemberExecutionContext, type MemberExecutionDependencies, type MemberExecutionClient, type PreparedMemberRun, type MemberStartedRun, type ExecutionLocation, type OnlineLocalResult, type OnlineReport, type OnlineJob } from "./memberTypes.js";
 import { createBoundedMemberFetch, createMemberExecutionRequest } from "./memberHttp.js";
 import { InvocationOutputSchema, onlineJobScope, isFullOnlineJob, MemberStressInputSchema, type MemberStressInput } from './memberTypes.js';
@@ -36,7 +36,7 @@ function assertJob(job: OnlineJob, context: MemberExecutionContext, location?: E
 type FixedStress = {
   view: z.infer<typeof ProjectExecutionAgentsSchema>;
   snapshot: z.infer<typeof ExecutionSnapshotSchema>;
-  onProgress?: (progress: import("@apicc/core").StressProgress) => void;
+  onProgress?: (progress: import("@apitern/core").StressProgress) => void;
 };
 type PreparedRecord = { input: MemberRunInput | MemberStressInput; abort: AbortController; ticket?: PreparedMemberRun; localRun?: LocalRun; discarded?: boolean; intentId?: string; attempted?: boolean; submission?: (intent:string)=>z.infer<typeof SubmitJobSchema>; release(intent: string): void; admitted: Promise<void>; completion: Promise<OnlineLocalResult | OnlineJob> };
 export function createMemberExecutionClient(deps: MemberExecutionDependencies): MemberExecutionClient {

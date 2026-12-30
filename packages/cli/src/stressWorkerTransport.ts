@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, type Serializable } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { privateEvidenceMarkers, PRIVATE_EVIDENCE_BYTES, type ShardOutcome, type SpawnWorker, type StressWorkerSpec } from "@apicc/core";
-export { localStressClockDomain, spawnLocalStressWorker, processStressWorkerChannel } from "@apicc/execution/host";
+import { privateEvidenceMarkers, PRIVATE_EVIDENCE_BYTES, type ShardOutcome, type SpawnWorker, type StressWorkerSpec } from "@apitern/core";
+export { localStressClockDomain, spawnLocalStressWorker, processStressWorkerChannel } from "@apitern/execution/host";
 
 const READY = "apicc:private-evidence-ready";
 const UNION = "apicc:private-evidence-union";

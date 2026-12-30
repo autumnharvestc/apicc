@@ -1,11 +1,11 @@
-import { CollectionRunError, SuiteRunner, WorkflowRunner, runDebugExecution, createHttpSession, prepareTestData, bindPreparedTestData, validateSuiteData, testDataSelectionsForRequests, collectCredentialMarkersForRequests, selectCredentialRequests, suiteToRunResult, workflowToRunResult, type CredentialBindings, type PreparedTestData, type PreparedRequestFiles, type PreparedNetworkRun, type HttpSession, type DebugResult, type RunResult, type WorkflowRunResult, type CaseOutcome } from "@apicc/core";
+import { CollectionRunError, SuiteRunner, WorkflowRunner, runDebugExecution, createHttpSession, prepareTestData, bindPreparedTestData, validateSuiteData, testDataSelectionsForRequests, collectCredentialMarkersForRequests, selectCredentialRequests, suiteToRunResult, workflowToRunResult, type CredentialBindings, type PreparedTestData, type PreparedRequestFiles, type PreparedNetworkRun, type HttpSession, type DebugResult, type RunResult, type WorkflowRunResult, type CaseOutcome } from "@apitern/core";
 import { createExecutionRegistry } from "./registry.js";
-import { authorizeProtocols, type ProtocolRelease } from "@apicc/core";
+import { authorizeProtocols, type ProtocolRelease } from "@apitern/core";
 import { selectedProtocolReleases } from "./protocols.js";
 import type { ExecutionRegistry } from "./registry.js";
 import { assertPreparedExecution, type PreparedExecution, type DebugSessionScope } from "./prepare.js";
 import { createHostOutput } from "./output.js";
-import { bindPreparedStressExecution, createExecutionEvidenceCollector, type StressReportV2 } from "@apicc/core";
+import { bindPreparedStressExecution, createExecutionEvidenceCollector, type StressReportV2 } from "@apitern/core";
 import { runNodeStressPlan, NodeStressRunError, type NodeStressRunOptions } from "./nodeStressWorker.js";
 import { stressPlanProjectionDigest } from "./stressPlanProjection.js";
 
@@ -57,7 +57,7 @@ export async function invokeExecution(prepared: PreparedExecution, materials: Ex
   const registry = await (options.registryFactory ?? createExecutionRegistry)({ profile: prepared.profile, scriptTimeoutMs: prepared.scriptTimeoutMs });
   if(protocols.length) authorizeProtocols(registry,prepared.snapshot.project.id,protocols);
   const observed: CaseOutcome[] = []; let started = 0; let completed = 0; let httpExchanges = 0;
-  const observeHttp = (event: import("@apicc/core").HttpHopObservation) => { if (event.type === "request") httpExchanges++; };
+  const observeHttp = (event: import("@apitern/core").HttpHopObservation) => { if (event.type === "request") httpExchanges++; };
   const observe = (execution: Parameters<typeof output.collector.observe>[0], identity: Parameters<typeof output.collector.observe>[1]) => { observed.push(execution.outcome); started += Number(execution.requestStarted === true); completed += Number(execution.requestCompleted === true); output.collector.observe(execution, identity); };
   let session: HttpSession | undefined;
   let terminalRun: RunResult | undefined;

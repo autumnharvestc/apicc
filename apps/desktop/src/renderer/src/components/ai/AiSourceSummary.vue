@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AiSourceSummary } from '@apicc/core';
+import type { AiSourceSummary } from '@apitern/core';
 import { aiSourceSections } from '../../ai/presentation.js';
 const props = defineProps<{ source: AiSourceSummary }>();
 const { t } = useI18n();

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, CloudServerOutlined, DesktopOutlined, InboxOutlined, LoadingOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons-vue';
-import { presentSyncCandidate, defaultSyncPolicyValues, type SyncSource, type SyncDecisions, type SyncPolicyValues } from '@apicc/core/sync/shared';
+import { presentSyncCandidate, defaultSyncPolicyValues, type SyncSource, type SyncDecisions, type SyncPolicyValues } from '@apitern/core/sync/shared';
 import type { ApiccApi } from '../../../../shared/types.js';
 import type { createSynchronizationStore } from '../../stores/synchronization.js';
 import SyncBindingActions from './SyncBindingActions.vue';

@@ -2,13 +2,13 @@
 import { computed, ref, nextTick, shallowRef, useSlots, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeleteOutlined, SlidersOutlined, DownOutlined } from "@ant-design/icons-vue";
-import { constraintSamples } from "@apicc/core/schema";
-import { isCredentialFieldName } from "@apicc/core/import/schema-mapping";
+import { constraintSamples } from "@apitern/core/schema";
+import { isCredentialFieldName } from "@apitern/core/import/schema-mapping";
 import { changeType, cloneNode, fieldType, fieldTypes, losesRules, within, type FieldType } from "./schemaTree.js";
 import { fieldRules, fieldWarning, candidateLabel, typeLabel } from "./fieldConstraints.js";
 import ConstraintRules from "./ConstraintRules.vue";
 import SchemaEditor from "./SchemaEditor.vue";
-import type { SchemaNode, ConstraintOptions, ModelAsset } from "@apicc/core/schema";
+import type { SchemaNode, ConstraintOptions, ModelAsset } from "@apitern/core/schema";
 import type { Drafts } from "./schemaTree.js";
 
 const props = withDefaults(defineProps<{

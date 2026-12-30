@@ -5,7 +5,7 @@ import { reactive } from "vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import BodyFileField from "../../../src/renderer/src/components/BodyFileField.vue";
 import CaseRequestFields from "../../../src/renderer/src/components/CaseRequestFields.vue";
-import type { RequestBody } from "@apicc/core/schema";
+import type { RequestBody } from "@apitern/core/schema";
 import type { DebugFileReference } from "../../../src/shared/types.js";
 import { bodyFilePickerKey, boundFileSizeKey } from "../../../src/renderer/src/components/bodyRuleDrafts.js";
 const picker=vi.fn<()=>Promise<DebugFileReference|null>>();

@@ -1,6 +1,6 @@
-import type { ContractProject, StressPlan } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
-import { resolveStressExecutionConfig, type ProjectExecutionAgents } from "@apicc/execution/contract";
+import type { ContractProject, StressPlan } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
+import { resolveStressExecutionConfig, type ProjectExecutionAgents } from "@apitern/execution/contract";
 
 export type FleetLimits = { concurrency: number; rps: number };
 /** Order is fixed by the confirmation, never by claim order. */

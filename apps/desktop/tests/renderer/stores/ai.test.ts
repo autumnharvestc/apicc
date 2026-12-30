@@ -4,7 +4,7 @@
 // T11 preserves native IDs, explicit selection/adoption and zero automatic save/run.
 // All business fixtures now enter the trusted prepare/confirm/start flow.
 import { describe, expect, it, vi } from "vitest";
-import type { DatasetAsset } from "@apicc/core";
+import type { DatasetAsset } from "@apitern/core";
 import { generationCatalog, type GenerationRow, type GenerationTask } from "../../../src/shared/ai/generation.js";
 import { createMemoryApi, AI_FIXTURE_SUGGESTIONS } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";

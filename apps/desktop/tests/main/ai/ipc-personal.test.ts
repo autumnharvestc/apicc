@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, it } from "vitest";
-import { TestCaseSchema, createProjectSnapshot } from "@apicc/core";
+import { TestCaseSchema, createProjectSnapshot } from "@apitern/core";
 import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import { createIpcDeps } from "../../../src/main/ipc.js";
 import { createSession } from "../../../src/main/session.js";

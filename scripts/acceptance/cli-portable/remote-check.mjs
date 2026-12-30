@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createPlatform,mcpTransport } from '@apicc/platform-sdk';
+import { createPlatform,mcpTransport } from '@apitern/platform-sdk';
 import { createRemoteMcp } from './dist/mcp/remote.js';
 import { verifyCatalog,verifyCapabilities,verifyRevocation } from './read-guards.mjs';
 

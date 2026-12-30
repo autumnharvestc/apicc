@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ExecutionSnapshotSchema, ProjectAssetsSchema } from "@apicc/execution/contract";
+import { ExecutionSnapshotSchema, ProjectAssetsSchema } from "@apitern/execution/contract";
 import { RevisionEntrySchema, type RevisionInput, type RevisionResult } from "../../shared/revisions.js";
 import { createExecutionRequest } from "./client.js";
 import { assertAssetsScope, readOnlineProject, onlineProjectDelta } from "./projectAssets.js";

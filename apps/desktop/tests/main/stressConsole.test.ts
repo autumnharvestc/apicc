@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { StressPlanSchema } from "@apicc/core";
+import { StressPlanSchema } from "@apitern/core";
 import { createSession } from "../../src/main/session.js";
 import { createStressController } from "../../src/main/stress.js";
 import { join } from "node:path";

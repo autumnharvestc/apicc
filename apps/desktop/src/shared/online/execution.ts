@@ -1,12 +1,12 @@
-import { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, OnlineReportSchema, OnlineLocalResultSchema } from "@apicc/execution/client/memberTypes";
-export { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, InvocationOutputSchema, OnlineReportSchema, OnlineLocalStressSchema, OnlineLocalResultSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineProjectView, type OnlineJob, type OnlineReport, type OnlineLocalResult } from "@apicc/execution/client/memberTypes";
-export { FullOnlineJobSchema, MinimalOnlineJobSchema, isFullOnlineJob, onlineJobScope, type FullOnlineJob } from '@apicc/execution/client/memberTypes';
+import { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, OnlineReportSchema, OnlineLocalResultSchema } from "@apitern/execution/client/memberTypes";
+export { OnlineExecutionContextSchema, ExecutionLocationSchema, OnlineProjectViewSchema, OnlineJobSchema, InvocationOutputSchema, OnlineReportSchema, OnlineLocalStressSchema, OnlineLocalResultSchema, type OnlineExecutionContext, type ExecutionLocation, type OnlineProjectView, type OnlineJob, type OnlineReport, type OnlineLocalResult } from "@apitern/execution/client/memberTypes";
+export { FullOnlineJobSchema, MinimalOnlineJobSchema, isFullOnlineJob, onlineJobScope, type FullOnlineJob } from '@apitern/execution/client/memberTypes';
 import { z } from "zod";
-import { ApiAssetSchema, ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apicc/core/schema";
-import { ProjectSaveConflictSchema, ProjectSaveOperationSchema } from "@apicc/core/collaboration/project-save";
+import { ApiAssetSchema, ApiRequestSchema, ContractProjectSchema, JsonValueSchema, SecretRefSchema, ResponseBindingSchema, DebugIdentitySchema, DebugHistoryPageSchema, DebugHistoryReadResultSchema } from "@apitern/core/schema";
+import { ProjectSaveConflictSchema, ProjectSaveOperationSchema } from "@apitern/core/collaboration/project-save";
 import { CredentialMutationResultSchema, CredentialStatusResultSchema } from "../credentials.js";
-import { ProjectRelativePathSchema, AttachmentPathsSchema, MaterialRefSchema } from "@apicc/execution/contract";
-import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, CandidateMaterialSelectionSchema, AssetDeltaSchema, FixedNetworkInputSchema, ProjectExecutionAgentsSchema, ConfigVersionSchema, CredentialMetadataSchema, AttachmentMetadataSchema, AttachmentWriteSchema } from "@apicc/execution/contract";
+import { ProjectRelativePathSchema, AttachmentPathsSchema, MaterialRefSchema } from "@apitern/execution/contract";
+import { EntityIdSchema, ServerProjectScopeSchema, TaskTargetSchema, RunConfigSchema, CandidateMaterialSelectionSchema, AssetDeltaSchema, FixedNetworkInputSchema, ProjectExecutionAgentsSchema, ConfigVersionSchema, CredentialMetadataSchema, AttachmentMetadataSchema, AttachmentWriteSchema } from "@apitern/execution/contract";
 
 const base = { context: OnlineExecutionContextSchema };
 const uuid = z.string().uuid();

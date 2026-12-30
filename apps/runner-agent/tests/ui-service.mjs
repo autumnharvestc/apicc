@@ -6,8 +6,8 @@ import { spawn } from "node:child_process";
 import { writeFileSync, appendFileSync, readFileSync } from "node:fs";
 import { join, basename } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
-import { encodeContractProjectFiles } from "@apicc/core";
-import { prepareProjectFiles } from "@apicc/execution/host";
+import { encodeContractProjectFiles } from "@apitern/core";
+import { prepareProjectFiles } from "@apitern/execution/host";
 
 const server = await serverFixture({ artifactJar: process.env.APICC_RUNNER_UI_JAR });
 const suffix = basename(server.root).toLowerCase(), name = `apicc-f7b-t11-ui-${suffix}`, volume = `${name}-data`;

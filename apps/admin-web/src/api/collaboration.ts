@@ -5,7 +5,7 @@ import {
   CollaborationGrantsSchema, CollaborationGrantSchema, CollaborationAuditSchema, CollaborationHistoryBodySchema,
   CollaborationMockLogsSchema, ProjectCollaborationAccessSchema, CollaborationCapabilitySchema,
   CollaborationCreateGrantSchema,GrantOperationSchema,
-} from '@apicc/execution/client/collaboration';
+} from '@apitern/execution/client/collaboration';
 import { AdminRoleSchema, AdminAclRoleSchema } from './contract.js';
 
 const revision=z.number().int().nonnegative().safe();

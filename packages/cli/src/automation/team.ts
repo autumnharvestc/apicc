@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {EntityIdSchema} from "@apicc/execution/contract";
+import {EntityIdSchema} from "@apitern/execution/contract";
 import type {Operation} from "./operations.js";
 import {team} from "./teamClients.js";
 import {materialOperations} from "./teamMaterials.js";

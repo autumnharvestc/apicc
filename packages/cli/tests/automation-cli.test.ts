@@ -1,8 +1,8 @@
 import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
-import {fileStorage} from "@apicc/core";
+import {fileStorage} from "@apitern/core";
 import { describe, expect, it } from "vitest";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {runCli} from "../src/main.js";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 import {oid} from "./mcp-online.fixture.js";
@@ -68,6 +68,16 @@ export async function command(args:string[],deps:RunCliDeps={}) {
 }
 
 describe("explicit project automation",()=>{
+  it("rejects conflicting sync allowlists before CLI or stdio can access the selected source", async () => {
+    const mcpEnv = { APITERN_SYNC_ORIGINS: "https://DO_NOT_PRINT.test:443", APICC_SYNC_ORIGINS: "https://LEGACY_PRIVATE.test:443" };
+    const result = await command(["--online-profile", "missing", "projects", "list"], { mcpEnv });
+    expect(result.code).toBe(2);
+    expect(result.result.error).toMatchObject({ code: "environment_conflict", message: expect.stringMatching(/SYNC_ORIGINS/) });
+    expect(JSON.stringify(result.result)).not.toMatch(/DO_NOT_PRINT|LEGACY_PRIVATE/);
+    const launch = runCli(["mcp", "--online-profile", "missing"], createDefaultRegistry(), () => {}, { mcpEnv, loadPlugins: false });
+    await expect(launch).rejects.toThrow(/SYNC_ORIGINS/);
+    await expect(launch).rejects.not.toThrow(/DO_NOT_PRINT|LEGACY_PRIVATE/);
+  });
   it("offers readable default discovery and copyable references without printing a JSON object",async()=>{
     const f=await localCaseExecutionFixture();
     try{

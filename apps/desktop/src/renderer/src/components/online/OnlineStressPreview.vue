@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan } from "@apicc/core";
-import { findProjectApi, workflowCalls } from "@apicc/core/workflow/references";
-import { resolveExecutionEnvironment, selectEffectiveCases } from "@apicc/core/domain/execution-selection";
-import { StressRunConfigSchema } from "@apicc/execution/contract";
+import type { StressPlan } from "@apitern/core";
+import { findProjectApi, workflowCalls } from "@apitern/core/workflow/references";
+import { resolveExecutionEnvironment, selectEffectiveCases } from "@apitern/core/domain/execution-selection";
+import { StressRunConfigSchema } from "@apitern/execution/contract";
 import StressReviewScope from "../StressReviewScope.vue";
 import type { StressChoice } from "../../execution/stressTargets.js";
 import StressPreflight from "../StressPreflight.vue";

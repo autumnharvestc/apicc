@@ -9,7 +9,7 @@ import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { executionFixture, localCaseExecutionFixture, signal } from "./mcp-execution.fixture.js";
 import { oid } from "./mcp-online.fixture.js";
 import { agentList } from "../src/automation/assets.js";
-import { createDefaultRegistry, createUserPluginHost, type ContractProject } from "@apicc/core";
+import { createDefaultRegistry, createUserPluginHost, type ContractProject } from "@apitern/core";
 import { runCli } from "../src/main.js";
 
 it.each([true,false])("B08 CLI reports plugin loading as %s without a dispatch",async enabled=>{

@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { hash } from '@apicc/core/sync';
-import { createMemberExecutionRequest, ExecutionHttpError } from '@apicc/execution/client';
-import { ProjectCollaborationAccessSchema } from '@apicc/execution/client/collaboration';
-import { SyncSourceSchema, SyncSourceSaveInputSchema, SyncCandidateViewSchema, SyncFixedDetailSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncApplicationInputSchema, SyncRollbackRequestSchema, SyncCheckRequestSchema, SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, CredentialMetadataSchema, SchedulePreviewSchema, syncErrorCodeValues } from '@apicc/execution/contract';
+import { hash } from '@apitern/core/sync';
+import { createMemberExecutionRequest, ExecutionHttpError } from '@apitern/execution/client';
+import { ProjectCollaborationAccessSchema } from '@apitern/execution/client/collaboration';
+import { SyncSourceSchema, SyncSourceSaveInputSchema, SyncCandidateViewSchema, SyncFixedDetailSchema, SyncReceiptSchema, SyncHistoryEntrySchema, SyncApplicationInputSchema, SyncRollbackRequestSchema, SyncCheckRequestSchema, SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, CredentialMetadataSchema, SchedulePreviewSchema, syncErrorCodeValues } from '@apitern/execution/contract';
 import { SyncBindingImpactSchema, SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, SynchronizationInputSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, type SynchronizationInput } from '../../shared/synchronization.js';
 import type { OnlineSession } from './session.js';
 import { onlineWriteRefusalCodes } from '../sync/writeRefusals.js';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import type { ContractRow } from "@apicc/core/schema";
+import type { ContractRow } from "@apitern/core/schema";
 import { seedAiBusinessFixture } from "../fixtures/aiBusiness.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import AiSuggestionsDrawer from "../../../src/renderer/src/components/AiSuggestionsDrawer.vue";

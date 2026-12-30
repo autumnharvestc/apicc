@@ -3,7 +3,7 @@ import { syncActor } from './presentation.js';
 import { computed, ref, watch, shallowRef, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { InboxOutlined, RollbackOutlined } from '@ant-design/icons-vue';
-import type { SyncHistoryEntry } from '@apicc/core/sync/shared';
+import type { SyncHistoryEntry } from '@apitern/core/sync/shared';
 import type { SyncRollbackPreview } from '../../../../shared/synchronization.js';
 import { utcTime, shortIdentity, readableReason } from './presentation.js';
 const props = defineProps<{

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,ref,watch} from 'vue';
 import {useI18n} from 'vue-i18n';
-import type {CollaborationPublicationMetadata} from '@apicc/execution/client/collaboration';
+import type {CollaborationPublicationMetadata} from '@apitern/execution/client/collaboration';
 import type {CollaborationApi,ManagementProject} from '../api/collaboration.js';
 import {collectPages} from '../api/operations.js';
 

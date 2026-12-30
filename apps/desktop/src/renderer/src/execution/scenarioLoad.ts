@@ -1,4 +1,4 @@
-import type { StressLoad, StressPlan, StressTarget } from "@apicc/core";
+import type { StressLoad, StressPlan, StressTarget } from "@apitern/core";
 import { stressKey, type StressChoice } from "./stressTargets.js";
 
 export type Scenario = NonNullable<StressPlan["scenarios"]>[number];

@@ -1,5 +1,5 @@
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import type { ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import type { ContractCollection, ContractFolder, ContractProject } from "@apitern/core";
 import type { WorkspaceObservedAssetChange } from "./workspace-refresh.js";
 
 type Entry = Omit<WorkspaceObservedAssetChange, "kind"> & { value: unknown };

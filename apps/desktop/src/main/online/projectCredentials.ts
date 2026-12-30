@@ -1,4 +1,4 @@
-import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from "@apicc/core";
+import { CredentialError, type CredentialScope, type SecretRef, type SecretStore } from "@apitern/core";
 
 /** Project is the default; personal refs must be explicitly selected for this local run. */
 export function createOnlineLocalCredentialStore(input: {

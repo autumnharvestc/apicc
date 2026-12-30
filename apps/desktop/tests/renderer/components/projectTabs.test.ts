@@ -7,7 +7,7 @@
 // （expectBody/bodyHas，先例同 App.test.ts / onlineWorkspace.test.ts）。
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-utils";
-import type { ApiAsset } from "@apicc/core";
+import type { ApiAsset } from "@apitern/core";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import ProjectTabs from "../../../src/renderer/src/components/ProjectTabs.vue";
 import {

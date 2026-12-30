@@ -2,7 +2,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {existsSync,linkSync,mkdirSync,symlinkSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {it,expect} from "vitest";
-import {createDefaultRegistry,fileStorage} from "@apicc/core";
+import {createDefaultRegistry,fileStorage} from "@apitern/core";
 import {runCli} from "../src/main.js";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 

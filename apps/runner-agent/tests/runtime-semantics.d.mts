@@ -1,6 +1,6 @@
-import type { ContractProject } from "@apicc/core";
-import type { TaskTarget } from "@apicc/execution/contract";
-import type { InvocationOutput } from "@apicc/execution/host";
+import type { ContractProject } from "@apitern/core";
+import type { TaskTarget } from "@apitern/execution/contract";
+import type { InvocationOutput } from "@apitern/execution/host";
 export const semanticIds: Record<string, string>;
 export function semanticProject(baseUrl: string, scripts?: boolean, failing?: boolean): ContractProject;
 export function semanticTarget(kind: string): TaskTarget;

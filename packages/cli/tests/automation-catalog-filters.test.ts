@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { createDefaultRegistry, encodeContractProjectFiles, fileStorage, WorkflowSchema } from "@apicc/core";
+import { createDefaultRegistry, encodeContractProjectFiles, fileStorage, WorkflowSchema } from "@apitern/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { expect, it } from "vitest";

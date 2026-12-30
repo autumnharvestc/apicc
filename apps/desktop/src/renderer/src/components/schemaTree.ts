@@ -1,5 +1,5 @@
 import { toRaw } from "vue";
-import type { ModelAsset, SchemaNode } from "@apicc/core/schema";
+import type { ModelAsset, SchemaNode } from "@apitern/core/schema";
 
 export const fieldTypes = ["string", "integer", "number", "boolean", "null", "object", "array", "modelRef", "allOf", "oneOf", "anyOf"] as const;
 export type FieldType = typeof fieldTypes[number];

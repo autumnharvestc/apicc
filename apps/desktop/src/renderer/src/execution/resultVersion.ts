@@ -1,5 +1,5 @@
-import type {ApiRequest,ContractProject,TestCase} from "@apicc/core";
-import {ContractProjectSchema} from "@apicc/core/schema";
+import type {ApiRequest,ContractProject,TestCase} from "@apitern/core";
+import {ContractProjectSchema} from "@apitern/core/schema";
 import {canonical} from "../stores/diskDrafts.js";
 
 // A transient comparison hint. Never retain request values or credentials in result metadata.

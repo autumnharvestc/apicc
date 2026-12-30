@@ -1,4 +1,4 @@
-import type { ApiRequest, RequestSettingsOverride } from "@apicc/core";
+import type { ApiRequest, RequestSettingsOverride } from "@apitern/core";
 
 import { canonical } from "../stores/diskDrafts.js";
 

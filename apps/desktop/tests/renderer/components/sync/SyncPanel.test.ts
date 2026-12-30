@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { mountSyncPanel, candidateView, localScope, onlineScope, policyView, deferred, source, id } from './fixtures.js';
-import { SyncNetworkCredentialSchema, SyncCheckStatusSchema } from '@apicc/execution/contract';
+import { SyncNetworkCredentialSchema, SyncCheckStatusSchema } from '@apitern/execution/contract';
 import type { ApiccApi } from '../../../../src/shared/types.js';
 import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';

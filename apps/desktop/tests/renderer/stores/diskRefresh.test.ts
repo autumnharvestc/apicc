@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { ContractWorkspace, DatasetAsset, SuiteAsset } from "@apicc/core";
+import type { ContractWorkspace, DatasetAsset, SuiteAsset } from "@apitern/core";
 import type { ApiDetail, ApiccApi, WorkspaceRefreshResult } from "../../../src/shared/types.js";
 import type { ApiLocator } from "../../../src/shared/locations.js";
 import type { TestingAssets } from "../../../src/shared/testing.js";

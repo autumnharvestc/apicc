@@ -1,4 +1,4 @@
-import type { CaseOutcome, RunResult } from "@apicc/core";
+import type { CaseOutcome, RunResult } from "@apitern/core";
 
 import { indexSuiteRows, sameSuiteCase } from "../../../shared/online/suiteIdentity.js";
 

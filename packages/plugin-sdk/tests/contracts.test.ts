@@ -22,6 +22,29 @@ const demoAssert: AssertContributionV1 = {
 };
 
 describe("SDK author contracts", () => {
+  it("accepts compatible ApiTern and legacy host declarations, rejects ambiguous or invalid ones before setup", () => {
+    const range = ">=0.1.0 <0.2.0 || =0.1.1-alpha";
+    let setups = 0;
+    const plugin = definePlugin({
+      manifest: { ...demoManifest, engines: { apitern: range } },
+      setup(ctx) { setups++; ctx.register(demoAssert); },
+    });
+    for (const engines of [{ apitern: range }, { apicc: range }, { apitern: range, apicc: range }]) {
+      expect(checkPluginContract(plugin, { staticManifest: { ...demoManifest, engines } }).problems).toEqual([]);
+    }
+    expect(checkPluginContract(plugin, { hostVersion: "0.2.0" }).problems[0]?.code).toBe("host_incompatible");
+    expect(checkPluginContract(plugin, { staticManifest: { ...demoManifest, engines: { apicc: "*" } } }).problems[0]?.code)
+      .toBe("manifest_mismatch");
+    for (const engines of [{ apitern: "invalid" }, { apitern: "", apicc: range }, { apitern: range, apicc: "*" }]) {
+      expect(checkPluginContract({ ...plugin, manifest: { ...demoManifest, engines } }).problems[0]?.code).toBe("manifest_invalid");
+    }
+    expect(setups).toBe(3);
+  });
+  it.each(["apitern", "apicc"])("reserves the %s namespace even for matching contributions", prefix => {
+    const id = prefix + ".demo";
+    const manifest = { ...demoManifest, id, contributions: [{ kind: "assert", id: id + "/assert.has-field" }] };
+    expect(validatePluginManifest(manifest).problems.map(problem => problem.path)).toEqual(["manifest.id"]);
+  });
   it("F02-5 builds only the selected HTTP fields and locates invalid data without echoing input", () => {
     const input={name:"orders",collection:"api",requests:[{name:"list",method:"GET" as const,url:"https://example.test/v1"}]};
     const result=createHttpImportProject(input);

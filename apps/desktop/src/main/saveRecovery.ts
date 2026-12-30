@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ApiAsset, ApiRequest } from "@apicc/core";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+import type { ApiAsset, ApiRequest } from "@apitern/core";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import { PendingApiEditSchema, RecoveryScopeSchema, type InterruptedSave, type PendingApiEdit, type RecoveryScope } from "../shared/saveRecovery.js";
 import { resolveWorkspaceDirectory } from "./workspaceDirectory.js";
 

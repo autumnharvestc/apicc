@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDefaultRegistry, fileStorage, type Importer } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, type Importer } from "@apitern/core";
 import { runCli } from "../src/main.js";
 import { IDS, makeTempRoot, makeWorkspace, persistWorkspace, projectOne, uuid } from "../../../apps/desktop/tests/main/helpers/contract-assets.js";
 import { parseContractOpenapi } from "../../core/src/import/contractOpenapi.js";

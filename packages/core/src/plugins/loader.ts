@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { validatePluginConfig } from "@apicc/plugin-sdk";
-import type { PluginDefinitionV1 } from "@apicc/plugin-sdk";
+import { validatePluginConfig } from "@apitern/plugin-sdk";
+import type { PluginDefinitionV1 } from "@apitern/plugin-sdk";
 import { createPluginCatalog, PluginCatalogError } from "../plugin/catalog.js";
 import { installSdkContributions } from "../plugin/sdkAdapter.js";
 import type { LoadProblem } from "../plugin/types.js";
@@ -108,7 +108,8 @@ export async function loadPluginDocument(registry: PluginRegistry, document: unk
       const fields = { protocol: "protocols", auth: "auths", assert: "asserts", reporter: "reporters", importer: "importers" } as const;
       for (const c of committed.contributions) counts[fields[c.kind]]++;
       result.loaded.push({ source, pluginId, name: committed.name, version: committed.version, apiVersion: committed.apiVersion,
-        engines: { ...manifest.engines }, contributions: counts, contributionIds: committed.contributions.map(c => c.id) });
+        engines: { apitern: manifest.engines.apicc, apicc: manifest.engines.apicc },
+        contributions: counts, contributionIds: committed.contributions.map(c => c.id) });
       state.entries.push(runtimeEntry);
     } catch (error) {
       transaction?.abort();

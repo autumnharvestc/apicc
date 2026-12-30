@@ -1083,7 +1083,7 @@ test('dependency shadow distinguishes type edges and value barrels without trimm
   mkdirSync(join(root,base),{recursive:true});
   writeFileSync(join(root,model),'export type Foo={}; export const val=1');
   const sources=[
-    ["// @vitest-environment node\nimport type {Foo} from './model'; import {ok} from '@apicc/core';","type-only"],
+    ["// @vitest-environment node\nimport type {Foo} from './model'; import {ok} from '@apitern/core';","type-only"],
     ["export type {Foo} from './model'","type-only"],
     ["import {type Foo, val} from './model'","runtime"],
     ["export * from './model'","star"],

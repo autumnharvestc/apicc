@@ -2,7 +2,7 @@
 import { computed, inject, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { previewContainerSettings, type ApiRequest, type ContainerPreviewRow, type ContainerSettings,
-  type ContractCollection, type ContractFolder, type ParameterBinding, type RequestSettingsOverride } from "@apicc/core/schema";
+  type ContractCollection, type ContractFolder, type ParameterBinding, type RequestSettingsOverride } from "@apitern/core/schema";
 import { locateContainer } from "../../../shared/directoryChange.js";
 import { sectionFor, settingsKey, type Section } from "../stores/containerSettings.js";
 import RequestSettingFields from "./RequestSettingFields.vue";

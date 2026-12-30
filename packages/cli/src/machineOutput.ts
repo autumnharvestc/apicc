@@ -73,7 +73,7 @@ export class CliMachineOutput {
       return;
     }
     const detail = error instanceof CliInputError ? { code: error.code, message: error.message }
-      : error instanceof CommanderError ? { code: error.code, message: "命令或参数无效，请使用 --help 查看用法。" }
+      : error instanceof CommanderError ? { code: error.code, message: "命令或参数无效，请使用 apitern --help 查看用法。" }
       : { code: "preflight_failed", message: "准备失败，请检查项目、目标、配置和授权。" };
     this.set({ status: "rejected", error: detail });
   }

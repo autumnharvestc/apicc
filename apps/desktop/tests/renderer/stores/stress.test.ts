@@ -7,7 +7,7 @@ import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
 import type { ApiccApi, StressRunOutput } from "../../../src/shared/types.js";
 import type { ApiLocator, ProjectLocator } from "../../../src/shared/locations.js";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { createStressRunInvoker, type StressProgressDTO, type StressRunResult } from "../../../src/shared/types.js";
 import { stressV2Report } from "../../helpers/stressV2.js";
 
@@ -56,7 +56,7 @@ describe("project stress workbench", () => {
     const f = await contractAssetFixture();
     const s = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
     await s.openWorkbench(f.projectLocator, { kind: 'workflow', workflowId: 'A' });
-    const pending: Array<(value: import('@apicc/core').SavedStressPlan) => void> = [];
+    const pending: Array<(value: import('@apitern/core').SavedStressPlan) => void> = [];
     f.api.stressPlansSave = async () => new Promise(resolve => { pending.push(resolve); });
     const saved = (id: string) => ({ formatVersion: 1 as const, id, name: id, updatedAt: 1, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) });
     const savingA = s.savePlan();
@@ -97,7 +97,7 @@ describe("project stress workbench", () => {
     const f = await contractAssetFixture();
     const s = createStressStore({ api: f.api, getContext: () => ({ root: f.root, locator: null, projectLocator: f.projectLocator }) });
     await s.openWorkbench(f.projectLocator, { kind: 'workflow', workflowId: 'initial' });
-    const reads: Array<(value: import('@apicc/core').SavedStressPlan) => void> = [];
+    const reads: Array<(value: import('@apitern/core').SavedStressPlan) => void> = [];
     f.api.stressPlansGet = async () => new Promise(resolve => { reads.push(resolve); });
     const saved = (id: string) => ({ formatVersion: 1 as const, id, name: id, updatedAt: 1, plan: StressPlanSchema.parse({ formatVersion: 1, target: { kind: 'workflow', workflowId: id }, load: { kind: 'constant-vus', vus: 1 }, termination: { maxIterations: 1 } }) });
     const first = s.openPlan('first'), latest = s.openPlan('latest');

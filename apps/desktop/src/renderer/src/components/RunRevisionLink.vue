@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { EvidenceIdentity } from '@apicc/core';
+import type { EvidenceIdentity } from '@apitern/core';
 import type { OnlineExecutionContext } from '../../../shared/online/execution.js';
 const props = defineProps<{
   hash?: string;

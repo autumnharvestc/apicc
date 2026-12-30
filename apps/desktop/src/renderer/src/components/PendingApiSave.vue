@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ApiAsset } from "@apicc/core";
-import { ApiAssetSchema } from "@apicc/core/schema";
-import { sameProjectSaveValue as same } from "@apicc/core/collaboration/project-save";
+import type { ApiAsset } from "@apitern/core";
+import { ApiAssetSchema } from "@apitern/core/schema";
+import { sameProjectSaveValue as same } from "@apitern/core/collaboration/project-save";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { InterruptedSave, RecoveryScope } from "../../../shared/saveRecovery.js";
 import { apiConflictReview } from "../stores/apiConflictReview.js";

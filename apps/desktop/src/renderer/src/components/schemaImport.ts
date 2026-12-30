@@ -1,5 +1,5 @@
-import { mapContractSchema, type SchemaMappingContext } from "@apicc/core/import/schema-mapping";
-import type { JsonValue, ModelAsset, SchemaNode } from "@apicc/core/schema";
+import { mapContractSchema, type SchemaMappingContext } from "@apitern/core/import/schema-mapping";
+import type { JsonValue, ModelAsset, SchemaNode } from "@apitern/core/schema";
 import { schemaRows, type SchemaRow } from "./schemaTree.js";
 
 /** Infer structure only. Never retain actual example values (including potential secrets). */

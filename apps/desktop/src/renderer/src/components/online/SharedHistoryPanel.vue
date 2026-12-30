@@ -5,7 +5,7 @@ import { collaborationTime as time } from './collaborationPresentation.js';
 import CollaborationArtifact from './CollaborationArtifact.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import { HistoryOutlined } from '@ant-design/icons-vue';
-import type { CollaborationHistoryMetadata } from '@apicc/execution/client';
+import type { CollaborationHistoryMetadata } from '@apitern/execution/client';
 
 const props = defineProps<{ collaboration: CollaborationStore }>();
 type Query = NonNullable<Parameters<CollaborationStore['loadHistory']>[0]>;

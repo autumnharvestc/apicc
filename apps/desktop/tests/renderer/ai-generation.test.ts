@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ApiContract, ApiTestCase, DatasetAsset } from '@apicc/core';
+import type { ApiContract, ApiTestCase, DatasetAsset } from '@apitern/core';
 import { generationCatalog, checkRows, applyGeneration, materialize, type GenerationTask } from '../../src/shared/ai/generation.js';
 const qty = {kind:'scalar',type:'integer',minimum:1,maximum:6};
 const name = {kind:'scalar',type:'string'};

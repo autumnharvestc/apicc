@@ -1,11 +1,11 @@
 import { shallowReactive } from 'vue';
-import { ScheduleOptionsSchema, SchedulePageSchema, ScheduleViewSchema, type ScheduleOptions, type ScheduleView, type ScheduleSave } from '@apicc/execution/contract';
+import { ScheduleOptionsSchema, SchedulePageSchema, ScheduleViewSchema, type ScheduleOptions, type ScheduleView, type ScheduleSave } from '@apitern/execution/contract';
 import { OnlineSchedulePreparationSchema, OnlineScheduleReviewSchema, type OnlineSchedulingPort, type OnlineSchedulePreparationInput } from '../../../shared/online/scheduling.js';
 import type { OnlineExecutionContext } from '../../../shared/online/execution.js';
-import { SchedulePreviewSchema, type ScheduleRule, type ScheduleUpdate } from '@apicc/execution/contract';
-import { ScheduleHistoryPageSchema, type ScheduleHistoryPage } from '@apicc/execution/contract';
-import { NotificationPageSchema, NotificationHistoryPageSchema, NotificationReadSchema, type NotificationPage, type NotificationHistoryPage } from '@apicc/execution/contract';
-import { ScheduleMaterialOptionsSchema } from '@apicc/execution/contract';
+import { SchedulePreviewSchema, type ScheduleRule, type ScheduleUpdate } from '@apitern/execution/contract';
+import { ScheduleHistoryPageSchema, type ScheduleHistoryPage } from '@apitern/execution/contract';
+import { NotificationPageSchema, NotificationHistoryPageSchema, NotificationReadSchema, type NotificationPage, type NotificationHistoryPage } from '@apitern/execution/contract';
+import { ScheduleMaterialOptionsSchema } from '@apitern/execution/contract';
 import type { OnlineSchedulePreparation } from '../../../shared/online/scheduling.js';
 import { OnlineOriginalJobIdentitySchema } from '../../../shared/online/scheduling.js';
 export type OnlineRunPane = 'launch' | 'records' | 'schedules' | 'notifications';

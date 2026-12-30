@@ -1,4 +1,4 @@
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import type { PluginsListResult } from "../../shared/plugins/contract.js";
 
 /**

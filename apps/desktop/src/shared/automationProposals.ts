@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChangeItem } from "@apicc/execution/host";
+import type { ChangeItem } from "@apitern/execution/host";
 import { ProjectLocatorSchema } from "./locations.js";
 import { OnlineExecutionContextSchema } from "./online/execution.js";
 

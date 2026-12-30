@@ -1,4 +1,4 @@
-import type { PrivateVariable } from "@apicc/core";
+import type { PrivateVariable } from "@apitern/core";
 import type { PrivateInput } from "../shared/privateVariables.js";
 import type { ProjectLocator } from "../shared/locations.js";
 import type { OnlineExecutionContext } from "../shared/online/execution.js";

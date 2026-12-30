@@ -1,11 +1,11 @@
 {
   "manifestVersion": 1,
-  "id": "local.apicc-plugin-demo",
-  "name": "apicc-plugin-demo",
+  "id": "local.apitern-plugin-demo",
+  "name": "apitern-plugin-demo",
   "version": "0.1.0",
   "apiVersion": 1,
   "engines": {
-    "apicc": ">=0.1.0 <0.2.0 || =0.1.1-alpha"
+    "apitern": ">=0.1.0 <0.2.0 || =0.1.1-alpha"
   },
   "entry": "./dist/index.js",
   "capabilities": [
@@ -18,27 +18,27 @@
   "contributions": [
     {
       "kind": "assert",
-      "id": "local.apicc-plugin-demo/assert.has-field"
+      "id": "local.apitern-plugin-demo/assert.has-field"
     },
     {
       "kind": "reporter",
-      "id": "local.apicc-plugin-demo/reporter.text"
+      "id": "local.apitern-plugin-demo/reporter.text"
     },
     {
       "kind": "protocol",
-      "id": "local.apicc-plugin-demo/protocol.managed"
+      "id": "local.apitern-plugin-demo/protocol.managed"
     },
     {
       "kind": "auth",
-      "id": "local.apicc-plugin-demo/auth.standard"
+      "id": "local.apitern-plugin-demo/auth.standard"
     },
     {
       "kind": "auth",
-      "id": "local.apicc-plugin-demo/auth.demo-signature"
+      "id": "local.apitern-plugin-demo/auth.demo-signature"
     },
     {
       "kind": "importer",
-      "id": "local.apicc-plugin-demo/importer.http-lines"
+      "id": "local.apitern-plugin-demo/importer.http-lines"
     }
   ]
 }

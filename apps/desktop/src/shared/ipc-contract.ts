@@ -11,7 +11,7 @@ import { RecoveryActionSchema } from "./saveRecovery.js";
 import { CollaborationInputSchema } from './online/collaboration.js';
 import { OnlineSchedulingInputSchema } from './online/scheduling.js';
 import { StressCheckScopeSchema, StressPlanBaselineSchema, StressPlanSaveInputSchema, StressCompareInputSchema, StressExportInputSchema, StressReportFileSchema } from "./types.js";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { EvidenceInvocationSchema, TestingContextSchema, TestingReadInputSchema, DatasetSaveInputSchema, SuiteSaveInputSchema, TestingDeleteInputSchema, DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema } from "./testing.js";
 import {
   ApiAssetSchema,
@@ -37,7 +37,7 @@ import {
   WorkflowNodeSchema,
   WorkflowEdgeSchema,
   WorkflowSchema,
-} from "@apicc/core/schema";
+} from "@apitern/core/schema";
 import {
   OnlineBaseUrlSchema,
   OnlineBatchEntrySchema,
@@ -96,7 +96,7 @@ import type {
   WorkflowEdge as CoreWorkflowEdge,
   WorkflowNode as CoreWorkflowNode,
   WorkflowStatus as CoreWorkflowStatus,
-} from "@apicc/core";
+} from "@apitern/core";
 
 const StringMapSchema = z.record(z.string(), z.string());
 type ExactType<Left, Right> =
@@ -105,13 +105,13 @@ type ExactType<Left, Right> =
     : false;
 type AssertExact<Value extends true> = Value;
 export type WorkflowSchemaCoreParity = [
-  AssertExact<ExactType<z.input<typeof WorkflowStatusSchema>, z.input<typeof import("@apicc/core").WorkflowStatusSchema>>>,
+  AssertExact<ExactType<z.input<typeof WorkflowStatusSchema>, z.input<typeof import("@apitern/core").WorkflowStatusSchema>>>,
   AssertExact<ExactType<z.infer<typeof WorkflowStatusSchema>, CoreWorkflowStatus>>,
-  AssertExact<ExactType<z.input<typeof WorkflowNodeSchema>, z.input<typeof import("@apicc/core").WorkflowNodeSchema>>>,
+  AssertExact<ExactType<z.input<typeof WorkflowNodeSchema>, z.input<typeof import("@apitern/core").WorkflowNodeSchema>>>,
   AssertExact<ExactType<z.infer<typeof WorkflowNodeSchema>, CoreWorkflowNode>>,
-  AssertExact<ExactType<z.input<typeof WorkflowEdgeSchema>, z.input<typeof import("@apicc/core").WorkflowEdgeSchema>>>,
+  AssertExact<ExactType<z.input<typeof WorkflowEdgeSchema>, z.input<typeof import("@apitern/core").WorkflowEdgeSchema>>>,
   AssertExact<ExactType<z.infer<typeof WorkflowEdgeSchema>, CoreWorkflowEdge>>,
-  AssertExact<ExactType<z.input<typeof WorkflowSchema>, z.input<typeof import("@apicc/core").WorkflowSchema>>>,
+  AssertExact<ExactType<z.input<typeof WorkflowSchema>, z.input<typeof import("@apitern/core").WorkflowSchema>>>,
   AssertExact<ExactType<z.infer<typeof WorkflowSchema>, CoreWorkflow>>,
 ];
 const CreateApiInputSchema = z.object({

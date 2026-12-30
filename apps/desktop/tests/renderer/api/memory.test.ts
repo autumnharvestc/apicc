@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CredentialError, fileStorage, StressReportSchema, WorkflowSchema, type CredentialScope, type ProtocolClient, type SecretRef, type SecretStore, type StorageAdapter } from "@apicc/core";
+import { CredentialError, fileStorage, StressReportSchema, WorkflowSchema, type CredentialScope, type ProtocolClient, type SecretRef, type SecretStore, type StorageAdapter } from "@apitern/core";
 import { makeTempRoot } from "../../main/helpers/contract-assets.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { contractAssetFixture, duplicateContractProjectAcrossGroups } from "../helpers/contract-assets.js";
@@ -85,7 +85,7 @@ describe("memory 替身正式压力控制器入口", () => {
   it("accepts an exact stop from the initial preparing receipt before any request starts", async () => {
     let requests = 0;
     const { api, root, locator, caseId } = await seededMemory({ name: 'counted', canHandle: () => true, execute: async () => { requests++; return { status: 200, headers: {}, bodyText: '', timeMs: 0 }; }, close: async () => {} });
-    const { StressPlanSchema } = await import('@apicc/core/schema');
+    const { StressPlanSchema } = await import('@apitern/core/schema');
     let stopping: Promise<unknown> | undefined;
     const dispose = api.onStressProgress(value => {
       if (value.state === 'preparing' && !stopping) stopping = api.stressStop({ runId: value.runId, root: value.root, projectLocator: value.projectLocator }).catch(error => error);
@@ -99,7 +99,7 @@ describe("memory 替身正式压力控制器入口", () => {
   });
   it("returns the plan branch through the same controller and publishes disposable safe progress", async () => {
     const { api, root, locator, caseId } = await seededMemory();
-    const { StressPlanSchema } = await import("@apicc/core");
+    const { StressPlanSchema } = await import("@apitern/core");
     const progress: import("../../../src/shared/types.js").StressProgressDTO[] = [];
     let completed!: () => void; const finished = new Promise<void>((resolve) => { completed = resolve; });
     const unsubscribe = api.onStressProgress((value) => { progress.push(value); if (value.state === "finished") completed(); });

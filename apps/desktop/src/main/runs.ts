@@ -2,8 +2,8 @@ import { readFileSync, readdirSync, realpathSync, openSync, readSync, closeSync 
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { WorkflowReportInputWireSchema } from "@apicc/core/collaboration/shared";
-import { parseStressReport as parseCoreStressReport, isStressReportV2, reportingUnits, workflowToRunResult, type RunResult, type WorkflowRunResult, type ReadableStressReport } from "@apicc/core";
+import { WorkflowReportInputWireSchema } from "@apitern/core/collaboration/shared";
+import { parseStressReport as parseCoreStressReport, isStressReportV2, reportingUnits, workflowToRunResult, type RunResult, type WorkflowRunResult, type ReadableStressReport } from "@apitern/core";
 import { StressReportFileSchema, type StressRunSummaryDTO, type RunSummaryDTO, type StressReportDTO, type ArchiveReadProof } from "../shared/types.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
 import { atomicStressWrite } from "./stressPlans.js";

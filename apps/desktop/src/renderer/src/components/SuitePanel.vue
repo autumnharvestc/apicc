@@ -6,8 +6,8 @@ import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCirc
 import ActionMenu from "./ActionMenu.vue";
 import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { selectEffectiveCases } from "@apicc/core/domain/execution-selection";
-import type { SuiteEntry } from "@apicc/core";
+import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
+import type { SuiteEntry } from "@apitern/core";
 import type { TestingStore } from "../stores/testing.js";
 import type { useEditorStore } from "../stores/editor.js";
 import type { useCasesStore } from "../stores/cases.js";
@@ -18,8 +18,8 @@ import { useOnlineSuiteFiles } from "../execution/onlineSuiteFiles.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
-import type { EvidenceIdentity } from "@apicc/core";
-import { reportEntryEvidence } from "@apicc/core/report/units";
+import type { EvidenceIdentity } from "@apitern/core";
+import { reportEntryEvidence } from "@apitern/core/report/units";
 import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { launchError, useLaunchMessages } from "../execution/launchMessages.js";
@@ -282,7 +282,7 @@ function resolvedCaseName(locator: Parameters<typeof caseSummary>[0] & { scope: 
 }
 const label = (entry: SuiteEntry) => entry.kind === "workflow" ? props.testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId
   : caseSummary(entry)?.caseName ?? caseSummary(entry)?.name ?? entry.caseId;
-type ResultEntry = NonNullable<NonNullable<import("@apicc/core").RunResult["suite"]>["entries"]>[number];
+type ResultEntry = NonNullable<NonNullable<import("@apitern/core").RunResult["suite"]>["entries"]>[number];
 function resultEntryName(entry: ResultEntry) {
   if (entry.workflowId) return props.testing.view?.workflows.find(item => item.id === entry.workflowId)?.name ?? entry.workflowId;
   const row = props.testing.result?.result.cases.find(item => item.entryId === entry.entryId && item.suiteRow === entry.suiteRow);
@@ -295,7 +295,7 @@ function sourceName(label: string) {
   const match = /^(dataset|file):(\d+)$/.exec(label);
   return match ? t(match[1] === "dataset" ? "testAssets.datasetSource" : "testAssets.fileSource", { number: match[2] }) : label;
 }
-function entryEvidence(entry: ResultEntry): import("@apicc/core").SafeExecutionEvidence {
+function entryEvidence(entry: ResultEntry): import("@apitern/core").SafeExecutionEvidence {
   return reportEntryEvidence(props.testing.result!.result, entry);
 }
 const guardReport = useReportGuard([() => props.testing.result, resourceKey]);

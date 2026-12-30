@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { createProjectSnapshot, StressPlanSchema, prepareTestData, testDataSelectionsForRequests, renderStressHtml, StressReportV2Schema } from "@apicc/core";
+import { createProjectSnapshot, StressPlanSchema, prepareTestData, testDataSelectionsForRequests, renderStressHtml, StressReportV2Schema } from "@apitern/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { assertStressExecutionDeadline, prepareExecution, invokeExecution } from "../src/host/index.js";
 

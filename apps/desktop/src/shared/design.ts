@@ -3,8 +3,8 @@ import {
   DocumentDiagnosticSchema,
   DocumentProjectionSchema,
   JsonValueSchema,
-} from "@apicc/core/schema";
-import { DocumentScopeSchema } from "@apicc/core/schema";
+} from "@apitern/core/schema";
+import { DocumentScopeSchema } from "@apitern/core/schema";
 import { ApiLocatorSchema } from "./locations.js";
 
 export const DesignPreviewInputSchema = z.object({

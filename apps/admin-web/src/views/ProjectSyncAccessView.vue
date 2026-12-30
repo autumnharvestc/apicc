@@ -7,7 +7,7 @@ import AccessGuard from '../components/AccessGuard.vue';
 import PolicyLink from '../components/PolicyLink.vue';
 import { projectAccess, projectRights } from '../composables/projectRights.js';
 import {useI18n} from 'vue-i18n';
-import type {SyncSource,SyncCheckLookup} from '@apicc/execution/contract';
+import type {SyncSource,SyncCheckLookup} from '@apitern/execution/contract';
 import type {AdminClient} from '../api/client.js';
 import {createCollaborationApi,type AccessScope,type AccessPolicy,type CapabilityMode,type ManagementProject} from '../api/collaboration.js';
 import {createSynchronizationApi} from '../api/synchronization.js';

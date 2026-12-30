@@ -77,19 +77,32 @@ export async function migrateLegacyAiConfig(input: AiLegacyMigrationOptions): Pr
 }
 export interface AiLegacyCliConfiguration { baseUrl: string; apiKey: string; model: string }
 export type AiCompatibilitySelection = { kind: "profile"; modelProfileId: string } | { kind: "legacy"; source: "environment" | "file"; configuration: AiLegacyCliConfiguration };
+function complete(raw: unknown): AiLegacyCliConfiguration {
+  const parsed = z.object({ baseUrl: z.string().min(1), apiKey: z.string().min(1), model: z.string().min(1) }).safeParse(raw);
+  if (!parsed.success) throw new AiConfigHostError("incomplete-legacy-configuration");
+  return parsed.data;
+}
+/** Keep a credential and its destination together. Never build a triple out of two partial sources. */
+export function readAiEnvironment(env: Record<string, string | undefined>): AiLegacyCliConfiguration | undefined {
+  const current = { baseUrl: env.APITERN_AI_BASE_URL, apiKey: env.APITERN_AI_API_KEY, model: env.APITERN_AI_MODEL };
+  const legacy = { baseUrl: env.APICC_AI_BASE_URL, apiKey: env.APICC_AI_API_KEY, model: env.APICC_AI_MODEL };
+  for (const key of ["baseUrl", "apiKey", "model"] as const) {
+    if (current[key] !== undefined && legacy[key] !== undefined && current[key] !== legacy[key]) {
+      throw new AiConfigHostError("conflicting-legacy-configuration");
+    }
+  }
+  if (Object.values(current).every(value => value !== undefined)) return complete(current);
+  if (Object.values(legacy).some(value => value !== undefined)) return complete(legacy);
+  if (Object.values(current).some(value => value !== undefined)) throw new AiConfigHostError("incomplete-legacy-configuration");
+  return undefined;
+}
 /** Trusted compatibility seam only: returned legacy values contain a secret, never a renderer DTO. */
 export async function selectAiCompatibilityInput(input: {
   modelProfileId?: string; environment?: Record<string, string | undefined>; readLegacyFile?: () => Promise<unknown>;
 }): Promise<AiCompatibilitySelection | undefined> {
   if (input.modelProfileId) return { kind: "profile", modelProfileId: input.modelProfileId };
-  const env = input.environment ?? {};
-  const triple = { baseUrl: env.APICC_AI_BASE_URL, apiKey: env.APICC_AI_API_KEY, model: env.APICC_AI_MODEL };
-  function complete(raw: unknown): AiLegacyCliConfiguration {
-    const parsed = z.object({ baseUrl: z.string().min(1), apiKey: z.string().min(1), model: z.string().min(1) }).safeParse(raw);
-    if (!parsed.success) throw new AiConfigHostError("incomplete-legacy-configuration");
-    return parsed.data;
-  }
-  if (Object.values(triple).some(v => v !== undefined)) return { kind: "legacy", source: "environment", configuration: complete(triple) };
+  const configuration = readAiEnvironment(input.environment ?? {});
+  if (configuration) return { kind: "legacy", source: "environment", configuration };
   let file: unknown;
   try { file = await input.readLegacyFile?.(); } catch { throw new AiConfigHostError("invalid-legacy-file"); }
   if (file === undefined) return undefined;

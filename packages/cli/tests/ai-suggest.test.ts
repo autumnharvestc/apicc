@@ -1,10 +1,12 @@
 import { createServer, type Server } from "node:http";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDefaultRegistry, fileStorage, TestCaseSchema } from "@apicc/core";
-import type { Workspace } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, TestCaseSchema } from "@apitern/core";
+import type { Workspace } from "@apitern/core";
 import { parse as parseYaml } from "yaml";
 import { resolveAiConfig, runCli } from "../src/main.js";
 
@@ -129,6 +131,15 @@ const run = (argv: string[], logs: string[], deps: Parameters<typeof runCli>[3] 
   runCli([...argv, "--confirm-send", "--insecure-local-test"], createDefaultRegistry(), (l) => logs.push(l), deps);
 
 describe("AI 配置解析（裁定⑤：env 三件套优先 → ~/.apicc/ai.json）", () => {
+  it("读取 APITERN_AI_*，冲突和跨前缀拼装不回退到本地文件", () => {
+    const env = { APITERN_AI_BASE_URL: "https://current.test/v1", APITERN_AI_API_KEY: "synthetic", APITERN_AI_MODEL: "new-model" };
+    expect(resolveAiConfig({ env, homeDir: fileHome })).toEqual({ baseUrl: "https://current.test/v1", apiKey: "synthetic", model: "new-model" });
+    const conflict = () => resolveAiConfig({ env: { ...env, APICC_AI_API_KEY: "do-not-print" }, homeDir: fileHome });
+    expect(conflict).toThrow(/冲突/);
+    expect(conflict).not.toThrow(/synthetic|do-not-print/);
+    expect(() => resolveAiConfig({ env: { ...env, APITERN_AI_API_KEY: undefined, APICC_AI_API_KEY: "old" }, homeDir: fileHome }))
+      .toThrow(/不完整/);
+  });
   it("env 三件套齐全时优先于用户级文件", () => {
     const cfg = resolveAiConfig({ env: envTrio, homeDir: fileHome });
     expect(cfg.baseUrl).toBe(`${serverBase}/v1`);
@@ -156,7 +167,7 @@ describe("AI 配置解析（裁定⑤：env 三件套优先 → ~/.apicc/ai.json
 
   it("两者皆缺 → 可读错误指引两种配置方式", () => {
     expect(() => resolveAiConfig({ env: {}, homeDir: emptyHome })).toThrow(/AI 配置/);
-    expect(() => resolveAiConfig({ env: {}, homeDir: emptyHome })).toThrow(/APICC_AI_BASE_URL/);
+    expect(() => resolveAiConfig({ env: {}, homeDir: emptyHome })).toThrow(/APITERN_AI_BASE_URL/);
     expect(() => resolveAiConfig({ env: {}, homeDir: emptyHome })).toThrow(/ai\.json/);
   });
 
@@ -176,6 +187,25 @@ describe("AI 配置解析（裁定⑤：env 三件套优先 → ~/.apicc/ai.json
 });
 
 describe("ai suggest-cases 端到端（替身 OpenAI 兼容端点，零真实网络）", () => {
+  it.each([false, true])("AI 环境变量冲突时，实际命令拒绝外发且只说明冲突来源（JSON=%s）", async machine => {
+    const before = capturedRequests.length;
+    const args = [fileURLToPath(new URL("../dist/bin.js", import.meta.url)), "--no-plugins",
+      ...(machine ? ["--output", "json"] : []), "ai", "suggest-cases", apiPath, "--confirm-send", "--insecure-local-test"];
+    const env = { HOME: fileHome, USERPROFILE: fileHome, ...envTrio, APITERN_AI_BASE_URL: envTrio.APICC_AI_BASE_URL,
+      APITERN_AI_API_KEY: "another-private-key", APITERN_AI_MODEL: envTrio.APICC_AI_MODEL };
+    const result = await new Promise<{ code: unknown; stdout: string; stderr: string }>(resolve => {
+      execFile(process.execPath, args, { cwd: root, env, encoding: "utf8", timeout: 15000, windowsHide: true },
+        (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
+    });
+    expect(capturedRequests.length).toBe(before);
+    expect(result.code).toBe(machine ? 2 : 1);
+    expect(result.stdout + result.stderr).not.toMatch(/MUST-NOT-LEAK|another-private-key|127\.0\.0\.1|test-model/);
+    expect(result.stderr).toMatch(/配置冲突.*APITERN_AI_.*APICC_AI_/);
+    if (machine) expect(JSON.parse(result.stdout)).toMatchObject({
+      exitCode: 2, status: "rejected", error: { code: "environment_conflict", message: expect.stringMatching(/配置冲突/) },
+    });
+    else expect(result.stdout).toBe("");
+  }, 20000);
   it("未明确确认外发时展示预览并拒绝，端点不收到请求", async () => {
     replyContent = JSON.stringify({ cases: wireCases });
     const before = capturedRequests.length;

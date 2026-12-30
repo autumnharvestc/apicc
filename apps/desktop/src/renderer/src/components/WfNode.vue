@@ -14,7 +14,7 @@ import {
   SyncOutlined,
   WarningOutlined,
 } from "@ant-design/icons-vue";
-import type { WorkflowNode } from "@apicc/core";
+import type { WorkflowNode } from "@apitern/core";
 import type { WfNodeData } from "../wf/wfCanvas.js";
 
 /**

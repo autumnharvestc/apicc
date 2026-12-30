@@ -2,8 +2,8 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { DeploymentUnitOutlined, InfoCircleOutlined, WarningOutlined } from "@ant-design/icons-vue";
-import type { StressExecutionSummary } from "@apicc/core";
-import { stressProcessObservationText, stressContentionHintText } from "@apicc/core/stress/html";
+import type { StressExecutionSummary } from "@apitern/core";
+import { stressProcessObservationText, stressContentionHintText } from "@apitern/core/stress/html";
 
 /**
  * 执行摘要（front-rebuild 表现层重做）：执行位置 / 执行器 / 进程预算等事实以可扫读的事实行

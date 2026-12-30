@@ -2,8 +2,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { parse, stringify } from 'yaml';
-import type { ApiAsset, DebugResult } from '@apicc/core';
-import { ApiAssetSchema, ContractWorkspaceSchema, resolveRequestSettings } from '@apicc/core/schema';
+import type { ApiAsset, DebugResult } from '@apitern/core';
+import { ApiAssetSchema, ContractWorkspaceSchema, resolveRequestSettings } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { createMemoryApi, ONLINE_SEED_PROJECT_ID } from '../../../src/renderer/src/api/memory.js';

@@ -3,7 +3,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CredentialError, type SecretStore } from "@apicc/core";
+import { CredentialError, type SecretStore } from "@apitern/core";
 import { describe, expect, it, vi } from "vitest";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";
 import { createScopedMcpServer } from "../src/mcp/server.js";

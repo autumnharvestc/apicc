@@ -96,7 +96,7 @@ async function probe(resources, privateRoot, createDeadline, verifyExit) {
   let directory, ready, collectionUnknown = false, stage = 'entry';
   try {
     const local = createRequire(path.join(resources, 'app.asar', 'package.json'));
-    const entry = local.resolve('@apicc/execution/source-host');
+    const entry = local.resolve('@apitern/execution/source-host');
     assert.ok(entry.includes('app.asar'));
     const { runOwnedProcess } = local(path.join(path.dirname(entry), 'process.js'));
     const { probeSourceGitTools } = local(path.join(path.dirname(entry), 'tools.js'));

@@ -10,7 +10,7 @@ import AiModels from '../../../src/renderer/src/components/ai/AiModels.vue';
 import AiBudgets from '../../../src/renderer/src/components/ai/AiBudgets.vue';
 import AiConfigDialog from '../../../src/renderer/src/components/AiConfigDialog.vue';
 import { createSafeAiSettingsFixture } from '../fixtures/aiSettings.js';
-import type { AiProviderTemplate } from '@apicc/core';
+import type { AiProviderTemplate } from '@apitern/core';
 import type { AiSettingsWriteInput } from '../../../src/shared/ai/contract.js';
 
 enableAutoUnmount(afterEach);

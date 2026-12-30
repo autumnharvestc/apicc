@@ -23,7 +23,7 @@ import ExtractionEditor from "../../../src/renderer/src/components/ExtractionEdi
 import AssertionEditor from "../../../src/renderer/src/components/AssertionEditor.vue";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { ContractProjectSchema, createDefaultRegistry, createProjectSnapshot, prepareDebugExecution, runDebugExecution, type Assertion } from "@apicc/core";
+import { ContractProjectSchema, createDefaultRegistry, createProjectSnapshot, prepareDebugExecution, runDebugExecution, type Assertion } from "@apitern/core";
 
 beforeAll(() => {
   // jsdom 未实现 matchMedia；antd 组件（响应式断点）挂载时需要。
@@ -106,8 +106,8 @@ describe("CasePanel", () => {
   it("U-04 protects bound values in the form, batch and raw editors while allowing independent fields", async () => {
     const { wrapper, api, apiLocator, editor } = await mountCasePanel({workbench: true});
     const item = editor.api!.cases[0]!;
-    const request = JSON.parse(JSON.stringify(editor.api!.contract.request)) as import("@apicc/core").ApiRequest;
-    request.query = ["pageSize", "filter"].map<import("@apicc/core").ParameterBinding>((name,index) => ({
+    const request = JSON.parse(JSON.stringify(editor.api!.contract.request)) as import("@apitern/core").ApiRequest;
+    request.query = ["pageSize", "filter"].map<import("@apitern/core").ParameterBinding>((name,index) => ({
       kind:"inline", id:crypto.randomUUID(), name, value:index ? "all" : "{{page}}", enabled:true, required:false,
       description:"", schema:{kind:"scalar",type:index ? "string" : "integer"},
     }));
@@ -394,7 +394,7 @@ describe("CasePanel", () => {
   });
   it.each(['zh-CN', 'en'] as const)('P3g translates extraction choices while retaining protocol values in %s', async locale => {
     const { i18n } = createI18nInstance(); i18n.global.locale.value = locale;
-    const items: import('@apicc/core').ExtractionDefinition[] = [{ id: 'e', name: 'business-value', selector: { target: 'bodyJson', path: '$', match: 'first' }, method: 'value', required: true, sensitive: false }];
+    const items: import('@apitern/core').ExtractionDefinition[] = [{ id: 'e', name: 'business-value', selector: { target: 'bodyJson', path: '$', match: 'first' }, method: 'value', required: true, sensitive: false }];
     const panel = mount(ExtractionEditor, { props: { items }, global: { plugins: [i18n] } });
     const match = panel.get('[data-testid="extraction-match"]');
     await panel.get('[data-testid="extraction-type"]').setValue("integer");
@@ -870,7 +870,7 @@ describe("EX5-47 单接口断言结果", () => {
     id: preview(id), op: preview("eq"), selector: preview(id), code: preview(pass ? "OK" : "MISMATCH"),
     message: preview(pass ? "" : "Unexpected item"), pass, ...(!pass && { actual: preview("beta"), expected: preview("alpha") }),
   });
-  type Result = import("@apicc/core").DebugResult;
+  type Result = import("@apitern/core").DebugResult;
   type Outcome = Result["outcomes"][number];
   async function prepare(driver: "dataset" | "file" | "plain" = "dataset", duplicateIds = false) {
     const dataset = { formatVersion: 1 as const, id: crypto.randomUUID(), name: "Orders", columns: ["item"], rows: [{ item: "alpha" }, { item: "beta" }] };

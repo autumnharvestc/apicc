@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { PluginContributionV1, PluginManifestV1, ReportViewV1, RequestViewV1 } from "@apicc/plugin-sdk";
+import type { PluginContributionV1, PluginManifestV1, ReportViewV1, RequestViewV1 } from "@apitern/plugin-sdk";
 import { createPluginCatalog } from "../../src/plugin/catalog.js";
 import { installSdkContributions } from "../../src/plugin/sdkAdapter.js";
 import { createDefaultRegistry } from "../../src/shared.js";

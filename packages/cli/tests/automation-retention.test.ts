@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {scopeFailure} from "../src/automation/scope.js";
 import {runCli} from "../src/main.js";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";

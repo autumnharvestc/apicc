@@ -1,10 +1,10 @@
 import { readFile, mkdir } from "node:fs/promises";
-import { ProtocolReleaseSchema } from "@apicc/core";
+import { ProtocolReleaseSchema } from "@apitern/core";
 import { randomUUID } from "node:crypto";
 import { Agent, fetch as controlFetch } from "undici";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import { ExecutionInputsSchema, RuntimeRegistrationSchema, RuntimeRegistrationResultSchema, runtimeCompatibilityIdForRuntime, type AgentConfig, type TaskEnvelopeV1 } from "@apicc/execution/contract";
-import { createAgentMaterialsClient, ExecutionHttpError } from "@apicc/execution/client";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
+import { ExecutionInputsSchema, RuntimeRegistrationSchema, RuntimeRegistrationResultSchema, runtimeCompatibilityIdForRuntime, type AgentConfig, type TaskEnvelopeV1 } from "@apitern/execution/contract";
+import { createAgentMaterialsClient, ExecutionHttpError } from "@apitern/execution/client";
 import { initialAgentConfig, initialLedgerCompaction, canonicalControlBaseUrl, type AgentDeployment } from "./config.js";
 import { AgentSupervisor, type SettledExecution } from "./supervisor.js";
 import { createLongPollingTransport } from "./transport/longPolling.js";

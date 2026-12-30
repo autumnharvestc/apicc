@@ -1,5 +1,5 @@
-import type { PreparedProjectFiles } from "@apicc/execution/host";
-import type { AgentConfig, DispatchKind, TaskEnvelopeV1 } from "@apicc/execution/contract";
+import type { PreparedProjectFiles } from "@apitern/execution/host";
+import type { AgentConfig, DispatchKind, TaskEnvelopeV1 } from "@apitern/execution/contract";
 import { rejectPreparation } from "./invocationContext.js";
 /** Classify the actual selected dependencies, never a UI name or script keyword. */
 export function selectDispatch(prepared: PreparedProjectFiles, task: TaskEnvelopeV1, config: AgentConfig): DispatchKind {

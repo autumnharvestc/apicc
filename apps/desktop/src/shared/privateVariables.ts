@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {OnlineExecutionContextSchema} from "@apicc/execution/client/memberTypes";
+import {OnlineExecutionContextSchema} from "@apitern/execution/client/memberTypes";
 const name=z.string().trim().min(1).max(512);
 const target={
   locator:z.object({workspaceId:name,groupId:name,projectId:name}).strict(),

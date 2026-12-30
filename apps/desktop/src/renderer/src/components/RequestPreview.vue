@@ -2,8 +2,8 @@
 import { ref, watch } from "vue";
 import { Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { ApiRequest, ComponentAsset, ContractProject, ContainerSettings } from "@apicc/core";
-import { ContractProjectSchema } from "@apicc/core/schema";
+import type { ApiRequest, ComponentAsset, ContractProject, ContainerSettings } from "@apitern/core";
+import { ContractProjectSchema } from "@apitern/core/schema";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { LocalProjectTreeNodeDTO } from "../../../shared/tree-dto.js";

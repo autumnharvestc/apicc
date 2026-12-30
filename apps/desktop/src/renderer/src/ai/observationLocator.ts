@@ -1,4 +1,4 @@
-import type { CaseOutcome } from "@apicc/core";
+import type { CaseOutcome } from "@apitern/core";
 
 export function observationLocator(record: Pick<CaseOutcome, "locator" | "evidence">) {
   const proof = record.locator ?? record.evidence?.identity?.locator;

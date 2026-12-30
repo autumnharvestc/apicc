@@ -12,10 +12,10 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { IDS, makeWorkspace, persistWorkspace } from '../helpers/contract-assets.js';
 import { aiReportDigest } from '../../../src/shared/ai/reportDigest.js';
-import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema } from '@apicc/core';
+import { ContractWorkspaceSchema, encodeContractProjectFiles, StressPlanSchema } from '@apitern/core';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
-import { projectAssetsManifestHash } from '@apicc/execution/host';
-import { defaultPolicyConfig } from '@apicc/execution/contract';
+import { projectAssetsManifestHash } from '@apitern/execution/host';
+import { defaultPolicyConfig } from '@apitern/execution/contract';
 import { createHash } from 'node:crypto';
 
 const json = (status: number, payload: unknown): Response => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });

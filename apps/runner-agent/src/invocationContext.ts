@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { selectedProtocolReleases } from "@apicc/execution/host";
-import type { ProtocolRelease } from "@apicc/core";
-import { prepareTestData, validateSuiteData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apicc/core";
-import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apicc/execution/host";
-import { ExecutionInputsSchema, ProjectRunMaterialsSchema, executionInputsDigestText, logicalNetworkPath, runtimeCompatibilityIdForRuntime, resolveEffectiveConfig, type AgentConfig, type ConfigSource, type ExecutionInputs, type ProjectRunMaterials, type TaskEnvelopeV1, type PolicyConfig, type AgentCommandV1 } from "@apicc/execution/contract";
-import type { BuildIdentity } from "@apicc/execution/buildIdentity";
+import { selectedProtocolReleases } from "@apitern/execution/host";
+import type { ProtocolRelease } from "@apitern/core";
+import { prepareTestData, validateSuiteData, testDataSelectionsForRequests, selectCredentialRequests, prepareNetworkRun, type HttpSession, type NetworkTLSSettings, type PreparedNetworkRun } from "@apitern/core";
+import { prepareProjectFiles, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectedUploadInputs, createInputBudget, type ExecutionMaterials, type InvocationOutput, invokeExecution, type DebugSessionScope, type PreparedProjectFiles, type NodeStressRunOptions } from "@apitern/execution/host";
+import { ExecutionInputsSchema, ProjectRunMaterialsSchema, executionInputsDigestText, logicalNetworkPath, runtimeCompatibilityIdForRuntime, resolveEffectiveConfig, type AgentConfig, type ConfigSource, type ExecutionInputs, type ProjectRunMaterials, type TaskEnvelopeV1, type PolicyConfig, type AgentCommandV1 } from "@apitern/execution/contract";
+import type { BuildIdentity } from "@apitern/execution/buildIdentity";
 export type StartPermit = Extract<AgentCommandV1, { kind: "start-permit" }>;
 export interface InvocationDTO { task: TaskEnvelopeV1; inputs: ExecutionInputs; materials: ProjectRunMaterials; serverId: string; minFreeDiskBytes: number; runtimeCompatibilityId: string; appliedAgentConfig?: AgentConfig; deadlineAt?: number; protocols?: ProtocolRelease[] }
 export interface PreparedMetadata { project: PreparedProjectFiles; credentialVersions: Readonly<Record<string, string>>; inputBytes: number }

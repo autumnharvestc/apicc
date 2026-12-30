@@ -11,7 +11,7 @@
 // 4. main.ts 接线冒烟（electron 全量 mock）：whenReady 后 close 监听已挂，三态与退出标志
 //    经真实 main.ts 链路（dialog.showMessageBox / app.quit）走到。
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { ContractProjectSchema } from "@apicc/core/schema";
+import { ContractProjectSchema } from "@apitern/core/schema";
 import { createMockConfiguredProject } from "../../../../packages/core/tests/helpers/mockFixtures.js";
 import { askRendererDirty, attachQuitGuard, type QuitGuardWindow } from "../../src/main/quitGuard.js";
 import { IpcChannel, IpcEvent } from "../../src/shared/channels.js";

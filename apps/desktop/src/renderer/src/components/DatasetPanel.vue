@@ -5,7 +5,7 @@ import { FileOutlined, EllipsisOutlined, PlusOutlined } from "@ant-design/icons-
 import ActionMenu from "./ActionMenu.vue";
 import { computed, ref, watch, inject, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
-import type { DatasetAsset, JsonValue } from "@apicc/core";
+import type { DatasetAsset, JsonValue } from "@apitern/core";
 import type { TestingStore } from "../stores/testing.js";
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";

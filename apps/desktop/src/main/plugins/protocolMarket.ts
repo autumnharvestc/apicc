@@ -1,5 +1,5 @@
-import { memberProtocolScope,ProtocolCatalogueSchema,protocolMarket,workspaceProtocolScope,type ProtocolScope } from "@apicc/core";
-import { createMemberExecutionRequest } from "@apicc/execution/client";
+import { memberProtocolScope,ProtocolCatalogueSchema,protocolMarket,workspaceProtocolScope,type ProtocolScope } from "@apitern/core";
+import { createMemberExecutionRequest } from "@apitern/execution/client";
 import type { ProtocolEntry,ProtocolMarketInput } from "../../shared/types.js";
 import type { createSession } from "../session.js";
 import type { OnlineSession } from "../online/session.js";

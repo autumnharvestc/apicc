@@ -1,4 +1,4 @@
-import type { WorkflowRunResult } from "@apicc/core";
+import type { WorkflowRunResult } from "@apitern/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { OnlineExecutionStore } from "./onlineExecution.js";

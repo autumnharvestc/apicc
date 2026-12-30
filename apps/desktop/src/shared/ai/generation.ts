@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { ApiContract, ApiTestCase, DatasetAsset } from "@apicc/core";
-import type { JsonValue, SchemaNode } from "@apicc/core/schema";
+import type { ApiContract, ApiTestCase, DatasetAsset } from "@apitern/core";
+import type { JsonValue, SchemaNode } from "@apitern/core/schema";
 
 export const GenerationTaskSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("request") }).strict(),

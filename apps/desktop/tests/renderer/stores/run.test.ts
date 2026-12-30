@@ -1,7 +1,7 @@
 // @vitest-environment node
 // 只验证响应式状态和内存工作区，组件交互仍由 jsdom 用例验证。
 import { describe, expect, it, vi } from "vitest";
-import type { RunResult } from "@apicc/core";
+import type { RunResult } from "@apitern/core";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js";
 import { useRunStore } from "../../../src/renderer/src/stores/run.js";

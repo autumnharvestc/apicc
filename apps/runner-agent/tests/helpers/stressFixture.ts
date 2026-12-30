@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { encodeContractProjectFiles, StressPlanSchema } from "@apicc/core";
+import { encodeContractProjectFiles, StressPlanSchema } from "@apitern/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../../../packages/core/tests/helpers/contractExecutionFixtures.js";
-import { prepareProjectFiles } from "@apicc/execution/host";
-import { readBuildIdentity } from "@apicc/execution/buildIdentity";
-import { AgentMessageV1Schema, defaultAgentConfig, defaultPolicyConfig, executionInputsDigestText, resolveEffectiveConfig, runtimeCompatibilityIdForRuntime, type AgentConfig, type AgentMessageV1, type ExecutionInputs, type ProjectRunMaterials, type TaskDeliveryV1 } from "@apicc/execution/contract";
+import { prepareProjectFiles } from "@apitern/execution/host";
+import { readBuildIdentity } from "@apitern/execution/buildIdentity";
+import { AgentMessageV1Schema, defaultAgentConfig, defaultPolicyConfig, executionInputsDigestText, resolveEffectiveConfig, runtimeCompatibilityIdForRuntime, type AgentConfig, type AgentMessageV1, type ExecutionInputs, type ProjectRunMaterials, type TaskDeliveryV1 } from "@apitern/execution/contract";
 import { AgentSupervisor, type SettledExecution } from "../../src/supervisor.js";
 
 export const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");

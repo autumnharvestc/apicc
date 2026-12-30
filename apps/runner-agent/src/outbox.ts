@@ -1,4 +1,4 @@
-import type { AgentConfig } from "@apicc/execution/contract";
+import type { AgentConfig } from "@apitern/execution/contract";
 import type { PendingReport } from "./ledger.js";
 function wait(ms: number, signal: AbortSignal): Promise<void> { return new Promise(resolve => { if (signal.aborted) { resolve(); return; } const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }; const timer = setTimeout(done, Math.min(ms, 2147483647)); signal.addEventListener("abort", done, { once: true }); }); }
 export interface ArchiveReceipt { archived: boolean; reportHash: string; reportBytes: number }

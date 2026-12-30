@@ -1,4 +1,4 @@
-import type { AiSuggestedCase, ApiTestCase, Assertion } from "@apicc/core";
+import type { AiSuggestedCase, ApiTestCase, Assertion } from "@apitern/core";
 import type { AiSourceRef } from "../../../shared/ai/contract.js";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { useEditorStore } from "../stores/editor.js";

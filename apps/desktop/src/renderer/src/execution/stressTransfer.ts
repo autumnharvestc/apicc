@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { SavedStressPlan, StressLifecycleRole, StressPlan, StressTarget } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { SavedStressPlan, StressLifecycleRole, StressPlan, StressTarget } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
 import type { StressChoice } from "./stressTargets.js";
 
 export const transferLimit = 1024 * 1024;

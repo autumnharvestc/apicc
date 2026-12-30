@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
-import { defaultAgentConfig, type TaskDeliveryV1 } from "@apicc/execution/contract";
+import { defaultAgentConfig, type TaskDeliveryV1 } from "@apitern/execution/contract";
 import { ExecutionLedger, type ExecutionProcess, type ExecutionProcessIntent } from "../src/ledger.js";
 
 const serverId = "https://control.test/api/v1", agentId = "7";

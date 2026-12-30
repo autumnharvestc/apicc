@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, realpath
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import { createDebugHistoryStore, createDebugHistoryOwnerKey, createProjectSnapshot, prepareDebugExecution, failedDebugResult, prepareAiContext, encodeContractProjectFiles, createEvidenceBudget, type RunResult, type ApiRequest } from "@apicc/core";
+import { createDebugHistoryStore, createDebugHistoryOwnerKey, createProjectSnapshot, prepareDebugExecution, failedDebugResult, prepareAiContext, encodeContractProjectFiles, createEvidenceBudget, type RunResult, type ApiRequest } from "@apitern/core";
 import { createSession } from "../../../src/main/session.js";
 import { createDesktopAiSources } from "../../../src/main/ai/sources.js";
 import { writeStressRunScope } from "../../../src/main/runs.js";

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { buildDocumentProjection, DocumentScopeSchema, exportOpenapi, renderDocumentHtml, renderDocumentMarkdown,
-  type DocumentDiagnostic, type DocumentProjection, type DocumentScope } from "@apicc/core";
+  type DocumentDiagnostic, type DocumentProjection, type DocumentScope } from "@apitern/core";
 import type { Operation, OperationContext } from "./operations.js";
 import { apis } from "./catalog.js";
 import { projectStore } from "./transferImport.js";

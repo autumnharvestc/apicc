@@ -2,7 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, it, expect, vi } from 'vitest';
 import App from '../src/App.vue';
 import { reportFixture, documentFixture, xss } from './fixtures.js';
-import { renderPublicArtifactHtml } from '@apicc/core/collaboration/presentation';
+import { renderPublicArtifactHtml } from '@apitern/core/collaboration/presentation';
 afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 it('shows an escaped short fingerprint in the offline default header while preserving folded full details',()=>{
   const dto=documentFixture();dto.source.digest='<&"1234567890-long-full-digest';

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { ContractProjectSchema, ContractWorkspaceSchema } from '@apicc/core/schema';
+import { ContractProjectSchema, ContractWorkspaceSchema } from '@apitern/core/schema';
 import { workspaceFixture } from '../../../../../packages/core/tests/helpers/contractFixtures.js';
 import { createMemoryApi } from '../../../src/renderer/src/api/memory.js';
 import { createOnlineStore } from '../../../src/renderer/src/stores/online.js';

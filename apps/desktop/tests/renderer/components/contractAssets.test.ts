@@ -23,8 +23,8 @@ import { contractAssetEditorFixture } from "../helpers/contract-assets.js";
 import { createAiBusinessFixture } from "../fixtures/aiBusiness.js";
 import { createSession } from "../../../src/main/session.js";
 import { createDesktopAiSources } from "../../../src/main/ai/sources.js";
-import { inspectAiContextChoices, prepareAiContext, type ParameterBinding } from "@apicc/core";
-import { adoptContractRows, planContractTests } from "@apicc/core/schema";
+import { inspectAiContextChoices, prepareAiContext, type ParameterBinding } from "@apitern/core";
+import { adoptContractRows, planContractTests } from "@apitern/core/schema";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 
 const mountedWrappers: VueWrapper[] = [];

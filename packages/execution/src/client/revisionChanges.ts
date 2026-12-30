@@ -1,7 +1,7 @@
 import { referencesFromApiAsset, referencesFromModelAsset, referencesFromComponentAsset, type ApiAsset, type ModelAsset, type ComponentAsset, type AssetReference,
-  ContractProjectSchema, type ContractProject, type ContractCollection, type ContractFolder } from "@apicc/core/schema";
-import { redactCommonCredentialText } from "@apicc/core/import/schema-mapping";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
+  ContractProjectSchema, type ContractProject, type ContractCollection, type ContractFolder } from "@apitern/core/schema";
+import { redactCommonCredentialText } from "@apitern/core/import/schema-mapping";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import { duplicateAsset, duplicateCase, locateContainer } from "./directoryChange.js";
 
 const lists={workflow:"workflows",environment:"environments",model:"models",component:"components",suite:"suites",dataset:"datasets",stress:"stressPlans"} as const;

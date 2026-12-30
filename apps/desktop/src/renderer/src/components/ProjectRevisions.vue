@@ -6,7 +6,7 @@ import { localEventTime } from "../execution/recordMessages.js";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
-import type { ContractProject } from "@apicc/core/schema";
+import type { ContractProject } from "@apitern/core/schema";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { PendingRestore, RevisionEntry, RevisionInput } from "../../../shared/revisions.js";
 import { revisionChanges, revisionItems, revisionDraft, type RevisionChange } from "../../../shared/revisionChanges.js";

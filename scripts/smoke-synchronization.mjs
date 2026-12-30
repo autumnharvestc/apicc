@@ -162,7 +162,7 @@ export async function smokeSynchronization({ keep = false, evidenceParent = 'loc
       assert.deepEqual(await api('GET', sync + '/operations/' + intentId), applied);
       const rolled = await api('POST', sync + '/rollbacks', { formatVersion: 1, intentId: randomUUID(), sourceId: sources.url.id, historyId: applied.historyId, expectedAssetVersion: assets.version, expectedSourceRevision: '1' });
       assert.equal(rolled.kind, 'rollback'); assets = await api('GET', projectPath + '/assets');
-      const privateFacts = await docker(['exec', names.runtime, 'node', '-e', "const fs=require('node:fs');console.log(JSON.stringify({root:fs.readdirSync('/var/lib/apicc-sources'),uid:process.getuid(),execution:require.resolve('@apicc/execution/source-host',{paths:['/app/apps/collaboration-runtime']})}));"]);
+      const privateFacts = await docker(['exec', names.runtime, 'node', '-e', "const fs=require('node:fs');console.log(JSON.stringify({root:fs.readdirSync('/var/lib/apicc-sources'),uid:process.getuid(),execution:require.resolve('@apitern/execution/source-host',{paths:['/app/apps/collaboration-runtime']})}));"]);
       receipt.checks.push({ explicitApplyReceiptRecoveredAcrossBackendRestart: applied.intentId, rollback: rolled.intentId, finalAssetVersion: assets.version, privateFacts: JSON.parse(privateFacts) });
       receipt.session.sources = sources; receipt.session.urlCandidateId = candidate.id; receipt.passed = true;
       await save(); console.log('F7G_SYNTHETIC_SESSION ' + JSON.stringify(receipt.session)); console.log('F7G_DEPLOYMENT_EVIDENCE ' + root);

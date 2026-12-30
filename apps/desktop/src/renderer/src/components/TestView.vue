@@ -63,7 +63,7 @@ const props = defineProps<{
   refreshDisk?: () => Promise<void>;
   refreshingDisk?: boolean;
 }>();
-const emit = defineEmits<{ (event: "suite-record", id: string): void; (e: "stress", caseId: string): void; (e: "locate-evidence", identity: import("@apicc/core").EvidenceIdentity): void; (e: "open-run-record", target: LocalRunRecordTarget): void }>();
+const emit = defineEmits<{ (event: "suite-record", id: string): void; (e: "stress", caseId: string): void; (e: "locate-evidence", identity: import("@apitern/core").EvidenceIdentity): void; (e: "open-run-record", target: LocalRunRecordTarget): void }>();
 const label = useLaunchMessages();
 const { t } = useI18n();
 const requestTab = computed(() => props.editor.activeKey

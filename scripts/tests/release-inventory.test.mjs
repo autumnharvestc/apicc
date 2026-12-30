@@ -90,9 +90,9 @@ test('inspects the real tar entries for every package up to the last declared en
   for(const pkg of packages) {
     const {name,license,version}=pkg;
     const actual=structuredClone(pkg);
-    for(const key in actual.dependencies)if(key.startsWith('@apicc/'))actual.dependencies[key]=version;
+    for(const key in actual.dependencies)if(key.startsWith('@apitern/'))actual.dependencies[key]=version;
     checkEntrypoints(actual,{has(path) {
-      if(name==='@apicc/plugin-sdk'&&path==='package/dist/httpImport.js')return true;
+      if(name==='@apitern/plugin-sdk'&&path==='package/dist/httpImport.js')return true;
       const file=join(dir,path);
       mkdirSync(join(file,'..'),{recursive:true});
       writeFileSync(file,'export {};');return true;
@@ -143,12 +143,12 @@ test('RA-18/ZQ-11 release input versions, image declarations and shipped notices
   const source = checkSourceSet();
   assert.equal(source.version, '0.1.1-alpha');
   assert.deepEqual(source.packages.map(p => p.name).sort(), [
-    '@apicc/cli', '@apicc/core', '@apicc/execution', '@apicc/platform-sdk', '@apicc/plugin-sdk'
+    '@apitern/cli', '@apitern/core', '@apitern/execution', '@apitern/platform-sdk', '@apitern/plugin-sdk'
   ]);
   for (const pkg of source.packages) {
     assert.throws(() => assertPackage({ ...pkg, version: '0.1.0' }, pkg));
-    assert.throws(() => assertPackage({ ...pkg, name: '@apicc/wrong' }, pkg));
-    assert.throws(() => assertPackage({ ...pkg, dependencies:{ '@apicc/core':'workspace:*' } },pkg));
+    assert.throws(() => assertPackage({ ...pkg, name: '@apitern/wrong' }, pkg));
+    assert.throws(() => assertPackage({ ...pkg, dependencies:{ '@apitern/core':'workspace:*' } },pkg));
   }
   const [cli,,,sdk]=source.packages;
   assert.throws(()=>assertPackage({...cli,bin:undefined},cli),/bin/);
@@ -179,21 +179,31 @@ test('Windows CLI keeps the production closure and refuses an incomplete deploym
   };
   writeFileSync(license,'Node.js is licensed for use (synthetic fixture)');
   const version=checkSourceSet().version;
-  stage(from,{name:'@apicc/cli',version,dependencies:{'@apicc/core':'workspace:*'}});
+  stage(from,{name:'@apitern/cli',version,dependencies:{'@apitern/core':'workspace:*'}});
   assert.throws(()=>assembleCli(from,join(dir,'missing'),process.execPath,license),/Missing dependency/);
-  stage(join(from,'node_modules/@apicc/core'),{name:'@apicc/core',version});
+  stage(join(from,'node_modules/@apitern/core'),{name:'@apitern/core',version});
   writeFileSync(join(from,'manual-check.mjs'),'private test');
   assert.equal(assembleCli(from,to,process.execPath,license).instances,2);
+  const desktop=join(dir,'desktop');
+  mkdirSync(desktop);
+  writeFileSync(join(desktop,'ApiTern-Desktop.exe'),'desktop');
+  writeFileSync(join(to,'dist','bin.js'),'console.log(JSON.stringify(process.argv.slice(2)))');
+  for(const paths of [[desktop,to],[to,desktop]])for(const name of ['apitern','apicc']){
+    const output=execFileSync(join(process.env.SystemRoot,'System32','cmd.exe'),['/d','/c',name,'--output','json','doctor'],{
+      cwd:dir,windowsHide:true,encoding:'utf8',env:{PATH:paths.join(';'),PATHEXT:'.EXE;.CMD',SystemRoot:process.env.SystemRoot},
+    });
+    assert.deepEqual(JSON.parse(output),['--output','json','doctor']);
+  }
   const closure=JSON.parse(readFileSync(join(to,'dependencies.json')));
-  const expected=['.','node_modules/@apicc/core'].map(folder=>JSON.parse(readFileSync(join(to,folder,'package.json'))));
+  const expected=['.','node_modules/@apitern/core'].map(folder=>JSON.parse(readFileSync(join(to,folder,'package.json'))));
   for(const pkg of expected)pkg.main='./dist/bin.js';
-  for(const [i,folder] of ['.','node_modules/@apicc/core'].entries())writeFileSync(join(to,folder,'package.json'),JSON.stringify(expected[i]));
+  for(const [i,folder] of ['.','node_modules/@apitern/core'].entries())writeFileSync(join(to,folder,'package.json'),JSON.stringify(expected[i]));
   checkPortable(to,closure,expected);
   assert.throws(()=>checkPortable(to,{...closure,packages:[closure.packages[0]]},expected),/missing dependency/);
-  rmSync(join(to,'node_modules/@apicc/core/dist/bin.js'));
+  rmSync(join(to,'node_modules/@apitern/core/dist/bin.js'));
   assert.throws(()=>checkPortable(to,closure,expected),/ENOENT/);
-  assert.equal(JSON.parse(readFileSync(join(to,'package.json'))).dependencies['@apicc/core'],version);
-  assert(existsSync(join(to,'node_modules/@apicc/core/LICENSE')));
+  assert.equal(JSON.parse(readFileSync(join(to,'package.json'))).dependencies['@apitern/core'],version);
+  assert(existsSync(join(to,'node_modules/@apitern/core/LICENSE')));
   assert(!existsSync(join(to,'manual-check.mjs')));
   assert.throws(()=>assembleCli(from,to,process.execPath,license),/new output/);
 });
@@ -217,20 +227,20 @@ test('portable CLI uses the frozen workspace graph offline without root fallback
     symlinkSync(path,join(modules,name),'junction');
   }
   const pack=name=>assembleCli(ws,join(dir,name),process.execPath,license,{workspace:true});
-  stage(cli,'@apicc/cli',{'@apicc/core':'workspace:*'});
-  stage(core,'@apicc/core',{dep:'^1'});
+  stage(cli,'@apitern/cli',{'@apitern/core':'workspace:*'});
+  stage(core,'@apitern/core',{dep:'^1'});
   stage(pkg,'dep',{leaf:'^2'},'1.0.0');stage(nested,'leaf',{},'2.0.0');
   stage(join(ws,'node_modules/leaf'),'leaf',{},'9.0.0');
   stage(join(cli,'node_modules/unrelated'),'unrelated');
-  link(cli,'@apicc/core',core);link(core,'dep',pkg);
+  link(cli,'@apitern/core',core);link(core,'dep',pkg);
   assert.throws(()=>pack('missing'),/Missing dependency leaf/);
   link(join(store,'dep@1.0.0'),'leaf',nested);
   assert.equal(pack('ok').instances,4);
   const out=join(dir,'ok'), closure=JSON.parse(readFileSync(join(out,'dependencies.json')));
-  assert.deepEqual(closure.packages.map(p=>p.name),['@apicc/cli','@apicc/core','dep','leaf']);
+  assert.deepEqual(closure.packages.map(p=>p.name),['@apitern/cli','@apitern/core','dep','leaf']);
   assert.equal(closure.packages.at(-1).version,'2.0.0');
   for(const pkg of closure.packages)assert(!lstatSync(join(out,pkg.path)).isSymbolicLink());
-  assert.equal(JSON.parse(readFileSync(join(out,'package.json'))).dependencies['@apicc/core'],version);
+  assert.equal(JSON.parse(readFileSync(join(out,'package.json'))).dependencies['@apitern/core'],version);
   assert(!Object.hasOwn(JSON.parse(readFileSync(join(out,'package.json'))),'devDependencies'));
   assert(!existsSync(join(out,'node_modules/unrelated')));
   symlinkSync(join(cli,'dist'),join(dir,'redirect'),'junction');
@@ -246,7 +256,7 @@ test('portable CLI uses the frozen workspace graph offline without root fallback
   writeFileSync(join(pkg,'package.json'),JSON.stringify({name:'other',version:'1.0.0'}));
   assert.throws(()=>pack('manifest'),/identity/);
   const keyring=join(store,'@napi-rs+keyring@2.1.0/node_modules/@napi-rs/keyring');
-  stage(core,'@apicc/core',{'@napi-rs/keyring':'2.1.0'});
+  stage(core,'@apitern/core',{'@napi-rs/keyring':'2.1.0'});
   stage(keyring,'@napi-rs/keyring',{},'2.1.0');link(core,'@napi-rs/keyring',keyring);
   const binding='@napi-rs/keyring-win32-x64-msvc';
   writeFileSync(join(keyring,'package.json'),JSON.stringify({name:'@napi-rs/keyring',version:'2.1.0',

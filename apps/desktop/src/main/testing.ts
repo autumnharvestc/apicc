@@ -1,16 +1,16 @@
 import { displayCollections } from "../shared/directoryOrder.js";
 import { workflowArchive } from "./workflowArchive.js";
-import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, readPreparedCaseData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apicc/core";
+import { createExecutionEvidenceCollector, createProjectSnapshot, compileWorkflowPlan, workflowPlanRequests, parseDatasetContent, prepareTestData, readPreparedCaseData, resolveSuitePlan, suiteCaseRequests, suiteToRunResult, SuiteRunner, validateSuiteData, validateSuiteExecution, type PluginRegistry } from "@apitern/core";
 import { writeRunScope } from "./runs.js";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { CollectionRunner, WorkflowRunner, createEventBus, createHttpSession, testDataSelectionsForRequests, resolveExecutionEnvironment, selectEffectiveCases, type CredentialRequestSelection, type RunResult } from "@apicc/core";
+import { CollectionRunner, WorkflowRunner, createEventBus, createHttpSession, testDataSelectionsForRequests, resolveExecutionEnvironment, selectEffectiveCases, type CredentialRequestSelection, type RunResult } from "@apitern/core";
 import { EvidenceInvocationSchema, testingWorkflows, testingEnvironments, type EvidenceInvocation, type EvidenceTarget } from "../shared/testing.js";
 import { DatasetExchangeInputSchema, DatasetExportInputSchema, SuiteInvocationSchema, TestingReadInputSchema, stressLinks, suiteCaseChoices, type TestingApi, type TestingAssets, type SuiteInvocation } from "../shared/testing.js";
 import type { createSession } from "./session.js";
 import type { DebugCredentialHost } from "./credentialHost.js";
 import { createCollectionEvidence, createExecutionOutputBoundary, persistExecutionJson } from "./executionOutput.js";
-import { validateWorkflowRunOptions } from "@apicc/core";
+import { validateWorkflowRunOptions } from "@apitern/core";
 import { importDatasetContent, exportDatasetContent } from "./datasetExchange.js";
 import type { ProjectLocator } from "../shared/locations.js";
 

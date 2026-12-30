@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import type { ApiccApi } from "../../src/shared/types.js";
-import type { ApiTestCase } from "@apicc/core";
+import type { ApiTestCase } from "@apitern/core";
 import { IpcChannel, IpcEvent } from "../../src/shared/channels.js";
 import { askRendererDirty } from "../../src/main/quitGuard.js";
 import { parseIpcArgs } from "../../src/shared/ipc-contract.js";

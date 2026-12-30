@@ -1,6 +1,6 @@
 import { createPinia, defineStore } from "pinia";
-import { resolveAiInvocation } from "@apicc/core/ai/config";
-import type { AiSuggestedCase, AiConfigDocument, AiResolvedInvocation, AiPurpose, AiEvidence } from "@apicc/core";
+import { resolveAiInvocation } from "@apitern/core/ai/config";
+import type { AiSuggestedCase, AiConfigDocument, AiResolvedInvocation, AiPurpose, AiEvidence } from "@apitern/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { ApiLocator } from "../../../shared/locations.js";
 import type { useEditorStore } from "./editor.js";
@@ -8,7 +8,7 @@ import { AiSettingsWriteSchema, type AiSettingsWriteInput, type AiSettingsView, 
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
 import { aiFactRows, aiFactTitle, aiProgramFacts, aiSourceSections } from '../ai/presentation.js';
 import { initI18n } from '../i18n/bridge.js';
-import { AiPurposeSchema, requestInputKey, type ApiTestCase, type ContractRow } from "@apicc/core/schema";
+import { AiPurposeSchema, requestInputKey, type ApiTestCase, type ContractRow } from "@apitern/core/schema";
 import { adoptionRow, adoptionRows, onlineScriptAccess, reviewedCase, type Adoption } from "../ai/adoption.js";
 import { mergeAssertions, reviewAssertion } from "../ai/assertionReview.js";
 import { withoutAuthentication } from "../ai/contractDifferences.js";
@@ -17,7 +17,7 @@ type Editor = ReturnType<typeof useEditorStore>;
 type ContractReview = { savedContractRows: ContractRow[]; review?: string; labels?: string[]; validate?: () => Promise<boolean> };
 type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boolean };
 import {applyGeneration, previousGenerationValue, materialize, type GenerationRow, type GenerationTask} from "../../../shared/ai/generation.js";
-import type { DatasetAsset } from "@apicc/core";
+import type { DatasetAsset } from "@apitern/core";
 type GenerationEntry={task:GenerationTask;identity:{caseId:string;scope:string};getDataset:()=>DatasetAsset|undefined};
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
 // Keep an explicit selection untouched. Only narrow a successfully inspected report.

@@ -1,4 +1,4 @@
-import { SyncCandidateViewSchema, SyncReceiptSchema, SyncSourceSchema, defaultSyncPolicyValues } from '@apicc/core/sync/shared';
+import { SyncCandidateViewSchema, SyncReceiptSchema, SyncSourceSchema, defaultSyncPolicyValues } from '@apitern/core/sync/shared';
 import type { SyncScope } from '../../../../src/shared/synchronization.js';
 import { SyncScheduleViewSchema } from '../../../../src/shared/synchronization.js';
 export const id = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -33,7 +33,7 @@ export async function mountSyncPanel(language: 'zh-CN' | 'en' = 'zh-CN', options
     if (input.operation === 'sources') return [source]; if (input.operation === 'check') return gate ? gate.promise : candidateView();
     if (input.operation === 'apply') { applications.push(input); return receipt(input.intentId); }
     if (input.operation === 'activate') return null; if (input.operation === 'history') return []; if (input.operation === 'materials') return [{ refId: 'owned-auth', kind: 'credential', status: 'unavailable', version: '2' }];
-    if (input.operation === 'settings') return { maxRedirects: 5, policy: (await import('@apicc/core/sync/shared')).defaultSyncPolicyValues, git: 'missing', ssh: 'missing' };
+    if (input.operation === 'settings') return { maxRedirects: 5, policy: (await import('@apitern/core/sync/shared')).defaultSyncPolicyValues, git: 'missing', ssh: 'missing' };
     return null;
   } }, undefined, null);
   const wrapper = mount(Panel, { props: { store, modules: [{ id: source.moduleId, name: 'Pets' }], api: options?.api, contractProjectId: id(1) }, attachTo: document.body, global: { plugins: [createI18n({ legacy: false, locale: language, messages: { 'zh-CN': zh.default, en: en.default } })] } });

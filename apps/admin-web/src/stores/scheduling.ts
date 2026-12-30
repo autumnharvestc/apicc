@@ -4,8 +4,8 @@ import { AdminApiError } from '../api/client.js';
 import { z } from 'zod';
 import { createSchedulingApi, type SchedulePolicyView,type NotificationChannel,type ScheduleGrantOptions } from '../api/scheduling.js';
 import { wireValue } from '../api/agents.js';
-import type { SchedulePolicyPatch } from '@apicc/execution/contract';
-import {defaultNotificationDeployment,ScheduleGrantsSchema,type NotificationLimits,type SchedulerControl} from '@apicc/execution/contract';
+import type { SchedulePolicyPatch } from '@apitern/execution/contract';
+import {defaultNotificationDeployment,ScheduleGrantsSchema,type NotificationLimits,type SchedulerControl} from '@apitern/execution/contract';
 const limitKeys=['requestTimeoutMs','maxAttempts','retryMinMs','retryMaxMs','jitterRatio','deliveryTtlMs','maxPayloadBytes','maxResponseBytes'] as const;
 export function channelDisplayValue(key:string,value:number){return value/(key.endsWith('Ms')?1000:key.endsWith('Bytes')?1024:key.endsWith('Ratio')?0.01:1);}
 type ChannelDraft={id?:string;version:string;name:string;url:string;hmacSecret:string;enabled:boolean;rotationConfirmed:boolean;limits:Record<keyof NotificationLimits,string>};

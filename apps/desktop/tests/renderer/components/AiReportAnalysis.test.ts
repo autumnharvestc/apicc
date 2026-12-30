@@ -12,8 +12,8 @@ import { useRunStore } from '../../../src/renderer/src/stores/run.js';
 import { createI18nInstance } from '../../../src/renderer/src/i18n/index.js';
 import { fixtureBusinessResult, seedAiBusinessFixture } from '../fixtures/aiBusiness.js';
 import type { AiReportRef, AiSourceRef } from '../../../src/shared/ai/contract.js';
-import { createProjectSnapshot, inspectAiContextChoices, prepareAiContext } from '@apicc/core';
-import type { AiEvidence, WorkflowRunResult, DebugResult, RunResult } from '@apicc/core';
+import { createProjectSnapshot, inspectAiContextChoices, prepareAiContext } from '@apitern/core';
+import type { AiEvidence, WorkflowRunResult, DebugResult, RunResult } from '@apitern/core';
 import { contractExecutionIds, createContractExecutionProject } from '../../../../../packages/core/tests/helpers/contractExecutionFixtures.js';
 import type { AiBusinessResultDto } from '../../../src/shared/ai/contract.js';
 import StressReportView from '../../../src/renderer/src/components/StressReportView.vue';
@@ -26,7 +26,7 @@ import { stressV2Report } from '../../helpers/stressV2.js';
 import DebugHistory from '../../../src/renderer/src/components/DebugHistory.vue';
 import { useDebugHistoryStore } from '../../../src/renderer/src/stores/debugHistory.js';
 import { useDebugStore } from '../../../src/renderer/src/stores/debug.js';
-import { DebugHistoryRecordSchema } from '@apicc/core/schema';
+import { DebugHistoryRecordSchema } from '@apitern/core/schema';
 import CasePanel from '../../../src/renderer/src/components/CasePanel.vue';
 import { useCasesStore } from '../../../src/renderer/src/stores/cases.js';
 
@@ -663,7 +663,7 @@ it.each(['stress', 'workflow', 'suite', 'online', 'debug'] as const)('T11 expose
     const native: DebugResult = { runId: 'owned-debug-run', source: { sourceKind: 'asset', locator: location, sourceApiRevision: 'api-revision' }, sourceProjectRevision: 'definition', executionSnapshotRevision: 'snapshot', mode: 'request',
       startedAt: result.startedAt, finishedAt: result.finishedAt, run: { collectionName: 'debug', startedAt: result.startedAt, finishedAt: result.finishedAt, total: 0, passed: 0, failed: 0 }, outcomes: [], exchanges: [], exchangeTotal: 0, omittedExchangeCount: 0,
       replay: { mode: 'request', sourceKind: 'asset', locator: location, parameters: {}, fields: [], available: false }, console: [], warnings: [], failureKind: 'transport', error: 'Synthetic native failure' };
-    const selected: import('@apicc/core').DebugHistoryReadResult = { record: { formatVersion: 2, historyId: '00000000-0000-4000-8000-000000000055', createdAt: result.startedAt, result: native }, diagnostics: [] };
+    const selected: import('@apitern/core').DebugHistoryReadResult = { record: { formatVersion: 2, historyId: '00000000-0000-4000-8000-000000000055', createdAt: result.startedAt, result: native }, diagnostics: [] };
     Object.assign(history, { selected });
     panel = mount(DebugHistory, { props: { open: true, api, history, debug, editor, projectLocator: source.project, ai } as never, global: { plugins: [createI18nInstance().i18n] } });
   }

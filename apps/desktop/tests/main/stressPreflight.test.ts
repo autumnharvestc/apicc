@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { StressPlanSchema } from "@apicc/core";
+import { StressPlanSchema } from "@apitern/core";
 import { preflightStressPlan } from "../../src/main/stressPreflight.js";
 import { IDS, makeWorkspace } from "./helpers/contract-assets.js";
 import { IpcChannel } from "../../src/shared/channels.js";

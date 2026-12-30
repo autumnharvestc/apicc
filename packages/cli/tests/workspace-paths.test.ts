@@ -3,7 +3,7 @@ import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative,resolve} from 'node:path';
 import {afterAll,beforeAll,expect,it} from 'vitest';
-import {createDefaultRegistry,createProjectSnapshot,fileStorage,type Workspace} from '@apicc/core';
+import {createDefaultRegistry,createProjectSnapshot,fileStorage,type Workspace} from '@apitern/core';
 import {findWorkspaceRoot,registerLegacyStressWorkerAdapter,runCli} from '../src/main.js';
 import {createMcpSource} from '../src/mcp/source.js';
 

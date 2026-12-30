@@ -1,6 +1,6 @@
 import {setTimeout as delay} from "node:timers/promises";
-import {ExecutionHttpError} from "@apicc/execution/client";
-import type {AgentConfig} from "@apicc/execution/contract";
+import {ExecutionHttpError} from "@apitern/execution/client";
+import type {AgentConfig} from "@apitern/execution/contract";
 
 export interface RegistrationRetry { attempt:number; maximum:number; delayMs:number; category:string }
 export class RegistrationFailure extends Error {

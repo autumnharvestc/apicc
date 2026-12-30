@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import {grantDownloadFacts, describeGrantDownload} from '@apicc/execution/client/collaboration';
+import {grantDownloadFacts, describeGrantDownload} from '@apitern/execution/client/collaboration';
 import {usePendingGrants} from '../composables/pendingGrants.js';
 import {useDraftRevision} from '../composables/draftRevision.js';
 import RevisionNotice from '../components/RevisionNotice.vue';
 import PublicationOrigin from '../components/PublicationOrigin.vue';
 import PublicationContent from '../components/PublicationContent.vue';
-import { memberPublicationPath } from '@apicc/execution/client/collaboration';
+import { memberPublicationPath } from '@apitern/execution/client/collaboration';
 import SharingUsage from '../components/SharingUsage.vue';
 import SharingRisks from '../components/SharingRisks.vue';
 import AccessGuard from '../components/AccessGuard.vue';
@@ -16,7 +16,7 @@ import {inject,nextTick,ref,shallowRef,watch,computed,onBeforeUnmount} from 'vue
 import {useI18n} from 'vue-i18n';
 import {ExclamationCircleOutlined} from '@ant-design/icons-vue';
 import type {CollaborationApi,PolicyScope,AccessScope,AccessPolicy,CapabilityMode,DeploymentView} from '../api/collaboration.js';
-import type {CollaborationPolicy,CollaborationPublicationMetadata,CollaborationGrant} from '@apicc/execution/client/collaboration';
+import type {CollaborationPolicy,CollaborationPublicationMetadata,CollaborationGrant} from '@apitern/execution/client/collaboration';
 import CollaborationPolicyTable from '../components/CollaborationPolicyTable.vue';
 import CollaborationAccessTable from '../components/CollaborationAccessTable.vue';
 import MetadataRange from '../components/MetadataRange.vue';

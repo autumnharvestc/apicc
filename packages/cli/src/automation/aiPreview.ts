@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { aiOutboundFields, inspectAiContextChoices, prepareAiContext, redactAiText,
-  type AiBusinessRequest, type AiContextInput, type AiPurpose } from "@apicc/core";
+  type AiBusinessRequest, type AiContextInput, type AiPurpose } from "@apitern/core";
 import { resolveCliAiInvocation } from "../ai/config.js";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";
 import { apis } from "./catalog.js";

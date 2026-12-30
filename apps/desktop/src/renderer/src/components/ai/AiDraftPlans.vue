@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import type { Workflow, StressPlan } from "@apicc/core";
+import type { Workflow, StressPlan } from "@apitern/core";
 import { stressKey, type StressChoice } from "../../execution/stressTargets.js";
 import { composeWorkflow, estimateIterations, weightedPlan } from "../../ai/draftPlans.js";
 

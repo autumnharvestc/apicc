@@ -1,6 +1,6 @@
 import {z} from "zod";
-import {readBuildIdentity} from "@apicc/execution/buildIdentity";
-import {CONTROLLED_RUNTIMES} from "@apicc/execution/contract";
+import {readBuildIdentity} from "@apitern/execution/buildIdentity";
+import {CONTROLLED_RUNTIMES} from "@apitern/execution/contract";
 import type {Operation} from "./operations.js";
 import {projectReference} from "./scope.js";
 import {agentList} from "./assets.js";

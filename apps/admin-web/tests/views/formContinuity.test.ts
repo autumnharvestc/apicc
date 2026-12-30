@@ -9,7 +9,7 @@ import { createAdminClient } from '../../src/api/client.js';
 import { createCollaborationApi } from '../../src/api/collaboration.js';
 import { createUsersStore } from '../../src/stores/users.js';
 import { createAgentsStore } from '../../src/stores/agents.js';
-import { defaultAgentConfig, defaultDeploymentConfig } from '@apicc/execution/contract';
+import { defaultAgentConfig, defaultDeploymentConfig } from '@apitern/execution/contract';
 import { policy, capabilities } from '../helpers/collaboration.js';
 
 enableAutoUnmount(afterEach);

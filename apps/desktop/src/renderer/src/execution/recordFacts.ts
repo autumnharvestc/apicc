@@ -1,4 +1,4 @@
-import type { ContractCollection, ContractFolder, ContractProject, DebugInvocation, DebugResult } from "@apicc/core";
+import type { ContractCollection, ContractFolder, ContractProject, DebugInvocation, DebugResult } from "@apitern/core";
 import { z } from "zod";
 import type { FullOnlineJob, OnlineLocalResult, OnlineProjectView, OnlineReport } from "../../../shared/online/execution.js";
 import { matchesStressTrial } from "../../../shared/stressTrial.js";

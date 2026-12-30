@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { DebugHistoryRecordSchema } from "@apicc/core/schema";
+import { DebugHistoryRecordSchema } from "@apitern/core/schema";
 import { debugHistory } from "../../../../../packages/core/tests/collaboration/fixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";

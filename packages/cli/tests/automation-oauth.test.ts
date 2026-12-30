@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createDefaultRegistry, createOAuthProfileHost, fileStorage, type Workspace, type SecretStore } from "@apicc/core";
+import { createDefaultRegistry, createOAuthProfileHost, fileStorage, type Workspace, type SecretStore } from "@apitern/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { runCli } from "../src/main.js";
 import { oid } from "./mcp-online.fixture.js";

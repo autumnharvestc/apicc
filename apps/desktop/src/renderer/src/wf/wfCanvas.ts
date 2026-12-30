@@ -1,5 +1,5 @@
-import type { NodeResult, NodeState, Workflow, WorkflowEdge, WorkflowNode, WorkflowRunResult } from "@apicc/core";
-import { WorkflowSchema } from "@apicc/core/schema";
+import type { NodeResult, NodeState, Workflow, WorkflowEdge, WorkflowNode, WorkflowRunResult } from "@apitern/core";
+import { WorkflowSchema } from "@apitern/core/schema";
 
 // Validate version-specific edits while preserving references of untouched canvas nodes.
 function assertWorkflowEdit(value: unknown): asserts value is Workflow { WorkflowSchema.parse(value); }

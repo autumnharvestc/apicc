@@ -1,5 +1,5 @@
 import { createPinia, defineStore } from "pinia";
-import type { AssetDiagnostic, ComponentAsset, ModelAsset } from "@apicc/core";
+import type { AssetDiagnostic, ComponentAsset, ModelAsset } from "@apitern/core";
 import type { CreateComponentInput, CreateModelInput, ApiccApi } from "../../../shared/types.js";
 import type { ComponentLocator, ModelLocator, NodeLocator, ProjectLocator } from "../../../shared/locations.js";
 import { projectSessionKey, type LocalWorkspaceContext } from "./localIdentity.js";

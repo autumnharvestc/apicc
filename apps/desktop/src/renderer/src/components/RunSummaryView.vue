@@ -2,8 +2,8 @@
 import ModuleStopSummary from "./ModuleStopSummary.vue";
 import { computed, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { RunResult } from '@apicc/core';
-import { reportingUnits } from '@apicc/core/report/units';
+import type { RunResult } from '@apitern/core';
+import { reportingUnits } from '@apitern/core/report/units';
 import { useRecordMessages } from '../execution/recordMessages.js';
 
 const props = defineProps<{ result: RunResult; embedded?:boolean }>();

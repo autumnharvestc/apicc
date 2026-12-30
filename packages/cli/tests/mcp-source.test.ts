@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, renameSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { createDefaultRegistry, fileStorage, type Workspace } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, type Workspace } from "@apitern/core";
 import { createMcpSource } from "../src/mcp/source.js";
 import { boundedJson, createPager } from "../src/mcp/pagination.js";
 import { onlineFixture } from "./mcp-online.fixture.js";

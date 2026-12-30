@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
-import type { StressComparison } from "@apicc/core";
+import type { StressComparison } from "@apitern/core";
 import { recordTime } from "../execution/recordMessages.js";
 
 defineProps<{ sources?: StressComparison["sources"] }>();

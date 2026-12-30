@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useWorkbenchPosition } from "../../stores/workbenchPosition.js";
-import type { NotificationEvent } from '@apicc/execution/contract';
+import type { NotificationEvent } from '@apitern/execution/contract';
 import type { NotificationPosition } from '../../stores/onlineSchedules.js';
 import { recordTime, useRecordMessages } from '../../execution/recordMessages.js';
 import { useI18n } from 'vue-i18n';

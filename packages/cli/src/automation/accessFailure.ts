@@ -1,4 +1,4 @@
-import { ExecutionHttpError } from "@apicc/execution/client";
+import { ExecutionHttpError } from "@apitern/execution/client";
 
 export class ProfileAccessError extends Error {
   constructor(readonly reason: "login-required" | "session-expired" | "session-changed", message: string) {

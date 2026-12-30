@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {createProjectSnapshot, type ApiRequest,type TestCase,type StressPlan} from "@apicc/core";
+import {createProjectSnapshot, type ApiRequest,type TestCase,type StressPlan} from "@apitern/core";
 import {makeWorkspace,projectOne} from "../main/helpers/contract-assets.js";
 import {caseVersion,revisionCheck} from "../../src/renderer/src/execution/resultVersion.js";
 import {planEndLabel} from "../../src/renderer/src/execution/scenarioLoad.js";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileStorage, listContractWorkspaceDefinitionFiles } from "@apicc/core";
-import type { Importer, StorageAdapter } from "@apicc/core";
+import { fileStorage, listContractWorkspaceDefinitionFiles } from "@apitern/core";
+import type { Importer, StorageAdapter } from "@apitern/core";
 import { encodeContractWorkspace } from "../../../../packages/core/src/storage/contractFiles.js";
 import { commitWritePlan } from "../../../../packages/core/src/storage/writeJournal.js";
 import { createIpcDeps } from "../../src/main/ipc.js";

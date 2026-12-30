@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readdir, realpath } from "node:fs/promises";
 import { aiPersonalProjectKey, calculateWorkspaceRevision, createDefaultRegistry, createProjectSnapshot,
-  fileStorage, readStableContractWorkspace, withWorkspaceSnapshotLock, type PluginRegistry } from "@apicc/core";
+  fileStorage, readStableContractWorkspace, withWorkspaceSnapshotLock, type PluginRegistry } from "@apitern/core";
 import { assertWorkspaceUsable, loadWorkspace, type LoadedWorkspace } from "../workspace.js";
 import type { McpProjectRead, McpSource } from "./source.js";
 import { archivedRun, archivePageSize, createLocalReportIndex, readLocalReport } from "./reports.js";

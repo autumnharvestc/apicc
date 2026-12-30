@@ -1,9 +1,9 @@
 import { classifyAssetMutation, compileProjectMock, createProjectSnapshot, decodeContractProjectFiles, evaluateMock,
-  projectPublication, validateSharedMock } from "@apicc/core/collaboration";
+  projectPublication, validateSharedMock } from "@apitern/core/collaboration";
 import { digestJson, operations, parsePayload, type Operation } from "./protocol.js";
 import type { PlanCache } from "./cache.js";
-import type { PublicationInput } from "@apicc/core/collaboration";
-import { normalizeSyncSource, readFixedSyncDetail, buildSyncCandidate, resolveSyncCandidate, buildSyncRollback, encodeSyncContent, type SyncPlanInput } from "@apicc/core/sync";
+import type { PublicationInput } from "@apitern/core/collaboration";
+import { normalizeSyncSource, readFixedSyncDetail, buildSyncCandidate, resolveSyncCandidate, buildSyncRollback, encodeSyncContent, type SyncPlanInput } from "@apitern/core/sync";
 import type { SyncReadPayload, SyncReadOutput } from "./sourceHost.js";
 import { createHash } from "node:crypto";
 

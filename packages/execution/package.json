@@ -1,5 +1,5 @@
 {
-  "name": "@apicc/execution",
+  "name": "@apitern/execution",
   "license": "MIT",
   "version": "0.1.1-alpha",
   "type": "module",
@@ -27,6 +27,6 @@
     "check:java-sync-schema": "node scripts/generate-java-sync-schema.mjs --check",
     "test": "vitest run"
   },
-  "dependencies": { "@apicc/core": "workspace:*", "zod": "^4.5.4" },
+  "dependencies": { "@apitern/core": "workspace:*", "zod": "^4.5.4" },
   "devDependencies": { "@types/node": "^26.4.0", "typescript": "^5.9.2", "vitest": "^4.1.11" }
 }

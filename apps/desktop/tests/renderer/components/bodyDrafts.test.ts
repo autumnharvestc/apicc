@@ -1,7 +1,7 @@
 import {switchProtocolDraft,hasInactiveProtocolEdits} from "../../../src/renderer/src/stores/assetDrafts.js";
 import { describe, expect, it } from 'vitest';
 import { shallowReactive } from 'vue';
-import type { MultipartEntry, RequestBody } from '@apicc/core';
+import type { MultipartEntry, RequestBody } from '@apitern/core';
 import { bodyRevision, editBodyKind, changePartKind, bodyExampleText, hasHiddenBodyEdits } from '../../../src/renderer/src/lib/requestBody.js';
 
 describe('HTTP body draft roundtrip', () => {

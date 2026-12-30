@@ -1,11 +1,11 @@
 import { realpathSync } from "node:fs";
 import { z } from "zod";
 import { aiPersonalProjectKey, createProjectSnapshot, fileStorage, listContractWorkspaceDefinitionFiles, WorkspaceStorageError,
-  type ContractProject } from "@apicc/core";
+  type ContractProject } from "@apitern/core";
 import { AssetDeltaSchema, ProjectAssetsSchema, AssetVersionSchema, AttachmentMetadataSchema, AttachmentPathsSchema,
-  CredentialMetadataSchema, ProjectExecutionAgentsSchema, type ExecutionLocation } from "@apicc/execution/contract";
+  CredentialMetadataSchema, ProjectExecutionAgentsSchema, type ExecutionLocation } from "@apitern/execution/contract";
 import { assertLocalChangeDependencies, projectProposals, proposalCandidate, proposalMaterialEdits,
-  selectChangeMaterials, type ChangeMaterialContext, type StoredProposal } from "@apicc/execution/host";
+  selectChangeMaterials, type ChangeMaterialContext, type StoredProposal } from "@apitern/execution/host";
 import { createStressPlanRepository } from "./stressPlans.js";
 import type { ProposalCommand, ProposalReview } from "../shared/automationProposals.js";
 import type { createSession } from "./session.js";

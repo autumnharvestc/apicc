@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { SchemaNode } from "@apitern/core/schema";
 import { constraintSummary, fieldType, schemaRows } from "./schemaTree.js";
 
 const props = defineProps<{ result: { schema?: SchemaNode; issues: string[] }; replacing: boolean; disabled?: boolean }>();

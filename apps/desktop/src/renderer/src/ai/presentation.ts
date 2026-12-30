@@ -1,5 +1,5 @@
-import type { AiEvidence, AiSourceSummary } from '@apicc/core';
-import type { StressNumericMetric, StressPlan } from '@apicc/core/schema';
+import type { AiEvidence, AiSourceSummary } from '@apitern/core';
+import type { StressNumericMetric, StressPlan } from '@apitern/core/schema';
 
 type Translate = (key: string) => string;
 export interface AiFactRow { label: string; value: string }

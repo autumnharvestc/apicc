@@ -2,8 +2,8 @@
 import { computed, ref } from "vue";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan, StressLoad, StressTarget, JsonValue } from "@apicc/core";
-import { StressPlanSchema, StressKeyFlowSchema, JsonValueSchema } from "@apicc/core/schema";
+import type { StressPlan, StressLoad, StressTarget, JsonValue } from "@apitern/core";
+import { StressPlanSchema, StressKeyFlowSchema, JsonValueSchema } from "@apitern/core/schema";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 import {
   actionLabel,

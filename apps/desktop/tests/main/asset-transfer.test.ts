@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ContractWorkspaceSchema, type ContractProject, type SecretStore } from "@apicc/core";
-import type { Importer } from "@apicc/core";
+import { ContractWorkspaceSchema, type ContractProject, type SecretStore } from "@apitern/core";
+import type { Importer } from "@apitern/core";
 import { createIpcDeps } from "../../src/main/ipc.js";
 import { createSession } from "../../src/main/session.js";
 import { IpcChannel } from "../../src/shared/channels.js";

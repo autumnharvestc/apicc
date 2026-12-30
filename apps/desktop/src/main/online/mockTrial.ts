@@ -1,4 +1,4 @@
-import type { CollaborationGrantMetadataSchema } from '@apicc/execution/client/collaboration';
+import type { CollaborationGrantMetadataSchema } from '@apitern/execution/client/collaboration';
 
 type TrialGrant = Pick<ReturnType<typeof CollaborationGrantMetadataSchema.parse>,
   'baseUrl'|'publicId'|'audience'|'purpose'|'state'|'expiresAt'>;

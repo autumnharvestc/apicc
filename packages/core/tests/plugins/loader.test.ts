@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createPluginRegistry } from "../../src/plugin/registry.js";
 import { loadUserPlugins as coreLoadUserPlugins } from "../../src/plugins/loader.js";
 import { assertPluginRuntimeSnapshot, createUserPluginHost, createUserPluginHostFromSnapshot } from "../../src/plugins/runtime.js";
-import type { PluginDefinitionV1, PluginManifestV1 } from "@apicc/plugin-sdk";
+import type { PluginDefinitionV1, PluginManifestV1 } from "@apitern/plugin-sdk";
 
 const fixturesDir = fileURLToPath(new URL("./fixtures", import.meta.url));
 // This fixture is a product composition root with its own actual product version.
@@ -19,6 +19,77 @@ const demoManifest: PluginManifestV1 = {
 };
 
 describe("loadUserPlugins 静态准入", () => {
+  it.each(["directory", "file", "package"])("new manifest via %s keeps the original plugin identity across replay", async sourceKind => {
+    const home = mkdtempSync(join(tmpdir(), "apitern-plugins-"));
+    const dir = makeLocalPlugin(home, "demo", "demo", "eq");
+    const current = join(dir, "apitern-plugin.json");
+    const legacy = join(dir, "apicc-plugin.json");
+    const manifest = JSON.parse(readFileSync(legacy, "utf8"));
+    const range = manifest.engines.apicc;
+    writeManifest(home, JSON.stringify({ plugins: [dir] }));
+    const options = { homeDir: home, hostVersion: "0.1.0" };
+    const before = await createUserPluginHost(options).snapshot();
+    renameSync(legacy, current);
+    writeFileSync(current, JSON.stringify({ ...manifest, engines: { apitern: range } }));
+    if (sourceKind === "package") {
+      mkdirSync(join(home, ".apicc", "node_modules"), { recursive: true });
+      symlinkSync(dir, join(home, ".apicc", "node_modules", "demo"), "junction");
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "demo", version: "2.0.0", type: "module",
+        exports: { "./apitern-plugin.json": "./apitern-plugin.json", "./apicc-plugin.json": "./apitern-plugin.json" } }));
+    }
+    const source = sourceKind === "directory" ? dir : sourceKind === "file" ? current : "demo";
+    writeManifest(home, JSON.stringify({ plugins: [source] }));
+    const host = createUserPluginHost(options);
+    expect((await host.summary()).problems).toEqual([]);
+    expect((await host.summary()).loaded[0]?.engines).toEqual({ apitern: range, apicc: range });
+    const snapshot = await host.snapshot();
+    expect(snapshot.entries[0]).toEqual({ ...before.entries[0], source: current });
+    const replay = createUserPluginHostFromSnapshot(snapshot, options);
+    expect((await replay.registry()).getAssert("fixture.demo/assert.eq")?.evaluate(0, "x").pass).toBe(true);
+    assertPluginRuntimeSnapshot(snapshot, await replay.snapshot());
+    writeFileSync(legacy, JSON.stringify({ ...manifest, name: "other" }));
+    expect((await createUserPluginHost(options).summary()).problems[0]?.code).toBe("manifest_invalid");
+    await expect(createUserPluginHostFromSnapshot(snapshot, options).registry()).rejects.toMatchObject({ code: "plugin_runtime_mismatch" });
+  });
+  it.each(["directory", "file", "package"])("rechecks aliased exports for %s and a captured worker", async kind => {
+    const home = mkdtempSync(join(tmpdir(), "apitern-plugins-"));
+    const dir = makeLocalPlugin(home, "demo", "demo", "eq");
+    const legacy = join(dir, "apicc-plugin.json");
+    const pkg = join(dir, "package.json");
+    const raw = JSON.parse(readFileSync(pkg, "utf8"));
+    const aliases = { "./apicc-plugin.json": "./apicc-plugin.json", "./apitern-plugin.json": "./apicc-plugin.json" };
+    writeFileSync(pkg, JSON.stringify({ ...raw, exports: aliases }));
+    mkdirSync(join(home, ".apicc", "node_modules"), { recursive: true });
+    symlinkSync(dir, join(home, ".apicc", "node_modules", "demo"), "junction");
+    writeManifest(home, JSON.stringify({plugins:[kind === "directory" ? dir : kind === "file" ? legacy : "demo"]}));
+    const options = { homeDir: home, hostVersion: "0.1.0" };
+    const snapshot = await createUserPluginHost(options).snapshot();
+    expect(snapshot.entries).toHaveLength(1);
+    writeFileSync(join(dir, "another.json"), readFileSync(legacy));
+    writeFileSync(pkg, JSON.stringify({ ...raw, exports: { ...aliases, "./apitern-plugin.json":"./another.json" } }));
+    expect((await createUserPluginHost(options).summary()).problems[0]?.code).toBe("manifest_invalid");
+    await expect(createUserPluginHostFromSnapshot(snapshot, options).registry()).rejects.toMatchObject({code:"plugin_runtime_mismatch"});
+  });
+  it.each(["apitern", "apicc", "engines", "files", "exports"])("rejects %s conflicts before running the entry", async failure => {
+    const home = mkdtempSync(join(tmpdir(), "apitern-plugins-"));
+    const dir = join(home, ".apicc", "node_modules", "demo");
+    mkdirSync(dir, { recursive: true });
+    const manifest = { ...demoManifest, id: failure + ".demo", name: "demo", contributions: [],
+      engines: failure === "engines" ? { apitern: "*", apicc: ">=0.1.0" } : demoManifest.engines };
+    const exports = { "./apicc-plugin.json": "./apicc-plugin.json", "./apitern-plugin.json": "./another.json" };
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "demo", version: manifest.version, type: "module", exports }));
+    writeFileSync(join(dir, "apicc-plugin.json"), JSON.stringify(manifest));
+    if (failure === "files" || failure === "exports") {
+      writeFileSync(join(dir, failure === "files" ? "apitern-plugin.json" : "another.json"), JSON.stringify({ ...manifest, name: "other" }));
+    }
+    const marker = join(dir, "executed");
+    writeFileSync(join(dir, "index.js"), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'unsafe');`);
+    writeManifest(home, JSON.stringify({ plugins: [failure === "exports" ? "demo" : dir] }));
+    const result = await loadUserPlugins(createPluginRegistry(), { homeDir: home });
+    expect(existsSync(marker)).toBe(false);
+    expect(result.problems[0]?.code).toBe("manifest_invalid");
+    expect(result.loaded).toEqual([]);
+  });
   it.each([
     ["api_incompatible", { apiVersion: 2 }],
     ["host_incompatible", { engines: { apicc: ">=0.2.0 <0.3.0" } }],
@@ -46,7 +117,7 @@ describe("loadUserPlugins 静态准入", () => {
     const registry = createPluginRegistry();
     const manifest = { ...demoManifest, id: "fixture.named", name: "named-fixture", version: "1.0.0", contributions: [{ kind: "assert" as const, id: "fixture.named/assert.eq" as const }] };
     const result = await loadUserPlugins(registry, { homeDir: home, hostVersion: "0.1.0", importFn: async () => {
-      imports++; return { plugin: { manifest, setup(ctx: import("@apicc/plugin-sdk").PluginSetupContextV1) {
+      imports++; return { plugin: { manifest, setup(ctx: import("@apitern/plugin-sdk").PluginSetupContextV1) {
         setups++; ctx.register({ kind: "assert", id: "fixture.named/assert.eq", evaluate: () => ({ pass: true, message: "ok" }) });
       } } };
     } });
@@ -67,7 +138,7 @@ describe("loadUserPlugins 静态准入", () => {
     const result = await loadUserPlugins(registry, { homeDir: home, hostVersion: "0.1.0", importFn: async specifier => {
       if (calls++ > 0) return import(specifier);
       return { plugin: { manifest: failure === "mismatch" ? { ...demoManifest, version: "0.1.1" } : demoManifest,
-        setup(ctx: import("@apicc/plugin-sdk").PluginSetupContextV1) {
+        setup(ctx: import("@apitern/plugin-sdk").PluginSetupContextV1) {
           setups++;
           if (failure !== "missing") ctx.register({ kind: "assert", id: "example.demo/assert.has-field", evaluate: () => ({ pass: true, message: "bad" }) });
           if (failure === "throw") throw Error("boom");
@@ -288,7 +359,7 @@ describe("loadUserPlugins 注入", () => {
     writeManifest(home2, JSON.stringify({ plugins: [join(fixturesDir, "named-plugin")] }));
     const res2 = await loadUserPlugins(createPluginRegistry(), {
       homeDir: home2,
-      importFn: async () => ({ default: { manifest: { ...demoManifest, id: "fixture.named", name: "named-fixture", version: "1.0.0", contributions: [{ kind: "assert", id: "fixture.named/assert.eq" }] }, setup: (ctx: import("@apicc/plugin-sdk").PluginSetupContextV1) => ctx.register({ kind: "assert", id: "fixture.named/assert.eq", evaluate: () => ({ pass: true, message: "injected" }) }) } }),
+      importFn: async () => ({ default: { manifest: { ...demoManifest, id: "fixture.named", name: "named-fixture", version: "1.0.0", contributions: [{ kind: "assert", id: "fixture.named/assert.eq" }] }, setup: (ctx: import("@apitern/plugin-sdk").PluginSetupContextV1) => ctx.register({ kind: "assert", id: "fixture.named/assert.eq", evaluate: () => ({ pass: true, message: "injected" }) }) } }),
     });
     expect(res2.problems).toEqual([]);
     expect(res2.loaded).toHaveLength(1);
@@ -332,7 +403,7 @@ describe("用户插件 host 与固定运行身份", () => {
     writeFileSync(join(dir, "index.js"), "// controlled entry identity\n");
     writeManifest(home, JSON.stringify({ plugins: [{ source: "../demo/apicc-plugin.json", config: {} }], bindings: { auths: { bearer: "example.demo/auth.missing" } } }));
     let imports = 0; let setups = 0; let observedConfig: unknown;
-    const importFn = async () => { imports++; return { default: { manifest: { ...manifest, capabilities: [...manifest.capabilities].reverse() }, setup(ctx: import("@apicc/plugin-sdk").PluginSetupContextV1) {
+    const importFn = async () => { imports++; return { default: { manifest: { ...manifest, capabilities: [...manifest.capabilities].reverse() }, setup(ctx: import("@apitern/plugin-sdk").PluginSetupContextV1) {
       setups++; observedConfig = ctx.config;
       ctx.register({ kind: "assert", id: "example.demo/assert.has-field", evaluate: (actual: unknown, expected: string | undefined) => ({ pass: typeof actual === "object" && actual !== null && expected !== undefined && Object.hasOwn(actual, expected), message: ctx.config.greeting as string }) });
     } } }; };
@@ -388,7 +459,7 @@ describe("用户插件 host 与固定运行身份", () => {
     writeFileSync(join(dir, "apicc-plugin.json"), JSON.stringify(manifest)); writeFileSync(join(dir, "index.js"), "// injected");
     writeManifest(home, JSON.stringify({ plugins: [dir], bindings: { protocols: { http: "example.demo/protocol.http" }, auths: { bearer: "example.demo/auth.bearer" } } }));
     const registry = createPluginRegistry();
-    const result = await loadUserPlugins(registry, { homeDir: home, importFn: async () => ({ plugin: { manifest, setup(ctx: import("@apicc/plugin-sdk").PluginSetupContextV1) {
+    const result = await loadUserPlugins(registry, { homeDir: home, importFn: async () => ({ plugin: { manifest, setup(ctx: import("@apitern/plugin-sdk").PluginSetupContextV1) {
       ctx.register({ kind: "auth", id: "example.demo/auth.bearer", supports: ["bearer"], apply: () => ({ headers: { "X-Plugin": "yes" } }) });
       ctx.register({ kind: "protocol", id: "example.demo/protocol.http", supports: ["http"], execute: (request, context) => context.transport.execute(request) });
     } } }) });

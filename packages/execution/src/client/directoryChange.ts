@@ -1,7 +1,7 @@
 import { transferDependencies, subtreeAssets } from "./directoryTransfer.js";
 import { z } from "zod";
-import type { ApiAsset, ApiRequest, ApiTestCase, ContractCollection, ContractFolder, ContractProject } from "@apicc/core";
-import { ApiAssetSchema, isDefaultCollectionId } from "@apicc/core/schema";
+import type { ApiAsset, ApiRequest, ApiTestCase, ContractCollection, ContractFolder, ContractProject } from "@apitern/core";
+import { ApiAssetSchema, isDefaultCollectionId } from "@apitern/core/schema";
 import { displayCollections } from "./directoryOrder.js";
 
 const uid = z.string().uuid();

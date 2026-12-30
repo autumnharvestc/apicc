@@ -34,10 +34,10 @@ describe("renderer-safe schema entry", () => {
       new URL("../../../../apps/desktop/src/renderer/src/stores/online.ts", import.meta.url),
       "utf8",
     );
-    expect(onlineStore).toMatch(/import\s*\{\s*createProjectAssetContext\s*\}\s*from\s*["']@apicc\/core\/assets\/context["']/);
-    const designEntry = await import("@apicc/core/design/openapi");
+    expect(onlineStore).toMatch(/import\s*\{\s*createProjectAssetContext\s*\}\s*from\s*["']@apitern\/core\/assets\/context["']/);
+    const designEntry = await import("@apitern/core/design/openapi");
     expect(typeof designEntry.exportOpenapi).toBe("function");
-    const contextEntry = await import("@apicc/core/assets/context");
+    const contextEntry = await import("@apitern/core/assets/context");
     expect(typeof contextEntry.createProjectAssetContext).toBe("function");
   });
 });

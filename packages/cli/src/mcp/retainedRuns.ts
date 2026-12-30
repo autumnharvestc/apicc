@@ -4,7 +4,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, realpathSync } from "node:fs
 import { join, resolve, toNamespacedPath } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { AiReadableReport } from "@apicc/core";
+import type { AiReadableReport } from "@apitern/core";
 import type { McpExecutionLimits } from "./execution.js";
 import type { McpProjectRead, McpReport, McpRun, McpRunFailure, McpSource } from "./source.js";
 import { boundedJson } from "./pagination.js";

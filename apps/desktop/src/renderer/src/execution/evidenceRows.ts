@@ -1,4 +1,4 @@
-import type { EvidenceIdentity, TestCase } from "@apicc/core";
+import type { EvidenceIdentity, TestCase } from "@apitern/core";
 import type { ApiLocator } from "../../../shared/locations.js";
 
 // A null choice has been rejected at dispatch. A choice with row: null

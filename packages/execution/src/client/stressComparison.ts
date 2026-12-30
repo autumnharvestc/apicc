@@ -1,5 +1,5 @@
-import { compareStressReports, isStressReportV2 } from '@apicc/core/stress/compare';
-import type { ReadableStressReport, StressExecutionSummary, StressExecutionComparison } from '@apicc/core';
+import { compareStressReports, isStressReportV2 } from '@apitern/core/stress/compare';
+import type { ReadableStressReport, StressExecutionSummary, StressExecutionComparison } from '@apitern/core';
 import type { StressExecutionMetadata } from '../contract/runtime.js';
 export interface StressPresentationInput { report?: ReadableStressReport; agent?: StressExecutionMetadata; local?: { workerCount: number; processBudget: number; runtime: StressExecutionSummary['runtime'];processObservation?:StressExecutionSummary['processObservation'] } }
 /** Only Core load proves compiled numeric limits; reservations describe a different population. */

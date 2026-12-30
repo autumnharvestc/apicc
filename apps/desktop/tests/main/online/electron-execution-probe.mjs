@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createOnlineSession } from "../../../dist-electron/main/online/session.js";
 import { createOnlineClient } from "../../../dist-electron/main/online/client.js";
 import { createOnlineExecutionHost } from "../../../dist-electron/main/online/execution.js";
-import { createSystemSecretStore } from "@apicc/core";
+import { createSystemSecretStore } from "@apitern/core";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 const app = process.versions.electron ? (await import("electron")).app : { quit() {}, exit(code) { process.exit(code); } };

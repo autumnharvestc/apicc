@@ -1,6 +1,6 @@
-import { assertAiReportOwnership, type AiReadableReport } from "@apicc/core";
-import type { InvocationOutput } from "@apicc/execution/host";
-import type { OnlineLocalResult, OnlineReport } from "@apicc/execution/client";
+import { assertAiReportOwnership, type AiReadableReport } from "@apitern/core";
+import type { InvocationOutput } from "@apitern/execution/host";
+import type { OnlineLocalResult, OnlineReport } from "@apitern/execution/client";
 import type { McpExecutionLimits, McpRunHandle } from "./execution.js";
 import type { McpSource, McpRun, McpRunFailure } from "./source.js";
 import { registerOwnedRunReader } from "./executionCapabilities.js";

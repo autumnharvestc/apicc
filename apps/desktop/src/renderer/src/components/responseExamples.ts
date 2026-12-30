@@ -1,7 +1,7 @@
-import type { ApiAsset, ComponentAsset, DebugResult, JsonValue, ResponseBinding } from "@apicc/core";
-import { JsonValueSchema } from "@apicc/core/schema";
-import { collectDocumentSecretRefIds, sanitizeDocumentText } from "@apicc/core/design/projection";
-import { isCredentialFieldName, MASKED_SECRET_PLACEHOLDER } from "@apicc/core/import/schema-mapping";
+import type { ApiAsset, ComponentAsset, DebugResult, JsonValue, ResponseBinding } from "@apitern/core";
+import { JsonValueSchema } from "@apitern/core/schema";
+import { collectDocumentSecretRefIds, sanitizeDocumentText } from "@apitern/core/design/projection";
+import { isCredentialFieldName, MASKED_SECRET_PLACEHOLDER } from "@apitern/core/import/schema-mapping";
 
 export interface ExampleTarget {
   subject: string;

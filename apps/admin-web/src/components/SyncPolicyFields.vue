@@ -8,7 +8,7 @@
  */
 import { useI18n } from 'vue-i18n';
 import { LockOutlined, RollbackOutlined } from '@ant-design/icons-vue';
-import { defaultSyncPolicyValues, SyncPolicyValuesSchema } from '@apicc/execution/contract';
+import { defaultSyncPolicyValues, SyncPolicyValuesSchema } from '@apitern/execution/contract';
 import type { SyncPolicyView, SyncPolicyField } from '../api/synchronization.js';
 const props = defineProps<{ view: SyncPolicyView; draft: Partial<Record<SyncPolicyField, string>>; reset: SyncPolicyField[]; editable: boolean; locked: boolean }>();
 const emit = defineEmits<{ edit: [key: SyncPolicyField, value: string]; inherit: [key: SyncPolicyField] }>();

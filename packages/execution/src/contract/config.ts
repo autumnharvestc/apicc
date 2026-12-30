@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RequestSettingsOverrideSchema } from "@apicc/core/schema";
+import { RequestSettingsOverrideSchema } from "@apitern/core/schema";
 import { StressRunConfigSchema } from "./stress.js";
 
 export const PositiveIntegerSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);

@@ -7,7 +7,7 @@ import { useEditorStore } from '../../../src/renderer/src/stores/editor.js';
 import { saveNewRequestCase, sentSource } from '../../../src/renderer/src/stores/requestCapture.js';
 import RequestCapture from '../../../src/renderer/src/components/RequestCapture.vue';
 import OnlineProjectUpdates from '../../../src/renderer/src/components/online/OnlineProjectUpdates.vue';
-import type { DebugResult } from '@apicc/core';
+import type { DebugResult } from '@apitern/core';
 
 describe('Request capture', () => {
   it('writes only the new case using a different sent version and keeps unsaved edits and existing cases', async () => {

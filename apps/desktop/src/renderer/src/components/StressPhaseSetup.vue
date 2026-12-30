@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { StressPlan } from "@apicc/core";
-import { StressPlanSchema, StressKeyFlowSchema } from "@apicc/core/schema";
+import type { StressPlan } from "@apitern/core";
+import { StressPlanSchema, StressKeyFlowSchema } from "@apitern/core/schema";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
 import {
   actionLabel,

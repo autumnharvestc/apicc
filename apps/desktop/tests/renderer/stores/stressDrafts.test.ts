@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { StressPlanSchema } from "@apicc/core/schema";
-import type { SavedStressPlan } from "@apicc/core";
+import { StressPlanSchema } from "@apitern/core/schema";
+import type { SavedStressPlan } from "@apitern/core";
 import { createStressStore } from "../../../src/renderer/src/stores/stress.js";
 import { contractAssetFixture } from "../helpers/contract-assets.js";
 

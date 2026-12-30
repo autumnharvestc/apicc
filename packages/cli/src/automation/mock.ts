@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { compileProjectMock, redactAiText } from "@apicc/core";
+import { compileProjectMock, redactAiText } from "@apitern/core";
 import { z } from "zod";
 import type { McpSource } from "../mcp/source.js";
 import type { Operation, OperationContext } from "./operations.js";

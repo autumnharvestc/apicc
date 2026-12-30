@@ -1,4 +1,4 @@
-import { MIN_FAULT_REPORT_BYTES, StressReservationSchema, type StressReservation, type AgentConfig, type DispatchKind } from "@apicc/execution/contract";
+import { MIN_FAULT_REPORT_BYTES, StressReservationSchema, type StressReservation, type AgentConfig, type DispatchKind } from "@apitern/execution/contract";
 import { rejectPreparation } from "./invocationContext.js";
 
 interface Reservation { inputBytes: number; resultBytes: number; kind?: DispatchKind; stress?: StressReservation }

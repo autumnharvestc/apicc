@@ -63,7 +63,7 @@ test('portable CLI rejects missing, incorrect or mislabeled third-party terms',t
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const relative='node_modules/commander', folder=join(root,relative);
   mkdirSync(folder,{recursive:true});
-  const pkg={name:'@apicc/cli',version:'0.1.1-alpha',license:'MIT',main:'index.js'};
+  const pkg={name:'@apitern/cli',version:'0.1.1-alpha',license:'MIT',main:'index.js'};
   const lib=new URL('../../packages/cli/node_modules/commander/',import.meta.url);
   const manifest=JSON.parse(readFileSync(new URL('package.json',lib),'utf8'));
   for (const file of ['NOTICE','LICENSE']) copyFileSync(new URL('../../'+file,import.meta.url),join(root,file));

@@ -1,4 +1,4 @@
-import type { Assertion } from "@apicc/core";
+import type { Assertion } from "@apitern/core";
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);

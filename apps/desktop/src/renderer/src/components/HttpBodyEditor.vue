@@ -5,7 +5,7 @@ const sections = new WeakMap<object,boolean>();
 import { computed, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RadioGroup as ARadioGroup, RadioButton as ARadioButton } from "ant-design-vue";
-import type { ApiRequest, ModelAsset, SchemaNode } from "@apicc/core";
+import type { ApiRequest, ModelAsset, SchemaNode } from "@apitern/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import { bodyKinds, editBodyKind, reviewBodyDrafts, selectGraphqlOperation } from "../lib/requestBody.js";
 import TextBodyFeedback from "./TextBodyFeedback.vue";

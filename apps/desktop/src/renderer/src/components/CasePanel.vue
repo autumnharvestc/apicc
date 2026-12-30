@@ -3,7 +3,7 @@ import RevisionLink from "./RevisionLink.vue";
 type SavedOverride = {
   request?:TestCase["requestOverride"]; settings?:TestCase["requestSettingsOverride"];
   parameters:TestCase["parameters"]; raw:string; error:string;
-  fields:import("@apicc/core").DebugFieldState[]; values:Record<string,string>;
+  fields:import("@apitern/core").DebugFieldState[]; values:Record<string,string>;
 };
 
 </script>
@@ -18,9 +18,9 @@ import { Modal as AModal, Button as AButton, Input as AInput, Select as ASelect,
 import { DashboardOutlined, EllipsisOutlined, PlayCircleOutlined, PlusOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
 import { evidenceRange, evidenceRowKey } from "../execution/evidenceRows.js";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
-import type { DatasetAsset, TestCase } from "@apicc/core";
+import type { DatasetAsset, TestCase } from "@apitern/core";
 import ContractTestPlan from "./ContractTestPlan.vue";
-import { ApiRequestSchema, hasValidCaseBindings } from "@apicc/core/schema";
+import { ApiRequestSchema, hasValidCaseBindings } from "@apitern/core/schema";
 import type { useCasesStore } from "../stores/cases.js";
 import type { CaseIdentity } from "../stores/cases.js";
 import { isPersistedCase, type useDebugStore } from "../stores/debug.js";

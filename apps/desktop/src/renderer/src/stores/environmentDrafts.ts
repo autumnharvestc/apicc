@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { useEnvsStore } from "./envs.js";
-import type { KeyValuePair } from "@apicc/core";
+import type { KeyValuePair } from "@apitern/core";
 import type { ProjectGlobalSettings } from "../../../shared/types.js";
 import type { WorkspaceRefreshResult } from "../../../shared/types.js";
 import { diskProject, sameDiskValue, type DiskDraftConflict } from "./diskDrafts.js";

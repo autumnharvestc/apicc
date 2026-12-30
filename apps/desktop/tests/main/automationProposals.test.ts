@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { describe, it, expect } from "vitest";
-import { aiPersonalProjectKey, createProjectSnapshot, fileStorage } from "@apicc/core";
-import { projectProposals, projectChangeDelta } from "@apicc/execution/host";
+import { aiPersonalProjectKey, createProjectSnapshot, fileStorage } from "@apitern/core";
+import { projectProposals, projectChangeDelta } from "@apitern/execution/host";
 import { createSession } from "../../src/main/session.js";
 import { automationProposal } from "../../src/main/automationProposals.js";
 import { IDS, makeTempRoot, makeWorkspace, persistWorkspace, projectOne } from "./helpers/contract-assets.js";

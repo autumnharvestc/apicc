@@ -5,8 +5,8 @@ import { join, resolve, toNamespacedPath } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { compileStressPlan, createProjectSnapshot, decodeContractProjectFiles, encodeContractProjectFiles,
-  type ContractProject, type SavedStressPlan } from "@apicc/core";
-import { loadSyncState } from "@apicc/core/sync";
+  type ContractProject, type SavedStressPlan } from "@apitern/core";
+import { loadSyncState } from "@apitern/core/sync";
 import { AssetDeltaSchema } from "../contract/assets.js";
 
 const hash = (input:unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");

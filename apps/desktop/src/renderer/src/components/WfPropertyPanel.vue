@@ -12,7 +12,7 @@ import {
 import { DeleteOutlined, NodeIndexOutlined } from "@ant-design/icons-vue";
 import type { WfEdgeData, WfNodeData, WfNodePatch } from "../wf/wfCanvas.js";
 import { findBindPath, type BindOption } from "../wf/wfBindings.js";
-import type { Workflow, WorkflowV2 } from "@apicc/core";
+import type { Workflow, WorkflowV2 } from "@apitern/core";
 import WfControlFields from "./WfControlFields.vue";
 
 /**

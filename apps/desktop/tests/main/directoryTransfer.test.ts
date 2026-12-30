@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApiAsset, ContractFolder } from "@apicc/core";
+import type { ApiAsset, ContractFolder } from "@apitern/core";
 import { applyDirectoryChange, duplicateAsset, type DirectoryChange } from "../../src/shared/directoryChange.js";
 import { transferDependencies } from "../../src/shared/directoryTransfer.js";
 import { IDS, makeApi, makeWorkspace, projectOne, projectTwo, uuid } from "./helpers/contract-assets.js";

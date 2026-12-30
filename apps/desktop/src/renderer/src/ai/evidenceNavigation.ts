@@ -1,4 +1,4 @@
-import type { AiEvidence, CaseOutcome, EvidenceIdentity } from '@apicc/core';
+import type { AiEvidence, CaseOutcome, EvidenceIdentity } from '@apitern/core';
 
 function canonical(value: unknown): unknown {
   return Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object'

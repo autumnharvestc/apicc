@@ -1,6 +1,6 @@
 import { evidenceStop } from "./evidenceStop.js";
 import { reactive } from "vue";
-import type { DatasetAsset, EvidenceIdentity, SuiteAsset, SuiteRunOverrides } from "@apicc/core";
+import type { DatasetAsset, EvidenceIdentity, SuiteAsset, SuiteRunOverrides } from "@apitern/core";
 import type { ApiccApi, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { AssertionOperatorDTO, EvidenceDraftGuard, EvidenceInvocation, LocalSuitePreview, SuiteInvocation, SuiteOutput, TestingAssets } from "../../../shared/testing.js";

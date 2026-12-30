@@ -4,9 +4,9 @@ import { createServer, type ServerResponse } from 'node:http';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { encodeContractProjectFiles, type ContractProject } from '@apicc/core';
-import { defaultAgentConfig, runtimeCompatibilityIdForRuntime } from '@apicc/execution/contract';
-import { readBuildIdentity } from '@apicc/execution/buildIdentity';
+import { encodeContractProjectFiles, type ContractProject } from '@apitern/core';
+import { defaultAgentConfig, runtimeCompatibilityIdForRuntime } from '@apitern/execution/contract';
+import { readBuildIdentity } from '@apitern/execution/buildIdentity';
 import { serverFixture, freePort, until, command, repo } from '../server-fixture.js';
 import { semanticProject, semanticIds, semanticTarget } from '../runtime-semantics.mjs';
 

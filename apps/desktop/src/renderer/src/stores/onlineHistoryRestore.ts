@@ -1,6 +1,6 @@
-import type { DebugFieldState, DebugResult } from "@apicc/core";
-import { ApiRequestSchema } from "@apicc/core/schema";
-import { safeAiValue } from "@apicc/core/ai/contract-view";
+import type { DebugFieldState, DebugResult } from "@apitern/core";
+import { ApiRequestSchema } from "@apitern/core/schema";
+import { safeAiValue } from "@apitern/core/ai/contract-view";
 import type { ApiLocator } from "../../../shared/locations.js";
 import { apiLocatorKey } from "../wf/wfBindings.js";
 import type { RequestSource } from "./requestCapture.js";

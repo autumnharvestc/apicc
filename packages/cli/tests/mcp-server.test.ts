@@ -15,7 +15,7 @@ import {
   renderContractMarkdown,
   type Workspace,
   type SecretStore,
-} from "@apicc/core";
+} from "@apitern/core";
 import { createMcpServer, createScopedMcpServer } from "../src/mcp/server.js";
 import { createMcpSource } from "../src/mcp/source.js";
 import { onlineFixture } from "./mcp-online.fixture.js";
@@ -175,7 +175,11 @@ describe("只读工具（list-apis / get-api-design）", () => {
   });
   it("legacy synchronous wrapper exposes the new read tools without registering execution", async () => {
     const { mcp, client } = await connectClient(rootA, { log: () => {} });
-    try { expect(mcp).not.toHaveProperty("then"); expect((await client.listTools()).tools.map(tool => tool.name)).toContain("list-assets"); }
+    try {
+      expect(client.getServerVersion()?.name).toBe("apitern");
+      expect(mcp).not.toHaveProperty("then");
+      expect((await client.listTools()).tools.map(tool => tool.name)).toContain("list-assets");
+    }
     finally { await client.close(); }
   });
   it("legacy list-apis returns an explicit page envelope when limit is selected", async () => {
@@ -553,7 +557,7 @@ describe("安全边界与日志通道", () => {
   });
 });
 
-describe("apicc mcp 命令注册", () => {
+describe("apitern mcp 命令注册", () => {
   it("handshakes and calls the built CLI over real SDK stdio with protocol-only stdout and safe stderr", async () => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), "apicc-mcp-stdio-source-")); tempRoots.push(fixtureRoot);
     const home = mkdtempSync(join(tmpdir(), "apicc-mcp-stdio-home-")); tempRoots.push(home);
@@ -574,6 +578,7 @@ describe("apicc mcp 命令注册", () => {
     const client = new Client({ name: "real-stdio-evidence", version: "1" }); const errors: string[] = []; client.onerror = error => errors.push(error.message);
     try {
       await client.connect(transport);
+      expect(client.getServerVersion()?.name).toBe("apitern");
       const tools = await client.listTools(); expect(tools.tools.map(tool => tool.name)).toContain("get-report"); expect(tools.tools.map(tool => tool.name)).not.toContain("run-case");
       const result = await client.callTool({ name: "list-apis", arguments: {} }); expect(result.isError).toBeFalsy(); expect(textOf(result as never)).toContain("visible=yes");
       const design = await client.callTool({ name: "get-api-design", arguments: { apiPath: OK_PATH } }); expect(design.isError).toBeFalsy(); expect(textOf(design as never)).toContain("Contract ID:");

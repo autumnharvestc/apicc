@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {join} from "node:path";
 import {mkdirSync,writeFileSync,readFileSync,existsSync} from "node:fs";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {runCli} from "../src/main.js";
 import {localCaseExecutionFixture} from "./mcp-execution.fixture.js";
 

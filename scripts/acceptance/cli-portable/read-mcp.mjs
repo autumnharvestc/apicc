@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { cliTransport, createPlatform, mcpTransport } from '@apicc/platform-sdk';
+import { cliTransport, createPlatform, mcpTransport } from '@apitern/platform-sdk';
 import { inspectSelection } from './read-selection.mjs';
 import { verifyCatalog, verifyCapabilities } from './read-guards.mjs';
 import { operations } from './dist/automation/registry.js';

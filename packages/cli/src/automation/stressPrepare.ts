@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { compileStressPlan, createUserPluginHost, getEffectiveCaseRequest, normalizeStressOrigin,
-  resolveExecutionEnvironment, StressPlanSchema, type StressPlan, type StressProgress } from "@apicc/core";
-import { resolveStressExecutionConfig, validStressTrial } from "@apicc/execution/contract";
+  resolveExecutionEnvironment, StressPlanSchema, type StressPlan, type StressProgress } from "@apitern/core";
+import { resolveStressExecutionConfig, validStressTrial } from "@apitern/execution/contract";
 import { executionCapabilityFor } from "../mcp/executionCapabilities.js";
 import { prepareCliStressPlan } from "../stressPlanCommand.js";
 import type { OperationContext } from "./operations.js";

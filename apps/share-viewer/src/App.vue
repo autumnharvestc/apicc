@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, reactive, onMounted, onBeforeUnmount, nextTick, watchEffect } from 'vue';
-import type { PublicArtifactDto } from '@apicc/core/collaboration/shared';
-import { publicSections, renderPublicArtifactHtml, type PublicLanguage } from '@apicc/core/collaboration/presentation';
+import type { PublicArtifactDto } from '@apitern/core/collaboration/shared';
+import { publicSections, renderPublicArtifactHtml, type PublicLanguage } from '@apitern/core/collaboration/presentation';
 import { readFragment, sectionFragment } from './fragment.js';
 import { readPublic, type ReadResult } from './client.js';
 import brandIcon from '../../brand/icon-64.png?inline';

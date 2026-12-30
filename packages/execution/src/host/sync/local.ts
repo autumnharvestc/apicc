@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createProjectSnapshot, type ContractProject } from "@apicc/core";
+import { createProjectSnapshot, type ContractProject } from "@apitern/core";
 import {
   buildSyncCandidate, buildSyncRollback, canonical, commitWritePlan, decodeContractWorkspace, defaultSyncPolicyValues,
   defaultSyncStorageLimits, encodeSyncContent, encodeSyncProject, encodeSyncState, hash, loadSyncState, normalizeSyncSource,
@@ -7,7 +7,7 @@ import {
   SyncDecisionsSchema, SyncHistoryEntrySchema, SyncPolicyValuesSchema, SyncReceiptSchema, SyncSourceSchema, SyncStampSchema,
   type StoredSyncCandidate, type SyncCandidateView, type SyncContentRef, type SyncHistoryEntry, type SyncPlanInput,
   type SyncReceipt, type SyncResolvedPlan, type SyncSourceState, type SyncStamp, type SyncWorkspaceState,
-} from "@apicc/core/sync";
+} from "@apitern/core/sync";
 import { createSourceHost, type SourceCacheEntry, type SourceContentCache, type SourceValidatedContent } from "../../source-host/index.js";
 import type { SessionView } from "./contracts.js";
 import { resolveWorkspaceDirectory } from "./workspaceDirectory.js";

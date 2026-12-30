@@ -1,7 +1,7 @@
-import type { ApiAsset, ApiTestCase, ComponentAsset, ModelAsset } from "@apicc/core";
+import type { ApiAsset, ApiTestCase, ComponentAsset, ModelAsset } from "@apitern/core";
 import type { ApiccApi, ApiDetail, ApiSaveResult, CaseDraftSaveResult, ContainerDetail, ContainerSaveResult, CreateComponentInput, CreateModelInput, NodeCreateInput, NodeCreatedDTO, OpenResult } from "../../src/shared/types.js";
 import type { ApiLocator, CaseLocator, CollectionLocator, FolderLocator, GroupLocator, ProjectLocator, WorkflowLocator } from "../../src/shared/locations.js";
-import type { Environment, Workflow } from "@apicc/core";
+import type { Environment, Workflow } from "@apitern/core";
 import type { IpcResultMap } from "../../src/shared/ipc-contract.js";
 import type { CredentialMutationResult, CredentialStatusResult } from "../../src/shared/credentials.js";
 import { IpcChannel } from "../../src/shared/channels.js";

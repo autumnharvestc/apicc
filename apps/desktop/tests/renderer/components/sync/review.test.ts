@@ -4,7 +4,7 @@ import { readableReason } from '../../../../src/renderer/src/components/sync/pre
 import { mountSyncPanel, id, candidateView, localScope, onlineScope, receipt, source } from './fixtures.js';
 import type { SynchronizationInput } from '../../../../src/shared/synchronization.js';
 import type { ApiccApi } from '../../../../src/shared/types.js';
-import { SyncHistoryEntrySchema } from '@apicc/core/sync/shared';
+import { SyncHistoryEntrySchema } from '@apitern/core/sync/shared';
 
 it.each(['zh-CN','en'])('S07 explains protected references in %s without leaking wrapped control errors', locale => {
   const reason = (code: string) => readableReason(code, key => key, () => false, locale);

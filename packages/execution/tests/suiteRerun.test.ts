@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPluginRegistry, createProjectSnapshot } from "@apicc/core";
+import { createPluginRegistry, createProjectSnapshot } from "@apitern/core";
 import { createContractExecutionProject, contractExecutionIds as ids } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { builtinAssertOperators } from "../../core/src/assert/operators.js";
 import { TaskTargetSchema } from "../src/contract/task.js";

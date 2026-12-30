@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from "vitest";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { nextTick, reactive } from "vue";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import { projectedPeak, type Schedule } from "../../../src/renderer/src/execution/scenarioLoad.js";
 import { stressV2Report } from "../../helpers/stressV2.js";

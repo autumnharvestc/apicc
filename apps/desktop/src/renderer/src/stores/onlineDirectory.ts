@@ -2,8 +2,8 @@ import { duplicateAsset,detachedCopy } from "../../../shared/directoryChange.js"
 import { addressError } from "../lib/requestAddress.js";
 import { assetBodyRevision, hasAlternateBody, carryRequestBodyDrafts } from "../lib/requestBody.js";
 import { computed, reactive, ref, shallowReactive, shallowRef, watch, type ComputedRef } from "vue";
-import type { ApiRequest, ContractProject, ResponseBinding } from "@apicc/core";
-import { isDefaultCollectionId } from "@apicc/core/schema";
+import type { ApiRequest, ContractProject, ResponseBinding } from "@apitern/core";
+import { isDefaultCollectionId } from "@apitern/core/schema";
 import { z } from "zod";
 import { OnlineDirectoryNodeTargetSchema, OnlineDirectoryWriteSchema, OnlineExecutionContextSchema } from "../../../shared/online/execution.js";
 import type { OnlineDirectoryChange, OnlineDirectoryTarget, OnlineDirectoryWrite, OnlineExecutionContext } from "../../../shared/online/execution.js";
@@ -18,11 +18,11 @@ function deleteRevision(buffer: OnlineEditorBuffer) {
 }
 
 type Draft = ProtocolDraftOwner & {
-  copy?: import("@apicc/core").ApiAsset;
+  copy?: import("@apitern/core").ApiAsset;
   copySourceId?:string;
   copyFromDraft?:boolean;
   includeCopiedCases?:boolean;
-  parameters?: Record<string,string>; settings?: import("@apicc/core").RequestSettingsOverride;
+  parameters?: Record<string,string>; settings?: import("@apitern/core").RequestSettingsOverride;
   id: string; name: string; request: ApiRequest; responses: ResponseBinding[]; expectedVersion: string; expectedContractProjectId: string | null;
   initialProjectId: string; caseId: string; defaultNonce: string; target: OnlineDirectoryTarget | null;
   pending: OnlineDirectoryWrite | null; busy: boolean; error: string; needsTarget: boolean;
@@ -138,7 +138,7 @@ export function useOnlineDirectory(online: ReturnType<typeof createOnlineStore>,
     return matches.length > 1 ? null : { kind: "project-default", expectedCollectionId: matches[0]?.id ?? null };
   }
 
-  function start(action: string, node: OnlineTreeNodeDTO, copy?:import("@apicc/core").ApiAsset,copySourceId?:string,includeCopiedCases=false,copyFromDraft=false) {
+  function start(action: string, node: OnlineTreeNodeDTO, copy?:import("@apitern/core").ApiAsset,copySourceId?:string,includeCopiedCases=false,copyFromDraft=false) {
     const view = online.execution.view;
     if (!writable.value || !context.value || !view || !key.value) return;
     if (pendingStructure.has(key.value) || writingStructure.has(key.value)) { error.value = "unknown"; return; }

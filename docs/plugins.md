@@ -1,6 +1,6 @@
-# apicc 本机插件 SDK V1 与作者指南
+# ApiTern 本机插件 SDK V1 与作者指南
 
-SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 包版本是 0.1.1-alpha，API 主版本是 1，当前宿主产品版本为 0.1.1-alpha。插件自己的 version 与 `engines.apicc` 分别声明插件版本及宿主兼容范围；不要把 API 主版本、SDK 包版本和产品版本混为一个数字。
+SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 包版本是 0.1.1-alpha，API 主版本是 1，当前宿主产品版本为 0.1.1-alpha。插件自己的 version 与 `engines.apitern` 分别声明插件版本及宿主兼容范围；不要把 API 主版本、SDK 包版本和产品版本混为一个数字。
 
 既有内置脚本引擎、存储及其试验入口继续存在，但不属于外部 SDK V1。没有插件时本地核心功能照常工作。没有在线市场、自动安装或热重载。
 
@@ -16,24 +16,24 @@ SDK V1 开放 protocol、auth、assert、importer、reporter 五类贡献。SDK 
 
 报告器通过 `supports` 明确声明支持的 `collection`、`workflow` 和 `suite`。旧插件省略该字段时沿用集合与工作流。压测还需注册 `stress.render`，并用 `stress.versions` 区分单目标 1 与计划 2，用 `stress.evidence` 选择 `none` 或仅样本计数 `summary`。宿主会在业务发送前拒绝未声明的组合。压测视图只投影计数、完整性、工作进程、统计精度和指标，缺失维度保留为空，不向回调提供请求正文、脚本或计划输入。
 
-作者可将解析后的 `staticManifest`、目标 `hostVersion` 和 `config` 一起传入 `checkPluginContract`，自检会在注册前核对清单与兼容范围。HTTP 导入器可从 `@apicc/plugin-sdk/importer` 引入 `createHttpImportProject` 构造草稿项目，诊断位置沿用作者的输入行。详见[完整示例](../examples/plugin-sdk-v1/README.md)。
+作者可将解析后的 `staticManifest`、目标 `hostVersion` 和 `config` 一起传入 `checkPluginContract`，自检会在注册前核对清单与兼容范围。HTTP 导入器可从 `@apitern/plugin-sdk/importer` 引入 `createHttpImportProject` 构造草稿项目，诊断位置沿用作者的输入行。详见[完整示例](../examples/plugin-sdk-v1/README.md)。
 
 ## 生成和构建作者工程
 
 ```powershell
-apicc create-plugin apicc-plugin-demo --dir C:/your/author-projects
+apitern create-plugin apitern-plugin-demo --dir C:/your/author-projects
 ```
 
-命名建议使用 apicc-plugin- 前缀，省略只警告。生成器保留包名原输入，以完整小写包名派生 `local.<包名>` 命名空间；不能构成合法 V1 命名空间的名字在写入前拒绝，不剥除字符以免撞名。目标目录存在时拒绝，不覆盖已有文件。
+命名建议使用 apitern-plugin- 前缀，省略只警告。生成器保留包名原输入，以完整小写包名派生 `local.<包名>` 命名空间；不能构成合法 V1 命名空间的名字在写入前拒绝，不剥除字符以免撞名。目标目录存在时拒绝，不覆盖已有文件。
 
-生成物包括 package.json、静态 apicc-plugin.json、src/index.ts、作者契约测试、tsconfig 和 README。以 apicc-plugin-demo 为例，贡献 ID 为 `local.apicc-plugin-demo/assert.has-field` 与 `local.apicc-plugin-demo/reporter.text`。单一生成元数据输出静态清单及模块 manifest；修改声明后保持二者一致。生成入口固定为 dist/index.js，不经 JSON import 改变 rootDir 或输出结构。
+生成物包括 package.json、静态 apitern-plugin.json、src/index.ts、作者契约测试、tsconfig 和 README。以 apitern-plugin-demo 为例，贡献 ID 为 `local.apitern-plugin-demo/assert.has-field` 与 `local.apitern-plugin-demo/reporter.text`。单一生成元数据输出静态清单及模块 manifest；修改声明后保持二者一致。生成入口固定为 dist/index.js，不经 JSON import 改变 rootDir 或输出结构。
 
-首版 SDK 使用本地 pack。在 apicc 仓库先执行：
+首版 SDK 使用本地 pack。在 ApiTern 仓库先执行：
 
 ```powershell
 pnpm -C packages/plugin-sdk build
 pnpm -C packages/plugin-sdk pack --pack-destination ../../local/plugin-sdk
-$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apicc-plugin-sdk-0.1.1-alpha.tgz).Path
+$sdk = (Resolve-Path -LiteralPath ./local/plugin-sdk/apitern-plugin-sdk-0.1.1-alpha.tgz).Path
 ```
 
 然后在作者目录安装该实际 tarball 的绝对路径：
@@ -47,25 +47,25 @@ pnpm test
 
 SDK 的 peer 版本为 `^0.1.0 || =0.1.1-alpha`，本地作者 dev 依赖指向上述配套 tarball。构建工具沿用 TypeScript 5.9.2、Vitest 4.1.11、@types/node 26.4.0，Node >=22.19.0。本流程不执行 npm 发布。完整作者例子位于 `examples/plugin-sdk-v1`；源码只从 SDK 导入公开类型，不依赖 Core。
 
-作者测试使用 `@apicc/plugin-sdk/testing` 的 checkPluginContract 实际执行 setup 并校验清单/注册对应，再实际调用断言。helper 不会代作者执行有副作用的 protocol/reporter；作者需自行验证回调行为。示例文本 reporter 读取 ReportView.rows，分别展示可选 logical/requestFacts；逻辑恢复通过不代表原执行行零失败。输入只来自本次运行已有 evidence 投影策略，V1 不提供新增凭据访问或输出净化算法。
+作者测试使用 `@apitern/plugin-sdk/testing` 的 checkPluginContract 实际执行 setup 并校验清单/注册对应，再实际调用断言。helper 不会代作者执行有副作用的 protocol/reporter；作者需自行验证回调行为。示例文本 reporter 读取 ReportView.rows，分别展示可选 logical/requestFacts；逻辑恢复通过不代表原执行行零失败。输入只来自本次运行已有 evidence 投影策略，V1 不提供新增凭据访问或输出净化算法。
 
 ## 静态清单与用户登记
 
-包根目录必须有 apicc-plugin.json，package exports 暴露 `./apicc-plugin.json`，files 包含清单与 dist。结构示例：
+包根目录必须有 apitern-plugin.json，package exports 暴露 `./apitern-plugin.json`，files 包含清单与 dist。结构示例：
 
 ```json
 {
   "manifestVersion": 1,
-  "id": "local.apicc-plugin-demo",
-  "name": "apicc-plugin-demo",
+  "id": "local.apitern-plugin-demo",
+  "name": "apitern-plugin-demo",
   "version": "0.1.0",
   "apiVersion": 1,
-  "engines": { "apicc": ">=0.1.0 <0.2.0 || =0.1.1-alpha" },
+  "engines": { "apitern": ">=0.1.0 <0.2.0 || =0.1.1-alpha" },
   "entry": "./dist/index.js",
   "capabilities": ["assert", "reporter"],
   "contributions": [
-    { "kind": "assert", "id": "local.apicc-plugin-demo/assert.has-field" },
-    { "kind": "reporter", "id": "local.apicc-plugin-demo/reporter.text" }
+    { "kind": "assert", "id": "local.apitern-plugin-demo/assert.has-field" },
+    { "kind": "reporter", "id": "local.apitern-plugin-demo/reporter.text" }
   ]
 }
 ```
@@ -74,11 +74,15 @@ SDK 的 peer 版本为 `^0.1.0 || =0.1.1-alpha`，本地作者 dev 依赖指向�
 
 ```json
 {
-  "plugins": [{ "source": "C:/your/author-projects/apicc-plugin-demo", "config": {} }]
+  "plugins": [{ "source": "C:/your/author-projects/apitern-plugin-demo", "config": {} }]
 }
 ```
 
-source 支持已安装包名、本地包根目录或 apicc-plugin.json 文件；相对路径以用户清单所在目录（通常 ~/.apicc）为基准，绝对路径按原位置使用。旧字符串登记也可指向 V1 包。只登记 dist 目录而该处没有清单会被拒绝。
+source 支持已安装包名、本地包根目录或 apitern-plugin.json 文件；相对路径以用户清单所在目录（通常 ~/.apicc）为基准，绝对路径按原位置使用。旧字符串登记也可指向 V1 包。只登记 dist 目录而该处没有清单会被拒绝。
+
+已经登记的 V1 插件可保留原包名、插件 ID、`apicc-plugin.json` 和 `engines.apicc`。新插件使用 `apitern-plugin.json` 与 `engines.apitern`。同一插件只保留一个清单文件，如需两个导出名，应让它们指向同一个文件。两个引擎字段同时出现时须完全相同。清单冲突、版本不兼容或占用 `apitern.*`、`apicc.*` 保留命名空间时，宿主在执行插件模块前拒绝加载。仅改包名不会授予信任或迁移贡献 ID。
+
+保持包名和 ID 可以保留现有绑定。已编译的旧插件若仍导入原作用域下的 SDK，需要保留原有本地依赖。迁移源码后用新 SDK 重新构建并运行契约测试。使用 `apitern plugins list --json` 核对来源、已加载和已停用列表。临时排除个人插件可用 `apitern --no-plugins plugins list`。
 
 config 只放 configSchema.fields 声明的非敏感 string/number/boolean/enum 参数；未声明 schema 只接受空对象，未知字段或类型不符拒绝。不要把口令、token 或私钥存入 config，凭据使用宿主已有凭据入口。停用单项可用 `{ "source": "...", "enabled": false }`。
 
@@ -97,8 +101,8 @@ config 只放 configSchema.fields 声明的非敏感 string/number/boolean/enum 
 使用上述配置前要把贡献 ID 替换成实际安装的标识。生成器的基础模板只含断言与报告器，仓库完整示例另含 `protocol.managed`、`auth.standard` 等扩展。未显式绑定时保留内置实现。
 
 ```bash
-apicc plugins list
-apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apicc-plugin-demo/reporter.text
+apitern plugins list
+apitern run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env dev --reporters local.apitern-plugin-demo/reporter.text
 ```
 
 ## 桌面导出已保存的报告
@@ -131,14 +135,14 @@ apicc run groups/<groupId>/projects/<projectId>/collections/<collectionId> --env
 CLI 使用独立的 `market` 子命令。线上操作传成员配置和线上项目 ID，本地操作传工作区路径和该工作区的项目 UUID。下面的标识和摘要需替换为实际值。
 
 ```sh
-apicc market list --profile team --project-id 33 --search orders
-apicc market install <digest> --profile team --project-id 33
-apicc market list --workspace ./project --project-id <uuid>
-apicc market export <digest> --file ./orders.json --workspace ./project --project-id <uuid>
-apicc market install <digest> --file ./orders.json --workspace ./project --project-id <uuid>
-apicc market upgrade <new-digest> --workspace ./project --project-id <uuid>
-apicc market rollback <previous-digest> --workspace ./project --project-id <uuid>
-apicc market uninstall <digest> --workspace ./project --project-id <uuid>
+apitern market list --profile team --project-id 33 --search orders
+apitern market install <digest> --profile team --project-id 33
+apitern market list --workspace ./project --project-id <uuid>
+apitern market export <digest> --file ./orders.json --workspace ./project --project-id <uuid>
+apitern market install <digest> --file ./orders.json --workspace ./project --project-id <uuid>
+apitern market upgrade <new-digest> --workspace ./project --project-id <uuid>
+apitern market rollback <previous-digest> --workspace ./project --project-id <uuid>
+apitern market uninstall <digest> --workspace ./project --project-id <uuid>
 ```
 
 离线导入要和本机个人身份曾经同步的批准内容逐字节相同。同一摘要有多个来源时，可按列表返回的 `--issuer` 选择授权来源。委托身份单独保存安装记录，不能为个人或其他委托安装协议。项目文件不能触发自动安装。在线本机在准备和确认启动时分别核对有效版本与项目许可，代理在准备和收到启动许可后按当前作业再次核对节点部署。撤回不改变运行中的任务或已保存的项目定义。与平台断开的离线副本，需在原在线项目重新同步后才能得知撤回。

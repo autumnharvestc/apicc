@@ -1,7 +1,7 @@
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {expect,it} from "vitest";
-import {createDefaultRegistry} from "@apicc/core";
+import {createDefaultRegistry} from "@apitern/core";
 import {conclusion} from "../src/automation/runCommands.js";
 import {reservations} from "../src/automation/reservations.js";
 import {scopeFailure} from "../src/automation/scope.js";
@@ -21,7 +21,7 @@ it("reports runtime mismatches before dispatch without disclosing host details",
   for (const error of ["runtime-mismatch","runtime-mismatch: Node 24; V8 14; PRIVATE_TEST_TEXT"]) {
     const problem=scopeFailure(error);
     expect(problem?.code).toBe("runtime-mismatch");
-    expect(problem?.message).toContain("apicc doctor");
+    expect(problem?.message).toContain("apitern doctor");
     expect(problem?.message).not.toContain("PRIVATE_TEST_TEXT");
   }
   expect(scopeFailure("other-runtime-mismatch")).toBeUndefined();

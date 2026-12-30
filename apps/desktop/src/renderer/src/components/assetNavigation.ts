@@ -1,5 +1,5 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type ComputedRef } from "vue";
-import type { ComponentAsset, ModelAsset } from "@apicc/core";
+import type { ComponentAsset, ModelAsset } from "@apitern/core";
 import type { ProjectAssetDrafts } from "../stores/assetDrafts.js";
 
 export type Asset = ModelAsset | ComponentAsset;

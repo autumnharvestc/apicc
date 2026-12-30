@@ -4,7 +4,7 @@ import { IpcChannel } from "../../../shared/channels.js";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { DesignPreviewResult } from "../../../shared/design.js";
 import type { useEditorStore } from "./editor.js";
-import type { DocumentScope } from "@apicc/core";
+import type { DocumentScope } from "@apitern/core";
 
 type Editor = ReturnType<typeof useEditorStore>;
 const exportErrorPrefix = `Error invoking remote method '${IpcChannel.DesignExport}': Error: `;

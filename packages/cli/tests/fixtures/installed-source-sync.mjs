@@ -9,10 +9,10 @@ import {createServer} from "node:https";
 import {tmpdir} from "node:os";
 import {isAbsolute,join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {prepareNetworkRun} from "@apicc/core";
-import {createSourceHost} from "@apicc/execution/source-host";
+import {prepareNetworkRun} from "@apitern/core";
+import {createPrivateSourceDirectory,createSourceHost} from "@apitern/execution/source-host";
 
-const entry=import.meta.resolve("@apicc/execution/source-host");
+const entry=import.meta.resolve("@apitern/execution/source-host");
 const {resolveOwnedProcessHelper,sourceToolEnvironment}=await import(new URL("./tools.js",entry));
 const win=process.platform==="win32";
 const gitPath=process.env.APICC_TEST_GIT??(win?"C:/Program Files/Git/cmd/git.exe":"/usr/bin/git");
@@ -74,13 +74,7 @@ try{
   });
   const host=createSourceHost({
     git:{tools:{gitPath},async createPrivateRead(){
-      const directory=readDirectory=await mkdtemp(join(root,"read-"));
-      if(win){
-        const windows=join(process.env.SystemRoot,"System32");
-        const sid=execFileSync(join(windows,"whoami.exe"),["/user","/fo","csv","/nh"],
-          {encoding:"utf8",windowsHide:true}).trim().split(",")[1].replaceAll('"',"");
-        execFileSync(join(windows,"icacls.exe"),[directory,"/inheritance:r","/grant:r","*"+sid+":(OI)(CI)F"],{windowsHide:true});
-      }
+      const directory=readDirectory=await createPrivateSourceDirectory(root);
       return {directory,collect:()=>rm(directory,{recursive:true,force:true}),retainUncollected:async()=>{retained=true;}};
     }},
     captureNetwork:async()=>({prepared,policyIdentity:"local-test",materialIdentity:"local-test",

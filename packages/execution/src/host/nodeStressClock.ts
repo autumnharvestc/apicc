@@ -1,5 +1,5 @@
 import { hrtime, platform } from "node:process";
-import type { StressClock, StressClockDomain } from "@apicc/core";
+import type { StressClock, StressClockDomain } from "@apitern/core";
 
 const nativeNow = hrtime.bigint.bind(hrtime);
 const dayNs = 86_400_000_000_000n;

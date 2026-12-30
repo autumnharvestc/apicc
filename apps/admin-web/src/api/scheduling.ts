@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { EntityIdSchema,ConfigVersionSchema, SchedulePolicyViewSchema,SchedulePolicyUpdateSchema,NotificationChannelPageSchema,NotificationChannelSchema,NotificationChannelCreateSchema,NotificationChannelUpdateSchema,SchedulerControlSchema,SchedulerControlUpdateSchema,ScheduleGrantOptionsSchema,ScheduleGrantsSchema,ScheduleGrantUpdateSchema,type NotificationChannel } from '@apicc/execution/contract';
+import { EntityIdSchema,ConfigVersionSchema, SchedulePolicyViewSchema,SchedulePolicyUpdateSchema,NotificationChannelPageSchema,NotificationChannelSchema,NotificationChannelCreateSchema,NotificationChannelUpdateSchema,SchedulerControlSchema,SchedulerControlUpdateSchema,ScheduleGrantOptionsSchema,ScheduleGrantsSchema,ScheduleGrantUpdateSchema,type NotificationChannel } from '@apitern/execution/contract';
 import type { AdminClient } from './client.js';
-export type { SchedulePolicyView } from '@apicc/execution/contract';
-export type { NotificationChannel } from '@apicc/execution/contract';
-export type { ScheduleGrantOptions } from '@apicc/execution/contract';
+export type { SchedulePolicyView } from '@apitern/execution/contract';
+export type { NotificationChannel } from '@apitern/execution/contract';
+export type { ScheduleGrantOptions } from '@apitern/execution/contract';
 const TestResultSchema=z.object({
   channelId:EntityIdSchema,version:ConfigVersionSchema,acknowledged:z.boolean(),
   reason:z.enum(['acknowledged','blocked','changed','rejected','unknown']),

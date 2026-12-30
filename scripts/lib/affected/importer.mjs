@@ -14,7 +14,7 @@ export function sdkImporterReview({root,base,changes,content}) {
     const bytes=readFileSync(join(root,lock)), json=readFileSync(join(root,manifest));
     if(hash(bytes)!==content[lock]||hash(json)!==content[manifest])return;
     const before=JSON.parse(readBase(manifest)), current=JSON.parse(json);
-    if(current.name!=='@apicc/plugin-sdk'||before.name!==current.name||before.dependencies!==undefined)return;
+    if(!['@apicc/plugin-sdk','@apitern/plugin-sdk'].includes(current.name)||before.name!==current.name||before.dependencies!==undefined)return;
     const keys=Object.keys(current.dependencies??{});
     if(keys.length!==1 || keys[0]!=='semver')return;
     const version=current.dependencies.semver;

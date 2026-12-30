@@ -1,5 +1,5 @@
-import type { StressPlan } from "@apicc/core";
-import { StressPlanSchema } from "@apicc/core/schema";
+import type { StressPlan } from "@apitern/core";
+import { StressPlanSchema } from "@apitern/core/schema";
 
 /** Keep the target, data, lifecycle and safety limits of the source plan. */
 export function toStressTrial(plan: StressPlan, indices?: readonly number[]): StressPlan {

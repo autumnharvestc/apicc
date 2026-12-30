@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { PluginManifestV1 } from "@apicc/plugin-sdk";
+import type { PluginManifestV1 } from "@apitern/plugin-sdk";
 
 // semver is an explicit runtime dependency. Its CJS package does not ship types.
 const semver = createRequire(import.meta.url)("semver") as {
@@ -27,11 +27,13 @@ export function checkRawCompatibility(input: unknown): void {
     if (unknown !== undefined) throw new PluginLoadError("unsupported_capability", `不支持插件能力 ${unknown}`, "compatibility", unknown, "protocol|auth|assert|importer|reporter");
   }
 }
-export function checkVersions(manifest: PluginManifestV1, hostVersion: string): void {
-  if (!semver.valid(manifest.version) || !semver.validRange(manifest.engines.apicc)) {
+export function checkVersions(manifest: PluginManifestV1, hostVersion: string): string {
+  const range = manifest.engines.apitern === undefined ? manifest.engines.apicc : manifest.engines.apitern;
+  if (!semver.valid(manifest.version) || !semver.validRange(range)) {
     throw new PluginLoadError("manifest_invalid", "插件版本或宿主兼容范围不是合法 SemVer", "compatibility");
   }
-  if (!semver.valid(hostVersion) || !semver.satisfies(hostVersion, manifest.engines.apicc)) {
-    throw new PluginLoadError("host_incompatible", `实际宿主版本 ${hostVersion} 不满足要求 ${manifest.engines.apicc}`, "compatibility", hostVersion, manifest.engines.apicc);
+  if (!semver.valid(hostVersion) || !semver.satisfies(hostVersion, range)) {
+    throw new PluginLoadError("host_incompatible", `实际宿主版本 ${hostVersion} 不满足要求 ${range}`, "compatibility", hostVersion, range);
   }
+  return range;
 }

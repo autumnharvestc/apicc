@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
-import {ExecutionHttpError} from "@apicc/execution/client";
-import {defaultAgentConfig} from "@apicc/execution/contract";
+import {ExecutionHttpError} from "@apitern/execution/client";
+import {defaultAgentConfig} from "@apitern/execution/contract";
 import {registerAtStartup,RegistrationFailure} from "../src/registration.js";
 
 const config={...defaultAgentConfig,reconnectMinMs:1,reconnectMaxMs:2,reconnectJitterRatio:0,transferMaxAttemptsPerCycle:3};

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { memberPublicationPath, type CollaborationPublication } from '@apicc/execution/client/collaboration';
+import { memberPublicationPath, type CollaborationPublication } from '@apitern/execution/client/collaboration';
 import { setAdminLocale } from '../i18n/index.js';
 import type { CollaborationApi } from '../api/collaboration.js';
 import PublicationOrigin from '../components/PublicationOrigin.vue';

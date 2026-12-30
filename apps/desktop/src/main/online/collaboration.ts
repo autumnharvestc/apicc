@@ -1,11 +1,11 @@
-import { createDebugHistoryOwnerKey, workflowToRunResult, type DebugHistoryReadResult, type RunResult } from '@apicc/core';
+import { createDebugHistoryOwnerKey, workflowToRunResult, type DebugHistoryReadResult, type RunResult } from '@apitern/core';
 import { realpathSync, lstatSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { createSession } from '../session.js';
 import type { OnlineSession } from './session.js';
-import { projectPublication, type PublicArtifactDto } from '@apicc/core/collaboration';
+import { projectPublication, type PublicArtifactDto } from '@apitern/core/collaboration';
 import { createHash, randomUUID } from 'node:crypto';
-import { memberPublicationPath, createMemberCollaborationClient, ExecutionHttpError, CollaborationPreviewInputSchema, CollaborationGrantMetadataSchema, type CollaborationPreview } from '@apicc/execution/client';
+import { memberPublicationPath, createMemberCollaborationClient, ExecutionHttpError, CollaborationPreviewInputSchema, CollaborationGrantMetadataSchema, type CollaborationPreview } from '@apitern/execution/client';
 import type { DraftWriteContext } from '../session.js';
 import type { OnlineExecutionContext, OnlineLocalResult } from '../../shared/online/execution.js';
 import { tryMock } from './mockTrial.js';
@@ -268,14 +268,14 @@ export function createCollaborationHost(deps: { pendingRoot: string; session: On
       return value;
     };
     const value = await readCurrent(), digest = fingerprint(value);
-    let report: import('@apicc/core/collaboration').ArchiveReport;
+    let report: import('@apitern/core/collaboration').ArchiveReport;
     if (source.kind === 'online-local') {
       const output = value as OnlineLocalResult['output'];
       if (output.kind === 'debug') report = { format: 'debug', body: { formatVersion: 2, historyId: randomUUID(), createdAt: output.result.startedAt, result: output.result } };
       else if (output.kind === 'stress') report = { format: 'stress', body: output.result };
       else if (output.kind === 'workflow') report = { format: 'run', body: workflowToRunResult(output.result) };
       else report = { format: 'run', body: (output as Extract<typeof output, { kind: 'suite' }>).result };
-    } else report = source.kind === 'debug' ? { format: 'debug', body: value as import('@apicc/core').DebugHistoryRecord } : source.kind === 'current' || source.kind === 'run' ? { format: 'run', body: value as RunResult } : { format: 'stress', body: value as import('@apicc/core').ReadableStressReport };
+    } else report = source.kind === 'debug' ? { format: 'debug', body: value as import('@apitern/core').DebugHistoryRecord } : source.kind === 'current' || source.kind === 'run' ? { format: 'run', body: value as RunResult } : { format: 'stress', body: value as import('@apitern/core').ReadableStressReport };
     const projected = await projectPublication({ sourceKind: 'server-archive', title: input.title, source: { revision: digest, digest }, report, redaction: 'unavailable', privateMarkers: [] },
       { revision: 1, includeEvidence: false, maxFieldBytes: COLLABORATION_LOCAL_LIMITS.maxFieldBytes, maxEvidenceBytes: 8388608, maxArtifactBytes: COLLABORATION_LOCAL_LIMITS.maxArtifactBytes, extraSensitiveHeaders: [], extraSensitiveQuery: [], extraSensitiveFields: [], extraSensitivePointers: [] });
     const artifact: PublicArtifactDto = { ...projected, source: { ...projected.source, trust: 'member-claim' } };

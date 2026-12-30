@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 import { registerAiCommands } from "../src/ai/commands.js";
 import * as sources from "../src/mcp/source.js";
 import { createMcpExecutionHost } from "../src/mcp/execution.js";

@@ -4,7 +4,7 @@ import { reactive, ref, computed, watch, nextTick } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Select as ASelect, Input as AInput, Checkbox as ACheckbox, Button as AButton, Tree as ATree, Tooltip as ATooltip } from "ant-design-vue";
 import { SortAscendingOutlined, AppstoreOutlined, DeleteOutlined, EditOutlined, FolderOutlined, MoreOutlined, PlusOutlined, ProjectOutlined } from "@ant-design/icons-vue";
-import { sanitizeNodeName } from "@apicc/core/node-name";
+import { sanitizeNodeName } from "@apitern/core/node-name";
 import type { WorkflowImpactEntryDTO } from "../../../shared/types.js";
 import type { ApiccApi, NodeCreateInput, NodeCreatedDTO } from "../../../shared/types.js";
 import type { ApiLocator, ApiParentLocator, FolderLocator, NodeLocator, ProjectLocator, WorkflowLocator } from "../../../shared/locations.js";

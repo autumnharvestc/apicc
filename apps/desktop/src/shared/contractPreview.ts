@@ -1,6 +1,6 @@
-import { createProjectAssetContext } from "@apicc/core/assets/context";
-import { sameProjectSaveValue } from "@apicc/core/collaboration/project-save";
-import type { ApiAsset, ContractProject } from "@apicc/core";
+import { createProjectAssetContext } from "@apitern/core/assets/context";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import type { ApiAsset, ContractProject } from "@apitern/core";
 
 type Definitions = Pick<ContractProject, "models" | "components">;
 export interface ContractPreview extends Definitions { kind: "append-contract-cases" }

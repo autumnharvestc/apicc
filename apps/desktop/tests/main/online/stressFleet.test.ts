@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { StressPlanSchema } from "@apicc/core/schema";
+import { StressPlanSchema } from "@apitern/core/schema";
 import { partitionStress, aggregateFleet, fleetPassed } from "../../../src/shared/online/stressFleet.js";
 const id = "a25e19b5-2bdc-4eda-94b3-955b6094a522";
 const base = StressPlanSchema.parse({ formatVersion: 1, target: {kind:"workflow", workflowId:"flow"}, maxVus:7,

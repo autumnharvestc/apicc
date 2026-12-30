@@ -10,7 +10,7 @@ import {
   type ContractProject,
   type ContractWorkspace,
   type StorageAdapter,
-} from "@apicc/core";
+} from "@apitern/core";
 
 export const uuid = (number: number): string => `00000000-0000-4000-8000-${number.toString(16).padStart(12, "0")}`;
 

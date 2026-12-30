@@ -6,8 +6,8 @@ import { useI18n } from "vue-i18n";
 import { Table as ATable } from "ant-design-vue";
 import { AlertOutlined, CheckCircleOutlined, InfoCircleOutlined, MinusCircleOutlined } from "@ant-design/icons-vue";
 import type { DesktopStressReport } from "../../../shared/types.js";
-import type { StressTarget, StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apicc/core";
-import { stressArrivalWindowNotices } from "@apicc/core/schema";
+import type { StressTarget, StressReportV2, StressLatencyMetric, StressNumericMetric, StressExecutionSummary } from "@apitern/core";
+import { stressArrivalWindowNotices } from "@apitern/core/schema";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import ExecutionConsole from "./ExecutionConsole.vue";
 import StressScenarioReport from "./StressScenarioReport.vue";
@@ -16,9 +16,9 @@ import StressDataAllocation from "./StressDataAllocation.vue";
 import { stressScenarioMessages } from "./stressScenarioMessages.js";
 import StressEndpointView from "./StressEndpointView.vue";
 import StressExecutionSummaryView from './StressExecutionSummaryView.vue';
-import { stressSafetyCodeText } from '@apicc/core/stress/html';
+import { stressSafetyCodeText } from '@apitern/core/stress/html';
 import { focusReportTarget, stressRows, stressSection } from "../ai/evidenceNavigation.js";
-import type { AiEvidence } from "@apicc/core";
+import type { AiEvidence } from "@apitern/core";
 
 /**
  * 压测报告纯展示组件（front-rebuild 表现层重做）：先给「结论摘要」——是否达标（胶囊徽标）、

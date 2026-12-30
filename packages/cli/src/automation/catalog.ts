@@ -1,5 +1,5 @@
-import { getEffectiveCaseRequest,inspectWorkflowClosure,resolveExecutionEnvironment,redactAiText,WorkflowPlanError, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apicc/core";
-import type { DeepReadonly } from "@apicc/core/assets/context";
+import { getEffectiveCaseRequest,inspectWorkflowClosure,resolveExecutionEnvironment,redactAiText,WorkflowPlanError, type AiApiLocator, type ApiAsset, type ContractFolder } from "@apitern/core";
+import type { DeepReadonly } from "@apitern/core/assets/context";
 import type { McpPrepareInput, McpSavedTarget } from "../mcp/execution.js";
 import type { McpProjectRead, McpSource } from "../mcp/source.js";
 import { targetReference } from "./scope.js";

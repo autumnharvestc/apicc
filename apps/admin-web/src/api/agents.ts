@@ -3,7 +3,7 @@ import {
   AgentConfigSchema, AgentConfigPatchSchema, ConfigApplicationStateSchema, ConfigVersionSchema,
   DeploymentConfigSchema, EntityIdSchema, PolicyConfigSchema, PolicyConfigPatchSchema,
   ProjectExecutionAgentsSchema, StoredRuntimeSchema,StressCapacitySchema, defaultAgentConfig, defaultPolicyConfig, resolveEffectiveConfig,
-} from "@apicc/execution/contract";
+} from "@apitern/execution/contract";
 import type { AdminClient } from "./client.js";
 
 export { defaultAgentConfig, defaultPolicyConfig };

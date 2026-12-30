@@ -1,5 +1,5 @@
-import { validateRequestAddress } from "@apicc/core/request/address";
-import type { ApiRequest, ApiTestCase, DebugResult, RequestSettingsOverride } from "@apicc/core";
+import { validateRequestAddress } from "@apitern/core/request/address";
+import type { ApiRequest, ApiTestCase, DebugResult, RequestSettingsOverride } from "@apitern/core";
 import type { useEditorStore } from "./editor.js";
 
 export type RequestSource = {

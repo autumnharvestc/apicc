@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import fixtures from '../../../../packages/execution/tests/fixtures/sync-policy-view-fixtures.json';
 import { SyncPolicyViewSchema, createSynchronizationApi } from '../../src/api/synchronization.js';
 import { createAdminClient } from '../../src/api/client.js';
-import { SyncPolicyValuesSchema, defaultSyncPolicyValues } from '@apicc/execution/contract';
+import { SyncPolicyValuesSchema, defaultSyncPolicyValues } from '@apitern/execution/contract';
 
 it.each(['workspaceHigh', 'projectHigh', 'workspaceLow', 'projectLow'] as const)('I1 decodes actual Java %s metadata without changing the reported ceiling or invalid state', key => {
   const view = SyncPolicyViewSchema.parse(fixtures[key]);

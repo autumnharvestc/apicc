@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
  * Only a fixed package resolution is used; no request-selected paths/modules.
  */
 export async function coreBuildIdentity({ requireLf = false } = {}): Promise<string> {
-  const root = dirname(dirname(fileURLToPath(import.meta.resolve("@apicc/core/collaboration"))));
+  const root = dirname(dirname(fileURLToPath(import.meta.resolve("@apitern/core/collaboration"))));
   const files: string[] = [];
   async function collect(directory: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {

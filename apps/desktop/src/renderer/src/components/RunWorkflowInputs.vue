@@ -6,8 +6,8 @@ const launchDrafts=new WeakMap<object,Map<string,Record<string,string>>>();
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
 import { computed, reactive, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import type { JsonValue, Workflow } from "@apicc/core";
-import { JsonValueSchema } from "@apicc/core/schema";
+import type { JsonValue, Workflow } from "@apitern/core";
+import { JsonValueSchema } from "@apitern/core/schema";
 import WfInput from "./WfInput.vue";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount, enableAutoUnmount } from "@vue/test-utils";
 import { describe, expect, it, afterEach } from "vitest";
-import type { SchemaNode } from "@apicc/core/schema";
+import type { SchemaNode } from "@apitern/core/schema";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";
 import ConstraintField from "../../../src/renderer/src/components/ConstraintField.vue";
 

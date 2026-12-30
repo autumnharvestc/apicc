@@ -1,6 +1,6 @@
 import {z} from "zod";
-import {SyncStampSchema,SyncHashSchema,SyncRevisionSchema,SyncRollbackChangesSchema, type SyncPolicyValues} from "@apicc/core/sync";
-import type {SecretStore,createNetworkProfileHost} from "@apicc/core";
+import {SyncStampSchema,SyncHashSchema,SyncRevisionSchema,SyncRollbackChangesSchema, type SyncPolicyValues} from "@apitern/core/sync";
+import type {SecretStore,createNetworkProfileHost} from "@apitern/core";
 const uuid=z.string().uuid();
 export interface SessionView {readOnly:boolean}
 export interface LocalSyncSession {

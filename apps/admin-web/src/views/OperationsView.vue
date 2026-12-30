@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue';
 import {useI18n} from 'vue-i18n';
 import {RouterLink} from 'vue-router';
-import {describeGrantDownload} from '@apicc/execution/client/collaboration';
+import {describeGrantDownload} from '@apitern/execution/client/collaboration';
 import {localTime} from '../composables/metadataFilters.js';
 import {AdminApiError,AdminProtocolError,type AdminClient} from '../api/client.js';
 import {createOperations,retryDelivery,type Delivery,type Operations} from '../api/operations.js';

@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { useI18n } from "vue-i18n";
-import { redactAiText } from "@apicc/core/ai/contract-view";
+import { redactAiText } from "@apitern/core/ai/contract-view";
 import type { ConflictField, DraftReview, FieldChoice } from "../stores/apiConflictReview.js";
 
 const props = defineProps<{ review: () => DraftReview | undefined }>();

@@ -5,7 +5,7 @@ import { indexSuiteRows } from "../../../../shared/online/suiteIdentity.js";
 import RunRevisionLink from "../RunRevisionLink.vue";
 import { useReportGuard } from "../../ai/reportGuard.js";
 import { revisionCheck } from "../../execution/resultVersion.js";
-import { findProjectSaveApi } from "@apicc/core/collaboration/project-save";
+import { findProjectSaveApi } from "@apitern/core/collaboration/project-save";
 import StressOverlay from "../StressOverlay.vue";
 import { debugVerdict } from "../../execution/debugVerdict.js";
 import { computed, nextTick, ref, shallowRef, useId, watch } from "vue";
@@ -14,7 +14,7 @@ import { useI18n } from "vue-i18n";
 import type { OnlineExecutionStore } from "../../stores/onlineExecution.js";
 import type { OnlineJob } from "../../../../shared/online/execution.js";
 import { isFullOnlineJob } from '../../../../shared/online/execution.js';
-import { reportingUnits } from "@apicc/core/report/units";
+import { reportingUnits } from "@apitern/core/report/units";
 import { onlineSessionErrorKey } from '../../i18n/index.js';
 import { useHistoryReadMessage, useRecordMessages } from '../../execution/recordMessages.js';
 import { jobRecordFacts, outputEnvironment, shortRecordId } from '../../execution/recordFacts.js';
@@ -29,17 +29,17 @@ import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
 import StressComparisonSources from '../StressComparisonSources.vue';
 import { caseEvidenceIdentity, debugEvidence } from "../../ai/evidenceNavigation.js";
-import { workflowCaseRows } from "@apicc/core/workflow/adapter";
-import type { AiEvidence, CaseOutcome } from "@apicc/core";
+import { workflowCaseRows } from "@apitern/core/workflow/adapter";
+import type { AiEvidence, CaseOutcome } from "@apitern/core";
 import { observationLocator } from "../../ai/observationLocator.js";
-import { summarizeStressExecution,compareStressExecutions } from '@apicc/execution/client/stressComparison';
-import {renderStressHtml,stressProcessObservationText} from '@apicc/core/stress/html';
-import type {StressReportV2,StressExecutionSummary} from '@apicc/core';
+import { summarizeStressExecution,compareStressExecutions } from '@apitern/execution/client/stressComparison';
+import {renderStressHtml,stressProcessObservationText} from '@apitern/core/stress/html';
+import type {StressReportV2,StressExecutionSummary} from '@apitern/core';
 import { suiteReplayTarget, type SuiteRowTarget } from "../../execution/onlineSuiteReplay.js";
 import StressExecutionSummaryView from '../StressExecutionSummaryView.vue';
-const props = withDefaults(defineProps<{ suiteReplay?: (target: SuiteRowTarget, id: import("@apicc/core").EvidenceIdentity) => Promise<void>;
+const props = withDefaults(defineProps<{ suiteReplay?: (target: SuiteRowTarget, id: import("@apitern/core").EvidenceIdentity) => Promise<void>;
   reportVisible?: boolean; projectLocator?: import("../../../../shared/locations.js").ProjectLocator; execution: OnlineExecutionStore; reportOnly?: boolean; ai?: import('../../stores/ai.js').AiStore }>(),{ reportVisible:true });
-const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; collaboration: [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationResultSource }] }>();
+const emit = defineEmits<{ locate: [identity: import("@apitern/core").EvidenceIdentity]; collaboration: [value: { context: import('../../../../shared/online/execution.js').OnlineExecutionContext; source: import('../../../../shared/online/collaboration.js').CollaborationResultSource }] }>();
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
 const duration = (value: number) => value.toLocaleString(locale.value, { maximumFractionDigits: 2 });
@@ -62,7 +62,7 @@ const inspectEvidence = computed(() => {
   const project = view?.project, id = props.projectLocator?.projectId;
   const revision = revisionCheck(project);
   const lost = props.execution.projectAccessLost;
-  return async (identity: import("@apicc/core").EvidenceIdentity) => {
+  return async (identity: import("@apitern/core").EvidenceIdentity) => {
     const loc = identity.locator;
     const available = !lost && !!id && identity.projectId === id && !!loc && !!project &&
       !!findProjectSaveApi(project,{...loc,folderIds:[...loc.folderIds]})?.cases.some(
@@ -98,7 +98,7 @@ const recordedSnapshot = computed(() => {
   if (task && (task.scope.workspaceId !== context.scope.workspaceId || task.scope.groupId !== context.scope.groupId || task.scope.projectId !== context.scope.projectId)) return;
   return {context, contractProjectId:projectId, snapshotId:source.snapshotId, manifestHash:source.manifestHash};
 });
-const runIdentity = computed<import("@apicc/core").EvidenceIdentity | undefined>(() => {
+const runIdentity = computed<import("@apitern/core").EvidenceIdentity | undefined>(() => {
   const snapshot = recordedSnapshot.value, value = output.value;
   if (!snapshot || !value || value.kind === "debug" || value.kind === "stress" || value.kind === "stress-failure") return;
   const projectId = snapshot.contractProjectId;
@@ -139,7 +139,7 @@ function replayControls(row: CaseOutcome) {
       : props.execution.running ? t("onlineExecution.runInProgress") : undefined,
     rerunRow: row.suiteRow ?? row.row ?? null,
     rerunScope: [displayed.result.collectionName, row.apiName, row.caseName, env, positionLabel].filter(Boolean).join(" · "),
-    rerun: async (identity: import("@apicc/core").EvidenceIdentity) => {
+    rerun: async (identity: import("@apitern/core").EvidenceIdentity) => {
       if (!props.suiteReplay || !props.reportVisible || output.value !== displayed || !auth() || mismatch || suiteExport.value?.runId !== source.runId
           || JSON.stringify(source) !== JSON.stringify(reportIdentity()) || identity !== id
           || JSON.stringify(current) !== JSON.stringify(props.execution.location)) throw new Error(unavailable);

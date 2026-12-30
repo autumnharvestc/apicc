@@ -4,11 +4,11 @@ vi.mock('electron', () => ({ contextBridge: { exposeInMainWorld(_name: string, a
 import {handleOnlineScheduling,prepareOnlineSchedule,type OnlineSchedulePreparationInput} from '../../src/main/online/scheduling.js';
 import {createOnlineSession} from '../../src/main/online/session.js';
 import {createOnlineClient} from '../../src/main/online/client.js';
-import {ContractWorkspaceSchema,encodeContractProjectFiles,type ContractProject} from '@apicc/core';
+import {ContractWorkspaceSchema,encodeContractProjectFiles,type ContractProject} from '@apitern/core';
 import {workspaceFixture} from '../../../../packages/core/tests/helpers/contractFixtures.js';
-import {projectAssetsManifestHash} from '@apicc/execution/host';
-import {readBuildIdentity} from '@apicc/execution/buildIdentity';
-import {defaultAgentConfig,defaultPolicyConfig,declaredNetworkPath,runtimeCompatibilityIdForRuntime} from '@apicc/execution/contract';
+import {projectAssetsManifestHash} from '@apitern/execution/host';
+import {readBuildIdentity} from '@apitern/execution/buildIdentity';
+import {defaultAgentConfig,defaultPolicyConfig,declaredNetworkPath,runtimeCompatibilityIdForRuntime} from '@apitern/execution/contract';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import { createIpcDeps } from '../../src/main/ipc.js';

@@ -212,7 +212,7 @@ async function runCliCase(apiPath, caseId, scope, roots, options = {}) {
     };
     const embeddedRunner = `
 import { runCli } from ${JSON.stringify(cliModuleUrl)};
-import { createDefaultRegistry } from "@apicc/core";
+import { createDefaultRegistry } from "@apitern/core";
 const output = [];
 const code = await runCli(${JSON.stringify(cliArgs.slice(1))}, createDefaultRegistry(), (line) => output.push(line), ${JSON.stringify(ownedDeps)});
 for (const line of output) console.log(line);
@@ -276,7 +276,7 @@ process.exitCode = code;
 
 async function cleanupOAuthFixture(fixture, roots) {
   if (!fixture) return { status: "not-needed", cleanupAttempted: false, profile: { attempted: false, outcome: "not-needed" }, credentialRefs: [] };
-  const { createOAuthProfileHost, createSystemSecretStore } = await import("@apicc/core");
+  const { createOAuthProfileHost, createSystemSecretStore } = await import("@apitern/core");
   const secretStore = createSystemSecretStore({ privateRoot: roots.credentials });
   const result = {
     status: "attempted",

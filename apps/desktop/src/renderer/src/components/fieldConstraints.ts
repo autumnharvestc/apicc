@@ -1,4 +1,4 @@
-import { checkConstraintInput, type ConstraintOptions, type SchemaNode } from "@apicc/core/schema";
+import { checkConstraintInput, type ConstraintOptions, type SchemaNode } from "@apitern/core/schema";
 import { fieldType, type FieldType } from "./schemaTree.js";
 
 const labels = {

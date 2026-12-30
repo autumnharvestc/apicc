@@ -7,7 +7,7 @@ import { InboxOutlined } from "@ant-design/icons-vue";
 import { useI18n } from "vue-i18n";
 import { isFullOnlineJob, type OnlineExecutionContext, type OnlineJob } from "../../../../shared/online/execution.js";
 import type { CollaborationResultSource } from "../../../../shared/online/collaboration.js";
-import type { NotificationEvent, ScheduleOccurrence } from "@apicc/execution/contract";
+import type { NotificationEvent, ScheduleOccurrence } from "@apitern/execution/contract";
 import type { createOnlineStore } from "../../stores/online.js";
 import type { createOnlineProjectAdapter } from "../../stores/onlineProjectAdapter.js";
 import type { NotificationPosition, OnlineRunPane } from "../../stores/onlineSchedules.js";
@@ -29,7 +29,7 @@ import OnlineNotificationsPanel from "./OnlineNotificationsPanel.vue";
 const props = withDefaults(defineProps<{ online: ReturnType<typeof createOnlineStore>; adapter: ReturnType<typeof createOnlineProjectAdapter>;
   ai?: AiStore; readOnly?: boolean; dirtyStressPlanId?: string | null; pane: OnlineRunPane; active?: boolean; reportError: (e: unknown) => void;
   openProject?: (workspaceId: string, projectId: string) => Promise<boolean> }>(), { active: true });
-const emit = defineEmits<{ locate: [identity: import("@apicc/core").EvidenceIdentity]; "update:pane": [pane: OnlineRunPane]; "stress-plan": [id: string, runId: string]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationResultSource}] }>();
+const emit = defineEmits<{ locate: [identity: import("@apitern/core").EvidenceIdentity]; "update:pane": [pane: OnlineRunPane]; "stress-plan": [id: string, runId: string]; collaboration: [v: {context: OnlineExecutionContext; source: CollaborationResultSource}] }>();
 const { t: stressMessage } = useI18n({ useScope: "local", messages: onlineStressMessages });
 const { t, te, locale } = useI18n();
 const msg = useRecordMessages();
@@ -272,7 +272,7 @@ watch(() => {
   if (state.state === "archived" && (acknowledged || previous?.key === state.key && previous.state !== "archived"))
     void followArchive(job);
 });
-async function replaySuiteRow(target: SuiteRowTarget, id: import("@apicc/core").EvidenceIdentity) {
+async function replaySuiteRow(target: SuiteRowTarget, id: import("@apitern/core").EvidenceIdentity) {
   const execution = e.value, adapter = props.adapter, loc = id.locator;
   const project = execution.view?.project;
   const original = target.rerun, suite = project?.suites?.find(item => item.id === target.suiteId);

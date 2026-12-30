@@ -5,12 +5,12 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDefaultRegistry, fileStorage, reportingUnits } from "@apicc/core";
-import type { PluginRegistry, RunResult, ShardOutcome, Workspace } from "@apicc/core";
+import { createDefaultRegistry, fileStorage, reportingUnits } from "@apitern/core";
+import type { PluginRegistry, RunResult, ShardOutcome, Workspace } from "@apitern/core";
 import { runCli as runCliActual, type RunCliDeps } from "../src/main.js";
 import { localReportDirectory } from "../src/mcp/reports.js";
 import { localStressWorker } from "./helpers/localStressWorker.js";
-import { createGeneratorMetricsCollector } from "@apicc/core";
+import { createGeneratorMetricsCollector } from "@apitern/core";
 
 let server: Server;
 let baseUrl = "";

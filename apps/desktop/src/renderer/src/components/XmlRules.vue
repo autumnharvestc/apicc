@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { inferXmlSchema, previewXsd, type RequestBody, type SchemaNode } from "@apicc/core/schema";
+import { inferXmlSchema, previewXsd, type RequestBody, type SchemaNode } from "@apitern/core/schema";
 import { constraintSummary, fieldType, propertyKey } from "./schemaTree.js";
 import { useRuleDrafts, type RuleControls, type RuleEvents } from "./bodyRuleDrafts.js";
 import BodyRulesPreview from "./BodyRulesPreview.vue";

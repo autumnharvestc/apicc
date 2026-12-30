@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createProjectSnapshot, projectRevisions, fileStorage, getSourceApiRevision, WorkflowSchema as CoreWorkflowSchema, type SecretStore } from "@apicc/core";
-import type { Importer } from "@apicc/core";
+import { createProjectSnapshot, projectRevisions, fileStorage, getSourceApiRevision, WorkflowSchema as CoreWorkflowSchema, type SecretStore } from "@apitern/core";
+import type { Importer } from "@apitern/core";
 import { parseIpcArgs } from "../../src/shared/ipc-contract.js";
 import type { OnlineClient } from "../../src/main/online/client.js";
 import type { TokenStore } from "../../src/main/online/tokenStore.js";
@@ -1005,7 +1005,7 @@ describe("complete-locator IPC bridge", () => {
     const temporary = await makeTempRoot();
     try {
       const workspace = makeWorkspace(), project = locators().project;
-      const { StressPlanSchema } = await import("@apicc/core");
+      const { StressPlanSchema } = await import("@apitern/core");
       const plan = StressPlanSchema.parse({ formatVersion: 1, target: { kind:"workflow", workflowId:IDS.workflow },
         load: { kind:"constant-vus", vus:1 }, termination: { maxIterations:1 } });
       projectOne(workspace).stressPlans = [
@@ -1040,7 +1040,7 @@ describe("complete-locator IPC bridge", () => {
       await session.open(temporary.path);
       const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
       const project = locators().project;
-      const { StressPlanSchema } = await import("@apicc/core");
+      const { StressPlanSchema } = await import("@apitern/core");
       const plan = StressPlanSchema.parse({ formatVersion:1, target:{ kind:"workflow", workflowId:IDS.workflow },
         load:{ kind:"constant-vus", vus:1 }, termination:{ maxIterations:1 } });
       const saved = await deps.handle(IpcChannel.StressPlansSave,null,project,{ name:"Library plan",plan });
@@ -1085,7 +1085,7 @@ describe("complete-locator IPC bridge", () => {
       const deps=createIpcDeps({session,pickDirectory:async()=>"",saveFile:async()=>""});
       const project=locators().project;
       const scope={kind:"local" as const,root:session.root!,locator:project,library:true as const};
-      const {StressPlanSchema}=await import("@apicc/core");
+      const {StressPlanSchema}=await import("@apitern/core");
       const plan=StressPlanSchema.parse({formatVersion:1,target:{kind:"workflow",workflowId:IDS.workflow},
         load:{kind:"constant-vus",vus:1},termination:{maxIterations:1}});
       const b=await deps.handle(IpcChannel.StressPlansSave,null,project,{name:"B",plan});
@@ -1135,7 +1135,7 @@ describe("complete-locator IPC bridge", () => {
       await session.open(temporary.path);
       const deps = createIpcDeps({ session, pickDirectory: async () => "", saveFile: async () => "" });
       const project = locators().project, locator = { ...project, workflowId: IDS.workflow };
-      const { StressPlanSchema } = await import("@apicc/core");
+      const { StressPlanSchema } = await import("@apitern/core");
       const plan = StressPlanSchema.parse({ formatVersion:1, target:{ kind:"workflow", workflowId:IDS.workflow },
         load:{ kind:"constant-vus", vus:1 }, termination:{ maxIterations:1 } });
       const saved = await deps.handle(IpcChannel.StressPlansSave,null,project,{ name:"Library plan",plan });

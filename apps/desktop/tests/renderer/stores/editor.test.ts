@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { isReactive, toRaw } from "vue";
-import type { ApiAsset } from "@apicc/core";
+import type { ApiAsset } from "@apitern/core";
 import type { ApiDetail } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";

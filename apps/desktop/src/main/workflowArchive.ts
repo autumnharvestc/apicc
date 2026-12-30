@@ -1,4 +1,4 @@
-import type { RunResult, WorkflowRunResult } from "@apicc/core";
+import type { RunResult, WorkflowRunResult } from "@apitern/core";
 
 /** Attach projected execution metadata only. Rows and trace stay on the canonical report. */
 export function workflowArchive(result: WorkflowRunResult): RunResult {

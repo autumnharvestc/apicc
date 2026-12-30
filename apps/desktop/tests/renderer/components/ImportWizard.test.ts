@@ -10,8 +10,8 @@ import { useWorkspaceStore } from "../../../src/renderer/src/stores/workspace.js
 import { useImportWizardStore } from "../../../src/renderer/src/stores/importW.js";
 import { createPluginsStore } from "../../../src/renderer/src/stores/plugins.js";
 import ImportWizard from "../../../src/renderer/src/components/ImportWizard.vue";
-import { ApiAssetSchema, ContractProjectSchema } from "@apicc/core/schema";
-import { curlImporter } from "@apicc/core";
+import { ApiAssetSchema, ContractProjectSchema } from "@apitern/core/schema";
+import { curlImporter } from "@apitern/core";
 import { countingStorage, IDS, makeTempRoot, makeWorkspace, persistWorkspace } from "../../main/helpers/contract-assets.js";
 import { createSession } from "../../../src/main/session.js";
 import { IpcChannel } from "../../../src/shared/channels.js";

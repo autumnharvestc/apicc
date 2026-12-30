@@ -1,1 +1,1 @@
-export * from "@apicc/execution/host/synchronization";
+export * from "@apitern/execution/host/synchronization";

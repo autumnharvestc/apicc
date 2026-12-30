@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { createDebugHistoryOwnerKey } from '@apicc/core';
+import { createDebugHistoryOwnerKey } from '@apitern/core';
 import { createDesktopDebugHistoryStore } from '../../../src/main/debugHistory.js';
 import { createSession } from '../../../src/main/session.js';
 import { createOnlineSession } from '../../../src/main/online/session.js';
@@ -14,9 +14,9 @@ import { aiReportDigest } from '../../../src/shared/ai/reportDigest.js';
 import { writeRunScope, writeStressRunScope } from '../../../src/main/runs.js';
 import { grantConstraints, previewConstraints } from '../../../../../packages/execution/tests/helpers/collaboration.js';
 import { mkdirSync, writeFileSync, appendFileSync, renameSync, symlinkSync } from 'node:fs';
-import { createEvidenceBudget } from '@apicc/core';
+import { createEvidenceBudget } from '@apitern/core';
 import { OnlineLocalResultSchema } from '../../../src/shared/online/execution.js';
-import { DebugHistoryRecordSchema } from '@apicc/core/schema';
+import { DebugHistoryRecordSchema } from '@apitern/core/schema';
 const debugResult = () => DebugHistoryRecordSchema.options[1].parse(debugHistory()).result;
 it('final I04 automatic reconciliation cannot borrow replacement-session credentials after an admitted lost POST',async()=>{
   const f=await fixture();try{

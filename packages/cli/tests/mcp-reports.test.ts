@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, truncateSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { createProjectSnapshot, fileStorage, prepareAiContext, type Workspace } from "@apicc/core";
+import { createProjectSnapshot, fileStorage, prepareAiContext, type Workspace } from "@apitern/core";
 import { createMcpSource } from "../src/mcp/source.js";
 import { localReportDirectory, localReportId, readLocalReport } from "../src/mcp/reports.js";
 import { projectReportPage, retainReport, retainedReportSchema } from "../src/mcp/reportSections.js";
@@ -196,7 +196,7 @@ it("A05 restart preserves nested numeric metrics, not assertion text or a false 
     const missing = await f.source.getReport(unavailable, {}, signal, pid);
     expect(retainReport(missing.report!, pid).evidence.state).toBe("not-collected");
     const stress = retainedReportSchema.parse(retainReport({ projectId: pid, iterations: { completed: 7 },
-      requests: { completed: 10 }, httpExchanges: { started: 12 } } as unknown as import("@apicc/core").AiReadableReport, pid));
+      requests: { completed: 10 }, httpExchanges: { started: 12 } } as unknown as import("@apitern/core").AiReadableReport, pid));
     expect(stress.summary.items).toMatchObject([{ iterations: { completed: 7 }, requests: { completed: 10 }, httpExchanges: { started: 12 } }]);
   } finally { await f.source.close(); }
 });

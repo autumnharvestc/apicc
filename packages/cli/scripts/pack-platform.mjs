@@ -19,7 +19,7 @@ try {
   const name=pack.stdout.trim();
   const manifest=JSON.parse(await readFile(join(work,"package.json"),"utf8"));
   const expected=manifest.name.replace(/^@/,"").replace("/","-")+"-"+manifest.version+".tgz";
-  if(manifest.name!=="@apicc/platform-sdk" || name!==expected || /[\\/]/.test(name)) throw new Error("Unexpected package name");
+  if(manifest.name!=="@apitern/platform-sdk" || name!==expected || /[\\/]/.test(name)) throw new Error("Unexpected package name");
   await copyFile(join(work,name),join(output,name));
   console.log(join(output,name));
 } finally { await rm(work,{recursive:true,force:true}); }

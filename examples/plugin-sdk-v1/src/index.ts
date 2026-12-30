@@ -1,19 +1,19 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createHmac } from "node:crypto";
-import { createHttpImportProject, type HttpImportInputV1 } from "@apicc/plugin-sdk/importer";
+import { createHttpImportProject, type HttpImportInputV1 } from "@apitern/plugin-sdk/importer";
 import { definePlugin, type AssertContributionV1, type AuthContributionV1,
-  type ImporterContributionV1, type PluginManifestV1, type ProtocolContributionV1, type ReporterContributionV1 } from "@apicc/plugin-sdk";
+  type ImporterContributionV1, type PluginManifestV1, type ProtocolContributionV1, type ReporterContributionV1 } from "@apitern/plugin-sdk";
 
-// Keep this metadata equal to apicc-plugin.json when changing declarations.
+// Keep this metadata equal to apitern-plugin.json when changing declarations.
 const manifest = {
   "manifestVersion": 1,
-  "id": "local.apicc-plugin-demo",
-  "name": "apicc-plugin-demo",
+  "id": "local.apitern-plugin-demo",
+  "name": "apitern-plugin-demo",
   "version": "0.1.0",
   "apiVersion": 1,
   "engines": {
-    "apicc": ">=0.1.0 <0.2.0 || =0.1.1-alpha"
+    "apitern": ">=0.1.0 <0.2.0 || =0.1.1-alpha"
   },
   "entry": "./dist/index.js",
   "capabilities": [
@@ -26,27 +26,27 @@ const manifest = {
   "contributions": [
     {
       "kind": "assert",
-      "id": "local.apicc-plugin-demo/assert.has-field"
+      "id": "local.apitern-plugin-demo/assert.has-field"
     },
     {
       "kind": "reporter",
-      "id": "local.apicc-plugin-demo/reporter.text"
+      "id": "local.apitern-plugin-demo/reporter.text"
     },
     {
       "kind": "protocol",
-      "id": "local.apicc-plugin-demo/protocol.managed"
+      "id": "local.apitern-plugin-demo/protocol.managed"
     },
     {
       "kind": "auth",
-      "id": "local.apicc-plugin-demo/auth.standard"
+      "id": "local.apitern-plugin-demo/auth.standard"
     },
     {
       "kind": "auth",
-      "id": "local.apicc-plugin-demo/auth.demo-signature"
+      "id": "local.apitern-plugin-demo/auth.demo-signature"
     },
     {
       "kind": "importer",
-      "id": "local.apicc-plugin-demo/importer.http-lines"
+      "id": "local.apitern-plugin-demo/importer.http-lines"
     }
   ]
 } satisfies PluginManifestV1;
@@ -66,14 +66,14 @@ const hasField: AssertContributionV1 = {
 };
 
 const managed:ProtocolContributionV1={
-  kind:"protocol",id:"local.apicc-plugin-demo/protocol.managed",supports:["http","websocket","soap"],
+  kind:"protocol",id:"local.apitern-plugin-demo/protocol.managed",supports:["http","websocket","soap"],
   async execute(request,{signal,transport}) {
     signal?.throwIfAborted();
     return transport.execute({...request,headers:{...request.headers,"X-Demo-Managed":"1"}});
   },
 };
 const standard:AuthContributionV1={
-  kind:"auth",id:"local.apicc-plugin-demo/auth.standard",supports:["bearer","basic","apikey"],
+  kind:"auth",id:"local.apitern-plugin-demo/auth.standard",supports:["bearer","basic","apikey"],
   apply(_request,auth){
     switch(auth.kind){
       case "bearer":return {headers:{Authorization:"Bearer "+auth.token}};
@@ -84,7 +84,7 @@ const standard:AuthContributionV1={
 };
 // Demonstration fixture only. No replay protection or production signing profile is implied.
 const demoSignature:AuthContributionV1={
-  kind:"auth",id:"local.apicc-plugin-demo/auth.demo-signature",supports:["bearer"],
+  kind:"auth",id:"local.apitern-plugin-demo/auth.demo-signature",supports:["bearer"],
   apply(request,auth){
     if(auth.kind!=="bearer"||!auth.token) throw new Error("Expected a bearer credential");
     const signature=createHmac("sha256",auth.token).update(request.protocol+"\n"+request.url).digest("hex");
@@ -92,8 +92,8 @@ const demoSignature:AuthContributionV1={
   },
 };
 const httpLines:ImporterContributionV1={
-  kind:"importer",id:"local.apicc-plugin-demo/importer.http-lines",
-  detect:file=>file.endsWith(".apicc-http"),
+  kind:"importer",id:"local.apitern-plugin-demo/importer.http-lines",
+  detect:file=>file.endsWith(".apitern-http") || file.endsWith(".apicc-http"),
   parse(content) {
     const requests=content.trim().split(/\r?\n/).map((line,i)=>{
       const index=line.indexOf(" ");
@@ -121,7 +121,7 @@ const textReporter: ReporterContributionV1 = {
     },
   },
   async render(report, outDir) {
-    const file = resolve(outDir, "apicc-plugin-demo-report.txt");
+    const file = resolve(outDir, "apitern-plugin-demo-report.txt");
     const counts = (value: typeof report.rows) =>
       `总计 ${value.total} · 通过 ${value.passed} · 失败 ${value.failed} · 跳过 ${value.skipped}`;
     const lines = [report.title, `执行行：${counts(report.rows)}`];

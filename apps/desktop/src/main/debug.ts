@@ -1,5 +1,5 @@
-import type { CaseOutcome, Environment, PluginRegistry, Project, RunResult } from "@apicc/core";
-import { CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases, testDataSelectionsForRequests, readPreparedCaseData } from "@apicc/core";
+import type { CaseOutcome, Environment, PluginRegistry, Project, RunResult } from "@apitern/core";
+import { CollectionRunner, createDefaultRegistry, createEventBus, createHttpSession, createProjectSnapshot, resolveExecutionEnvironment, selectEffectiveCases, testDataSelectionsForRequests, readPreparedCaseData } from "@apitern/core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { findSnapshotApi, resolveSnapshotEnvironment, workspaceRunsDir, prepareDesktopTestData } from "./executionContext.js";
@@ -60,7 +60,7 @@ export async function runCollection(
   if (input.preview && env?.id !== input.preview.environmentId) throw new Error("run-launch-preview-changed");
   const credentialSelections = selectCollectionCases(snapshot, collection, env?.id)
     .flatMap(({ asset, cases }) => cases.map(testCase => ({
-      asset: asset as import("@apicc/core").ApiAsset, testCase,
+      asset: asset as import("@apitern/core").ApiAsset, testCase,
     })));
   if (input.preview && !credentialSelections.length) throw new Error("run-launch-no-cases");
   const startedAt=new Date().toISOString();
@@ -250,7 +250,7 @@ export async function sendDebug(
   }
 }
 
-function toLegacyOutcome(outcome: import("@apicc/core").DebugOutcome): CaseOutcome {
+function toLegacyOutcome(outcome: import("@apitern/core").DebugOutcome): CaseOutcome {
   if (!outcome.identityAvailable || outcome.apiId === undefined || outcome.caseId === undefined) {
     throw new Error("Debug result identity was withheld by safe projection.");
   }

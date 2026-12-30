@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
-import type { DebugResult, DebugIdentity } from '@apicc/core';
+import type { DebugResult, DebugIdentity } from '@apitern/core';
 import type { OnlineExecutionContext } from '../../shared/online/execution.js';
 
 type History = ReturnType<typeof createDesktopDebugHistoryStore>;

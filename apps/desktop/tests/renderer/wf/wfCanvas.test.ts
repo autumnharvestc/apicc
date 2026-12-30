@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toFlowElements, applyNodeAdd, applyNodeRemove, applyNodeUpdate, applyNodeMove, applyEdgeAdd, applyEdgePort, applyEdgeRemove, colorForState, nodeStatesFromRunResult, stateTagColor } from "../../../src/renderer/src/wf/wfCanvas.js";
-import { WorkflowSchema } from "@apicc/core/schema";
-import type { NodeResult, Workflow, WorkflowRunResult } from "@apicc/core";
+import { WorkflowSchema } from "@apitern/core/schema";
+import type { NodeResult, Workflow, WorkflowRunResult } from "@apitern/core";
 
 const wf: Workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 },
   id: "w", name: "流", status: "enabled",

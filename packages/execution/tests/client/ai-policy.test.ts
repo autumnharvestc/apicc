@@ -1,6 +1,6 @@
 import { expect,it } from 'vitest';
 import * as client from '../../src/client/index.js';
-import type { AiContextPreview,AiResolvedInvocation } from '@apicc/core';
+import type { AiContextPreview,AiResolvedInvocation } from '@apitern/core';
 
 const binding={serverId:'https://org.invalid/api/v1',assertCurrent(){},token:()=> 'member-token'};
 const target={workspaceId:'1',projectId:'2'};

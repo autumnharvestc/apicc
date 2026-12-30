@@ -11,8 +11,8 @@ import { defaultSyncPolicy, deploymentLimits, gitHttpsSource, gitSshSource, hash
 
 describe("sync contract legal prerequisites", () => {
   it("loads the built sync subpaths and bundles the shared entry without Node or host APIs", async () => {
-    const shared = await import("@apicc/core/sync/shared");
-    const host = await import("@apicc/core/sync");
+    const shared = await import("@apitern/core/sync/shared");
+    const host = await import("@apitern/core/sync");
     expect(typeof shared.SyncSourceSchema.parse).toBe("function");
     expect("resolveSyncPolicy" in shared).toBe(false);
     expect(typeof host.resolveSyncPolicy).toBe("function");

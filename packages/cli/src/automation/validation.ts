@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { z } from "zod";
-import { createProjectSnapshot, type PluginRegistry } from "@apicc/core";
+import { createProjectSnapshot, type PluginRegistry } from "@apitern/core";
 import { loadWorkspace } from "../workspace.js";
 import { localSourceIdentity } from "../mcp/localSource.js";
 import { projectReference } from "./scope.js";

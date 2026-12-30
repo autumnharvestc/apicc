@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ClockCircleOutlined, LineChartOutlined } from "@ant-design/icons-vue";
-import type { StressReportV2 } from "@apicc/core";
+import type { StressReportV2 } from "@apitern/core";
 
 /**
  * 压测趋势视图（front-rebuild 表现层重做）：真实观测的时间桶 → 可读坐标轴 / 网格 / 图例，

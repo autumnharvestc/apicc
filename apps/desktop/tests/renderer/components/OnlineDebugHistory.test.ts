@@ -2,8 +2,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { Select } from "ant-design-vue";
-import { ApiTestCaseSchema, ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryRecordSchema, resolveRequestSettings } from "@apicc/core/schema";
-import type { ApiRequest, DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apicc/core";
+import { ApiTestCaseSchema, ContractWorkspaceSchema, DebugHistoryPageSchema, DebugHistoryRecordSchema, resolveRequestSettings } from "@apitern/core/schema";
+import type { ApiRequest, DebugHistoryPage, DebugHistoryReadResult, DebugHistoryRecord, DebugHistorySummary } from "@apitern/core";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
 import { createAiBusinessFixture } from "../fixtures/aiBusiness.js";

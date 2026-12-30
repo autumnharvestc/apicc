@@ -5,8 +5,8 @@ import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from "@vue/test-u
 import { Select } from "ant-design-vue";
 import { reactive } from "vue";
 import { parse, stringify } from "yaml";
-import type { ApiAsset, ApiRequest, ResponseBinding } from "@apicc/core";
-import { ApiAssetSchema, ContractWorkspaceSchema } from "@apicc/core/schema";
+import type { ApiAsset, ApiRequest, ResponseBinding } from "@apitern/core";
+import { ApiAssetSchema, ContractWorkspaceSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../../packages/core/tests/helpers/contractFixtures.js";
 import OnlineApiEditor from "../../../src/renderer/src/components/OnlineApiEditor.vue";
 import { createI18nInstance } from "../../../src/renderer/src/i18n/index.js";

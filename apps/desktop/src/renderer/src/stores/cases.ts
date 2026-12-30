@@ -1,5 +1,5 @@
 import { createPinia, defineStore } from "pinia";
-import type { ApiRequest, ApiTestCase, DebugFieldState } from "@apicc/core";
+import type { ApiRequest, ApiTestCase, DebugFieldState } from "@apitern/core";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { CaseDraftDeletion } from "../../../shared/types.js";
 import type { useEditorStore } from "./editor.js";

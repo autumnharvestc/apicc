@@ -5,7 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
 import { recordedAssertions, debugFailureText, debugHeaderFailure } from "../contractAssertionText.js";
-import type { DebugResult } from "@apicc/core";
+import type { DebugResult } from "@apitern/core";
 import type { ApiccApi, DebugOutput } from "../../../shared/types.js";
 import type { RequestTabDebugState } from "../stores/debug.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";

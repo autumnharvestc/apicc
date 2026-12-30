@@ -1,8 +1,8 @@
-import { createProjectAssetContext } from "@apicc/core/assets/context";
-import { applyProjectSave, findProjectSaveApi, projectSaveDependencies } from "@apicc/core/collaboration/project-save";
-import { ApiAssetSchema } from "@apicc/core/schema";
+import { createProjectAssetContext } from "@apitern/core/assets/context";
+import { applyProjectSave, findProjectSaveApi, projectSaveDependencies } from "@apitern/core/collaboration/project-save";
+import { ApiAssetSchema } from "@apitern/core/schema";
 import { carryBodyDrafts, hasAlternateBody } from "../lib/requestBody.js";
-import type { ApiAsset, ApiTestCase, ContractProject } from "@apicc/core";
+import type { ApiAsset, ApiTestCase, ContractProject } from "@apitern/core";
 import type { ApiDetail, WorkspaceRefreshResult } from "../../../shared/types.js";
 import type { EditorSession } from "./editor.js";
 import { diskProject, jsonCopy, sameDiskValue, type DiskDraftReason } from "./diskDrafts.js";

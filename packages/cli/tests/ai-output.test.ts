@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderAiResult } from "../src/ai/output.js";
-import { createDefaultAiConfigDocument, createProjectSnapshot, prepareAiContext, resolveAiInvocation, runAiAssistance } from "@apicc/core";
-import type { AiBusinessResult, AiEvidence, AiInvocationHost } from "@apicc/core";
-import { DebugResultSchema } from "@apicc/core/schema";
+import { createDefaultAiConfigDocument, createProjectSnapshot, prepareAiContext, resolveAiInvocation, runAiAssistance } from "@apitern/core";
+import type { AiBusinessResult, AiEvidence, AiInvocationHost } from "@apitern/core";
+import { DebugResultSchema } from "@apitern/core/schema";
 import { contractExecutionIds, createContractExecutionProject } from "../../core/tests/helpers/contractExecutionFixtures.js";
 import { resolveRequestSettings } from "../../core/src/request/settings.js";
 

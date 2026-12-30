@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { ContractWorkspaceSchema } from "@apicc/core/schema";
+import { ContractWorkspaceSchema } from "@apitern/core/schema";
 import { workspaceFixture } from "../../../../packages/core/tests/helpers/contractFixtures.js";
 import { revisionChanges, revisionItems, revisionDraft } from "../../src/shared/revisionChanges.js";
 

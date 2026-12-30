@@ -1,6 +1,6 @@
 import {fork} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {readBuildIdentity} from '@apicc/execution/buildIdentity';
+import {readBuildIdentity} from '@apitern/execution/buildIdentity';
 let generation,dto,timer;const runId=randomUUID(),children=new Map(),acks=new Map();
 const send=value=>process.send?.({generation,...value});
 const wait=id=>new Promise(resolve=>acks.set(id,resolve));
