@@ -227,12 +227,12 @@ export function jobs(p,preparationOnly=false) {
     if(p.changes.some(file=>['deploy/docker-compose.materials.yml','deploy/docker-compose.yml','deploy/.env.example'].includes(file))){
       result.push({tool:'docker',args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml',
         '-f','deploy/docker-compose.materials.yml','config','--quiet'],
-        env:{APICC_SERVER_ENV_FILE:'.env.example',APICC_MASTER_KEY_FILE:'/review/unused-dummy-path'}});
+        env:{APITERN_SERVER_ENV_FILE:'.env.example',APITERN_MASTER_KEY_FILE:'/review/unused-dummy-path'}});
       step('node','scripts/lib/affected/materials-compose.mjs');
     }
     if (p.changes.some(f => f === 'deploy/.env.example' || f === 'deploy/docker-compose.yml')) {
       result.push({tool:'docker', args:['compose','--env-file','deploy/.env.example','-f','deploy/docker-compose.yml','config','--quiet'],
-        env:{APICC_SERVER_ENV_FILE:'.env.example'}});
+        env:{APITERN_SERVER_ENV_FILE:'.env.example'}});
     }
     if (p.changes.some(f => runnerTemplates.includes(f))) {
       for (const mode of ['normal', 'bootstrap']) step('node', 'scripts/lib/affected/runner-compose.mjs', mode);
@@ -284,7 +284,7 @@ export function jobs(p,preparationOnly=false) {
     step('node', 'scripts/prepare-git-fixture.mjs');
   }
   // Keep each worktree's candidate separate from CI and manual acceptance images.
-  const image = 'apicc-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
+  const image = 'apitern-runner-agent:affected-' + hash(import.meta.dirname).slice(0, 12);
   if (needsServer || selected.includes(runnerE2e)) {
     step('docker', 'build', '-f', 'Dockerfile.agent', '-t', image, '.');
   }

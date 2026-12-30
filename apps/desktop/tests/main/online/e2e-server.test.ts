@@ -1,7 +1,7 @@
 // M3-C 任务 1：在线模式真服务端端到端集成（联调轨核心交付，计划任务 1 步骤 1-2 / 账本裁定①②③）。
 //
 // 与既有 online 测试（假 fetch / 内存替身）的本质区别：本文件 spawn 真实服务端 jar
-// （专属临时输出根中的 apicc-server-*.jar），用生产路径的 createOnlineClient（globalThis.fetch）
+// （专属临时输出根中的 apitern-server-*.jar），用生产路径的 createOnlineClient（globalThis.fetch）
 // 跑通「注册两用户 → 建区 → B 加入 EDITOR → A 推送两项目 → B tree 可见 → P2 对 B 设 NONE →
 // B 推送成功与 409（含 currentHash:null 的新文件并发删除冲突路径）→ 拉取全量一致」8 步场景链。
 // 客户端出口逐响应过 shared/online/contract.ts 的 zod schema（safeParse 不符即 protocol_error），

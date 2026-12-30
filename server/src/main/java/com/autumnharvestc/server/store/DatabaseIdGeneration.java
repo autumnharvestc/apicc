@@ -22,7 +22,7 @@ public class DatabaseIdGeneration implements IdGeneration {
     @Autowired
     public DatabaseIdGeneration(@Value("${apicc.id-generation:identity}") String strategy) {
         if (!"identity".equals(strategy)) {
-            throw new IllegalStateException("不支持的 apicc.id-generation: " + strategy + "（当前仅 identity；外部策略请提供自定义 IdGeneration Bean）");
+            throw new IllegalStateException("不支持的 apitern.id-generation: " + strategy + "（当前仅 identity；外部策略请提供自定义 IdGeneration Bean）");
         }
     }
 

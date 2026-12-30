@@ -43,7 +43,7 @@ test('optional source deployment has bounded private storage and explicit egress
   assert.ok(service.networks.includes('collaboration-source-egress'));
   assert.equal(base.networks['collaboration-private'].internal, true);
   assert.equal(overlay.networks['collaboration-source-egress'].internal, false);
-  assert.equal(service.environment.APICC_COLLABORATION_RUNTIME_SOURCE_CONFIG_FILE, '/run/configs/collaboration-sources.json');
+  assert.equal(service.environment.APITERN_COLLABORATION_RUNTIME_SOURCE_CONFIG_FILE, '/run/configs/collaboration-sources.json');
   const config = JSON.parse(await text('deploy/collaboration-source.example.json'));
   assert.equal(config.privateRoot, '/var/lib/apicc-sources');
   assert.deepEqual(config.tools, { gitPath: '/usr/bin/git', sshPath: '/usr/bin/ssh' });
@@ -56,9 +56,12 @@ test('actual Compose source configuration accepts separate application/storage m
   const legal = renderSourceDeployment(args, environment);
   assert.doesNotThrow(() => validateSourceDeployment(legal));
   assert.equal(Number(legal.services.collaboration.mem_limit), 1342177280);
-  assert.equal(Number(legal.services.collaboration.environment.APICC_COLLABORATION_RUNTIME_TOTAL_MEMORY_BYTES), 805306368);
+  assert.equal(Number(legal.services.collaboration.environment.APITERN_COLLABORATION_RUNTIME_TOTAL_MEMORY_BYTES), 805306368);
   assert.deepEqual(validateSourceDeployment(legal), { applicationBytes: 805306368, storageBytes: 536870912, cgroupBytes: 1342177280 });
   assert.match(legal.services.collaboration.tmpfs[0], /size=536870912,uid=1000,gid=1000,mode=0700,nosuid,nodev,exec$/);
+  const modern = Object.fromEntries(Object.entries(environment).map(([name,value]) => [name.replace(/^APICC_(COLLABORATION_|SYNC_)/,'APITERN_$1'),value]));
+  assert.deepEqual(validateSourceDeployment(renderSourceDeployment(args,modern)),validateSourceDeployment(legal));
+  assert.throws(() => renderSourceDeployment(args,{...environment,APITERN_SYNC_RUNTIME_MEMORY_BYTES:'1342177281'}),/APITERN_CONFIGURATION_CONFLICT/);
   const insufficient = renderSourceDeployment(args, { ...environment, APICC_SYNC_RUNTIME_MEMORY_BYTES: '805306368' });
   assert.throws(() => validateSourceDeployment(insufficient), /SOURCE_DEPLOYMENT_MEMORY/);
 });

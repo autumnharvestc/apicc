@@ -83,7 +83,7 @@ export function acceptanceEnv(root, file, image, run) {
   if (!suite || !image) throw Error('需要独立的验收套件与代理镜像');
   const parent = join(root, 'local/affected/acceptance', run);
   const target = join(parent, 'maven');
-  const jars = readdirSync(target).filter(f => /^apicc-server-.+\.jar$/.test(f));
+  const jars = readdirSync(target).filter(f => /^apitern-server-.+\.jar$/.test(f));
   if (jars.length !== 1) throw Error('无法确认当前构建的服务端 JAR');
   const path = mkdtempSync(join(parent, suite + '-'));
   const jar = join(target, jars[0]);

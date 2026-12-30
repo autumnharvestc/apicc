@@ -17,7 +17,7 @@ public class ConsoleLocator {
 
     /** 404 引导文案主体（裁定③：指引构建 admin-web 并将 dist 放入 console-dir）。 */
     static final String GUIDANCE =
-            "管理后台未部署：请执行 pnpm -C apps/admin-web build 构建控制台，并将 dist 目录内容放入 console 目录（apicc.server.console-dir）";
+            "管理后台未部署。请执行 pnpm -C apps/admin-web build，再将 dist 目录内容放入 apitern.server.console-dir 指定的目录。";
 
     private final Path root;
 

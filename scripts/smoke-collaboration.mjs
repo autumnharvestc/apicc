@@ -15,10 +15,10 @@ export async function smokeCollaboration(evidenceParent = 'local/f7f-acceptance'
   await writeFile(secret, randomBytes(32).toString('hex'));
   const serverImage = process.env.APICC_F7F_SERVER_IMAGE ?? 'apicc-f7f-server:candidate';
   const runtimeImage = process.env.APICC_F7F_RUNTIME_IMAGE ?? 'apicc-f7f-collaboration:candidate';
-  const data = { services: { server: { image: serverImage, container_name: server, environment: { APICC_SERVER_ADMIN_USERNAME: 'synthetic-f7f-admin', APICC_SERVER_ADMIN_PASSWORD: 'synthetic-password8', APICC_COLLABORATION_PUBLIC_ENABLED:'false' } }, collaboration: { image: runtimeImage, container_name: runtime } }, volumes: { 'apicc-data': { name: `${prefix}-data` } } };
+  const data = { services: { server: { image: serverImage, container_name: server, environment: { APITERN_SERVER_ADMIN_USERNAME: 'synthetic-f7f-admin', APITERN_SERVER_ADMIN_PASSWORD: 'synthetic-password8', APITERN_COLLABORATION_PUBLIC_ENABLED:'false' } }, collaboration: { image: runtimeImage, container_name: runtime } }, volumes: { 'apicc-data': { name: `${prefix}-data` } } };
   await writeFile(override, JSON.stringify(data));
   const syntheticEnv=join(root,'synthetic.env');await writeFile(syntheticEnv,'');
-  const env = { ...process.env, APICC_SERVER_ENV_FILE:syntheticEnv, APICC_SERVER_BIND_ADDRESS:'127.0.0.1', APICC_SERVER_PORT:'0', APICC_COLLABORATION_SECRET_FILE: secret, APICC_COLLABORATION_CPU_VCPU:'1', APICC_COLLABORATION_MEMORY_BYTES:'805306368', APICC_COLLABORATION_HEAP_BYTES:'402653184', APICC_COLLABORATION_CACHE_BYTES:'67108864', APICC_COLLABORATION_MAX_WIRE_BYTES:'33554432', APICC_COLLABORATION_IN_FLIGHT_BYTES: '134217728', APICC_COLLABORATION_HEADROOM_BYTES: '201326592' };
+  const env = { ...process.env, APITERN_SERVER_ENV_FILE:syntheticEnv, APITERN_SERVER_BIND_ADDRESS:'127.0.0.1', APITERN_SERVER_PORT:'0', APITERN_COLLABORATION_SECRET_FILE: secret, APITERN_COLLABORATION_CPU_VCPU:'1', APITERN_COLLABORATION_MEMORY_BYTES:'805306368', APITERN_COLLABORATION_HEAP_BYTES:'402653184', APITERN_COLLABORATION_CACHE_BYTES:'67108864', APITERN_COLLABORATION_MAX_WIRE_BYTES:'33554432', APITERN_COLLABORATION_IN_FLIGHT_BYTES: '134217728', APITERN_COLLABORATION_HEADROOM_BYTES: '201326592' };
   const base = ['compose', '--project-name', prefix, '-f', join(repo, 'deploy/docker-compose.yml')];
   const combo = [...base, '-f', join(repo, 'deploy/docker-compose.collaboration.yml'), '-f', override, '--profile', 'collaboration'];
   const result = { root, prefix, images: {}, checks: [], cleanup: [], passed: false };

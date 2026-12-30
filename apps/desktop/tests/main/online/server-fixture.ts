@@ -79,7 +79,7 @@ function findJar(root: string): string | undefined {
   if (!existsSync(root)) return undefined;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const path = join(root, entry.name);
-    if (entry.isFile() && /^apicc-server-.+\.jar$/.test(entry.name)) return path;
+    if (entry.isFile() && /^apitern-server-.+\.jar$/.test(entry.name)) return path;
     if (entry.isDirectory()) {
       const found = findJar(path);
       if (found) return found;
@@ -113,7 +113,7 @@ export function prepareServerArtifact(opts: {
     }
     const jar = findJar(buildDirectory);
     if (!jar) {
-      throw new Error(`构建成功但专属 Maven 输出目录中未找到 apicc-server-*.jar：${buildDirectory}`);
+      throw new Error(`构建成功但专属 Maven 输出目录中未找到 apitern-server-*.jar：${buildDirectory}`);
     }
     return { jar, root, buildDirectory };
   } catch (error) {

@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {lstatSync,readFileSync,createReadStream,readdirSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 
-const roles=['apicc-server','apicc-collaboration','apicc-runner-agent'];
+const roles=['apitern-server','apitern-collaboration','apitern-runner-agent'];
 const validId=s=>typeof s==='string' && /^sha256:[0-9a-f]{64}$/.test(s);
 function check(ok,message){if(!ok)throw Error(message);}
 
@@ -64,7 +64,7 @@ export async function deployImages(root,mode,anchor,args=[],client=engine){
   const bytes=readFileSync(receipt);
   check(/^[a-f0-9]{64}$/i.test(anchor)&&createHash('sha256').update(bytes).digest('hex')===anchor.toLowerCase(),'Check the independent RELEASE.json SHA-256');
   const {format,product,version,revision,docker:images,files}=JSON.parse(bytes);
-  check(format===1&&product==='apicc'&&/^\d+\.\d+\.\d+-alpha$/.test(version)&&/^[a-f0-9]{40}$/.test(revision)&&
+  check(format===1&&product==='apitern'&&/^\d+\.\d+\.\d+-alpha$/.test(version)&&/^[a-f0-9]{40}$/.test(revision)&&
     Array.isArray(images)&&images.length===roles.length,'Invalid release metadata');
   const expected=roles.map(role=>{
     const tag=role+':'+version, row=images.find(item=>item.tag===tag);

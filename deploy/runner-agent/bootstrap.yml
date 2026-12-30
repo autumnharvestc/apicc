@@ -2,4 +2,4 @@
 services:
   control:
     environment:
-      APICC_SERVER_ADMIN_ACTIVATION_CODE: ${APICC_SERVER_ADMIN_ACTIVATION_CODE:?Set a fresh one-time activation code}
+      APITERN_SERVER_ADMIN_ACTIVATION_CODE: ${APITERN_SERVER_ADMIN_ACTIVATION_CODE:-${APICC_SERVER_ADMIN_ACTIVATION_CODE:?Set a fresh one-time activation code}}

@@ -23,8 +23,8 @@ export async function smokeSynchronization({ keep = false, evidenceParent = 'loc
   await mkdir(parent, { recursive: true }); const root = await mkdtemp(join(parent, 'containers-'));
   const prefix = 'apicc-f7g-' + randomBytes(5).toString('hex');
   const names = { server: prefix + '-server', runtime: prefix + '-runtime', source: prefix + '-source' };
-  const serverImage = process.env.APICC_F7G_SERVER_IMAGE ?? 'apicc-server:local';
-  const runtimeImage = process.env.APICC_F7G_RUNTIME_IMAGE ?? 'apicc-collaboration:local';
+  const serverImage = process.env.APICC_F7G_SERVER_IMAGE ?? 'apitern-server:local';
+  const runtimeImage = process.env.APICC_F7G_RUNTIME_IMAGE ?? 'apitern-collaboration:local';
   const receipt = { root, prefix, keep, names, images: {}, checks: [], cleanup: [], passed: false };
   const reservation = createPortReservation();
   await new Promise((done, reject) => { reservation.once('error', reject); reservation.listen(0, '127.0.0.1', done); });
@@ -36,13 +36,13 @@ export async function smokeSynchronization({ keep = false, evidenceParent = 'loc
   for (const path of paths) { sourceHash.update(path).update('\0'); try { sourceHash.update(createHash('sha256').update(await readFile(join(repo, path))).digest('hex')); } catch (error) { if (error.code !== 'ENOENT') throw error; sourceHash.update('DELETED'); } sourceHash.update('\0'); }
   receipt.source = { head: gitText(['rev-parse', 'HEAD']), sourceSha256: sourceHash.digest('hex'), paths: paths.length, scope: 'apps/packages/server/scripts/deploy, Dockerfiles and workspace manifests; excludes docs and ignored outputs' };
   const save = () => writeFile(join(root, 'synchronization.json'), JSON.stringify(receipt, null, 2));
-  const environment = { ...process.env, APICC_SERVER_BIND_ADDRESS: '127.0.0.1', APICC_SERVER_PORT: String(controlPort),
-    APICC_SERVER_ENV_FILE: join(root, 'synthetic.env'), APICC_COLLABORATION_SECRET_FILE: join(root, 'rpc-secret'),
-    APICC_COLLABORATION_SOURCE_CONFIG_FILE: join(root, 'source-config.json'),
-    APICC_COLLABORATION_CPU_VCPU: '1', APICC_COLLABORATION_MEMORY_BYTES: '805306368', APICC_COLLABORATION_HEAP_BYTES: '402653184',
-    APICC_COLLABORATION_CACHE_BYTES: '67108864', APICC_COLLABORATION_MAX_WIRE_BYTES: '33554432',
-    APICC_COLLABORATION_IN_FLIGHT_BYTES: '134217728', APICC_COLLABORATION_HEADROOM_BYTES: '201326592',
-    APICC_SYNC_PRIVATE_TMPFS_BYTES: '536870912', APICC_SYNC_RUNTIME_MEMORY_BYTES: '1342177280' };
+  const environment = { ...process.env, APITERN_SERVER_BIND_ADDRESS: '127.0.0.1', APITERN_SERVER_PORT: String(controlPort),
+    APITERN_SERVER_ENV_FILE: join(root, 'synthetic.env'), APITERN_COLLABORATION_SECRET_FILE: join(root, 'rpc-secret'),
+    APITERN_COLLABORATION_SOURCE_CONFIG_FILE: join(root, 'source-config.json'),
+    APITERN_COLLABORATION_CPU_VCPU: '1', APITERN_COLLABORATION_MEMORY_BYTES: '805306368', APITERN_COLLABORATION_HEAP_BYTES: '402653184',
+    APITERN_COLLABORATION_CACHE_BYTES: '67108864', APITERN_COLLABORATION_MAX_WIRE_BYTES: '33554432',
+    APITERN_COLLABORATION_IN_FLIGHT_BYTES: '134217728', APITERN_COLLABORATION_HEADROOM_BYTES: '201326592',
+    APITERN_SYNC_PRIVATE_TMPFS_BYTES: '536870912', APITERN_SYNC_RUNTIME_MEMORY_BYTES: '1342177280' };
   let sequence = 0, created = false, https;
   const lifetime = setInterval(() => {}, 1000);
   const docker = async args => {
@@ -71,7 +71,7 @@ export async function smokeSynchronization({ keep = false, evidenceParent = 'loc
       await writeFile(join(root, 'source-config.json'), JSON.stringify({ privateRoot: '/var/lib/apicc-sources', tools: { gitPath: '/usr/bin/git', sshPath: '/usr/bin/ssh' }, allowedOrigins: origins, allowedCidrs: [subnet], maxRedirects: 0 }));
       const sourceCode = `const fs=require('node:fs');require('node:http').createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(fs.readFileSync('/run/spec/openapi.json'))}).listen(8081,'0.0.0.0')`;
       const override = { services: {
-        server: { image: serverImage, container_name: names.server, environment: { APICC_SERVER_ADMIN_USERNAME: 'synthetic-f7g-admin', APICC_SERVER_ADMIN_PASSWORD: 'synthetic-password8', APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE: '/run/secrets/material-key', APICC_COLLABORATION_PUBLIC_ENABLED: 'false' }, secrets: [{ source: 'material-key', target: 'material-key' }] },
+        server: { image: serverImage, container_name: names.server, environment: { APITERN_SERVER_ADMIN_USERNAME: 'synthetic-f7g-admin', APITERN_SERVER_ADMIN_PASSWORD: 'synthetic-password8', APITERN_EXECUTION_MATERIALS_MASTER_KEY_FILE: '/run/secrets/material-key', APITERN_COLLABORATION_PUBLIC_ENABLED: 'false' }, secrets: [{ source: 'material-key', target: 'material-key' }] },
         collaboration: { image: runtimeImage, container_name: names.runtime },
         'synthetic-source': { image: runtimeImage, container_name: names.source, entrypoint: ['node', '-e', sourceCode], init: true, user: '1000:1000', read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], mem_limit: '67108864', networks: ['collaboration-source-egress'], volumes: [{ type: 'bind', source: join(root, 'openapi.json'), target: '/run/spec/openapi.json', read_only: true }] },
       }, secrets: { 'material-key': { file: join(root, 'material-key') } }, networks: { 'collaboration-source-egress': { ipam: { config: [{ subnet }] } } }, volumes: { 'apicc-data': { name: prefix + '-data' } } };

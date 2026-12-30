@@ -47,18 +47,12 @@ COPY --from=build /app/packages/execution ./packages/execution
 COPY --from=build /app/apps/collaboration-runtime ./apps/collaboration-runtime
 ARG APICC_REVISION
 LABEL org.opencontainers.image.version="0.1.1-alpha" \
+      org.opencontainers.image.title="apitern-collaboration" \
       org.opencontainers.image.revision="${APICC_REVISION}" \
       org.opencontainers.image.licenses="MIT"
 COPY LICENSE NOTICE /app/
 USER node
-ENV APICC_COLLABORATION_RUNTIME_ENABLED=true \
-    APICC_COLLABORATION_RUNTIME_HOST=0.0.0.0 \
-    APICC_COLLABORATION_RUNTIME_PORT=3210 \
-    APICC_COLLABORATION_RUNTIME_SECRET_FILE=/run/secrets/collaboration-rpc \
-    APICC_COLLABORATION_RUNTIME_CACHE_BYTES=67108864 \
-    APICC_COLLABORATION_RUNTIME_MAX_WIRE_BYTES=33554432 \
-    APICC_COLLABORATION_RUNTIME_HEAP_BYTES=402653184
 # No published port; deployment supplies an internal network and CPU/RSS hard limits.
 EXPOSE 3210
 # Node's option is old-space MiB, rounded down from the existing byte setting (not total V8 heap/RSS).
-ENTRYPOINT ["/bin/sh", "-c", "case \"$APICC_COLLABORATION_RUNTIME_HEAP_BYTES\" in ''|*[!0-9]*) echo RPC_CONFIGURATION_INVALID >&2; exit 1;; esac; exec node --max-old-space-size=$((APICC_COLLABORATION_RUNTIME_HEAP_BYTES / 1048576)) apps/collaboration-runtime/dist/main.js"]
+ENTRYPOINT ["/bin/sh", "-c", "heap=${APITERN_COLLABORATION_RUNTIME_HEAP_BYTES-${APICC_COLLABORATION_RUNTIME_HEAP_BYTES-402653184}}; case \"$heap\" in ''|*[!0-9]*) echo RPC_CONFIGURATION_INVALID >&2; exit 1;; esac; exec node --max-old-space-size=$((heap / 1048576)) apps/collaboration-runtime/dist/main.js --container"]

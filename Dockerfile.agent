@@ -39,6 +39,7 @@ COPY --from=build /app/apps/runner-agent ./apps/runner-agent
 RUN mkdir -p /data && chown node:node /data
 ARG APICC_REVISION
 LABEL org.opencontainers.image.version="0.1.1-alpha" \
+      org.opencontainers.image.title="apitern-runner-agent" \
       org.opencontainers.image.revision="${APICC_REVISION}" \
       org.opencontainers.image.licenses="MIT"
 COPY LICENSE NOTICE /app/

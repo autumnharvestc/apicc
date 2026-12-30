@@ -19,7 +19,7 @@ const read = (...path) => readFileSync(join(...path),'utf8');
 const normalize = text => text.replaceAll('\r\n','\n');
 const manifests = ['packages/cli','packages/core','packages/execution','packages/cli/platform-sdk','packages/plugin-sdk',
   'apps/admin-web','apps/collaboration-runtime','apps/desktop','apps/runner-agent','apps/share-viewer'];
-const images = {'apicc-server':'Dockerfile','apicc-runner-agent':'Dockerfile.agent','apicc-collaboration':'Dockerfile.collaboration'};
+const images = {'apitern-server':'Dockerfile','apitern-runner-agent':'Dockerfile.agent','apitern-collaboration':'Dockerfile.collaboration'};
 const notices = ['LICENSE','NOTICE'];
 const git = (...args) => execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
 const sorted = items => [...items].sort();
@@ -54,6 +54,8 @@ export function checkSourceSet() {
       assert(!/^COPY --from=build \/app\/packages\/?\s/m.test(runtime),name+' must select runtime packages');
     }
     assert(runtime.includes('COPY LICENSE NOTICE /app/'),name);
+    const role=Object.keys(images).find(key=>images[key]===name);
+    assert(runtime.includes('org.opencontainers.image.title="'+role+'"'),name+' image title');
     assert(runtime.includes('org.opencontainers.image.version="'+version+'"'),name);
     assert(runtime.includes('org.opencontainers.image.revision="$'+'{APICC_REVISION}"'),name);
   }
@@ -82,7 +84,7 @@ export function readImageIdentity(tag,revision,version,config,repoTags) {
   const platform=config.os+'/'+config.architecture;
   assert.equal(platform,'linux/amd64',tag);
   checkImageConfig(images[tag.split(':')[0]],{Os:config.os,Architecture:config.architecture,Config:config.config},version,revision);
-  for(const [key,value] of Object.entries({revision,version,licenses:'MIT'})) {
+  for(const [key,value] of Object.entries({title:tag.split(':')[0],revision,version,licenses:'MIT'})) {
     assert.equal(config.config.Labels['org.opencontainers.image.'+key],value,tag+' '+key);
   }
   return {platform,tag};
@@ -405,7 +407,7 @@ export function checkExecutable(path) {
 }
 // Never recursively package an operator's deploy directory.
 function deploymentTemplates(version){
-  const paths=['docker-compose.yml','docker-compose.collaboration.yml','docker-compose.materials.yml',
+  const paths=['check-compose.mjs','docker-compose.yml','docker-compose.collaboration.yml','docker-compose.materials.yml',
     'runner-agent/compose.yml','runner-agent/bootstrap.yml','runner-agent/agent.env.example','runner-agent/README.md',
     'k8s/configmap.yaml','k8s/deployment.yaml','k8s/ingress.yaml','k8s/network-policy.yaml','k8s/pvc.yaml','k8s/service.yaml','k8s/README.md'];
   const content=new Map(paths.map(name=>[name,normalize(read(root,'deploy',name))]));
@@ -418,19 +420,19 @@ function deploymentTemplates(version){
   };
   for(const [image,file] of Object.entries(images)){
     const tag=image+':'+version;
-    if(image!=='apicc-runner-agent')update('docker-compose.yml',
+    if(image!=='apitern-runner-agent')update('docker-compose.yml',
       '    build:\n      context: ..\n      dockerfile: '+file+'\n    image: '+image+':local',
       '    image: '+tag+'\n    pull_policy: never');
-    if(image!=='apicc-collaboration'){
-      update('runner-agent/compose.yml',image+':local}',tag+'}\n    pull_policy: never');
+    if(image!=='apitern-collaboration'){
+      update('runner-agent/compose.yml',image+':local}}',tag+'}}\n    pull_policy: never');
       update('runner-agent/agent.env.example',image+':local',tag);
     }
   }
   const compose=content.get('docker-compose.yml');
   assert(compose.includes('services:\n'));
   content.set('docker-compose.yml','# Offline release. See ../README.md.\n'+compose.slice(compose.indexOf('services:\n')));
-  update('k8s/deployment.yaml','image: apicc-server:local\n          imagePullPolicy: IfNotPresent',
-    'image: apicc-server:'+version+'\n          imagePullPolicy: Never');
+  update('k8s/deployment.yaml','image: apitern-server:local\n          imagePullPolicy: IfNotPresent',
+    'image: apitern-server:'+version+'\n          imagePullPolicy: Never');
   for(const name of ['runner-agent/README.md','k8s/README.md']){
     content.set(name,content.get(name)
       .replace(/## 源码构建\n[\s\S]*?(?=\n## )/,'')
@@ -510,7 +512,7 @@ export function inspect(dir,revision) {
       path=>tarFile(archive,path),revision,members).get(tag);
     return {...identity,...chain,id:chain.descriptorId??chain.configId};
   });
-  return {format:1,product:'apicc',version,revision,windows:'win32/x64',npm:archives,docker};
+  return {format:1,product:'apitern',version,revision,windows:'win32/x64',npm:archives,docker};
 }
 export async function inventory(dir,mode) {
   const rootDir=resolve(dir);

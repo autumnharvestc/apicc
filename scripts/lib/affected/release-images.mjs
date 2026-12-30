@@ -8,10 +8,10 @@ import { join,resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const targets=new Map([
-  ['Dockerfile',{user:'apicc',dir:'/',entry:['java','-jar','/app/app.jar'],args:[]}],
-  ['Dockerfile.agent',{user:'node',dir:'/app',entry:['node','apps/runner-agent/dist/main.js'],args:['/run/apicc/deployment.json']}],
-  ['Dockerfile.collaboration',{user:'node',dir:'/app',entry:['/bin/sh','-c',
-    `case "$APICC_COLLABORATION_RUNTIME_HEAP_BYTES" in ''|*[!0-9]*) echo RPC_CONFIGURATION_INVALID >&2; exit 1;; esac; exec node --max-old-space-size=$((APICC_COLLABORATION_RUNTIME_HEAP_BYTES / 1048576)) apps/collaboration-runtime/dist/main.js`],args:[]}],
+  ['Dockerfile',{title:'apitern-server',user:'apicc',dir:'/',entry:['java','-jar','/app/app.jar'],args:[]}],
+  ['Dockerfile.agent',{title:'apitern-runner-agent',user:'node',dir:'/app',entry:['node','apps/runner-agent/dist/main.js'],args:['/run/apicc/deployment.json']}],
+  ['Dockerfile.collaboration',{title:'apitern-collaboration',user:'node',dir:'/app',entry:['/bin/sh','-c',
+    "heap=${APITERN_COLLABORATION_RUNTIME_HEAP_BYTES-${APICC_COLLABORATION_RUNTIME_HEAP_BYTES-402653184}}; case \"$heap\" in ''|*[!0-9]*) echo RPC_CONFIGURATION_INVALID >&2; exit 1;; esac; exec node --max-old-space-size=$((heap / 1048576)) apps/collaboration-runtime/dist/main.js --container"],args:[]}],
 ]);
 export const imageFiles=[...targets.keys()];
 const workspace='pnpm-workspace.yaml';
@@ -50,7 +50,7 @@ export function releaseReviewFiles(root,base,changes,files,content){
 }
 
 export function checkImageConfig(path,config,version,revision){
-  const {user,dir,entry,args}=targets.get(path);
+  const {title,user,dir,entry,args}=targets.get(path);
   assert.equal(config.Os,'linux');
   assert.equal(config.Architecture,'amd64');
   const {Labels,User,Entrypoint,Cmd,WorkingDir}=config.Config;
@@ -58,7 +58,7 @@ export function checkImageConfig(path,config,version,revision){
   assert.equal(WorkingDir||'/',dir);
   assert.deepEqual(Entrypoint,entry);
   assert.deepEqual(Cmd??[],args);
-  for(const [key,expected] of Object.entries({version,revision,licenses:'MIT'}))
+  for(const [key,expected] of Object.entries({title,version,revision,licenses:'MIT'}))
     assert.equal(Labels['org.opencontainers.image.'+key],expected);
 }
 

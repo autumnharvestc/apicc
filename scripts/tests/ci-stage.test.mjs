@@ -45,7 +45,7 @@ test('CI stage plans execute their required observable checks', async () => {
       'pnpm -C apps/desktop dist:dir',
       'pnpm -C apps/desktop exec vitest run tests/source-host-package-probe.test.ts tests/smoke-dir.test.ts --maxWorkers=2',
       'pnpm -C apps/desktop smoke:dir'],
-    deployment: ['docker build --pull -t apicc-server:local .', 'docker build --pull -f Dockerfile.collaboration -t apicc-collaboration:local .', 'docker build --pull -f Dockerfile.agent -t apicc-runner-agent:local .', 'node scripts/smoke-runner-agent.mjs', 'node scripts/smoke-collaboration.mjs'],
+    deployment: ['docker build --pull -t apitern-server:local .', 'docker build --pull -f Dockerfile.collaboration -t apitern-collaboration:local .', 'docker build --pull -f Dockerfile.agent -t apitern-runner-agent:local .', 'node scripts/smoke-runner-agent.mjs', 'node scripts/smoke-collaboration.mjs'],
   };
   for (const [stage, mustRun] of Object.entries(expected)) {
     await withLog(async log => {

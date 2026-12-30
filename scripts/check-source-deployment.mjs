@@ -1,13 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Deployment arithmetic only. These are not new Core/RPC budgets: the tmpfs is
 // charged alongside the unchanged application partition to the actual cgroup.
 export function validateSourceDeployment(config) {
   const service = config.services?.collaboration;
   const integer = value => /^\d+$/.test(String(value)) && Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : NaN;
-  const applicationBytes = integer(service?.environment?.APICC_COLLABORATION_RUNTIME_TOTAL_MEMORY_BYTES);
+  const current = service?.environment?.APITERN_COLLABORATION_RUNTIME_TOTAL_MEMORY_BYTES;
+  const legacy = service?.environment?.APICC_COLLABORATION_RUNTIME_TOTAL_MEMORY_BYTES;
+  if (current !== undefined && legacy !== undefined && current !== legacy) throw Error('APITERN_CONFIGURATION_CONFLICT');
+  const applicationBytes = integer(current ?? legacy);
   const cgroupBytes = integer(service?.mem_limit);
   const mount = service?.tmpfs?.find(value => typeof value === 'string' && value.startsWith('/var/lib/apicc-sources:'));
   const options = mount?.split(':').at(-1).split(',') ?? [];
@@ -18,6 +21,8 @@ export function validateSourceDeployment(config) {
   return { applicationBytes, storageBytes, cgroupBytes };
 }
 export function renderSourceDeployment(args, env = process.env) {
+  execFileSync(process.execPath, [fileURLToPath(new URL('../deploy/check-compose.mjs', import.meta.url)), ...args],
+    { env, stdio: 'pipe', windowsHide: true });
   return JSON.parse(execFileSync('docker', ['compose', ...args, 'config', '--format', 'json'], { env, encoding: 'utf8', windowsHide: true, maxBuffer: 2 * 1048576 }));
 }
 export function startSourceDeployment(args, env = process.env) {

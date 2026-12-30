@@ -1,4 +1,4 @@
-# apicc 服务端
+# ApiTern 服务端
 
 在线协作服务端（Spring Boot 3 + H2）：账号、工作区、成员与 ACL 管理，工作区文件同步（推送 / 拉取）。与本地优先模式互补——工作区内容（含文件版本字节）统一存于 H2 元数据库（`file_versions.content` 列），经桌面端在线模式读写。
 
@@ -20,7 +20,7 @@ cd server
 ```
 
 ```bash
-# 打出可执行 jar（spring-boot repackage 产物：target/apicc-server-*.jar）
+# 打出可执行 jar（spring-boot repackage 产物：target/apitern-server-*.jar）
 mvn -s server/.mvn/settings.xml -f server/pom.xml -DskipTests package
 ```
 
@@ -36,7 +36,7 @@ mvn -s server/.mvn/settings.xml -f server/pom.xml spring-boot:run
 cd server && ./mvnw -s .mvn/settings.xml spring-boot:run
 
 # 3. 打包后以 jar 运行
-java -jar server/target/apicc-server-0.1.1-alpha.jar
+java -jar server/target/apitern-server-0.1.1-alpha.jar
 ```
 
 就绪自检：`GET /api/v1/ping` 返回 `{"status":"ok"}`。
@@ -48,20 +48,20 @@ java -jar server/target/apicc-server-0.1.1-alpha.jar
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
 | `server.port` | `8080` | HTTP 监听端口 |
-| `apicc.server.console-dir` | `./console` | 管理后台静态产物目录（相对运行目录；部署见「管理后台部署」节） |
-| `apicc.server.allow-registration` | `false` | 是否开放注册；`false` 时仅已有账号可登录（部署线 D5 默认关，批量拉人时临时开启） |
-| `apicc.server.admin-username` | 空 | 首个管理员用户名（部署线 D6：仅用户表为空时生效；未设则 `admin`） |
-| `apicc.server.admin-password` | 空 | 可选初始口令，和激活码二选一 |
-| `apicc.server.admin-activation-code` | 空 | 一次性激活码，有效 30 分钟，详见[部署说明](../docs/deploy.md) |
-| `apicc.server.token-ttl-days` | `30` | 登录令牌有效期（天） |
-| `apicc.id-generation` | `identity` | 实体 id 生成策略；仅接受 `identity`（数据库自增，其他值启动即失败）。外部策略（如雪花）不走此开关：定义自定义 `IdGeneration` Bean 即覆盖默认实现（无需 `@Primary`，注册即生效）；本配置项仅在走默认实现时做 fail-fast 校验 |
+| `apitern.server.console-dir` | `./console` | 管理后台静态产物目录（相对运行目录；部署见「管理后台部署」节） |
+| `apitern.server.allow-registration` | `false` | 是否开放注册；`false` 时仅已有账号可登录（部署线 D5 默认关，批量拉人时临时开启） |
+| `apitern.server.admin-username` | 空 | 首个管理员用户名（没有启用中的平台管理员时引导，未设则 `admin`） |
+| `apitern.server.admin-password` | 空 | 可选初始口令，和激活码二选一 |
+| `apitern.server.admin-activation-code` | 空 | 一次性激活码，有效 30 分钟，详见[部署说明](../docs/deploy.md) |
+| `apitern.server.token-ttl-days` | `30` | 登录令牌有效期（天） |
+| `apitern.id-generation` | `identity` | 实体 id 生成策略；仅接受 `identity`（数据库自增，其他值启动即失败）。外部策略（如雪花）不走此开关：定义自定义 `IdGeneration` Bean 即覆盖默认实现（无需 `@Primary`，注册即生效）；本配置项仅在走默认实现时做 fail-fast 校验 |
 
-覆盖方式为命令行参数 `--配置键=值`（或改 `server/src/main/resources/application.yml`）。注意：`apicc.server.*` 三项经 `@Value` 按精确键名注入，Boot 的驼峰 relaxed binding 不适用，但下划线大写风格的环境变量可用（Spring 会做 `.`/`-` → `_` 的名称翻译，如 `APICC_SERVER_CONSOLE_DIR`、`APICC_SERVER_ALLOW_REGISTRATION`、`APICC_SERVER_TOKEN_TTL_DAYS`；`SERVER_PORT` 等标准变量仅对 `server.port` 生效）：
+可以使用 `--配置键=值`、外置配置文件或环境变量，如 `APITERN_SERVER_CONSOLE_DIR`、`APITERN_SERVER_ALLOW_REGISTRATION`、`APITERN_SERVER_TOKEN_TTL_DAYS`。原 `apicc.*` 属性及 `APICC_*` 环境变量继续生效。新旧名称同时指定不同值时服务拒绝启动。Spring 的 `SERVER_PORT` 仍只设置 `server.port`。
 
 ```bash
-java -jar server/target/apicc-server-0.1.1-alpha.jar \
+java -jar server/target/apitern-server-0.1.1-alpha.jar \
   --server.port=9090 \
-  --apicc.server.allow-registration=false
+  --apitern.server.allow-registration=false
 ```
 
 ## 数据目录
@@ -97,19 +97,19 @@ server-data/
    pnpm -C apps/admin-web build
    ```
 
-2. **放置产物**：把构建产物放入 **jar 运行目录**的 `console/` 下（与 `server-data/` 同级，即 `apicc.server.console-dir` 默认值指向的位置）：
+2. **放置产物**：把构建产物放入 **jar 运行目录**的 `console/` 下（与 `server-data/` 同级，即 `apitern.server.console-dir` 默认值指向的位置）：
 
    ```bash
    mkdir -p console
    cp -r apps/admin-web/dist/. console/
    ```
 
-3. **验证**。本机访问 `http://localhost:8080/`，远程通过可信同源 HTTPS 入口访问。核对登录、`/workspaces` 深链、刷新续用和退出。反向代理需设置 `APICC_IDENTITY_PUBLIC_ORIGIN` 并阻止直连后端，详见[部署说明](../docs/deploy.md#首次登录与管理员账号)。
+3. **验证**。本机访问 `http://localhost:8080/`，远程通过可信同源 HTTPS 入口访问。核对登录、`/workspaces` 深链、刷新续用和退出。反向代理需设置 `APITERN_IDENTITY_PUBLIC_ORIGIN` 并阻止直连后端，详见[部署说明](../docs/deploy.md#首次登录与管理员账号)。
 
 注意：
 
 - `console/` 缺失（目录不存在或无 `index.html`）时，`/` 与控制台深链返回 404 `{"code":"console_not_found",...}` 及引导文案；`/api/**` 完全不受影响。启动期不扫描该目录——产物在运行中放入 / 替换即时生效，无需重启。
-- 产物目录可用 `--apicc.server.console-dir=<路径>`（或环境变量 `APICC_SERVER_CONSOLE_DIR`）改指向，相对运行目录或绝对路径均可。
+- 产物目录可用 `--apitern.server.console-dir=<路径>`（或环境变量 `APITERN_SERVER_CONSOLE_DIR`）改指向，相对运行目录或绝对路径均可。
 - **开发模式替代方案**：`pnpm -C apps/admin-web dev` 启动 vite dev server，其已按约定把 `/api` 代理到本地服务端 `http://localhost:8080`——无需构建产物，本地起一个服务端即可前后端联调。
 - **勿用符号链接放置产物**：静态解析的目录越界校验按 URL 路径前缀比较，`console/` 内的符号链接若指向目录之外，目标内容仍会被读出；请用普通目录复制放置，且不要让 `console/`（或其内部条目）以 symlink 指向敏感位置。
 
@@ -119,4 +119,4 @@ server-data/
 
 ## 可选项目协作
 
-Java-only启动保持原状；外链listener和有限Node宿主均默认关闭。部署/本机示例、配置默认与范围、独立 `APICC_SHARE_VIEWER_DIR`（默认 `./share-viewer`，禁止与console-dir混放）、RPC私网/秘密、真实资源限制、成员生命周期A、CAS/回包对账及完整备份恢复见[项目协作说明](../docs/f7f-collaboration.md)。viewer由独立构建/交付复制，不由Maven下载或classpath回退。完整Java测试中的真实Node组合夹具必须先构建Core/runtime/viewer并显式提供支持的Node，CI和根门禁已声明这些前提；单独Java产品启动不依赖它们。
+Java-only启动保持原状；外链listener和有限Node宿主均默认关闭。部署/本机示例、配置默认与范围、独立 `APITERN_SHARE_VIEWER_DIR`（默认 `./share-viewer`，禁止与console-dir混放）、RPC私网/秘密、真实资源限制、成员生命周期A、CAS/回包对账及完整备份恢复见[项目协作说明](../docs/f7f-collaboration.md)。viewer由独立构建/交付复制，不由Maven下载或classpath回退。完整Java测试中的真实Node组合夹具必须先构建Core/runtime/viewer并显式提供支持的Node，CI和根门禁已声明这些前提；单独Java产品启动不依赖它们。

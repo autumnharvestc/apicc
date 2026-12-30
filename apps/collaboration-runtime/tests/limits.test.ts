@@ -63,6 +63,45 @@ it("deployment environment defaults off and explicitly maps configured limits", 
   expect(deploymentEnvironment({})).toEqual({ enabled: false });
   expect(deploymentEnvironment({ APICC_COLLABORATION_RUNTIME_ENABLED: "true", APICC_COLLABORATION_RUNTIME_SECRET_FILE: "synthetic-key", APICC_COLLABORATION_RUNTIME_PORT: "3210", APICC_COLLABORATION_RUNTIME_CACHE_BYTES: "8388608", APICC_COLLABORATION_RUNTIME_MAX_WIRE_BYTES: "1048576" })).toMatchObject({ enabled: true, secretFile: "synthetic-key", port: 3210, cacheBytes: 8388608, maxWireBytes: 1048576 });
 });
+it.each(["APITERN_", "APICC_"])("starts a bounded listener from %s settings", async prefix => {
+  const dir = await mkdtemp(join(tmpdir(), "apitern-runtime-"));
+  const secret = join(dir, "key");
+  try {
+    await writeFile(secret, "synthetic-secret-0123456789abcdef\n");
+    const env = Object.fromEntries(Object.entries({
+      ENABLED: "true", HOST: "127.0.0.1", PORT: "0", SECRET_FILE: secret, CACHE_BYTES: "8388608",
+      MAX_WIRE_BYTES: "1048576", TOTAL_MEMORY_BYTES: "268435456", HEAP_BYTES: "134217728",
+      IN_FLIGHT_BYTES: "0", HEADROOM_BYTES: "1048576",
+    }).map(([key, value]) => [prefix + "COLLABORATION_RUNTIME_" + key, value]));
+    const settings = deploymentEnvironment(env);
+    expect(settings).toMatchObject({enabled: true, host: "127.0.0.1", port: 0, secretFile: secret,
+      cacheBytes: 8388608, maxWireBytes: 1048576, totalMemoryBytes: 268435456,
+      heapBytes: 134217728, inFlightBytes: 0, headroomBytes: 1048576});
+    const listener = await runtimeFromDeployment(settings);
+    try { expect(listener).toMatchObject({enabled: true, url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/)}); }
+    finally { if (listener.enabled) await listener.close(); }
+  } finally { await rm(dir, { recursive: true }); }
+});
+it("accepts identical names but rejects conflicting config even when disabled, without exposing either path", () => {
+  expect(deploymentEnvironment({
+    APITERN_COLLABORATION_RUNTIME_ENABLED: "true",
+    APICC_COLLABORATION_RUNTIME_ENABLED: "true",
+    APITERN_COLLABORATION_RUNTIME_SOURCE_CONFIG_FILE: "/source",
+  })).toMatchObject({ enabled: true, sourceConfigFile: "/source" });
+  expect(() => deploymentEnvironment({
+    APITERN_COLLABORATION_RUNTIME_SECRET_FILE: "/new-private",
+    APICC_COLLABORATION_RUNTIME_SECRET_FILE: "/old-private",
+  })).toThrow(/^RPC_CONFIGURATION_INVALID$/);
+});
+it("uses container defaults only for missing settings, leaving legacy overrides intact", () => {
+  expect(deploymentEnvironment({}, true)).toMatchObject({ enabled: true, host: "0.0.0.0", port: 3210,
+    secretFile: "/run/secrets/collaboration-rpc", heapBytes: 402653184 });
+  expect(deploymentEnvironment({
+    APICC_COLLABORATION_RUNTIME_HOST: "127.0.0.1",
+    APICC_COLLABORATION_RUNTIME_SECRET_FILE: "/private/legacy",
+    APICC_COLLABORATION_RUNTIME_HEAP_BYTES: "134217728",
+  }, true)).toMatchObject({enabled: true, host: "127.0.0.1", secretFile: "/private/legacy", heapBytes: 134217728});
+});
 it("rejects invalid enable flag instead of silently treating it as disabled", () => {
   expect(() => deploymentEnvironment({ APICC_COLLABORATION_RUNTIME_ENABLED: "typo" })).toThrow("RPC_CONFIGURATION_INVALID");
 });

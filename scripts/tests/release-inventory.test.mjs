@@ -157,13 +157,17 @@ test('RA-18/ZQ-11 release input versions, image declarations and shipped notices
   assert.throws(()=>assertPackage({...sdk,types:undefined},sdk),/types/);
 });
 test('rejects the wrong platform, source, or image tag even at the expected version', () => {
-  const revision='a'.repeat(40), version='0.1.1-alpha', tag='apicc-server:'+version;
-  const labels={'org.opencontainers.image.version':version,'org.opencontainers.image.revision':revision,'org.opencontainers.image.licenses':'MIT'};
+  const revision='a'.repeat(40), version='0.1.1-alpha', tag='apitern-server:'+version;
+  const labels={'org.opencontainers.image.title':'apitern-server','org.opencontainers.image.version':version,'org.opencontainers.image.revision':revision,'org.opencontainers.image.licenses':'MIT'};
   const config={os:'linux',architecture:'amd64',config:{Labels:labels,User:'apicc',Entrypoint:['java','-jar','/app/app.jar']}};
   const identity=readImageIdentity(tag,revision,version,config,[tag]);
   assert.equal(identity.platform,'linux/amd64');
+  for(const title of [undefined,'apicc-server','apitern-runner-agent']){
+    const Labels={...labels,'org.opencontainers.image.title':title};
+    assert.throws(()=>readImageIdentity(tag,revision,version,{...config,config:{...config.config,Labels}},[tag]));
+  }
   assert.throws(()=>readImageIdentity(tag,'b'.repeat(40),version,config,[tag]));
-  assert.throws(()=>readImageIdentity(tag,revision,version,config,['apicc-server:latest']));
+  assert.throws(()=>readImageIdentity(tag,revision,version,config,['apitern-server:latest']));
   assert.throws(()=>readImageIdentity(tag,revision,version,{...config,architecture:'arm64'},[tag]));
 });
 

@@ -21,7 +21,7 @@ import java.util.Base64;
  * 首个管理员启动引导（部署线 D6，规格 docs/superpowers/specs/2026-09-06-apicc-server-deploy-design.md）：
  * 注册默认关闭（D5）后全新部署必须保证可登录——启动时 users 表为空则创建管理员账号。
  * 幂等：非空表一律 no-op（重启不改名、不覆盖、不重打印）。
- * 凭据来源：环境变量优先（APICC_SERVER_ADMIN_USERNAME / APICC_SERVER_ADMIN_PASSWORD，
+ * 凭据来源：环境变量优先（APITERN_SERVER_ADMIN_USERNAME / APITERN_SERVER_ADMIN_PASSWORD，
  * 未配置口令时仅生成不可取回的随机占位凭据。部署方使用独立、到期且一次性的激活码设置密码。
  * 「管理员」语义 = 第一个账号：平台角色即 SUPERADMIN（users.role，规格 2026-09-08 §2「启动引导
  * 创建的首个账号自动 SUPERADMIN」）；建工作区成 OWNER（schema.sql 工作区级角色体系）语义不变。
@@ -73,7 +73,7 @@ public class AdminBootstrap implements ApplicationRunner {
         }
         if (username.length() > 32) {
             // users.username VARCHAR(32)，配置错误 fail-fast 于启动期而非落库期
-            throw new IllegalStateException("apicc.server.admin-username 超过 32 字符: " + username);
+            throw new IllegalStateException("apitern.server.admin-username 超过 32 字符");
         }
         boolean fromEnv = !configuredPassword.isBlank();
         String password = fromEnv ? configuredPassword : randomPassword();
@@ -88,7 +88,7 @@ public class AdminBootstrap implements ApplicationRunner {
         } else {
             users.markPendingBootstrap(saved.id());
             provision();
-            log.warn("管理员 {} 待激活，请由部署人员通过 APICC_SERVER_ADMIN_ACTIVATION_CODE 配置一次性激活码", username);
+            log.warn("管理员 {} 待激活，请由部署人员通过 APITERN_SERVER_ADMIN_ACTIVATION_CODE 配置一次性激活码", username);
         }
     }
 

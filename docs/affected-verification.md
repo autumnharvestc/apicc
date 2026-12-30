@@ -121,7 +121,7 @@ if ($LASTEXITCODE) { throw '交付基线未核实' }
 交付阶段先核对 `-AllAffected -Explain` 列出的变更，逐文件检查管理员引导、会话和依赖，记录差异、验证依据及限制，再显式传入 `-ReviewedInfrastructure <摘要>` 重新预览并执行。摘要只绑定本次基线及受支持的配置路径和内容，不可自动从预览传给执行命令。改动、删除、增加文件或基线变化后重新复核。支持的范围如下。
 
 - 控制端 POM、application.yml、部署环境样例、单机 Compose 及材料密钥覆盖模板。材料覆盖用占位路径核对实际合并配置，仍需独立部署验证。
-- K8s 的 secret、configmap、ingress、network-policy 和 service 模板，代理的 agent.env.example、bootstrap.yml 和 compose.yml。核对访问范围、密钥、网络和存储，使用隔离合成环境分别解析常态与首次引导配置。解析通过不能替代集群验收。
+- 单机配置冲突检查、协作与同步覆盖模板，K8s 的 secret、configmap、deployment、ingress、network-policy 和 service 模板，代理的 agent.env.example、bootstrap.yml 和 compose.yml。核对访问范围、密钥、网络和存储，使用隔离合成环境分别解析常态与首次引导配置。解析通过不能替代集群验收。
 - Dockerfile、Dockerfile.agent、Dockerfile.collaboration 必须逐个核对构建上下文、来源、运行身份和入口。通过人工摘要后仍会逐一构建已变更的 linux/amd64 镜像，核验版本、来源标识、许可与非 root 运行。核查构建不打发行标签，不能当正式制品。pnpm-workspace.yaml 仅允许独立整行注释有差异且 YAML 解析完全一致时进入人工复核，仍检查桌面运行时和制品清单。脚本变更、实际包解析、安装和恢复分别取证。
 
 工作区从 `@apicc` 切换至 `@apitern` 时，仅允许九份清单的包名及同仓依赖键改写进入人工审核，锁文件中其他内容、链接、版本和完整性须一致。清单和锁文件均参与摘要。新分支交付起点若仍是 CI122 对应旧锁，只有 `-AllAffected` 允许以已核实 CI171 的锁和清单分开核对其间已引入的 graphql 16.11.0 与 semver 7.8.5。两份锁摘要和 CI171 提交固定，缺历史、祖先关系不成立或出现额外依赖变化一律阻断。仍检查原基线起的全部变更、镜像和真包，保留失败复验。

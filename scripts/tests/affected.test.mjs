@@ -288,9 +288,18 @@ test('CI161: deployment review binds to the baseline, exact files and bytes and 
 });
 
 test('deployment review covers only the seven additional templates, with no automatic approval', () => {
+  verifyDeploymentReview([]);
+});
+
+test('deployment review also binds the cluster workload, Compose preflight and both runtime overlays', () => {
+  verifyDeploymentReview(['deploy/k8s/deployment.yaml','deploy/check-compose.mjs',
+    'deploy/docker-compose.collaboration.yml','deploy/docker-compose.synchronization.yml']);
+});
+
+function verifyDeploymentReview(runtime) {
   const cluster=['configmap.yaml','ingress.yaml','network-policy.yaml','service.yaml'].map(f=>'deploy/k8s/'+f);
   const agent=['agent.env.example','bootstrap.yml','compose.yml'].map(f=>'deploy/runner-agent/'+f);
-  const paths=[...cluster,...agent], changes=[...paths,'deploy/docker-compose.yml'];
+  const paths=[...cluster,...agent,...runtime], changes=[...paths,'deploy/docker-compose.yml'];
   const content=Object.fromEntries(changes.map(f=>[f,hash('candidate '+f)]));
   const opts={allAffected:true,base:'1'.repeat(40),content};
   const first=analyze(changes,opts);
@@ -309,8 +318,8 @@ test('deployment review covers only the seven additional templates, with no auto
     assert.ok(pre.reviewDigest && !pre.reviewed && pre.blocked.some(b=>b.includes(path)));
     const single=analyze([path],{...opts,reviewedInfrastructure:pre.reviewDigest});
     assert.ok(single.reviewed);assert.deepEqual([single.blocked,single.gaps],[[],[]]);
-    for(const test of ['scripts/tests/recovery-layout.test.mjs','scripts/tests/deployment-templates.test.mjs']) {
-      assert.ok(single.tests[test].some(reason=>reason.includes(path)));
+    for(const test of ['scripts/tests/recovery-layout.test.mjs','scripts/tests/deployment-templates.test.mjs','scripts/tests/release-deployment.test.mjs']) {
+      assert.ok(single.tests[test]?.some(reason=>reason.includes(path)), path+' must select '+test);
       assert.ok(jobs(single).some(step=>step.tool==='node' && step.args[0]==='--test' && step.args.includes(test)));
     }
     assert.deepEqual(commands(single).filter(cmd=>cmd.includes('runner-compose.mjs')),agent.includes(path)?render:[]);
@@ -325,14 +334,15 @@ test('deployment review covers only the seven additional templates, with no auto
     assert.ok(!stale.reviewed && stale.blocked.length);
   }
   assert.ok(!analyze(paths,approved).reviewed);
-  for(const path of ['deploy/k8s/deployment.yaml','deploy/k8s/service.yml','deploy/k8s/service.yaml.bak',
+  for(const path of ['deploy/k8s/deployment.yml','deploy/k8s/deployment.yaml.bak','deploy/check-compose.js','deploy/docker-compose.collaboration.override.yml',
+    'deploy/k8s/service.yml','deploy/k8s/service.yaml.bak',
     'deploy/runner-agent/.env','deploy/runner-agent/compose.override.yml','deploy/runner-agent/private/compose.yml']) {
     const mixed=analyze([...changes,path],{...approved,files:[...files,path],content:{...content,[path]:hash(path)}});
     assert.ok(!mixed.reviewDigest && !mixed.reviewed && mixed.blocked.some(b=>b.includes(path)));
   }
   const absent=analyze(changes,{...approved,files:files.filter(f=>f!=='scripts/tests/deployment-templates.test.mjs')});
   assert.ok(absent.gaps.some(g=>g.includes('deployment-templates.test.mjs')));
-});
+}
 
 test('CI161: conditional schedule and CLI files get dedicated real server and image batches', async t => {
   const schedule = 'apps/runner-agent/tests/f7d-acceptance.test.ts', member = 'packages/cli/tests/f7e-acceptance.test.ts';
@@ -360,9 +370,9 @@ test('CI161: conditional schedule and CLI files get dedicated real server and im
   const target = join(dir, 'local/affected/acceptance', run, 'maven');
   mkdirSync(target, {recursive:true});
   mkdirSync(join(dir, 'server/target'), {recursive:true});
-  writeFileSync(join(dir, 'server/target/apicc-server-stale.jar'), 'wrong');
+  writeFileSync(join(dir, 'server/target/apitern-server-stale.jar'), 'wrong');
   assert.throws(() => acceptanceEnv(dir, schedule, 'image', run));
-  writeFileSync(join(target, 'apicc-server-test.jar'), 'candidate');
+  writeFileSync(join(target, 'apitern-server-test.jar'), 'candidate');
   const first = acceptanceEnv(dir, schedule, 'image', run), second = acceptanceEnv(dir, member, 'image', run);
   assert.ok(first.APICC_F7D_ROOT && second.APICC_F7E_ROOT);
   assert.notEqual(first.APICC_F7D_ROOT, second.APICC_F7E_ROOT);
@@ -371,7 +381,7 @@ test('CI161: conditional schedule and CLI files get dedicated real server and im
   assert.equal(second.APICC_F7E_HOLD_FOR_UI, '0');
   assert.equal(second.APICC_F7D_RESUME_ROOT, '');
   assert.equal(readFileSync(second.APICC_F7E_JAR, 'utf8'), 'candidate');
-  writeFileSync(join(target, 'apicc-server-stale.jar'), 'wrong');
+  writeFileSync(join(target, 'apitern-server-stale.jar'), 'wrong');
   assert.throws(() => acceptanceEnv(dir, member, 'image', run));
 });
 

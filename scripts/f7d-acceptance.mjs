@@ -39,7 +39,7 @@ try{
     const pnpm=join(repo,'local/f7b-t11/pnpm-shim/pnpm.cmd');
     for(const packagePath of ['packages/plugin-sdk','packages/core','packages/execution','apps/admin-web','apps/runner-agent'])await run(packagePath.replaceAll('/','-'),pnpm,['--config.verify-deps-before-run=false','-C',packagePath,'build']);
     await run('java-package','D:/ide/JetBrains/IntelliJ IDEA 2026.2.3/plugins/maven-plugin/lib/maven3/bin/mvn.cmd',['-s',join(repo,'server/.mvn/settings.xml'),'-f',join(repo,'server/pom.xml'),`-Dapicc.build.directory=${join(root,'maven')}`,'-DskipTests','package']);
-    index.jar=join(root,'maven',readdirSync(join(root,'maven')).find(name=>/^apicc-server-.+\.jar$/.test(name)));artifact(index.jar);
+    index.jar=join(root,'maven',readdirSync(join(root,'maven')).find(name=>/^apitern-server-.+\.jar$/.test(name)));artifact(index.jar);
     await run('windows-directory',pnpm,['--config.verify-deps-before-run=false','-C','apps/desktop','dist:dir','--config.directories.output='+join(root,'windows')]);
     index.executable=join(root,'windows/win-unpacked/ApiTern-Desktop.exe');artifact(join(root,'windows/win-unpacked'));
     index.agentImage='apicc-f7d-agent:'+relative(parent,root).toLowerCase();index.serverImage='apicc-f7d-server:'+relative(parent,root).toLowerCase();persist();

@@ -46,7 +46,7 @@ try {
   $packed = Join-Path $work 'packed'
   Invoke-ReleaseCommand pnpm @('-C','apps/desktop','exec','electron-builder','--dir',"--config.directories.output=$packed")
   Copy-Item -LiteralPath (Join-Path $packed 'win-unpacked') -Destination (Join-Path $windows 'desktop') -Recurse
-  $spec = [ordered]@{ 'apicc-server'='Dockerfile';'apicc-runner-agent'='Dockerfile.agent';'apicc-collaboration'='Dockerfile.collaboration' }
+  $spec = [ordered]@{ 'apitern-server'='Dockerfile';'apitern-runner-agent'='Dockerfile.agent';'apitern-collaboration'='Dockerfile.collaboration' }
   foreach($name in $spec.Keys) {
     $image = "$name" + ':' + $version
     $prior = Invoke-ReleaseCommand docker @('image','ls','-q','--no-trunc',$image)

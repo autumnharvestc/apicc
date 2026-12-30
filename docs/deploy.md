@@ -1,6 +1,6 @@
-# apicc 服务端部署
+# ApiTern 服务端部署
 
-apicc 服务端为单容器架构：API 与管理后台同进程（管理后台托管在根路径 `/`），
+ApiTern 服务端为单容器架构：API 与管理后台同进程（管理后台托管在根路径 `/`），
 一切状态（用户/令牌/工作区/分组/项目/ACL/文件版本含内容字节）都在 H2 元数据库
 （单文件，容器内 `/data/metadata.mv.db`）。
 **单副本部署**——H2 文件库不支持多实例共享，扩容选项后置。
@@ -8,6 +8,7 @@ apicc 服务端为单容器架构：API 与管理后台同进程（管理后台�
 ## 前置要求
 
 - Docker（含 Compose v2.24 以上）或单节点 k8s 集群（k3s / minikube / Docker Desktop 内置 k8s）。
+- Compose 配置预检使用 Node.js 22.19 或更高版本，无须安装 npm 依赖。
 - 桌面端（Electron 应用）用于连接与验证远程模式。
 
 ## 快速开始（docker compose）
@@ -15,10 +16,12 @@ apicc 服务端为单容器架构：API 与管理后台同进程（管理后台�
 在仓库根目录执行：
 
 ```bash
-# 1. 复制模板后，在 deploy/.env 中为 APICC_SERVER_ADMIN_ACTIVATION_CODE 设置全新的一次性随机激活码
-cp deploy/.env.example deploy/.env
+# 1. 只在新部署时复制模板，设置全新的一次性随机激活码后再继续
+umask 077
+cp -n deploy/.env.example deploy/.env
 
 # 2. 构建并启动（首次构建含前端与 jar 编译，耗时数分钟）
+node deploy/check-compose.mjs -f deploy/docker-compose.yml || exit 1
 docker compose -f deploy/docker-compose.yml up -d --build --wait --wait-timeout 180
 
 # 3. 就绪探测
@@ -26,7 +29,7 @@ curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
   --connect-timeout 3 --max-time 5 http://localhost:8080/api/v1/ping    # {"status":"ok"}
 
 # 4. 打开管理后台
-#    浏览器访问 http://localhost:8080/ ，用 deploy/.env 中的管理员账号登录
+#    浏览器访问 http://localhost:8080/ ，先完成首次激活再登录
 ```
 
 数据持久化在 Compose 项目的命名卷中，逻辑名为 `apicc-data`。请按[数据与备份](#数据与备份)查实际挂载。日常升级及备份保留原卷，不使用删除卷的选项。
@@ -35,10 +38,10 @@ curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
 
 注册默认关闭。没有启用中的平台管理员时，启动引导创建管理员，保留已有用户的密码和角色。
 
-- 推荐在受保护的部署环境中设置 `APICC_SERVER_ADMIN_ACTIVATION_CODE`，值为至少 32 位的安全随机 base64url 字符串。首次启动后 30 分钟内在登录页的「激活或找回密码」设置新密码。使用后删除部署密钥。激活前超时可改用全新随机值重启，原值无法续期。
-- 首次部署也可显式配置 `APICC_SERVER_ADMIN_USERNAME` 和 `APICC_SERVER_ADMIN_PASSWORD`，不能与激活码同时配置。未配置任何凭据时管理员须等待部署人配置激活码。日志不含凭据。
+- 推荐在受保护的部署环境中设置 `APITERN_SERVER_ADMIN_ACTIVATION_CODE`，值为至少 32 位的安全随机 base64url 字符串。首次启动后 30 分钟内在登录页的「激活或找回密码」设置新密码。使用后删除部署密钥。激活前超时可改用全新随机值重启，原值无法续期。
+- 首次部署也可显式配置 `APITERN_SERVER_ADMIN_USERNAME` 和 `APITERN_SERVER_ADMIN_PASSWORD`，不能与激活码同时配置。未配置任何凭据时管理员须等待部署人配置激活码。日志不含凭据。
 - 普通用户忘记密码时，平台管理员核验本人身份后在账号页签发一次性激活码，通过安全渠道交付。新码替代旧码，30 分钟内有效。管理员直接重置的临时密码只能在一小时内用于改密。重置和改密会撤销所有设备会话。
-- 管理台使用同源 HTTPS。反向代理后应设置 `APICC_IDENTITY_PUBLIC_ORIGIN` 为可信管理台 HTTPS 源，并阻止浏览器直连后端。仅本机开发时可用回环 HTTP。
+- 管理台使用同源 HTTPS。反向代理后应设置 `APITERN_IDENTITY_PUBLIC_ORIGIN` 为可信管理台 HTTPS 源，并阻止浏览器直连后端。仅本机开发时可用回环 HTTP。
 
 ## 桌面端连接远程服务器
 
@@ -59,18 +62,20 @@ curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
 
 ## 环境变量
 
-变量名 = `application.yml` 属性的点与连字符转下划线（Spring 宽松绑定，零代码外部化）：
+服务端使用 `apitern.*` 属性和 `APITERN_*` 变量，原有 `apicc.*` 和 `APICC_*` 继续生效。协作进程也接受两种变量。相同设置可以暂时同时保留新旧名，取值不一致时服务拒绝启动。迁移时优先每项只保留一个名称。
+
+宿主机上的 Compose 会先展开镜像、端口、身份文件及密钥路径等变量，优先采用非空新值，再回退到旧值。直接运行 Compose 会跳过冲突检查。每次启动前用相同终端、工作目录和配置运行 `node deploy/check-compose.mjs`，传入与部署相同的 `-f`、`--env-file`、`--project-name` 和 `--profile` 参数。预检调用只读的 `docker compose config`，同时核对模板使用的两种变量和容器环境。预检失败时停止，勿把含密钥的配置正文复制到日志。
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `SERVER_PORT` | `8080` | 服务端口 |
-| `APICC_SERVER_CONSOLEDIR` | `./console`（容器内已设 `/app/console`） | 管理后台静态产物目录 |
-| `APICC_SERVER_ALLOW_REGISTRATION` | `false` | 注册开关。公网部署保持关闭；批量拉人临时开启 |
-| `APICC_SERVER_ADMIN_USERNAME` | 空 | 首个管理员用户名（仅用户表为空时生效） |
-| `APICC_SERVER_ADMIN_PASSWORD` | 空 | 可选初始口令，建议使用一次性激活码 |
-| `APICC_SERVER_ADMIN_ACTIVATION_CODE` | 空 | 仅待激活的初始管理员可用，30 分钟内有效 |
-| `APICC_SERVER_IDLE_TIMEOUT_MINUTES` | `60` | 闲置超时分钟数 |
-| `APICC_SERVER_TOKEN_TTL_DAYS` | `30` | 登录令牌有效期（天） |
+| `APITERN_SERVER_CONSOLEDIR` | `./console`（容器内已设 `/app/console`） | 管理后台静态产物目录 |
+| `APITERN_SERVER_ALLOW_REGISTRATION` | `false` | 注册开关。公网部署保持关闭；批量拉人临时开启 |
+| `APITERN_SERVER_ADMIN_USERNAME` | 空 | 首个管理员用户名（没有启用中的平台管理员时引导） |
+| `APITERN_SERVER_ADMIN_PASSWORD` | 空 | 可选初始口令，建议使用一次性激活码 |
+| `APITERN_SERVER_ADMIN_ACTIVATION_CODE` | 空 | 仅待激活的初始管理员可用，30 分钟内有效 |
+| `APITERN_SERVER_IDLE_TIMEOUT_MINUTES` | `60` | 闲置超时分钟数 |
+| `APITERN_SERVER_TOKEN_TTL_DAYS` | `30` | 登录令牌有效期（天） |
 | `SPRING_DATASOURCE_URL` | 容器内已设 `jdbc:h2:file:/data/metadata;WRITE_DELAY=0` | 元数据库地址。镜像内置为卷内绝对路径（源码默认 `./server-data/metadata` 依赖运行目录，容器内不适用） |
 
 ### 元数据持久化边界
@@ -102,14 +107,15 @@ curl --fail --retry 12 --retry-connrefused --retry-delay 2 --retry-max-time 60 \
 在数据目录和代码仓库以外的私有目录中，首次初始化生成并离线保管 32 字节随机原始文件。已有库必须恢复原文件和原密钥标识，禁止用新文件覆盖。将文件读权限限于控制服务运行身份和备份管理员。示例在仓库根运行，路径换成实际受控目录。
 
 ```sh
-export APICC_MASTER_KEY_FILE=/secure/apicc/materials-key
+export APITERN_MASTER_KEY_FILE=/secure/apicc/materials-key
 # 仅用于全新部署，防止覆盖已有文件
-(umask 077 && set -C && openssl rand 32 > "$APICC_MASTER_KEY_FILE") || exit 1
-test "$(wc -c < "$APICC_MASTER_KEY_FILE")" -eq 32 || exit 1
+(umask 077 && set -C && openssl rand 32 > "$APITERN_MASTER_KEY_FILE") || exit 1
+test "$(wc -c < "$APITERN_MASTER_KEY_FILE")" -eq 32 || exit 1
+node deploy/check-compose.mjs -f deploy/docker-compose.yml -f deploy/docker-compose.materials.yml || exit 1
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.materials.yml up -d --build server
 ```
 
-后续重建沿用相同挂载和 Compose 项目名，跳过生成步骤。独立服务设置 `APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE` 指向服务内可读的文件路径。密钥标识 `APICC_EXECUTION_MATERIALS_KEY_ID` 默认 `primary`，恢复时保持一致。不要把密钥内容、证书口令或凭据写入日志。
+后续重建沿用相同挂载和 Compose 项目名，跳过生成步骤。独立服务设置 `APITERN_EXECUTION_MATERIALS_MASTER_KEY_FILE` 指向服务内可读的文件路径。密钥标识 `APITERN_EXECUTION_MATERIALS_KEY_ID` 默认 `primary`，恢复时保持一致。不要把密钥内容、证书口令或凭据写入日志。
 
 冷备时把文件和标识与数据卷分开保管。隔离恢复到新卷后，先以原标识挂载原文件，检查测试项目中的合成凭据显示可用。验证原引用能读取、同名更新后版本递增且旧版本被拒、删除后不能再解析。断开挂载时应看到不可用，禁止覆盖或降级发送。密钥遗失不能靠数据库恢复原值。
 
@@ -125,7 +131,7 @@ Compose 常用实际卷名为 `<项目名>_apicc-data`。直接挂载猜测的�
 服务启动会核对部署模式和数据库里保存的全局模式。逐个暂停计划仍会保留原全局模式。冷备前先限制其他写入，使用已认证的平台管理员通过受信连接操作。
 
 1. 用 `GET /api/v1/scheduler/control` 读取并记录 `mode`、`version`、`generation`。如果原模式为 `embedded`，对同一路径执行 `PUT /api/v1/scheduler/control`，正文为 `{"mode":"disabled","expectedVersion":"读取到的版本字符串"}`。若已停用则跳过写入。版本冲突或响应丢失时先回读，核对操作人和实际状态再继续。
-2. 再次 GET 确认全局模式为 `disabled`，记录回读版本及代次。将原部署的控制服务环境文件和演练配置都设为 `APICC_SCHEDULER_MODE=disabled`，代理配套模板使用同名 Compose 变量。保留这份配置与冷备配对。过程意外中断时，先让启动配置与最近一次已确认的库状态一致。
+2. 再次 GET 确认全局模式为 `disabled`，记录回读版本及代次。将原部署的控制服务环境文件和演练配置都设为 `APITERN_SCHEDULER_MODE=disabled`，代理配套模板使用同名 Compose 变量。保留这份配置与冷备配对。过程意外中断时，先让启动配置与最近一次已确认的库状态一致。
 3. 恢复、重建和升级演练期间保持停用。正式接管前核对旧实例已停止、待决执行和补偿时段。仅在唯一正式实例上读当前版本，若原模式为 `embedded`，按新的 `expectedVersion` 交接回原模式。回读确认，再同步部署配置并重启核对。原本停用的库继续保持停用。
 
 ### 冷备和恢复演练
@@ -169,7 +175,7 @@ docker run --rm --network none --user 0:0 --entrypoint sh \
        chown -R 10001:10001 /data
        cmp /backup/metadata.mv.db /data/metadata.mv.db'
 docker run -d --name "$restore" --mount "type=volume,source=$restore,target=/data" \
-  -e APICC_SCHEDULER_MODE=disabled -p 127.0.0.1:18080:8080 "$image"
+  -e APITERN_SCHEDULER_MODE=disabled -e APICC_SCHEDULER_MODE=disabled -p 127.0.0.1:18080:8080 "$image"
 ```
 
 3. 若原部署使用加密材料，在启动命令中加入[独立只读挂载和原标识](#在线项目凭据的独立主密钥)。等待 `http://127.0.0.1:18080/api/v1/ping` 返回就绪，再从该回环地址使用原管理员登录，按记录核对项目、修订和已删除对象。额外验证原凭据、历史报告和权限。仅健康检查通过不足以证明恢复成功。完成后停止试恢复实例，妥善保管并按保留策略处置副本。
@@ -178,8 +184,11 @@ docker run -d --name "$restore" --mount "type=volume,source=$restore,target=/dat
 
 ## 升级
 
+新镜像名为 `apitern-server`、`apitern-collaboration` 和 `apitern-runner-agent`。升级时保留原 Compose 项目名、`apicc-data` 卷以及 `/run/apicc` 下的身份和密钥挂载。服务器仍用 UID/GID 10001，协作进程和代理仍用 1000。先核对实际数据卷、密钥和备份，再检查镜像变量是否仍指向旧构建。下列命令适用于只启用控制服务的源码部署，其他组合应同时保留原有模板、环境文件及服务名。
+
 ```bash
-docker compose -f deploy/docker-compose.yml up -d --build   # 重建镜像并滚动到新容器
+node deploy/check-compose.mjs -f deploy/docker-compose.yml || exit 1
+docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 数据库使用幂等 DDL；它不会把任意旧表重建为新结构。历史 UUID 主键等不兼容布局不能仅凭启动

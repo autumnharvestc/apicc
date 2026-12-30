@@ -17,7 +17,8 @@ export const runnerTemplates = Object.freeze([
   'deploy/runner-agent/agent.env.example', 'deploy/runner-agent/bootstrap.yml', 'deploy/runner-agent/compose.yml',
 ]);
 export const deploymentTemplates = Object.freeze([
-  'deploy/k8s/configmap.yaml', 'deploy/k8s/ingress.yaml', 'deploy/k8s/network-policy.yaml', 'deploy/k8s/service.yaml',
+  'deploy/check-compose.mjs', 'deploy/docker-compose.collaboration.yml', 'deploy/docker-compose.synchronization.yml',
+  'deploy/k8s/deployment.yaml', 'deploy/k8s/configmap.yaml', 'deploy/k8s/ingress.yaml', 'deploy/k8s/network-policy.yaml', 'deploy/k8s/service.yaml',
   ...runnerTemplates,
 ]);
 const templatePattern = new RegExp('^(?:' + deploymentTemplates.map(f=>f.replaceAll('.', '\\.')).join('|') + ')$');
@@ -37,6 +38,10 @@ export const rules = [
     cli('stress-subprocess')),
   rule('Git TLS 进程夹具', /^packages\/execution\/tests\/sourceHost\/git-tls-failure-child\.mjs$/,
     execution('sourceHost/gitHttps')),
+  rule('同步部署配置', /^(?:deploy\/(?:check-compose\.mjs|docker-compose(?:\.(?:collaboration|synchronization))?\.yml)|scripts\/check-source-deployment\.mjs)$/,
+    'scripts/tests/f7g-acceptance.test.mjs'),
+  rule('代理部署冒烟', /^scripts\/smoke-runner-agent\.mjs$/,'scripts/tests/ci-stage.test.mjs','scripts/tests/deployment-templates.test.mjs',agent('e2e-server')),
+  rule('协作部署冒烟', /^scripts\/smoke-collaboration\.mjs$/, 'scripts/tests/ci-stage.test.mjs','scripts/tests/f7g-acceptance.test.mjs'),
   rule('同步部署冒烟', /^scripts\/smoke-synchronization\.mjs$/,'scripts/tests/ci-stage.test.mjs','scripts/tests/f7g-acceptance.test.mjs'),
   rule('包名与交付验证', /^(?:scripts\/lib\/affected\/(?:namespace|plan|importer)\.mjs|packages\/cli\/scripts\/pack-platform\.mjs)$/,
     'scripts/tests/package-rename.test.mjs'),
@@ -61,7 +66,10 @@ export const rules = [
     java('execution/ScheduleAdminMetadata')),
   rule('验收包指定项目与操作断言', /^scripts\/acceptance\/cli-portable\//, 'scripts/tests/acceptance-selection.test.mjs','scripts/tests/acceptance-guards.test.mjs'),
   rule('验收包环境与镜像核对', /^scripts\/acceptance\/(?!cli-portable\/)/, 'scripts/tests/acceptance-cleanup.test.mjs','scripts/tests/acceptance-identity.test.mjs'),
-  rule('控制端冷备与恢复', /^(?:docs\/deploy\.md|deploy\/(?:runner-agent|k8s)\/|deploy\/docker-compose(?:\.[^.]+)?\.yml)/,'scripts/tests/recovery-layout.test.mjs'),
+  rule('控制端冷备与恢复', /^(?:docs\/deploy\.md|deploy\/check-compose\.mjs$|deploy\/(?:runner-agent|k8s)\/|deploy\/docker-compose(?:\.[^.]+)?\.yml)/,'scripts/tests/recovery-layout.test.mjs'),
+  rule('部署参数与启动别名', /^server\/src\/main\/(?:resources\/(?:META-INF\/spring\.factories|application\.yml)|java\/com\/autumnharvestc\/server\/DeploymentAliases\.java)$/,
+    java('DeploymentAliases'),java('execution/ExecutionDeploymentRestart')),
+  rule('隔离配置与发行模板', templatePattern, 'scripts/tests/release-deployment.test.mjs'),
   rule('集群入口与执行代理部署模板', templatePattern, 'scripts/tests/deployment-templates.test.mjs'),
   rule('桌面运行时首次安装', /^(?:apps\/desktop\/(?:scripts\/prepare-electron\.mjs|package\.json)|scripts\/assemble-release\.ps1)$/, 'scripts/tests/desktop-runtime.test.mjs'),
   rule('发布包说明', /^(?:packages\/(?:cli\/platform-sdk|plugin-sdk)\/README\.md|examples\/plugin-sdk-v1\/.*\.md)$/, 'packages/cli/tests/cli-package.test.ts', 'packages/cli/tests/platform-artifact.test.ts'),

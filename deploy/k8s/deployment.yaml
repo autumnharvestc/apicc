@@ -25,7 +25,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: server
-          image: apicc-server:local
+          image: apitern-server:local
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

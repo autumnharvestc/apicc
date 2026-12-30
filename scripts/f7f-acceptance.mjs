@@ -76,7 +76,7 @@ export async function runAcceptance(options) {
       result.groups.push({ group: selected.group, owner: selected.owner, tests: count('tests'), failures: count('failures'), errors: count('errors'), skipped: count('skipped'), xml: join(xmlRoot, filename) });
     }
     if (javaFailure) throw javaFailure;
-    const jar = (await readdir(build)).find(name => /^apicc-server-.+\.jar$/.test(name)); if (!jar) throw Error('JAVA_PACKAGE_REQUIRED');
+    const jar = (await readdir(build)).find(name => /^apitern-server-.+\.jar$/.test(name)); if (!jar) throw Error('JAVA_PACKAGE_REQUIRED');
     await execute('agent-composition', process.execPath, [pnpmEntry,'-C','apps/runner-agent','exec','vitest','run','tests/f7f-acceptance.test.ts','--maxWorkers=2','--reporter=junit',`--outputFile=${join(root,'agent-junit.xml')}`], 600000, { ...process.env, APICC_F7F_EVIDENCE_ROOT: root, APICC_F7F_JAR: join(build, jar) });
     const junit = await readFile(join(root, 'agent-junit.xml'), 'utf8');
     if (!/tests="1"/.test(junit) || /(?:failures|errors|skipped)="[1-9]/.test(junit)) throw Error('AGENT_REQUIRED_SCENARIO_NOT_PROVEN');

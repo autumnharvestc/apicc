@@ -61,7 +61,7 @@ function runCommand(
 function findJar(): string | undefined {
   const target = join(SERVER_DIR, "target");
   if (!existsSync(target)) return undefined;
-  const jars = readdirSync(target).filter((f) => /^apicc-server-.+\.jar$/.test(f));
+  const jars = readdirSync(target).filter((f) => /^apitern-server-.+\.jar$/.test(f));
   return jars[0] === undefined ? undefined : join(target, jars[0]);
 }
 
@@ -142,7 +142,7 @@ function ensureJar(javaHome: string | undefined): string {
     );
   }
   const jar = findJar();
-  if (!jar) throw new Error("构建成功但未在 server/target 下找到 apicc-server-*.jar（spring-boot repackage 产物）");
+  if (!jar) throw new Error("构建成功但未在 server/target 下找到 apitern-server-*.jar（spring-boot repackage 产物）");
   return jar;
 }
 

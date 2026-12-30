@@ -1,6 +1,7 @@
-# apicc 服务端单机部署（部署线 D3：本地构建镜像，不推远端仓库）
+# ApiTern 服务端单机部署（部署线 D3：本地构建镜像，不推远端仓库）
 # 用法（仓库根执行）：
 #   cp deploy/.env.example deploy/.env   # 按 docs/deploy.md 设置一次性管理员激活码
+#   node deploy/check-compose.mjs -f deploy/docker-compose.yml || exit 1
 #   docker compose -f deploy/docker-compose.yml up -d --build
 # 数据全部落在命名卷 apicc-data（H2 元数据 + 工作区内容 + 管理后台由镜像内置）；
 # 健康检查来自镜像 HEALTHCHECK（GET /api/v1/ping）。
@@ -9,15 +10,15 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: apicc-server:local
-    container_name: apicc-server
+    image: apitern-server:local
+    container_name: apitern-server
     ports:
-      - "${APICC_SERVER_BIND_ADDRESS:-0.0.0.0}:${APICC_SERVER_PORT:-8080}:8080"
+      - "${APITERN_SERVER_BIND_ADDRESS:-${APICC_SERVER_BIND_ADDRESS:-0.0.0.0}}:${APITERN_SERVER_PORT:-${APICC_SERVER_PORT:-8080}}:8080"
     volumes:
       - apicc-data:/data
     # 未配置凭据时仅创建待激活管理员，按 docs/deploy.md 配置一次性激活码。
     env_file:
-      - path: ${APICC_SERVER_ENV_FILE:-.env}
+      - path: ${APITERN_SERVER_ENV_FILE:-${APICC_SERVER_ENV_FILE:-.env}}
         required: false
     restart: unless-stopped
 
@@ -27,18 +28,18 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile.collaboration
-    image: apicc-collaboration:local
+    image: apitern-collaboration:local
     init: true
     user: "1000:1000"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    cpus: "${APICC_COLLABORATION_CPU_VCPU:-1}"
-    mem_limit: "${APICC_COLLABORATION_MEMORY_BYTES:-805306368}"
+    cpus: "${APITERN_COLLABORATION_CPU_VCPU:-${APICC_COLLABORATION_CPU_VCPU:-1}}"
+    mem_limit: "${APITERN_COLLABORATION_MEMORY_BYTES:-${APICC_COLLABORATION_MEMORY_BYTES:-805306368}}"
     environment:
-      APICC_COLLABORATION_RUNTIME_HEAP_BYTES: "${APICC_COLLABORATION_HEAP_BYTES:-402653184}"
-      APICC_COLLABORATION_RUNTIME_CACHE_BYTES: "${APICC_COLLABORATION_CACHE_BYTES:-67108864}"
-      APICC_COLLABORATION_RUNTIME_MAX_WIRE_BYTES: "${APICC_COLLABORATION_MAX_WIRE_BYTES:-33554432}"
+      APITERN_COLLABORATION_RUNTIME_HEAP_BYTES: "${APITERN_COLLABORATION_HEAP_BYTES:-${APICC_COLLABORATION_HEAP_BYTES:-402653184}}"
+      APITERN_COLLABORATION_RUNTIME_CACHE_BYTES: "${APITERN_COLLABORATION_CACHE_BYTES:-${APICC_COLLABORATION_CACHE_BYTES:-67108864}}"
+      APITERN_COLLABORATION_RUNTIME_MAX_WIRE_BYTES: "${APITERN_COLLABORATION_MAX_WIRE_BYTES:-${APICC_COLLABORATION_MAX_WIRE_BYTES:-33554432}}"
     secrets:
       - source: collaboration-rpc
         target: collaboration-rpc
@@ -47,7 +48,7 @@ services:
 
 secrets:
   collaboration-rpc:
-    file: "${APICC_COLLABORATION_SECRET_FILE:-./secrets/collaboration-rpc}"
+    file: "${APITERN_COLLABORATION_SECRET_FILE:-${APICC_COLLABORATION_SECRET_FILE:-./secrets/collaboration-rpc}}"
 
 networks:
   collaboration-private:

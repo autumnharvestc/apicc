@@ -11,7 +11,7 @@ import {deployImages} from '../release-deployment.mjs';
 
 const {parse}=createRequire(new URL('../../packages/core/package.json',import.meta.url))('yaml');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-const names=['apicc-server','apicc-collaboration','apicc-runner-agent'];
+const names=['apitern-server','apitern-collaboration','apitern-runner-agent'];
 const version=checkSourceSet().version;
 const inventory=join(import.meta.dirname,'../release-inventory.mjs');
 function scratch(t) {
@@ -24,21 +24,21 @@ test('RA-18 stages only public deployment inputs and keeps source builds indepen
   const dir=scratch(t), root=join(dir,'deploy');
   const yaml=file=>parse(readFileSync(join(root,file),'utf8'));
   const compose=yaml('docker-compose.yml'),runner=yaml('runner-agent/compose.yml');
-  assert.equal(compose.services.server.image,'apicc-server:'+version);
-  assert.equal(compose.services.collaboration.image,'apicc-collaboration:'+version);
-  assert.equal(runner.services.control.image,'${APICC_SERVER_IMAGE:-apicc-server:'+version+'}');
-  assert.equal(runner.services.agent.image,'${APICC_AGENT_IMAGE:-apicc-runner-agent:'+version+'}');
-  assert.equal(runner.services.control.environment.APICC_EXECUTION_MATERIALS_KEY_ID,'${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}');
-  assert.match(readFileSync(join(root,'runner-agent/agent.env.example'),'utf8'),/^APICC_EXECUTION_MATERIALS_KEY_ID=primary$/m);
+  assert.equal(compose.services.server.image,'apitern-server:'+version);
+  assert.equal(compose.services.collaboration.image,'apitern-collaboration:'+version);
+  assert.equal(runner.services.control.image,'${APITERN_SERVER_IMAGE:-${APICC_SERVER_IMAGE:-apitern-server:'+version+'}}');
+  assert.equal(runner.services.agent.image,'${APITERN_AGENT_IMAGE:-${APICC_AGENT_IMAGE:-apitern-runner-agent:'+version+'}}');
+  assert.equal(runner.services.control.environment.APITERN_EXECUTION_MATERIALS_KEY_ID,'${APITERN_EXECUTION_MATERIALS_KEY_ID:-${APICC_EXECUTION_MATERIALS_KEY_ID:-primary}}');
+  assert.match(readFileSync(join(root,'runner-agent/agent.env.example'),'utf8'),/^APITERN_EXECUTION_MATERIALS_KEY_ID=primary$/m);
   for(const service of [...Object.values(compose.services),...Object.values(runner.services)]){
     assert(!Object.hasOwn(service,'build'));
     assert.equal(service.pull_policy,'never');
   }
   const [pod]=yaml('k8s/deployment.yaml').spec.template.spec.containers;
-  assert.equal(pod.image,'apicc-server:'+version);
+  assert.equal(pod.image,'apitern-server:'+version);
   assert.equal(pod.imagePullPolicy,'Never');
   const local=parse(readFileSync(new URL('../../deploy/docker-compose.yml',import.meta.url),'utf8'));
-  assert.equal(local.services.server.image,'apicc-server:local');
+  assert.equal(local.services.server.image,'apitern-server:local');
   assert.equal(local.services.server.build.dockerfile,'Dockerfile');
   assert.equal(local.services.collaboration.build.dockerfile,'Dockerfile.collaboration');
   assert.equal(verifyDeployment(dir,version),true);
@@ -47,7 +47,7 @@ test('RA-18 stages only public deployment inputs and keeps source builds indepen
   writeFileSync(forbidden,'private example');
   assert.throws(()=>verifyDeployment(dir,version));
   rmSync(forbidden);
-  writeFileSync(join(root,'k8s/deployment.yaml'),'image: apicc-server:local');
+  writeFileSync(join(root,'k8s/deployment.yaml'),'image: apitern-server:local');
   assert.throws(()=>verifyDeployment(dir,version));
 });
 
@@ -61,7 +61,7 @@ async function fixture(t) {
       descriptorId:'sha256:'+digest('index'),id:'sha256:'+digest('index'),manifestId:'sha256:'+digest('manifest')
     }:{})};
   });
-  const manifest={format:1,product:'apicc',version,revision,docker,files:await hashFiles(dir)};
+  const manifest={format:1,product:'apitern',version,revision,docker,files:await hashFiles(dir)};
   const seal=()=>{
     const text=JSON.stringify(manifest);
     writeFileSync(join(dir,'RELEASE.json'),text);
@@ -185,10 +185,10 @@ test('RA-18 verifies loaded and running IDs, supports OCI and config IDs, and ne
   await f.check('--check');
   await f.check();
   assert.deepEqual(f.loads,names.slice(1));
-  for(const id of [f.docker[0].configId,f.docker[0].id,'docker.io/library/apicc-server@'+f.docker[0].manifestId])
-    await f.check('--id','apicc-server',id);
-  await assert.rejects(f.check('--id','apicc-server',f.docker[1].id));
-  await assert.rejects(f.check('--id','apicc-server',''));
+  for(const id of [f.docker[0].configId,f.docker[0].id,'docker.io/library/apitern-server@'+f.docker[0].manifestId])
+    await f.check('--id','apitern-server',id);
+  await assert.rejects(f.check('--id','apitern-server',f.docker[1].id));
+  await assert.rejects(f.check('--id','apitern-server',''));
   f.engine.inspect=tag=>({id:f.docker.find(i=>i.tag===tag).id,platform:'linux/amd64',revision:'c'.repeat(40),version});
   await assert.rejects(f.check('--check'));
   f.engine.inspect=tag=>({id:f.docker.find(i=>i.tag===tag).id,platform:'linux/amd64',revision:f.manifest.revision,version:'different'});
@@ -198,7 +198,7 @@ test('RA-18 verifies loaded and running IDs, supports OCI and config IDs, and ne
 test('RA-18 rejects a wrong delivery tag and checks Docker after load',async t=>{
   const f=await fixture(t);
   const tag=f.docker[0].tag;
-  f.docker[0].tag='apicc-server:local';
+  f.docker[0].tag='apitern-server:local';
   await assert.rejects(deployImages(f.dir,'--load',f.seal(),[],f.engine));
   f.docker[0].tag=tag;f.seal();
   f.engine.load=()=>{};

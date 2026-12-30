@@ -21,7 +21,7 @@ class IdGenerationTest {
     void guardRejectsNonIdentityStrategy() {
         assertThatThrownBy(() -> new DatabaseIdGeneration("snowflake"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("apicc.id-generation");
+                .hasMessageContaining("apitern.id-generation: snowflake");
     }
 
     @Test

@@ -29,13 +29,23 @@ test('only comment edits that also leave parsed workspace settings unchanged qua
 });
 test('private build must prove identity and non-root runtime',()=>{
   const config={Os:'linux',Architecture:'amd64',Config:{User:'apicc',Entrypoint:['java','-jar','/app/app.jar'],
-    Labels:{'org.opencontainers.image.version':'v','org.opencontainers.image.revision':'review','org.opencontainers.image.licenses':'MIT'}}};
+    Labels:{'org.opencontainers.image.title':'apitern-server','org.opencontainers.image.version':'v','org.opencontainers.image.revision':'review','org.opencontainers.image.licenses':'MIT'}}};
   checkImageConfig('Dockerfile',config,'v','review');
   for(const entry of [['java','-jar','/app/app.jar.old'],['java','other','/app/app.jar']])
     assert.throws(()=>checkImageConfig('Dockerfile',{...config,Config:{...config.Config,Entrypoint:entry}},'v','review'));
   const agent={...config,Config:{...config.Config,User:'node',WorkingDir:'/app',
+    Labels:{...config.Config.Labels,'org.opencontainers.image.title':'apitern-runner-agent'},
     Entrypoint:['node','apps/runner-agent/dist/main.js'],Cmd:['/run/apicc/deployment.json']}};
   checkImageConfig('Dockerfile.agent',agent,'v','review');
+  const collaboration = {...agent,Config:{...agent.Config,Cmd:[],Labels:{...config.Config.Labels,
+    'org.opencontainers.image.title':'apitern-collaboration'},Entrypoint:JSON.parse(readFileSync('Dockerfile.collaboration','utf8').split('ENTRYPOINT ').at(-1))}};
+  checkImageConfig('Dockerfile.collaboration',collaboration,'v','review');
+  for(const [path,input] of [['Dockerfile',config],['Dockerfile.agent',agent],['Dockerfile.collaboration',collaboration]]){
+    for(const title of [undefined,'obsolete']){
+      const Labels={...input.Config.Labels,'org.opencontainers.image.title':title};
+      assert.throws(()=>checkImageConfig(path,{...input,Config:{...input.Config,Labels}},'v','review'));
+    }
+  }
   for(const patch of [{Cmd:[]},{WorkingDir:'/'},{Entrypoint:['node','other.js','apps/runner-agent/dist/main.js']}])
     assert.throws(()=>checkImageConfig('Dockerfile.agent',{...agent,Config:{...agent.Config,...patch}},'v','review'));
   assert.throws(()=>checkImageConfig('Dockerfile.collaboration',{...agent,Config:{...agent.Config,Cmd:null,

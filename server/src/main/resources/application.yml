@@ -1,7 +1,7 @@
-# apicc 在线协作服务端配置（规格 m3 §3.5）
+# ApiTern 在线协作服务端配置（规格 m3 §3.5）
 spring:
   application:
-    name: apicc-server
+    name: apitern-server
   datasource:
     # 元数据 H2 文件库，相对运行目录（裁定④）；测试覆写为 jdbc:h2:mem:
     url: jdbc:h2:file:./server-data/metadata;WRITE_DELAY=0
@@ -24,32 +24,32 @@ spring:
 server:
   port: 8080
 
-apicc:
+apitern:
   collaboration:
     public-access:
-      enabled: ${APICC_COLLABORATION_PUBLIC_ENABLED:false}
-      bind-address: ${APICC_COLLABORATION_PUBLIC_BIND_ADDRESS:127.0.0.1}
-      port: ${APICC_COLLABORATION_PUBLIC_PORT:0}
-      base-url: ${APICC_COLLABORATION_PUBLIC_BASE_URL:}
+      enabled: ${APITERN_COLLABORATION_PUBLIC_ENABLED:${APICC_COLLABORATION_PUBLIC_ENABLED:false}}
+      bind-address: ${APITERN_COLLABORATION_PUBLIC_BIND_ADDRESS:${APICC_COLLABORATION_PUBLIC_BIND_ADDRESS:127.0.0.1}}
+      port: ${APITERN_COLLABORATION_PUBLIC_PORT:${APICC_COLLABORATION_PUBLIC_PORT:0}}
+      base-url: ${APITERN_COLLABORATION_PUBLIC_BASE_URL:${APICC_COLLABORATION_PUBLIC_BASE_URL:}}
       # HTTPS proxy deployments explicitly declare their separate management origin.
-      management-base-url: ${APICC_COLLABORATION_MANAGEMENT_BASE_URL:}
+      management-base-url: ${APITERN_COLLABORATION_MANAGEMENT_BASE_URL:${APICC_COLLABORATION_MANAGEMENT_BASE_URL:}}
       # 独立只读前端：将 apps/share-viewer/dist 内容复制到此目录，不与 console-dir 混放。
-      viewer-dir: ${APICC_SHARE_VIEWER_DIR:./share-viewer}
+      viewer-dir: ${APITERN_SHARE_VIEWER_DIR:${APICC_SHARE_VIEWER_DIR:${APITERN_IMAGE_ROOT:.}/share-viewer}}
     runtime:
-      enabled: ${APICC_COLLABORATION_RUNTIME_ENABLED:false}
-      base-url: ${APICC_COLLABORATION_RUNTIME_BASE_URL:}
-      secret-file: ${APICC_COLLABORATION_RUNTIME_SECRET_FILE:}
+      enabled: ${APITERN_COLLABORATION_RUNTIME_ENABLED:${APICC_COLLABORATION_RUNTIME_ENABLED:false}}
+      base-url: ${APITERN_COLLABORATION_RUNTIME_BASE_URL:${APICC_COLLABORATION_RUNTIME_BASE_URL:}}
+      secret-file: ${APITERN_COLLABORATION_RUNTIME_SECRET_FILE:${APICC_COLLABORATION_RUNTIME_SECRET_FILE:}}
       connect-timeout-ms: 3000
       call-timeout-ms: 10000
       mock-timeout-ms: 35000
       max-wire-bytes: 33554432
   server:
     # 管理后台静态产物目录（规格 m4 §2 D2：默认与运行目录同级；pnpm -C apps/admin-web build 的 dist 内容放入此处）
-    console-dir: ./console
+    console-dir: ${APITERN_IMAGE_ROOT:.}/console
     # 注册默认关闭（部署线 D5）：首个账号走启动引导（AdminBootstrap），批量拉人时用环境变量临时开启
     allow-registration: false
     # 未配密码时以待激活状态建管，需设置独立的一次性激活码，凭据不进入日志。
-    # 容器环境变量（下划线形态）：APICC_SERVER_ADMIN_USERNAME / APICC_SERVER_ADMIN_PASSWORD
+    # 容器环境变量（下划线形态）：APITERN_SERVER_ADMIN_USERNAME / APITERN_SERVER_ADMIN_PASSWORD
     admin-username: ""
     admin-password: ""
     admin-activation-code: ""
@@ -72,12 +72,12 @@ apicc:
     # Example: ceilings: { maxNormalizeDepth: 64, maxNormalizeNodes: 50000 }
     ceilings: {}
   execution:
-    control-base-url: ${APICC_EXECUTION_CONTROL_BASE_URL:}
+    control-base-url: ${APITERN_EXECUTION_CONTROL_BASE_URL:${APICC_EXECUTION_CONTROL_BASE_URL:}}
     # Independent raw 32-byte AES key file; mount separately from database/backup.
     # Missing/unreadable/wrong-length keys refuse credential use; no manual unlock or plaintext fallback.
     materials:
-      master-key-file: ${APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE:}
-      key-id: ${APICC_EXECUTION_MATERIALS_KEY_ID:primary}
+      master-key-file: ${APITERN_EXECUTION_MATERIALS_MASTER_KEY_FILE:${APICC_EXECUTION_MATERIALS_MASTER_KEY_FILE:}}
+      key-id: ${APITERN_EXECUTION_MATERIALS_KEY_ID:${APICC_EXECUTION_MATERIALS_KEY_ID:primary}}
     # Durations are milliseconds, sizes are bytes. Defaults are deployment policy, not measured capacity.
     deployment:
       max-agent-concurrent-jobs: 32

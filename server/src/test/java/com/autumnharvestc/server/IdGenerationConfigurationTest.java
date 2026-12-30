@@ -37,7 +37,7 @@ class IdGenerationConfigurationTest {
             assertThat(context).hasFailed();
             assertThat(context.getStartupFailure())
                     .hasRootCauseInstanceOf(IllegalStateException.class)
-                    .hasStackTraceContaining("apicc.id-generation: garbage");
+                    .hasStackTraceContaining("apitern.id-generation: garbage");
         });
     }
 

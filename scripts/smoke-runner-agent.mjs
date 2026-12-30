@@ -7,8 +7,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
-const agentImage = process.env.APICC_RUNNER_SMOKE_AGENT_IMAGE ?? "apicc-runner-agent:local";
-const serverImage = process.env.APICC_RUNNER_SMOKE_SERVER_IMAGE ?? "apicc-server:local";
+const agentImage = process.env.APICC_RUNNER_SMOKE_AGENT_IMAGE ?? "apitern-runner-agent:local";
+const serverImage = process.env.APICC_RUNNER_SMOKE_SERVER_IMAGE ?? "apitern-server:local";
 const id = randomUUID().slice(0, 8), prefix = `apicc-runner-smoke-${id}`;
 const root = mkdtempSync(join(tmpdir(), `${prefix}-`));
 const result = { resources: { root, prefix }, images: {}, checks: [], cleanup: [] };
@@ -42,7 +42,7 @@ try {
   result.checks.push({ linuxClosure: JSON.parse(docker(["run", "--rm", "--init", "--network", "none", "--mount", `type=volume,source=${data},target=/data`, "--entrypoint", "node", agentImage, "--input-type=module", "-e", probe])) });
   const controlData = `${prefix}-control-data`; docker(["volume", "create", controlData]); volumes.add(controlData);
   const http = `${prefix}-http`;
-  docker(["run", "-d", "--init", "--network", "none", "--name", http, "-e", "APICC_SERVER_ADMIN_USERNAME=smoke-admin", "-e", "APICC_SERVER_ADMIN_PASSWORD=synthetic-password8", "--mount", `type=volume,source=${controlData},target=/data`, serverImage]); containers.add(http);
+  docker(["run", "-d", "--init", "--network", "none", "--name", http, "-e", "APITERN_SERVER_ADMIN_USERNAME=smoke-admin", "-e", "APITERN_SERVER_ADMIN_PASSWORD=synthetic-password8", "--mount", `type=volume,source=${controlData},target=/data`, serverImage]); containers.add(http);
   await healthy(http); removeContainer(http);
   if (!process.env.JAVA_HOME) throw new Error("JAVA_HOME must identify JDK21 for private test certificates");
   const keytool = join(process.env.JAVA_HOME, "bin", process.platform === "win32" ? "keytool.exe" : "keytool"), password = "synthetic-tls-store";
@@ -62,9 +62,9 @@ try {
   const https = `${prefix}-https`, override = join(root, "compose.override.json");
   writeFileSync(override, JSON.stringify({ services: { control: { container_name: https } }, volumes: { "control-data": { name: controlData, external: true } } }));
   composeArgs = ["compose", "--project-name", prefix, "-f", join(repo, "deploy/runner-agent/compose.yml"), "-f", override];
-  composeEnv = { ...process.env, APICC_SERVER_IMAGE: serverImage, APICC_AGENT_IMAGE: agentImage, APICC_HTTPS_PORT: "0", APICC_TLS_STORE_PASSWORD: password,
-    APICC_SERVER_ADMIN_USERNAME: "smoke-admin", APICC_SERVER_ADMIN_PASSWORD: "synthetic-password8", APICC_CONTROL_BASE_URL: "https://control:8443/api/v1",
-    APICC_TLS_DIRECTORY: tls, APICC_MASTER_KEY_FILE: join(root, "materials-key"), APICC_AGENT_CONFIG_FILE: join(root, "deployment.json"), APICC_AGENT_TOKEN_FILE: join(root, "agent-token"), APICC_AGENT_CA_FILE: join(root, "control-ca.pem") };
+  composeEnv = { ...process.env, APITERN_SERVER_IMAGE: serverImage, APITERN_AGENT_IMAGE: agentImage, APITERN_HTTPS_PORT: "0", APITERN_TLS_STORE_PASSWORD: password,
+    APITERN_SERVER_ADMIN_USERNAME: "smoke-admin", APITERN_SERVER_ADMIN_PASSWORD: "synthetic-password8", APITERN_CONTROL_BASE_URL: "https://control:8443/api/v1",
+    APITERN_TLS_DIRECTORY: tls, APITERN_MASTER_KEY_FILE: join(root, "materials-key"), APITERN_AGENT_CONFIG_FILE: join(root, "deployment.json"), APITERN_AGENT_TOKEN_FILE: join(root, "agent-token"), APITERN_AGENT_CA_FILE: join(root, "control-ca.pem") };
   run("docker", [...composeArgs, "config", "--quiet"], root, composeEnv);
   run("docker", [...composeArgs, "up", "-d", "control"], root, composeEnv); containers.add(https);
   result.resources.composeProject = prefix;

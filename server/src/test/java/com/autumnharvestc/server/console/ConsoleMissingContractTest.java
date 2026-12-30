@@ -48,6 +48,7 @@ class ConsoleMissingContractTest {
         mockMvc.perform(get("/"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("console_not_found"))
+                .andExpect(jsonPath("$.message", containsString("apitern.server.console-dir")))
                 .andExpect(jsonPath("$.message", containsString("pnpm -C apps/admin-web build")))
                 .andExpect(jsonPath("$.message", containsString("dist")));
     }
@@ -58,6 +59,7 @@ class ConsoleMissingContractTest {
         mockMvc.perform(get("/workspaces"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("console_not_found"))
+                .andExpect(jsonPath("$.message", containsString("apitern.server.console-dir")))
                 .andExpect(jsonPath("$.message", containsString("pnpm -C apps/admin-web build")));
     }
 

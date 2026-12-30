@@ -52,7 +52,7 @@ export function proofPlan(frozen,checks,run) {
 export function product(path,kind='directory') {
   const entries=inventory(path);
   const files=Object.keys(entries);
-  if(!files.length || kind==='jar' && files.filter(f=>/^apicc-server-.+\.jar$/.test(f)).length!==1)
+  if(!files.length || kind==='jar' && files.filter(f=>/^apitern-server-.+\.jar$/.test(f)).length!==1)
     throw Error('构建产物缺失或不唯一');
   return {kind,entries,hash:digest(entries)};
 }

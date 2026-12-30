@@ -47,15 +47,15 @@ test('controlled files stay frozen after edits and reversion, mode and linked ta
 test('artifacts are copied independently and rechecked, a second jar or source damage prevents reuse',t=>{
   const {dir}=fixture(t), artifacts=join(dir,'maven'), out=join(dir,'restored');
   mkdirSync(artifacts);
-  writeFileSync(join(artifacts,'apicc-server-1.jar'),'first');
+  writeFileSync(join(artifacts,'apitern-server-1.jar'),'first');
   const fact=proof.product(artifacts,'jar');
   proof.restore(artifacts,out,fact);
-  assert.equal(readFileSync(join(out,'apicc-server-1.jar'),'utf8'),'first');
+  assert.equal(readFileSync(join(out,'apitern-server-1.jar'),'utf8'),'first');
   assert.throws(()=>proof.restore(artifacts,out,fact));
-  writeFileSync(join(artifacts,'apicc-server-1.jar'),'updated');
+  writeFileSync(join(artifacts,'apitern-server-1.jar'),'updated');
   assert.throws(()=>proof.restore(artifacts,join(dir,'invalid'),fact));
-  assert.equal(readFileSync(join(out,'apicc-server-1.jar'),'utf8'),'first');
-  writeFileSync(join(artifacts,'apicc-server-2.jar'),'second');
+  assert.equal(readFileSync(join(out,'apitern-server-1.jar'),'utf8'),'first');
+  writeFileSync(join(artifacts,'apitern-server-2.jar'),'second');
   assert.throws(()=>proof.product(artifacts,'jar'));
 });
 

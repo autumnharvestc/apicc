@@ -23,7 +23,7 @@ describe("server fixture Maven 产物隔离", () => {
       calls.push(args);
       const dir = args.find((arg) => arg.startsWith("-Dapicc.build.directory="))!.slice("-Dapicc.build.directory=".length);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "apicc-server-fixture.jar"), "jar");
+      writeFileSync(join(dir, "apitern-server-fixture.jar"), "jar");
       return { status: 0, output: "BUILD SUCCESS" };
     };
     const a = prepareServerArtifact({ ...options(), run });
@@ -69,7 +69,7 @@ describe("server fixture Maven 产物隔离", () => {
     const run: CommandRunner = (_exe, args) => {
       const dir = args.find((arg) => arg.startsWith("-Dapicc.build.directory="))!.slice("-Dapicc.build.directory=".length);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "apicc-server-fixture.jar"), "jar");
+      writeFileSync(join(dir, "apitern-server-fixture.jar"), "jar");
       return { status: 0, output: "BUILD SUCCESS" };
     };
     const artifact = await prepareAndStartServer({ ...options(), run }, async (prepared) => {

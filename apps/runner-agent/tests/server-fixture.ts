@@ -60,7 +60,7 @@ export async function serverFixture(options: { artifactJar?: string; evidencePar
   if (!jar) {
     const buildArgs = ["-s", join(repo, "server/.mvn/settings.xml"), "-f", join(repo, "server/pom.xml"), `-Dapicc.build.directory=${build}`, "-DskipTests", "package"];
     writeFileSync(join(root, "maven-build.log"), `cwd=${root}\nJDK=${javaHome}\nargs=${JSON.stringify(buildArgs)}\n` + command(join(repo, "server", process.platform === "win32" ? "mvnw.cmd" : "mvnw"), buildArgs, { cwd: root }) + "\nexit=0\n");
-    jar = join(build, readdirSync(build).find(name => /^apicc-server-.+\.jar$/.test(name))!);
+    jar = join(build, readdirSync(build).find(name => /^apitern-server-.+\.jar$/.test(name))!);
   } else writeFileSync(join(root, "maven-build.log"), `Reuse the explicitly selected private server artifact: ${jar}\n`);
   const password = "t11-synthetic-store";
   const host = advertisedHost(); const authorityHost = isIP(host) === 6 ? `[${host}]` : host;
