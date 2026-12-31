@@ -1,4 +1,4 @@
-import { AiConfigurationError, type AiResolvedInvocation } from "./config.js";
+import { aiContextLimit, AiConfigurationError, type AiResolvedInvocation } from "./config.js";
 import type { AiChatMessage } from "./types.js";
 
 /** All serialized material, including system, schema and repair history. */
@@ -19,8 +19,9 @@ export function validateAiInputBudget(invocation: AiResolvedInvocation, input: A
   const capability = model.capabilities;
   if (capability.status === "confirmed") {
     if (capability.maxInputTokens !== undefined && inputTokens > capability.maxInputTokens) throw new AiConfigurationError("budget-exceeded", "maxInputTokens", "model", capability.maxInputTokens);
-    if (capability.sharedContextWindow === true && capability.contextWindowTokens !== undefined && inputTokens + budgets.maxOutputTokens > capability.contextWindowTokens) throw new AiConfigurationError("budget-exceeded", "contextWindowTokens", "model", capability.contextWindowTokens);
   }
+  const window = aiContextLimit(model);
+  if (window.tokens !== undefined && inputTokens > window.tokens - (window.independent ? 0 : budgets.maxOutputTokens)) throw new AiConfigurationError("budget-exceeded", "contextWindowTokens", "model", window.tokens);
   const windowConfirmed = capability.status === "confirmed" && (capability.sharedContextWindow === true ? capability.contextWindowTokens !== undefined : capability.sharedContextWindow === false && capability.maxInputTokens !== undefined);
   return { inputBytes, inputTokens, tokenStatus: "exact", windowStatus: windowConfirmed ? "confirmed" : "unconfirmed" };
 }

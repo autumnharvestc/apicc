@@ -88,12 +88,26 @@ export function createInitialAiModelBudgets(capabilities: AiModelCapabilities): 
 const purposeBudgets = z.object({ "case-suggestion": AiBudgetOverridesSchema.optional(), "assertion-suggestion": AiBudgetOverridesSchema.optional(), "report-analysis": AiBudgetOverridesSchema.optional() }).strict();
 export const AiModelProfileSchema = z.object({
   id, revision: integer(1, Number.MAX_SAFE_INTEGER), connectionId: id, modelId: id, protocol: AiProtocolSchema,
+  displayName: id.optional(),
+  // User ceilings can only tighten a call. They never attest to provider capacity.
+  limits: z.object({
+    contextWindowTokens: integer(1, Number.MAX_SAFE_INTEGER).optional(),
+    maxOutputTokens: integer(16, Number.MAX_SAFE_INTEGER).optional(),
+  }).strict().optional(),
   structuredOutput: z.enum(["json-schema", "json-object", "prompt-json"]), streaming: z.boolean().default(true),
   chatCompletionTokenParameter: z.enum(["max_completion_tokens", "max_tokens"]).optional(),
   supportedParameters: z.array(z.enum(["temperature", "reasoning"])).default([]),
   capabilities: AiModelCapabilitiesSchema, budgets: AiBudgetOverridesSchema.default({}), purposeBudgets: purposeBudgets.default({}),
 }).strict();
 export type AiModelProfile = z.infer<typeof AiModelProfileSchema>;
+export function aiContextLimit(model: AiModelProfile) {
+  const capacity = model.capabilities;
+  const independent = capacity.status === "confirmed" && capacity.sharedContextWindow === false;
+  const confirmed = capacity.status === "confirmed" && capacity.sharedContextWindow === true
+    ? capacity.contextWindowTokens : undefined;
+  const manual = model.limits?.contextWindowTokens;
+  return { independent, tokens: confirmed === undefined ? manual : Math.min(confirmed, manual ?? confirmed) };
+}
 export const AiPurposeBindingSchema = z.object({ purpose: AiPurposeSchema, modelProfileId: id, budgets: AiBudgetOverridesSchema.default({}) }).strict();
 export type AiPurposeBinding = z.infer<typeof AiPurposeBindingSchema>;
 export const AiConfigDocumentSchema = z.object({
@@ -203,18 +217,23 @@ export function resolveAiInvocation(input: AiResolveInput): AiResolvedInvocation
       budgets[key] = allowed;
       sources[key] = { source: "application", limitedBy: "model", explanation: "继承应用默认，受模型限制" };
     }
-    if (model.capabilities.sharedContextWindow === true && model.capabilities.contextWindowTokens !== undefined) {
-      const window = model.capabilities.contextWindowTokens;
-      const availableInput = window - budgets.maxOutputTokens;
-      if (availableInput < 0) throw new AiConfigurationError("budget-exceeded", "maxOutputTokens", sources.maxOutputTokens.source, window);
-      for (const [source, layer] of layers) {
-        if (source !== "application" && layer?.maxInputTokens !== undefined && layer.maxInputTokens > availableInput) throw new AiConfigurationError("budget-exceeded", "maxInputTokens", source, availableInput);
-      }
-      if (budgets.maxInputTokens !== undefined && budgets.maxInputTokens > availableInput) {
-        // Only a purely inherited application input default may be derived downwards.
-        budgets.maxInputTokens = availableInput;
-        sources.maxInputTokens = { source: "application", limitedBy: "model", explanation: "继承应用默认，受模型限制" };
-      }
+  }
+  const outputLimit = model.limits?.maxOutputTokens;
+  if (outputLimit !== undefined && outputLimit < budgets.maxOutputTokens) {
+    budgets.maxOutputTokens = outputLimit;
+    sources.maxOutputTokens = { ...sources.maxOutputTokens, limitedBy: "model", explanation: "受模型手动上限限制" };
+  }
+  const window = aiContextLimit(model);
+  if (window.tokens !== undefined) {
+    const availableInput = window.tokens - (window.independent ? 0 : budgets.maxOutputTokens);
+    if (availableInput <= 0) throw new AiConfigurationError("budget-exceeded", "maxOutputTokens", sources.maxOutputTokens.source, window.tokens);
+    for (const [source, layer] of layers) {
+      if (source !== "application" && layer?.maxInputTokens !== undefined && layer.maxInputTokens > availableInput) throw new AiConfigurationError("budget-exceeded", "maxInputTokens", source, availableInput);
+    }
+    if (budgets.maxInputTokens !== undefined && budgets.maxInputTokens > availableInput) {
+      // Only a purely inherited application input default may be derived downwards.
+      budgets.maxInputTokens = availableInput;
+      sources.maxInputTokens = { source: "application", limitedBy: "model", explanation: "继承应用默认，受模型限制" };
     }
   }
   if (budgets.totalOutputTokens < budgets.maxOutputTokens || budgets.totalOutputTokens > budgets.maxOutputTokens * 10) throw new AiConfigurationError("budget-exceeded", "totalOutputTokens", sources.totalOutputTokens.source, `${budgets.maxOutputTokens}–${budgets.maxOutputTokens * 10}`);

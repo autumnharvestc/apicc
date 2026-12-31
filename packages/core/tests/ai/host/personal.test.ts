@@ -33,6 +33,18 @@ async function fixture(availability: "available" | "unavailable" = "available") 
   const secretBackend = backend(availability);
   return { privateRoot, repository, secretBackend, host: createAiPersonalConfigHost({ repository, secretBackend, catalog: [] }) };
 }
+it("preserves confirmations on rename but invalidates them when a destination is replaced", async () => {
+  const { host, repository } = await fixture();
+  const document = await repository.read();
+  document.models.push({ id: "m", modelId: "remote", connectionId: "personal-a", revision: 1, protocol: "openai-chat-completions",
+    structuredOutput: "prompt-json", streaming: false, supportedParameters: [], budgets: {}, purposeBudgets: {},
+    capabilities: { status: "confirmed", source: "synthetic", maxOutputTokens: 32768 } });
+  const initial = await repository.write(document, document.revision);
+  const renamed = await host.saveConnection({ ...connection(), name: "Renamed" }, initial.revision);
+  expect(renamed.models[0]?.capabilities.status).toBe("confirmed");
+  const moved = await host.saveConnection({ ...connection(), baseUrl: "https://new.test/v1" }, renamed.revision);
+  expect(moved.models[0]?.capabilities).toEqual({ status: "unconfirmed", source: "manual" });
+});
 it("A10 changes the local generation on every RAM rotation without writing a revision or sharing it with another host", async () => {
   const { host, repository, secretBackend } = await fixture("unavailable");
   const sibling = createAiPersonalConfigHost({ repository, secretBackend, catalog: [] });

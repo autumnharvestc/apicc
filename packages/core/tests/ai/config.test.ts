@@ -4,6 +4,35 @@ import { fixture as typedFixture } from "./config.fixture.js";
 const fixture = (): any => typedFixture();
 
 describe("layered invocation configuration", () => {
+  it("keeps local labels and stricter manual windows separate from confirmed service capabilities", () => {
+    const document = fixture();
+    Object.assign(document.models[0], { displayName: "Daily", limits: { contextWindowTokens: 32768, maxOutputTokens: 6144 } });
+    const input = { document, purpose: "case-suggestion" as const };
+    const resolved = resolveAiInvocation(input);
+    expect(resolved.model).toMatchObject({ id: "a", modelId: "real-a", displayName: "Daily", capabilities: { contextWindowTokens: 65536, maxOutputTokens: 8192 } });
+    expect(resolved.budgets.maxOutputTokens).toBe(6144);
+    expect(resolved.sources.maxOutputTokens).toMatchObject({ source: "application", limitedBy: "model" });
+    expect(() => resolveAiInvocation({ ...input, overrides: { maxInputTokens: 26625 } })).toThrowError(expect.objectContaining({ field: "maxInputTokens", allowed: 26624 }));
+    delete document.models[0].limits;
+    expect(resolveAiInvocation(input).budgets.maxOutputTokens).toBe(8192);
+  });
+  it("reserves room for input when an output budget would fill an entire shared window", () => {
+    const document = fixture();
+    document.models[0].capabilities.contextWindowTokens = 8192;
+    expect(() => resolveAiInvocation({ document, purpose: "case-suggestion" })).toThrowError(expect.objectContaining({ field: "maxOutputTokens", code: "budget-exceeded" }));
+    document.models[0].capabilities.sharedContextWindow = false;
+    document.models[0].capabilities.maxInputTokens = 4096;
+    expect(resolveAiInvocation({ document, purpose: "case-suggestion", overrides: { maxInputTokens: 4096 } }).budgets.maxOutputTokens).toBe(8192);
+  });
+  it("never treats a manual window as confirmed service capacity or a way past device limits", () => {
+    const document = fixture();
+    document.models[0].capabilities = { status: "unconfirmed", source: "manual" };
+    document.models[0].limits = { contextWindowTokens: 131072, maxOutputTokens: 32768 };
+    const input = { document, purpose: "case-suggestion" as const };
+    expect(resolveAiInvocation(input).capabilityStatus).toBe("unconfirmed");
+    expect(() => resolveAiInvocation({ ...input, overrides: { maxInputBytes: 1048576 } })).toThrowError(expect.objectContaining({ code: "capability-unconfirmed" }));
+    expect(() => resolveAiInvocation({ ...input, overrides: { maxOutputTokens: 32768 } })).toThrowError(expect.objectContaining({ code: "capability-unconfirmed" }));
+  });
   it("rejects duplicate connection IDs (retrospective protection coverage)", () => {
     const document = fixture();
     document.connections.push({ ...document.connections[0] });

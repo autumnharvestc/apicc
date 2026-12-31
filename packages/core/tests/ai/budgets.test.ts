@@ -5,6 +5,14 @@ import { fixture as typedFixture } from "./config.fixture.js";
 const fixture = (): any => typedFixture();
 
 describe("resource and complete input budgets", () => {
+  it("applies manual reservations without pretending that a counter or a provider limit was available", () => {
+    const document = fixture();
+    document.models[0].limits = { contextWindowTokens: 10000 };
+    const invocation = resolveAiInvocation({ document, purpose: "case-suggestion" });
+    expect(validateAiInputBudget(invocation, { messages: [] }).tokenStatus).toBe("unconfirmed");
+    expect(() => validateAiInputBudget(invocation, { messages: [] }, () => 1809)).toThrowError(expect.objectContaining({ field: "contextWindowTokens", allowed: 10000 }));
+    expect(validateAiInputBudget(invocation, { messages: [] }, () => 1808).tokenStatus).toBe("exact");
+  });
   it.each([-1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, Number.MAX_SAFE_INTEGER + 1])("rejects an invalid local token count %s (retrospective protection coverage)", count => {
     const invocation = resolveAiInvocation({ document: fixture(), purpose: "case-suggestion" });
     expect(() => validateAiInputBudget(invocation, { messages: [] }, () => count)).toThrowError(expect.objectContaining({ code: "invalid-token-count", field: "inputTokens", source: "local-counter" }));

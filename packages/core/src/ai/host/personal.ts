@@ -113,6 +113,13 @@ export function createAiPersonalConfigHost(options: { repository: AiConfigReposi
       connection.revision = previous ? previous.revision + 1 : 1;
       delete connection.credentialRef;
       if (previous && aiCredentialAudience(previous) === aiCredentialAudience(connection) && previous.credentialRef) connection.credentialRef = previous.credentialRef;
+      if (previous && aiCredentialAudience(previous) !== aiCredentialAudience(connection)) {
+        for (const model of document.models) {
+          if (model.connectionId !== connection.id) continue;
+          model.capabilities = { status: "unconfirmed", source: "manual" };
+          model.revision++;
+        }
+      }
       document.connections = previous ? document.connections.map(c => c.id === connection.id ? connection : c) : [...document.connections, connection];
       const saved = await repository.write(document, expectedRevision);
       // Only this host's known-current same-audience edit may carry RAM authorization forward.
