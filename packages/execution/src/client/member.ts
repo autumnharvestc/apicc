@@ -13,11 +13,12 @@ import { createMemberMaterialsClient } from "./materials.js";
 import { ExecutionHttpError } from "./http.js";
 import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 import { OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, MemberRunInputSchema, type MemberRunInput, type MemberExecutionContext, type MemberExecutionDependencies, type MemberExecutionClient, type PreparedMemberRun, type MemberStartedRun, type ExecutionLocation, type OnlineLocalResult, type OnlineReport, type OnlineJob } from "./memberTypes.js";
-import { createBoundedMemberFetch, createMemberExecutionRequest } from "./memberHttp.js";
+import { createBoundedMemberFetch, createMemberExecutionRequest, type MemberBinding } from "./memberHttp.js";
+import { ProjectCollaborationAccessSchema } from "./collaboration.js";
 import { InvocationOutputSchema, onlineJobScope, isFullOnlineJob, MemberStressInputSchema, type MemberStressInput } from './memberTypes.js';
 import { createMemberLocalCredentialStore, memberLocalScope } from "./memberLocal.js";
 
-type LocalRun = { context: MemberExecutionContext; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean; retainAbortedDebug?: boolean };
+type LocalRun = { context: MemberExecutionContext; generation?: number; projectId?: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean; retainAbortedDebug?: boolean };
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (cause: unknown) => void; const promise = new Promise<T>((yes,no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 async function withCallSignal<T>(signal: AbortSignal, completion: Promise<T>):Promise<T> {
   signal.throwIfAborted();
@@ -27,6 +28,31 @@ async function withCallSignal<T>(signal: AbortSignal, completion: Promise<T>):Pr
 }
 function assertAssetsScope(assets: ProjectAssets, context: MemberExecutionContext) {
   if (assets.workspaceId !== context.scope.workspaceId || assets.groupId !== context.scope.groupId || assets.projectId !== context.scope.projectId) throw new Error('online-project-scope-mismatch');
+}
+/** A matching numeric project ID does not prove that a retained local receipt
+ * still belongs to the same project or that the new session may read it. */
+export async function recheckLocalExecutionAccess(binding: MemberBinding, context: MemberExecutionContext,
+    projectId: string | undefined, signal: AbortSignal, fetcher?: typeof fetch, cancel = false) {
+  if (!projectId || context.serverId !== binding.serverId || context.ownerId !== binding.userId) throw Error("run-record-unavailable");
+  const path = `workspaces/${context.scope.workspaceId}/projects/${context.scope.projectId}`;
+  const request = createMemberExecutionRequest(binding, fetcher, signal);
+  const access = async () => {
+    const current = await request("GET", path + "/access", undefined, ProjectCollaborationAccessSchema);
+    if (!current.accountEnabled || !current.member || !current.effectiveRole || !current.capabilities.includes("history.read") ||
+      cancel && !current.capabilities.includes("task.execute")) throw Error("forbidden");
+    return [current.membershipEpoch, current.accessRevision].join("/");
+  };
+  try {
+    const revision = await access();
+    const assets = await request("GET", path + "/assets", undefined, ProjectAssetsSchema);
+    assertAssetsScope(assets, context);
+    if (assets.contractProjectId !== projectId) throw Error("run-record-unavailable");
+    if (await access() !== revision) throw Error("forbidden");
+    binding.assertCurrent();
+  } catch (error) {
+    if (error instanceof ExecutionHttpError && error.status === 403) throw Error("forbidden");
+    throw error;
+  }
 }
 function assertJob(job: OnlineJob, context: MemberExecutionContext, location?: ExecutionLocation) {
   const scope = onlineJobScope(job);
@@ -56,10 +82,19 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
   const requestFor = (context: MemberExecutionContext, signal: AbortSignal) => createMemberExecutionRequest(capture(context), deps.fetch, signal);
   const pathFor = (context: MemberExecutionContext) => `workspaces/${context.scope.workspaceId}/projects/${context.scope.projectId}`;
   const localRun = (context: MemberExecutionContext, runId: string) => {
-    capture(context);
+    const binding = capture(context);
     const run = localRuns.get(runId);
     if (!run || !isDeepStrictEqual(run.context, context)) throw new Error('local-run-unavailable-no-backend-handoff');
-    return run;
+    const recheck = run.generation !== binding.generation;
+    const verify = (signal: AbortSignal, cancel = false) => recheckLocalExecutionAccess(binding, context, run.projectId, signal, deps.fetch, cancel);
+    const read = async (signal: AbortSignal) => {
+      const receipt = await withCallSignal(signal, Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!)));
+      binding.assertCurrent();
+      if (recheck) await verify(signal);
+      binding.assertCurrent();
+      return receipt;
+    };
+    return { binding, run, recheck, verify, read };
   };
   const batches = new WeakMap<PreparedMemberRun, PreparedMemberRun[]>();
   const client: MemberExecutionClient = {
@@ -195,25 +230,32 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
     },
     async status(context, location, runId, signal) {
       signal.throwIfAborted();
-      if (location.kind === 'local') { const run = localRun(context,runId); return { runId, location, state: run.settled ? 'ended' : run.started ? 'running' : 'preparing' }; }
+      if (location.kind === 'local') {
+        const { run, binding, recheck, verify } = localRun(context,runId);
+        if (recheck) await verify(signal);
+        binding.assertCurrent();
+        return { runId, location, state: run.settled ? 'ended' : run.started ? 'running' : 'preparing' };
+      }
       return assertJob(await requestFor(context,signal)('GET',`jobs/${runId}`,undefined,OnlineJobSchema),context,location);
     },
     async cancel(context, location, runId, signal, options) {
       signal.throwIfAborted();
       if (location.kind === 'local') {
-        const run = localRun(context,runId);
+        const { run, binding, recheck, verify, read } = localRun(context,runId);
+        if (recheck && !run.settled) await verify(signal, true);
+        binding.assertCurrent();
         if (!run.settled && !run.abort.signal.aborted) {
           run.retainAbortedDebug = options?.retainAbortedDebug;
           run.abort.abort(new Error('local-run-cancelled'));
         }
-        return withCallSignal(signal,Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!)));
+        return read(signal);
       }
       await client.status(context,location,runId,signal);
       return assertJob(await requestFor(context,signal)('POST',`jobs/${runId}/cancel`,{},OnlineJobSchema),context,location);
     },
     async report(context, location, runId, signal) {
       signal.throwIfAborted();
-      if (location.kind === 'local') { const run = localRun(context,runId); return withCallSignal(signal,Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!))); }
+      if (location.kind === 'local') return localRun(context,runId).read(signal);
       let job = await client.status(context,location,runId,signal) as OnlineJob;
       const report = await requestFor(context,signal)('GET',`jobs/${runId}/report`,undefined,OnlineReportSchema).catch(error => { if (error instanceof z.ZodError && error.issues.some(issue => issue.path[0] === 'output')) throw new Error('invalid-core-output'); throw error; });
       if (!isFullOnlineJob(job)) {
@@ -280,6 +322,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
           checkAlive();
           assertAssetsScope(snapshot.assets, input.context);
           if (snapshot.createdByUserId !== binding.userId || snapshot.assets.version !== input.expectedVersion) throw new Error("fixed-input-mismatch");
+          if (run && snapshot.assets.contractProjectId) run.projectId = snapshot.assets.contractProjectId;
           const identity = await readBuildIdentity();
           checkAlive();
           // Reject an unknown local host before allocating a persistent HTTP session.
@@ -427,7 +470,9 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
                 });
               });
             });
-            binding.assertCurrent();
+            // A local invocation that has already completed keeps its real
+            // result. The waiting reader is checked separately before delivery.
+            if (agent || binding.generation === undefined) binding.assertCurrent();
             // Keep the cancellation verdict and uncertainty about server effects. A late success,
             // unstarted request or task cleanup must not become an aborted debug history entry.
             if (!closed && !agent && run?.started && run.retainAbortedDebug && input.target.kind === "debug"
@@ -469,7 +514,7 @@ export function createMemberExecutionClient(deps: MemberExecutionDependencies): 
       pending.add(record);
       void completion.catch(() => {}).finally(() => { pending.delete(record); });
       if (input.location.kind === 'local') {
-        run = { context: structuredClone(input.context), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false };
+        run = { context: structuredClone(input.context), generation: binding.generation, abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false };
         record.localRun=run;
         localRuns.set(input.runId, run);
         deps.localRunLifetime?.(input.runId, true);

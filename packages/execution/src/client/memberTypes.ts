@@ -87,7 +87,13 @@ export const MemberStressInputSchema = MemberRunInputSchema.extend({
 });
 export type MemberStressInput = z.infer<typeof MemberStressInputSchema>;
 export type MemberExecutionContext = OnlineExecutionContext;
-export interface MemberSession { captureExecution(context: MemberExecutionContext): { serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void } }
+export interface MemberSession {
+  captureExecution(context: MemberExecutionContext): {
+    serverId: string; userId: string; token(): string | Promise<string>; assertCurrent(): void;
+    /** A host replacing its signed-in identity can recover local receipts after fresh authorization. */
+    generation?: number;
+  };
+}
 export interface MemberExecutionDependencies {
   /** Host-local identity follows actual cache admission/eviction, including failed preparation. */
   localRunLifetime?: (runId: string, retained: boolean) => void;

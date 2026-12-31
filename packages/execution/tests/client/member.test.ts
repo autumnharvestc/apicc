@@ -24,7 +24,7 @@ function projectFixture(configure?: (project: ContractProject) => void) {
   const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) }));
   return { project, assets: { ...context.scope, format: 'contract-files-v1' as const, contractProjectId: project.id, version: '1', manifestHash: projectAssetsManifestHash(files), files } };
 }
-function fixture(configure?: (project: ContractProject) => void, options?: { protocolHomeDir?:string;localStore?: () => SecretStore; token?:()=>string|Promise<string>; assertCurrent?:()=>void; response?: (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined> }) {
+function fixture(configure?: (project: ContractProject) => void, options?: { generation?:()=>number; protocolHomeDir?:string;localStore?: () => SecretStore; token?:()=>string|Promise<string>; assertCurrent?:()=>void; response?: (url: string, init?: RequestInit) => Response | undefined | Promise<Response | undefined> }) {
   const { project, assets } = projectFixture(configure), requests: Array<{ url: string; method: string; body: any }> = [];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url); requests.push({ url: path, method: init?.method ?? 'GET', body: init?.body && JSON.parse(String(init.body)) });
@@ -35,7 +35,13 @@ function fixture(configure?: (project: ContractProject) => void, options?: { pro
     return Response.json({ code: 'job_not_found' }, { status: 404 });
   };
   const identity = { serverId: context.serverId, userId: context.ownerId };
-  const client = createMemberExecutionClient({ protocolHomeDir:options?.protocolHomeDir,session: { captureExecution: () => ({ ...identity, token: options?.token??(async () => 'member-token'), assertCurrent: options?.assertCurrent??(()=>{}) }) }, fetch: fetcher, localStore: options?.localStore });
+  const client = createMemberExecutionClient({ protocolHomeDir:options?.protocolHomeDir,session: { captureExecution: () => {
+    const generation=options?.generation?.();
+    return { ...identity, generation, token: options?.token??(async () => 'member-token'), assertCurrent() {
+      if (generation!==options?.generation?.()) throw Error("online-session-changed");
+      options?.assertCurrent?.();
+    }};
+  } }, fetch: fetcher, localStore: options?.localStore });
   const input: MemberRunInput = { context, runId: randomUUID(), location: { kind: 'local' as const }, target: { kind: 'workflow' as const, workflowId: project.workflows[0]!.id }, expectedVersion: '1', runConfig: {}, materials: { projectId: '33', credentials: [], attachments: [] }, localOnlyRefIds: [] };
   return { client, input, project, assets, requests, identity };
 }
@@ -83,6 +89,38 @@ async function cleanupResult(action:()=>Promise<void>){
   try{return {value:await action(),error:null};}catch(error){return {value:undefined,error:error instanceof Error?error.message:String(error)};}
 }
 describe('member execution client', () => {
+  it("REC-13 admits only a newly authorized owner to the original local debug receipt after reauthentication",async()=>{
+    const target=await ownedCleanupTarget();
+    let generation=1, allowed=false, moved=false;
+    let assets:ReturnType<typeof projectFixture>["assets"];
+    const f=fixture(project=>setCleanupTarget(project,target.baseUrl),{generation:()=>generation,response:path=>{
+      if(path.endsWith("/access"))return Response.json({accountEnabled:true,member:true,workspaceRole:"EDITOR",projectOverride:null,
+        overrideState:"inherited",effectiveRole:"EDITOR",capabilities:allowed?["history.read","task.execute"]:[],accessRevision:1,membershipEpoch:1,responsibilityEpoch:1,reasonCode:null});
+      if(path.endsWith("/assets"))return Response.json(moved?{...assets,contractProjectId:randomUUID()}:assets);
+    }});
+    assets=f.assets;
+    const input=savedCaseInput(f),{location,runId}=input;
+    try {
+      const prepared=await f.client.prepare(input,signal());
+      await f.client.start(prepared,"once",signal());
+      await vi.waitFor(()=>expect(target.hits).toHaveLength(1));
+      const oldRead=f.client.report(context,location,runId,signal()).catch(error=>error);
+      generation++;
+      await expect(f.client.cancel(context,location,runId,signal())).rejects.toThrow("forbidden");
+      expect(target.closed).toEqual([]);
+      target.release();
+      expect(await oldRead).toMatchObject({message:"online-session-changed"});
+      await expect(f.client.report(context,location,runId,signal())).rejects.toThrow("forbidden");
+      allowed=true; moved=true;
+      await expect(f.client.report(context,location,runId,signal())).rejects.toThrow("run-record-unavailable");
+      moved=false;
+      const receipt=await f.client.report(context,location,runId,signal());
+      expect(receipt).toMatchObject({runId,output:{kind:"debug"}});
+      expect(await f.client.report(context,location,runId,signal())).toEqual(receipt);
+      expect(target.hits).toHaveLength(1);
+      expect(f.requests.filter(row=>row.url.endsWith("/execution-snapshots"))).toHaveLength(1);
+    }finally{target.release();await f.client.close();await target.close();}
+  });
   it("F05-7 checks online-local installation and fresh approval at preparation and again after confirmation",async()=>{
     const home=mkdtempSync(join(tmpdir(),"member-market-"));
     const receipts:string[]=[];
@@ -194,8 +232,19 @@ describe('member execution client', () => {
     }finally{await f.client.close();}
   });
   it('r50_owned_cleanup_stops_only_the_exact_active_local_after_session_generation_changes',async()=>{
-    const target=await ownedCleanupTarget();let replaced=false;
-    const f=fixture(project=>setCleanupTarget(project,target.baseUrl),{assertCurrent(){if(replaced)throw new Error('fixture-session-generation-changed');}});
+    const target=await ownedCleanupTarget();
+    let generation=1, signedIn=true;
+    let assets:ReturnType<typeof projectFixture>["assets"];
+    const f=fixture(project=>setCleanupTarget(project,target.baseUrl),{
+      generation:()=>generation,
+      assertCurrent(){if(!signedIn)throw new Error('fixture-session-generation-changed');},
+      response(path){
+        if(path.endsWith("/access"))return Response.json({accountEnabled:true,member:true,workspaceRole:"EDITOR",projectOverride:null,
+          overrideState:"inherited",effectiveRole:"EDITOR",capabilities:["history.read","task.execute"],accessRevision:1,membershipEpoch:1,responsibilityEpoch:1,reasonCode:null});
+        if(path.endsWith("/assets"))return Response.json(assets);
+      }
+    });
+    assets=f.assets;
     let aReport:Promise<unknown>|undefined,bReport:Promise<unknown>|undefined;
     try{
       const aInput=savedCaseInput(f),bInput={...aInput,runId:randomUUID()};
@@ -203,17 +252,29 @@ describe('member execution client', () => {
       await f.client.start(a,'cleanup-owner-a',signal());await vi.waitFor(()=>expect(target.hits).toHaveLength(1));
       await f.client.start(b,'cleanup-owner-b',signal());await vi.waitFor(()=>expect(target.hits).toHaveLength(2));
       let aSettled=false,bSettled=false;
-      aReport=f.client.report(context,aInput.location,aInput.runId,signal()).then(value=>{aSettled=true;return value;});
-      bReport=f.client.report(context,bInput.location,bInput.runId,signal()).then(value=>{bSettled=true;return value;});
-      replaced=true;
+      // An outstanding read must not expose a receipt to a departed session.
+      const observe=(input:MemberRunInput)=>f.client.report(context,input.location,input.runId,signal())
+        .then(value=>({value}), (error:unknown)=>({error}));
+      aReport=observe(aInput).finally(()=>{aSettled=true;});
+      bReport=observe(bInput).finally(()=>{bSettled=true;});
+      signedIn=false;
+      generation++;
       await expect(f.client.status(context,aInput.location,aInput.runId,signal())).rejects.toThrow('fixture-session-generation-changed');
       const requests=f.requests.length,stopped=await cleanupResult(()=>f.client.stopOwnedLocalRun(a));
       expect.soft(stopped.error).toBeNull();expect(stopped.value).toBeUndefined();
       await vi.waitFor(()=>expect(aSettled).toBe(true));
-      expect(await aReport).toMatchObject({verdict:'cancelled'});
+      expect(await aReport).toMatchObject({error:{message:'online-session-changed'}});
       if(stopped.error===null)await vi.waitFor(()=>expect(target.closed).toContain(0));
       expect(target.closed).not.toContain(1);expect(bSettled).toBe(false);
       expect(f.requests).toHaveLength(requests);expect(target.hits).toHaveLength(2);
+      // Only the returning owner can inspect the original cancellation after a fresh scope check.
+      signedIn=true;
+      expect(await f.client.report(context,aInput.location,aInput.runId,signal())).toMatchObject({executionId:aInput.runId,verdict:'cancelled',executionFact:'uncertain'});
+      expect(f.requests.slice(requests).map(r=>[r.method,r.url.split('/').pop()])).toEqual([['GET','access'],['GET','assets'],['GET','access']]);
+      expect(bSettled).toBe(false);expect(target.closed).not.toContain(1);
+      target.release();
+      expect(await bReport).toMatchObject({error:{message:'online-session-changed'}});
+      expect(target.hits).toEqual([0,1]);expect(target.closed).not.toContain(1);
     }finally{target.release();await f.client.close();await aReport;await bReport;await target.close();}
   });
   it('r50_owned_cleanup_stops_a_ready_local_before_any_business_and_prevents_later_start',async()=>{
