@@ -7,27 +7,45 @@ const policyDecision = z.object({
   revision: z.string().regex(/^[a-f0-9]{64}$/), target: z.string().max(64),
   mode: z.enum(['gateway','approved','personal']),
 }).strict();
-function safeFailure(error:unknown): Error {
+function safeFailure(error:unknown,hint?:string): Error {
   const code = error instanceof ExecutionHttpError ? error.code : undefined;
+  if(hint && error instanceof ExecutionHttpError) {
+    if(error.status===403 && code==='ai_denied' && /^(workspace|project|both)-(disabled|member|approval|purpose|body|target|multiple)$/.test(hint))
+      return new Error('ai-policy-denied-'+hint);
+    if(error.status===429 && code==='ai_quota' && /^(workspace|project|both)-quota$/.test(hint))
+      return new Error('ai-policy-quota-'+hint);
+  }
   return new Error(code && ['ai_denied','ai_quota','ai_changed','ai_upstream','ai_invalid'].includes(code)
     ? 'ai-policy-'+code.slice(3) : 'ai-policy-unavailable');
 }
 
 /** Captured by a trusted host. No renderer/CLI input can specify a control origin or supply a decision. */
 export function captureAiPolicy(binding:Pick<MemberBinding,'serverId'|'token'|'assertCurrent'>,
-    scope:{workspaceId:string;projectId:string}, fetcher?:typeof fetch) {
+    scope:{workspaceId:string;projectId:string}, fetcher?:typeof fetch, options?:{restrictionHints?:boolean}) {
   const path='workspaces/'+encodeURIComponent(scope.workspaceId)+'/projects/'+encodeURIComponent(scope.projectId)+'/ai/';
+  // Bind the hint to this one response. Older servers and clients keep the original error contract.
+  async function request<T>(operation:'preview'|'invoke',data:unknown,schema:z.ZodType<T>,signal:AbortSignal,send=fetcher) {
+    let hint:string|undefined;
+    const transport:typeof fetch|undefined=options?.restrictionHints?async(input,init)=>{
+      const response=await (send??globalThis.fetch)(input,init);
+      if(response.status===403 || response.status===429)
+        hint=response.headers.get('X-ApiTern-AI-Restriction')??undefined;
+      return response;
+    }:send;
+    try { return await createMemberExecutionRequest(binding,transport,signal)('POST',path+operation,data,schema); }
+    catch(error) {
+      signal.throwIfAborted();
+      if(operation==='invoke' && !(error instanceof ExecutionHttpError)) throw error;
+      throw safeFailure(error,hint);
+    }
+  }
   return async (preview: AiContextPreview, resolved: AiResolvedInvocation, signal: AbortSignal) => {
     const intent={
       purpose:preview.purpose,withBody:preview.included.includes('contract:request-body')||preview.evidence.some(e=>e.kind==='body'),
       history:preview.purpose==='report-analysis'||!!preview.source.observation,
       baseUrl:resolved.connection.baseUrl,model:resolved.model.modelId,protocol:resolved.model.protocol,
     };
-    const authorize=async (s:AbortSignal)=>{
-      try {
-        return await createMemberExecutionRequest(binding,fetcher,s)('POST',path+'preview',intent,policyDecision);
-      } catch(error) { s.throwIfAborted(); throw safeFailure(error); }
-    };
+    const authorize=(s:AbortSignal)=>request('preview',intent,policyDecision,s);
     const decision=await authorize(signal);
     const managed=decision.mode!=='personal';
     const invocation=structuredClone(resolved);
@@ -61,7 +79,7 @@ export function captureAiPolicy(binding:Pick<MemberBinding,'serverId'|'token'|'a
             active.throwIfAborted();
             return (fetcher??globalThis.fetch)(input,request);
           }:fetcher;
-          const result=await createMemberExecutionRequest(binding,invoke,s)('POST',path+'invoke',data,z.record(z.string(),z.unknown()));
+          const result=await request('invoke',data,z.record(z.string(),z.unknown()),s,invoke);
           return Response.json(result);
         } catch(error) {
           s.throwIfAborted();

@@ -59,15 +59,30 @@ class AiGateway {
         return route.target();
     }
 
-    Target resolve(List<Document> policies, Intent intent) {
-        if(policies.isEmpty()) {
+    private boolean allows(Scope scope,Target target) {
+        return !scope.enforced() || target.fingerprint().equals(scope.document().targets().get(target.id()))
+                && (target.gateway() || !"gateway".equals(scope.rule().mode()));
+    }
+
+    Target resolve(Policies policies, Intent intent) {
+        if(policies.enforced().isEmpty()) {
             if(required) throw denied();
             return null;
         }
-        return targets().stream().filter(t->t.baseUrl().equals(intent.baseUrl()) && t.model().equals(intent.model())
-                && t.protocol().equals(intent.protocol()) && policies.stream().allMatch(p->
-                    t.fingerprint().equals(p.targets().get(t.id())) && (t.gateway()||!p.rule().mode().equals("gateway"))))
-                .findFirst().orElseThrow(AiPolicy::denied);
+        var workspace=policies.workspace();
+        var project=policies.project();
+        boolean workspaceMatch=!workspace.enforced(), projectMatch=!project.enforced();
+        for(var target:targets()) {
+            if(!target.baseUrl().equals(intent.baseUrl()) || !target.model().equals(intent.model())
+                    || !target.protocol().equals(intent.protocol())) continue;
+            boolean parent=allows(workspace,target), child=allows(project,target);
+            if(parent && child) return target;
+            workspaceMatch|=parent;
+            projectMatch|=child;
+        }
+        checkRestrictions(workspaceMatch?null:Reason.TARGET,projectMatch?null:Reason.TARGET);
+        // Each level allowed a different route, with no single jointly approved destination.
+        throw new Restriction(Reason.TARGET,Reason.TARGET);
     }
 
     /** Reject redirects, unrelated API operations, tools, file inputs and unselected body projections. */

@@ -7,6 +7,7 @@ import com.autumnharvestc.server.store.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
+import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +16,11 @@ import static com.autumnharvestc.server.ai.AiPolicy.*;
 @RestController
 @RequestMapping("/api/v1/workspaces/{ws}")
 public class AiPolicyController {
+    @ExceptionHandler(Restriction.class)
+    ResponseEntity<GlobalExceptionHandler.ApiError> explain(Restriction e) {
+        return ResponseEntity.status(e.getStatus()).header("X-ApiTern-AI-Restriction",e.hint)
+                .body(new GlobalExceptionHandler.ApiError(e.getCode(),e.getMessage()));
+    }
     private final AiLedger ledger;
     private final AiGateway gateway;
     private final AccessRepo records;
@@ -75,21 +81,27 @@ public class AiPolicyController {
 
     record Preview(String mode,String revision,String target) {}
     record Decision(Preview preview,Policies policies,AiGateway.Target route) {}
+    private Reason restriction(Scope scope, Role role, Long user, long membership, Intent intent) {
+        if(!scope.enforced()) return null;
+        var rule=scope.rule();
+        if(!rule.enabled()) return Reason.DISABLED;
+        if(role==Role.VIEWER && !rule.viewerAnalysis() || role==Role.EDITOR && !rule.allowEditors()) return Reason.MEMBER;
+        if(rule.approvalRequired()&&!Objects.equals(scope.document().approvals().get(user.toString()),membership)) return Reason.APPROVAL;
+        if(!rule.purposes().contains(intent.purpose())) return Reason.PURPOSE;
+        if(intent.withBody()&&!rule.allowBody()) return Reason.BODY;
+        return null;
+    }
+
     private Decision check(Long user,String hash,Long ws,Long project,Intent intent) {
         var token=tokens.findActiveByHash(hash).filter(t->t.userId().equals(user)).orElseThrow(AiPolicy::denied);
         var current=access.resolve(user,ws,project);
         Role role=current.effectiveRole().orElseThrow(AiPolicy::denied);
         if(intent.history()&&!current.capabilities().contains(Capability.HISTORY_READ)) throw denied();
         var policies=ledger.policies(ws,project);
-        var active=policies.enforced();
         if(role==Role.VIEWER && (policies.workspace().rule()==null || !intent.purpose().equals("report-analysis"))) throw denied();
-        for(var doc:active) {
-            var rule=doc.rule();
-            if(!rule.enabled() || !rule.purposes().contains(intent.purpose()) || intent.withBody()&&!rule.allowBody()
-                    || role==Role.VIEWER && !rule.viewerAnalysis() || role==Role.EDITOR && !rule.allowEditors()
-                    || rule.approvalRequired()&&!Objects.equals(doc.approvals().get(user.toString()),current.membershipEpoch())) throw denied();
-        }
-        var target=gateway.resolve(active,intent);
+        checkRestrictions(restriction(policies.workspace(),role,user,current.membershipEpoch(),intent),
+                          restriction(policies.project(),role,user,current.membershipEpoch(),intent));
+        var target=gateway.resolve(policies,intent);
         // Bind identity, session renewal, re-entry and both levels of policy. No token/hash in the response.
         String revision=Hashes.sha256HexUtf8(json.valueToTree(List.of(user,hash,token.expiresAt().toString(),ws,project,
             records.memberRevision(ws,user),current.membershipEpoch(),current.responsibilityEpoch(),acl.revision(ws,project,user),

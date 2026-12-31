@@ -8,6 +8,26 @@ const resolved={ purpose:'case-suggestion',model:{modelId:'chat',protocol:'opena
   connection:{baseUrl:'https://example.invalid/v1',headers:{'X-Private':'personal'},auth:{kind:'bearer'},credentialRef:'private'} } as unknown as AiResolvedInvocation;
 const preview={ purpose:'case-suggestion', source:{kind:'online'},included:['contract:request-body'],evidence:[] } as unknown as AiContextPreview;
 const signal=new AbortController().signal;
+it.each([
+  [403, "ai_denied", "workspace-body", "ai-policy-denied-workspace-body"],
+  [403, "ai_denied", "project-member", "ai-policy-denied-project-member"],
+  [403, "ai_denied", "both-disabled", "ai-policy-denied-both-disabled"],
+  [403, "ai_denied", "project-quota", "ai-policy-denied"],
+  [403, "ai_denied", "project-secret-configuration", "ai-policy-denied"],
+  [403, "forbidden", "project-body", "ai-policy-unavailable"],
+] as const)("accepts a bounded AI restriction hint for %s %s %s", async (status,code,header,expected) => {
+  const reject = async () => Response.json({code, message:"private approval names"}, {status,headers:{"X-ApiTern-AI-Restriction":header}});
+  await expect(client.captureAiPolicy(binding,target,reject,{restrictionHints:true})(preview,resolved,signal)).rejects.toMatchObject({message:expected});
+  await expect(client.captureAiPolicy(binding,target,reject)(preview,resolved,signal)).rejects.toMatchObject({message:code==="ai_denied"?"ai-policy-denied":"ai-policy-unavailable"});
+});
+it("preserves only the enforcing quota levels on a managed AI invocation", async () => {
+  const plan=await client.captureAiPolicy(binding,target,async input=>String(input).endsWith("/preview")
+    ? Response.json({mode:"gateway",revision:"b".repeat(64),target:"office"})
+    : Response.json({code:"ai_quota",message:"private amounts"},{status:429,headers:{"X-ApiTern-AI-Restriction":"both-quota"}}),
+    {restrictionHints:true})(preview,resolved,signal);
+  await expect(plan.send({body:"{}",signal})).rejects.toMatchObject({message:"ai-policy-quota-both-quota"});
+  expect(plan.failure()?.message).toBe("ai-policy-quota-both-quota");
+});
 it('uses the captured member to authorize every attempt and routes only the payload through the workspace',async()=>{
   const calls:{url:string;body:string;headers:Headers}[]=[];
   let revision='a'.repeat(64);

@@ -51,6 +51,25 @@ final class AiPolicy {
     record Document(Rule rule, Map<String,Long> approvals, Map<String,String> targets) {}
     record Scope(long revision, Document document) {
         Rule rule() { return document == null ? null : document.rule(); }
+        boolean enforced() { return document!=null && !"inherit".equals(rule().mode()); }
+    }
+    enum Reason { DISABLED, MEMBER, APPROVAL, PURPOSE, BODY, TARGET, QUOTA, MULTIPLE }
+    /** Safe for authenticated project members. Never include rule values, IDs or approval lists. */
+    static final class Restriction extends ApiException {
+        final String hint;
+        Restriction(Reason workspace, Reason project) {
+            this(workspace,project,workspace==Reason.QUOTA || project==Reason.QUOTA);
+        }
+        private Restriction(Reason workspace,Reason project,boolean quota) {
+            super(quota ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.FORBIDDEN, quota ? "ai_quota" : "ai_denied",
+                  quota ? "本月 AI 请求次数或费用已达上限" : "当前来源、用途或目标未经授权，请联系管理员");
+            String source=workspace==null?"project":project==null?"workspace":"both";
+            Reason reason=workspace==null?project:project==null || project==workspace?workspace:Reason.MULTIPLE;
+            hint=source+"-"+Objects.requireNonNull(reason).name().toLowerCase(Locale.ROOT);
+        }
+    }
+    static void checkRestrictions(Reason workspace, Reason project) {
+        if(workspace!=null || project!=null) throw new Restriction(workspace,project);
     }
     record Policies(Scope workspace, Scope project) {
         List<Document> enforced() {

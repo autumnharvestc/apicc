@@ -1,13 +1,11 @@
 package com.autumnharvestc.server.ai;
 
-import com.autumnharvestc.server.core.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.*;
 import java.util.*;
 import javax.sql.DataSource;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -54,15 +52,14 @@ class AiLedger {
             """,(rs,i)->new Usage(period,rs.getLong(1),rs.getLong(2),rs.getLong(3)),ws,period,project==null?0:project,project);
     }
     String period() { return YearMonth.now(ZoneOffset.UTC).toString(); }
+    private Reason quota(long ws,Long project,Scope scope,String period,int cents) {
+        if(scope.rule()==null || !scope.rule().enabled()) return null;
+        var used=usage(ws,project,period);
+        return used.calls()>=scope.rule().monthlyCalls() || used.cents()+cents>scope.rule().monthlyCents() ? Reason.QUOTA : null;
+    }
     void reserve(long ws,long project,Policies policies,int cents,int bytes) {
         String period=period();
-        for(var scope:List.of(policies.workspace(),policies.project())) {
-            var rule=scope.rule();
-            if(rule==null||!rule.enabled()) continue;
-            var usage=usage(ws,scope==policies.workspace()?null:project,period);
-            if(usage.calls()>=rule.monthlyCalls() || usage.cents()+cents>rule.monthlyCents())
-                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"ai_quota","本月 AI 请求次数或费用已达上限");
-        }
+        checkRestrictions(quota(ws,null,policies.workspace(),period,cents),quota(ws,project,policies.project(),period,cents));
         if(db.update("""
                 UPDATE ai_usage SET calls=calls+1,cents=cents+?,input_bytes=input_bytes+?
                 WHERE workspace_id=? AND period=? AND project_id=?

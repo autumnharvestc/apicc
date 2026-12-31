@@ -111,6 +111,34 @@ class AiPolicyApiTest extends AccessHttpFixture {
         assertThat(deliveries).isEmpty();
     }
 
+    @Test void restrictionHintsIdentifyOnlyTheEnforcingLevelsAndNeverExposeConfiguration() throws Exception {
+        var f=scope();
+        String hint="X-ApiTern-AI-Restriction";
+        save(f.workspaceUrl(),f.owner(),policy()).andExpect(status().isOk());
+        send(f,f.target(),"preview",request()).andExpect(status().isForbidden())
+            .andExpect(header().doesNotExist(hint));
+        member(f,"EDITOR",0).andExpect(status().isOk());
+        send(f,f.target(),"preview",request().put("withBody",true))
+            .andExpect(status().isForbidden()).andExpect(header().string(hint,"workspace-body"));
+        send(f,f.target(),"preview",request().put("model","forbidden-model"))
+            .andExpect(status().isForbidden()).andExpect(header().string(hint,"workspace-target"));
+        var project=policy().put("parentRevision",1);
+        project.withObject("/rule").put("allowEditors",false);
+        save(f.projectUrl(),f.owner(),project).andExpect(status().isOk());
+        send(f,f.target(),"preview",request()).andExpect(status().isForbidden())
+            .andExpect(header().string(hint,"project-member")).andExpect(jsonPath("$.code").value("ai_denied"))
+            .andExpect(jsonPath("$.rule").doesNotExist()).andExpect(jsonPath("$.targets").doesNotExist());
+        send(f,f.owner(),"preview",request().put("withBody",true))
+            .andExpect(status().isForbidden()).andExpect(header().string(hint,"both-body"));
+        send(f,f.target(),"preview",request().put("withBody",true))
+            .andExpect(status().isForbidden()).andExpect(header().string(hint,"both-multiple"));
+        project.withObject("/rule").put("mode","inherit");
+        save(f.projectUrl(),f.owner(),project.put("expectedRevision",1)).andExpect(status().isOk());
+        send(f,f.owner(),"preview",request().put("withBody",true))
+            .andExpect(status().isForbidden()).andExpect(header().string(hint,"workspace-body"));
+        assertThat(deliveries).isEmpty();
+    }
+
     @Test void projectCannotRelaxRestrictionsAndOldPreviewCannotSurviveChanges() throws Exception {
         var f=scope();
         member(f,"EDITOR",0).andExpect(status().isOk());
@@ -176,7 +204,8 @@ class AiPolicyApiTest extends AccessHttpFixture {
         send(f,f.target(),"invoke",sensitive).andExpect(status().isBadRequest());
         var valid=call(f);
         for(int i=0;i<2;i++) send(f,f.target(),"invoke",valid).andExpect(status().isOk()).andExpect(jsonPath("$.usage.prompt_tokens").value(18));
-        send(f,f.target(),"invoke",valid).andExpect(status().isTooManyRequests());
+        send(f,f.target(),"invoke",valid).andExpect(status().isTooManyRequests())
+            .andExpect(header().string("X-ApiTern-AI-Restriction","workspace-quota"));
         assertThat(deliveries).hasSize(2).allMatch(s->s.startsWith("Bearer synthetic-key ")&&s.contains("private-text"));
         var data=body(read(f.workspaceUrl(),f.owner()).andExpect(status().isOk()));
         assertThat(data.at("/usage/calls").asInt()).isEqualTo(2);
