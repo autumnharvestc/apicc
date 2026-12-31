@@ -4,6 +4,7 @@ import { Button, InputPassword } from "ant-design-vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import ConfirmChange from "../components/ConfirmChange.vue";
+import SessionPolicyForm from "../components/SessionPolicyForm.vue";
 import GovernanceInbox from "../components/GovernanceInbox.vue";
 import FactorPanel from "../components/FactorPanel.vue";
 import {z} from "zod";
@@ -33,13 +34,20 @@ const unlinkRequest=ref<{provider:string;owner:string|undefined}>();
 const panel=ref<"change"|"link"|"factor"|"unlink"|null>(null);
 const password=ref("");
 const current=computed(()=>devices.value.find(item=>item.current));
-const pending=ref<{action:"revoke"|"all"|"provider";id:string;target:string;owner:string|undefined}|null>(null);
+type DeviceAction="revoke"|"all"|"others"|"provider";
+const pending=ref<{action:DeviceAction;id:string;target:string;owner:string|undefined}|null>(null);
+const others=computed(()=>devices.value.filter(row=>!row.current && row.active));
 const deviceTag=(device:Devices[number])=>device.sessionId.replaceAll("-","").slice(0,12);
 const deviceName=(device:string)=>t(device==="web"?"identity.browser":"identity.desktop");
 const date=(value:string)=>identityTime(value,locale.value);
+const duration=(minutes:number)=>minutes%1440===0?t("identity.days",{count:minutes/1440}):
+  minutes%60===0?t("identity.hours",{count:minutes/60}):t("identity.minutes",{count:minutes});
+const idleExpiry=(device:Devices[number])=>new Date(Math.min(Date.parse(device.expiresAt),
+   Date.parse(device.lastUsedAt)+device.idleMinutes!*60000)).toISOString();
 const label=(prefix:string,value:string)=>te(prefix+"."+value)?t(prefix+"."+value):value;
 async function load() {
   if(busy.value)return;
+  pending.value=null;
   busy.value=true;
   failure.value="";
   try {
@@ -64,8 +72,10 @@ function close() {
   props.session.handleUnauthorized();
   void router.replace("/login");
 }
-function ask(action:"revoke"|"all"|"provider",device?:Devices[number]) {
-  pending.value={action,id:device?.sessionId??"",target:device?deviceName(device.device)+" · "+deviceTag(device)+" · "+date(device.createdAt):"",owner:props.session.token};
+function ask(action:DeviceAction,device?:Devices[number]) {
+  const target=device?deviceName(device.device)+" · "+deviceTag(device)+" · "+date(device.createdAt):
+    action==="others" && current.value?deviceTag(current.value):"";
+  pending.value={action,id:device?.sessionId??"",target,owner:props.session.token};
 }
 async function confirm() {
   const change=pending.value;
@@ -82,8 +92,13 @@ async function confirm() {
       await props.client.request({method:"POST",path:"/auth/logout-all"});
       close();
     }else{
-      if(!devices.value.some(item=>item.sessionId===change.id && item.active && !item.current))return;
-      await props.client.request({method:"POST",path:"/auth/sessions/"+encodeURIComponent(change.id)+"/revoke"});
+      if(change.action==="others"){
+        if(!current.value || change.target!==deviceTag(current.value) || !others.value.length)return;
+        await props.client.request({method:"POST",path:"/auth/logout-others"});
+      }else{
+        if(!devices.value.some(item=>item.sessionId===change.id && item.active && !item.current))return;
+        await props.client.request({method:"POST",path:"/auth/sessions/"+encodeURIComponent(change.id)+"/revoke"});
+      }
       busy.value=false;
       await load();
     }
@@ -183,23 +198,36 @@ async function link() {
         </div>
       </form>
     </div>
-    <GovernanceInbox :client="client" @revoked="close" />
     <p v-if="failure" role="alert">{{failure}}</p>
     <div class="section-head">
-      <h2>{{t("identity.recent")}}</h2><Button :loading="busy" @click="load">{{t("identity.refresh")}}</Button>
+      <h2>{{t("identity.recent")}}</h2>
+      <div class="device-actions">
+        <Button v-if="current && others.length" data-testid="logout-others" danger :disabled="busy" @click="ask('others')">{{t("identity.others")}}</Button>
+        <Button :loading="busy" @click="load">{{t("identity.refresh")}}</Button>
+      </div>
     </div>
+    <p v-if="!devices.length && !busy && !failure">{{ t("identity.noDevices") }}</p>
+    <div v-if="devices.length" class="device-list">
     <article v-for="item in devices" :key="item.sessionId">
       <div><strong>{{deviceName(item.device)}}</strong> · {{label("identity",item.method)}}
+        <template v-if="item.device==='desktop' && item.remember!==undefined">
+          · {{t(item.remember?'identity.remembered':'identity.temporary')}}
+        </template>
         <b v-if="item.current">{{t("identity.current")}}</b>
         <b v-else-if="!item.active">{{t("identity.inactive")}}</b>
         <p :data-testid="'device-tag-'+item.sessionId">{{locale.startsWith('zh')?'设备编号':'Device ID'}} {{deviceTag(item)}}</p>
         <p>{{t("identity.created")}} <time :title="item.createdAt">{{date(item.createdAt)}}</time></p>
         <p>{{t("identity.last")}} <time :title="item.lastUsedAt">{{date(item.lastUsedAt)}}</time></p>
-        <p v-if="item.idleMinutes">{{locale.startsWith('zh') ? '闲置上限' : 'Idle limit'}} · {{item.idleMinutes}} {{locale.startsWith('zh') ? '分钟' : 'min'}}</p>
-        <p>{{t("identity.expires")}} <time :title="item.expiresAt">{{date(item.expiresAt)}}</time></p>
+        <p v-if="item.idleMinutes">{{t("identity.idle")}} · {{duration(item.idleMinutes)}}</p>
+        <p v-if="item.accessExpiresAt">{{t("identity.access")}} <time :title="item.accessExpiresAt">{{date(item.accessExpiresAt)}}</time></p>
+        <p>{{t("identity.hard")}} <time :title="item.expiresAt">{{date(item.expiresAt)}}</time></p>
+        <p v-if="item.active && item.idleMinutes">{{t("identity.until")}} <time :title="idleExpiry(item)">{{date(idleExpiry(item))}}</time></p>
       </div>
       <Button v-if="item.active && !item.current" danger :disabled="busy" :data-testid="'revoke-'+item.sessionId" @click="ask('revoke',item)">{{t("identity.revoke")}}</Button>
     </article>
+    </div>
+    <SessionPolicyForm v-if="session.role==='SUPERADMIN'" :key="session.token" :client="client" @applied="load" />
+    <GovernanceInbox :client="client" @revoked="close" />
     <template v-if="oidc && session.role==='SUPERADMIN'">
       <h2>{{t("identity.mappings")}}</h2>
       <label v-if="providers.length>1" style="display:grid;gap:4px;margin-bottom:8px">
@@ -222,7 +250,9 @@ async function link() {
 </template>
 
 <style scoped>
-.security{display:grid;gap:14px;max-width:840px;overflow-wrap:anywhere}
+.security{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;max-width:900px;overflow-wrap:anywhere}
+.device-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:12px;max-height:min(65vh,560px);overflow:auto}
+.device-actions{display:flex;gap:10px;flex-wrap:wrap}
 .security h1,.security h2{font-weight:600;margin:0}
 .security h2{font-size:17px}
 .security p{margin:5px 0;line-height:1.6}
@@ -231,7 +261,7 @@ async function link() {
 .actions,.section-head,.security article{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .actions{margin-block:12px}
 .section-head,.security article{justify-content:space-between}
-.security article{border:1px solid var(--border,#d5d9e2);border-radius:10px;padding:14px 18px}
+.security article{border:1px solid var(--border,#d5d9e2);border-radius:10px;padding:14px 18px;align-content:space-between}
 .security article p{font-size:13px}
 .security b{margin-inline-start:8px;font-weight:500}
 </style>

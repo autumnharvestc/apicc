@@ -17,6 +17,7 @@ import java.util.Set;
 @Component
 class WebSessions {
     static final String COOKIE="apicc_session";
+    static final String REFRESH="apicc_refresh";
     private final TokenRepo tokens;
     private final TokenService secrets;
     private final String origin;
@@ -45,20 +46,31 @@ class WebSessions {
         return ProtocolHeaders.cookie(req,COOKIE);
     }
 
+    String refreshCookie(HttpServletRequest req) {
+        return ProtocolHeaders.cookie(req,REFRESH);
+    }
+
     String csrf(String plain) { return secrets.sha256Hex("csrf/"+plain); }
 
-    record Session(String sessionId,String csrfToken,Instant expiresAt,UserView user) {}
+    record Session(String sessionId,String csrfToken,Instant expiresAt,UserView user,Instant accessExpiresAt,Instant serverTime) {
+        @Override public String toString(){return "Session[redacted]";}
+    }
 
     Session view(TokenRecord device,String plain,UserView user) {
-        return new Session(device.sessionId(),csrf(plain),device.expiresAt(),user);
+        return new Session(device.sessionId(),csrf(plain),device.expiresAt(),user,device.accessExpiresAt(),tokens.now());
     }
 
     Session begin(LoginResponse login,HttpServletRequest req,HttpServletResponse resp) {
-        var device=tokens.findBrowser(secrets.sha256Hex(login.token())).orElseThrow();
         var previous=cookie(req);
-        if(previous!=null) tokens.findBrowser(secrets.sha256Hex(previous)).ifPresent(old -> tokens.revokeByHash(old.tokenHash()));
+        if(previous!=null)tokens.revokeBrowser(secrets.sha256Hex(previous));
+        return write(login,req,resp);
+    }
+
+    Session write(LoginResponse login,HttpServletRequest req,HttpServletResponse resp) {
         resp.addHeader("Set-Cookie",ResponseCookie.from(COOKIE,login.token()).path("/api/v1").httpOnly(true)
                 .secure(secure(req)).sameSite("Lax").build().toString());
-        return view(device,login.token(),login.user());
+        resp.addHeader("Set-Cookie",ResponseCookie.from(REFRESH,login.refreshToken()).path("/api/v1/auth/web").httpOnly(true)
+                .secure(secure(req)).sameSite("Strict").build().toString());
+        return new Session(login.sessionId(),csrf(login.token()),login.expiresAt(),login.user(),login.accessExpiresAt(),tokens.now());
     }
 }

@@ -34,6 +34,9 @@ abstract class OccurrenceFixture extends ScheduleFixture {
         GatedTransactions scheduleTransactions(org.springframework.transaction.PlatformTransactionManager manager){return new GatedTransactions(manager);}
     }
     final Instant origin=Instant.parse("2035-01-01T00:00:00Z");
+    @Override F fixture() throws Exception {
+        return fixtureAt(origin);
+    }
     @org.junit.jupiter.api.BeforeEach void isolateSchedules(){jdbc.update("UPDATE execution_schedules SET enabled=FALSE,next_planned_at_utc=NULL");jdbc.update("UPDATE execution_scheduler_control SET mode='embedded',generation=1,version=1 WHERE id=1");jdbc.update("UPDATE execution_schedule_occurrences SET state='skipped',lease_until_utc=NULL WHERE state IN ('pending','waiting-overlap')");}
     @org.junit.jupiter.api.AfterEach void releaseFixtureSchedules(){jdbc.update("UPDATE execution_schedules SET enabled=FALSE,next_planned_at_utc=NULL");jdbc.update("UPDATE execution_scheduler_control SET mode='embedded',generation=1,version=1 WHERE id=1");}
     void now(Instant value){when(scheduleClock.now()).thenReturn(value);}

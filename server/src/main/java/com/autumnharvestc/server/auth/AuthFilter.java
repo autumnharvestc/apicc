@@ -41,6 +41,7 @@ public class AuthFilter extends OncePerRequestFilter {
 
     private static final Set<String> PUBLIC_PATHS =
             Set.of("/api/v1/ping", "/api/v1/auth/config", "/api/v1/auth/register", "/api/v1/auth/login",
+                    "/api/v1/auth/refresh","/api/v1/auth/release","/api/v1/auth/web/refresh",
                     "/api/v1/auth/password", "/api/v1/auth/forgot", "/api/v1/auth/activate", "/api/v1/auth/web/login",
                     "/api/v1/auth/oidc/start","/api/v1/auth/oidc/config","/api/v1/auth/oidc/callback",
                     "/api/v1/auth/oidc/desktop","/api/v1/auth/oidc/exchange");
@@ -120,9 +121,18 @@ public class AuthFilter extends OncePerRequestFilter {
             // 只包 DB 查找段：chain 内控制器异常必须继续上抛给全局映射。
             try {
                 token = browser ? tokens.findBrowser(tokenHash) : tokens.findActiveByHash(tokenHash);
+                // Resume may obtain a CSRF proof for the same live pair. Business requests still
+                // require a current access cookie. The GET never rotates or advances activity.
+                boolean resume="GET".equals(request.getMethod()) && "/api/v1/auth/web/session".equals(request.getRequestURI());
+                boolean release="POST".equals(request.getMethod()) && "/api/v1/auth/web/logout".equals(request.getRequestURI());
+                if(token.isEmpty() && browser && (resume || release)) {
+                    String refresh=web.refreshCookie(request);
+                    if(refresh!=null)token=tokens.renewable(tokenService.sha256Hex(refresh),"web")
+                            .filter(row->row.tokenHash().equals(tokenHash));
+                }
                 if(token.isPresent() && browser) {
-                    boolean resume="/api/v1/auth/web/session".equals(request.getRequestURI());
-                    if(!resume && !token.get().sessionId().equals(ProtocolHeaders.read(request,"Session"))) {
+                    String session=ProtocolHeaders.read(request,"Session");
+                    if((!resume || session!=null) && !token.get().sessionId().equals(session)) {
                         writeUnauthorized(response);
                         return;
                     }
@@ -132,14 +142,17 @@ public class AuthFilter extends OncePerRequestFilter {
                         return;
                     }
                 }
-                if(token.isPresent() && !browser && "/api/v1/auth/web/session".equals(request.getRequestURI())) {
+                if(token.isPresent() && !browser && (resume || release)) {
                     writeUnauthorized(response);
                     return;
                 }
                 user = token.isPresent() ? users.findById(token.get().userId()) : Optional.empty();
                 if(token.isPresent() && user.isPresent() && !user.get().disabled()) {
-                    // Background reads, including device status and task lists, must not prolong a session.
-                    if (!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod())) {
+                    // Modern clients signal trusted, coalesced foreground input explicitly. A background
+                    // POST (such as a status query) is not proof of use. Preserve legacy write receipts.
+                    boolean explicit="POST".equals(request.getMethod()) && "/api/v1/auth/activity".equals(request.getRequestURI());
+                    boolean legacy=token.get().refreshHash()==null && !Set.of("GET","HEAD","OPTIONS").contains(request.getMethod());
+                    if (explicit || legacy) {
                         var touched=tokens.touch(tokenHash);
                         if(touched!=null)ProtocolHeaders.write(response::setHeader,"Activity-At",touched.toString());
                     }

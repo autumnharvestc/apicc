@@ -240,6 +240,12 @@ function onLocaleChange(event: Event): void {
         </div>
       </a-layout-header>
       <a-layout-content class="content">
+        <div v-if="route.query.from==='desktop' && route.params.id" class="desktop-source" data-testid="desktop-policy-origin">
+          <span>{{ locale.startsWith('zh') ? '来自桌面客户端' : 'Opened from desktop' }}</span>
+          <span>{{ locale.startsWith('zh') ? '工作区' : 'Workspace' }} #{{route.params.id}}</span>
+          <span v-if="route.params.projectId">{{ locale.startsWith('zh') ? '项目' : 'Project' }} #{{route.params.projectId}}</span>
+          <span>{{ locale.startsWith('zh') ? '完成后请切回桌面客户端，刷新策略。' : 'Return to the desktop app and refresh the policy when done.' }}</span>
+        </div>
         <ProjectContext :org="org" :workspace="workspaces.current?.id===route.params.id?workspaces.current?.name:undefined" :user="session.user?.id">
           <router-view/>
         </ProjectContext>
@@ -249,6 +255,7 @@ function onLocaleChange(event: Event): void {
 </template>
 
 <style scoped>
+.desktop-source {display:flex;flex-wrap:wrap;gap:4px 16px;overflow-wrap:anywhere;margin-bottom:14px;color:#485568;font-size:13px}
 .layout {
   min-height: 100vh;
   min-width: 0;

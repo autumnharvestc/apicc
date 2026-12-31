@@ -12,6 +12,8 @@ export function trackDeviceActivity(
   let disposed=false, notice:SessionNotice=null, timer:ReturnType<typeof setTimeout>|undefined;
   let nextActivity=Infinity, expires=Infinity, warningAt=Infinity;
   let pending:Promise<void>|undefined;
+  let readingActivity = false;
+  let inputWhileReading = false;
   function display(value:SessionNotice) {
     if (disposed || value===notice) return;
     notice=value;
@@ -40,13 +42,23 @@ export function trackDeviceActivity(
   }
   function check(active=false):Promise<void> {
     if (disposed) return Promise.resolve();
-    if (!pending) pending=read(active).catch(()=>{
-      if (!disposed) {
-        clearTimeout(timer);
-        nextActivity=Date.now()+15000;
-        display("unavailable");
-      }
-    }).finally(()=>{pending=undefined;});
+    // Do not lose a real edit that arrived while a passive deadline read was in flight.
+    if (pending && active && !readingActivity) inputWhileReading = true;
+    if (!pending) {
+      readingActivity = active;
+      pending=read(active).catch(()=>{
+        if (!disposed) {
+          clearTimeout(timer);
+          nextActivity=Date.now()+15000;
+          display("unavailable");
+        }
+      }).finally(()=>{
+        pending=undefined;
+        const retry = inputWhileReading;
+        inputWhileReading=false;
+        if (retry && !disposed && foreground() && !noticeExpired() && nextActivity<=Date.now()) return check(true);
+      });
+    }
     return pending;
   }
   function wake() {
@@ -55,13 +67,16 @@ export function trackDeviceActivity(
     if (Date.now()>=warningAt || notice==="unavailable") return check();
     schedule();
   }
+  function noticeExpired() {
+    return notice==="absolute" || notice==="unavailable" || Date.now()>=expires;
+  }
   function interact() {
-    if (disposed || !foreground() || notice || nextActivity>Date.now()) return;
-    void check(Date.now()<expires);
+    if (disposed || !foreground() || notice==="absolute" || nextActivity>Date.now()) return;
+    void check(!noticeExpired());
   }
   return {
     check, wake, interact,
-    continueSession:()=>{ if (!disposed && foreground() && notice!=="absolute") return check(notice==="idle" && Date.now()<expires); },
+    continueSession:()=>{ if (!disposed && foreground() && notice && notice!=="absolute") return check(notice==="idle" && Date.now()<expires); },
     dispose(){disposed=true; clearTimeout(timer);},
   };
 }
@@ -69,9 +84,10 @@ export function trackDeviceActivity(
 /** A timer can check policy, but only a trusted foreground input can post activity. */
 export function observeDeviceActivity(
   request:(active:boolean)=>Promise<DeviceClock | undefined>, show:(notice:SessionNotice)=>void,
+  acceptInput:(event:Event)=>boolean = () => true,
 ) {
   const tracker=trackDeviceActivity(request,show,()=>document.visibilityState==="visible" && document.hasFocus());
-  const input=(event:Event)=>{if(event.isTrusted)tracker.interact();};
+  const input=(event:Event)=>{if(event.isTrusted && acceptInput(event))tracker.interact();};
   const events=["pointerdown","keydown","input","wheel"];
   for (const event of events) window.addEventListener(event,input,{capture:true,passive:true});
   document.addEventListener("visibilitychange",tracker.wake);

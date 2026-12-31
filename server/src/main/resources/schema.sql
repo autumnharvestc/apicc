@@ -42,6 +42,22 @@ ALTER TABLE tokens ADD COLUMN IF NOT EXISTS revocation_reason VARCHAR(32);
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS device_type VARCHAR(16) DEFAULT 'desktop' NOT NULL;
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS auth_method VARCHAR(16) DEFAULT 'password' NOT NULL;
+-- A single row owns the current access/refresh pair. Upgraded records never gain a refresh grant.
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS refresh_hash VARCHAR(64);
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS remembered BOOLEAN DEFAULT FALSE NOT NULL;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS access_issued_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS access_expires_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS access_minutes INTEGER;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS idle_minutes INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS uk_tokens_refresh ON tokens(refresh_hash);
+CREATE TABLE IF NOT EXISTS session_policy (
+    id INTEGER PRIMARY KEY, revision BIGINT NOT NULL, allow_remember BOOLEAN NOT NULL,
+    remembered_access INTEGER, remembered_idle INTEGER, remembered_max INTEGER,
+    temporary_access INTEGER, temporary_idle INTEGER, temporary_max INTEGER,
+    web_access INTEGER, web_idle INTEGER, web_max INTEGER
+);
+INSERT INTO session_policy(id, revision, allow_remember)
+SELECT 1,0,TRUE WHERE NOT EXISTS(SELECT 1 FROM session_policy WHERE id=1);
 CREATE UNIQUE INDEX IF NOT EXISTS uk_tokens_session ON tokens(session_id);
 CREATE INDEX IF NOT EXISTS ix_tokens_user ON tokens(user_id,created_at);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS temporary_until TIMESTAMP WITH TIME ZONE;

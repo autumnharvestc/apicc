@@ -143,7 +143,7 @@ export function createAppRouter(deps: AppRouterDeps): Router {
     await deps.sessionReady;
     if (to.name === "login" && to.query.identity === "success" && deps.session.isAuthenticated) {
       const target = consumeMemberTarget();
-      return target ? { path: target, replace: true } : { name: "workspaces", replace: true };
+      return target ? { path: router.resolve(target).path, query: router.resolve(target).query, replace: true } : { name: "workspaces", replace: true };
     }
     if (['member-publication','member-link','link-pickup'].includes(String(to.name)) && (to.hash || Object.keys(to.query).length)) {
       return {path: to.path, replace: true};

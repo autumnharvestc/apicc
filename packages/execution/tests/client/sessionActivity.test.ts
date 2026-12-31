@@ -38,19 +38,55 @@ describe("foreground session activity", () => {
     expect(send.mock.calls).toEqual([[false]]);
     tracker.dispose();
   });
-  it("warns once, requires an explicit continuation and respects absolute expiry despite clock offset",async()=>{
+  it("warns once, accepts resumed input and respects absolute expiry despite clock offset",async()=>{
     const {tracker,show,send}=setup(90000);
     await tracker.check();
     await vi.advanceTimersByTimeAsync(55000);
     expect(show.mock.calls.filter(row=>row[0]==="idle")).toHaveLength(1);
     tracker.interact();
-    expect(send.mock.calls).toEqual([[false],[false]]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.mock.calls).toEqual([[false],[false],[true]]);
+    expect(show).toHaveBeenLastCalledWith(null);
     await tracker.continueSession();
     expect(send).toHaveBeenLastCalledWith(true);
     await vi.advanceTimersByTimeAsync(31000);
     expect(show).toHaveBeenLastCalledWith("absolute");
     await tracker.continueSession();
     expect(send.mock.calls.filter(([write])=>write)).toHaveLength(1);
+    tracker.dispose();
+  });
+  it("renews on an actual edit in minute 56 after one idle reminder in minute 55", async()=>{
+    vi.useFakeTimers();
+    const start=Date.now(), minute=60000;
+    let last=start;
+    const calls:boolean[]=[];
+    const show=vi.fn();
+    const tracker=trackDeviceActivity(async active=>{
+      calls.push(active);
+      if(active) last=Date.now();
+      return {current:true,active:true,idleMinutes:60,serverTime:new Date().toISOString(),lastUsedAt:new Date(last).toISOString(),expiresAt:new Date(start+12*60*minute).toISOString()};
+    },show,()=>true);
+    await tracker.check();
+    await vi.advanceTimersByTimeAsync(55*minute);
+    expect(show.mock.calls).toEqual([["idle"]]);
+    await vi.advanceTimersByTimeAsync(minute);
+    tracker.interact(); tracker.interact();
+    await vi.advanceTimersByTimeAsync(4*minute);
+    expect(calls).toEqual([false,false,true]);
+    expect(show.mock.calls).toEqual([["idle"],[null]]);
+    tracker.dispose();
+  });
+  it("explicit continuation refreshes idle warnings once and never extends hard expiry",async()=>{
+    const {tracker,send,show}=setup(90000);
+    await tracker.check();
+    await vi.advanceTimersByTimeAsync(55000);
+    expect(show).toHaveBeenLastCalledWith("idle");
+    await Promise.all([tracker.continueSession(),tracker.continueSession()]);
+    expect(send.mock.calls.filter(([active])=>active)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(31000);
+    await tracker.continueSession();
+    expect(show).toHaveBeenLastCalledWith("absolute");
+    expect(send.mock.calls.filter(([active])=>active)).toHaveLength(1);
     tracker.dispose();
   });
   it("old identity results cannot reschedule timers or update the next account",async()=>{

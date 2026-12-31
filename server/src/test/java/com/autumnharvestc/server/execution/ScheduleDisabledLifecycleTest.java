@@ -27,7 +27,9 @@ class ScheduleDisabledLifecycleTest {
     @org.springframework.test.context.DynamicPropertySource static void key(org.springframework.test.context.DynamicPropertyRegistry registry){registry.add("apicc.execution.materials.master-key-file",()->JobsFixture.KEY.toString());}
     @Test void disabledProductionSchedulingObservesFirstReleaseAndRetentionWithoutAdmittingNewTriggers()throws Exception {
         assertThat(context.getBeansOfType(EmbeddedScheduleTimer.class)).isEmpty();assertThat(control.read().mode()).isEqualTo("disabled");
-        var helper=new ScheduleFixture(){};context.getAutowireCapableBeanFactory().autowireBean(helper);var f=helper.fixture();var origin=Instant.parse("2035-01-01T00:00:00Z");when(time.now()).thenReturn(origin);
+        var helper=new ScheduleFixture(){};context.getAutowireCapableBeanFactory().autowireBean(helper);
+        var origin=Instant.parse("2035-01-01T00:00:00Z");when(time.now()).thenReturn(origin);
+        var f=helper.fixtureAt(origin);
         // Import an in-flight original through the same authority before the handoff.
         control.change(new ScheduleControlService.Update("embedded",control.read().version()));
         var input=helper.save(f);input.put("rule",Map.of("kind","once","atUtc",origin.plusSeconds(60).toString(),"timeZone","UTC"));input.put("notifications",Map.of("inApp",false,"eventKinds",List.of(),"channelIds",List.of()));

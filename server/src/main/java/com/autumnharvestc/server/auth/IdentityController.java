@@ -147,15 +147,18 @@ public class IdentityController {
     }
 
     public record Exchange(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}")String code,
-                           @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43,128}")String verifier) {}
+                           @NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43,128}")String verifier,Boolean remember) {
+        @Override public String toString(){return "Exchange[redacted]";}
+    }
     @PostMapping(PREFIX+"exchange")
-    public LoginResponse exchange(@Valid @RequestBody Exchange request,HttpServletResponse resp) {
+    public LoginResponse exchange(@Valid @RequestBody Exchange request,HttpServletRequest req,HttpServletResponse resp) {
+        AuthController.requireDesktop(req);
         Ticket ticket=exchanges.take("desktop",request.code(),Ticket.class);
         if(ticket==null || config.byIssuer(ticket.issuer()).isEmpty()
                 || !ticket.challenge().equals(CodeChallenge.compute(CodeChallengeMethod.S256,new CodeVerifier(request.verifier())).getValue()))
             throw denied();
         resp.setHeader("Cache-Control","no-store");
-        return accounts.login(ticket.issuer(),ticket.identity(),"desktop",null);
+        return accounts.login(ticket.issuer(),ticket.identity(),"desktop",null,request.remember());
     }
 
     @GetMapping(PREFIX+"binding")
@@ -191,7 +194,7 @@ public class IdentityController {
     public Map<String,URI> logout(@RequestAttribute(AuthFilter.ATTR_DEVICE)TokenRecord device) {
         var selected=accounts.sourceOf(device.userId()).orElseThrow(IdentityController::denied);
         if(selected.logoutUrl()==null || !"oidc".equals(device.method()))throw denied();
-        tokens.revokeByHash(device.tokenHash());
+        tokens.revokeDevice(device.userId(),device.sessionId());
         events.publishEvent(new IdentityAudit(device.userId(),device.userId(),"provider-logout","oidc","requested"));
         return Map.of("url",selected.logoutUrl());
     }

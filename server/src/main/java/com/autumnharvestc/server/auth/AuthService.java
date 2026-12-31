@@ -28,6 +28,7 @@ public class AuthService {
     private static final int BCRYPT_STRENGTH = 10;
 
     @org.springframework.beans.factory.annotation.Autowired private LocalFactors factors;
+    @org.springframework.beans.factory.annotation.Autowired private SessionPolicies policies;
     private final UserRepo users;
     private final TokenRepo tokens;
     private final TokenService tokenService;
@@ -101,7 +102,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request,String device) {
         var account=authenticate(request,false);
         String method=requireOidc?"emergency":"password";
-        var result=issue(account,device,method);
+        var result=issue(account,device,method,request.remember());
         events.publishEvent(new IdentityAudit(account.id(),account.id(),"login",method,"success"));
         return result;
     }
@@ -133,14 +134,78 @@ public class AuthService {
         return new ApiException(HttpStatus.UNAUTHORIZED,"invalid_credentials","用户名或密码错误");
     }
 
-    LoginResponse issue(UserAccount account,String device,String method) {
-        String plainToken=tokenService.issue();
-        Instant now=Instant.now();
-        Instant expiresAt=now.plus(tokenTtl);
-        String sessionId=java.util.UUID.randomUUID().toString();
-        tokens.insert(new TokenRecord(tokenService.sha256Hex(plainToken),account.id(),expiresAt,false,now,
-                sessionId,device,method));
-        return new LoginResponse(plainToken,expiresAt,UserView.of(account),sessionId.replace("-","").substring(0,12));
+    LoginResponse issue(UserAccount account,String device,String method,Boolean remember) {
+        String id=java.util.UUID.randomUUID().toString();
+        boolean web="web".equals(device);
+        // Existing API integrations have no refresh protocol. Never silently give them a device grant.
+        if(!web && remember==null) {
+            String plain=tokenService.issue();
+            Instant now=tokens.now(),expires=now.plus(tokenTtl);
+            tokens.insert(new TokenRecord(tokenService.sha256Hex(plain),account.id(),expires,false,now,id,device,method));
+            return new LoginResponse(plain,expires,UserView.of(account),tag(id));
+        }
+        var policy=policies.current(true);
+        boolean persistent=!web && Boolean.TRUE.equals(remember);
+        if(persistent && (!policy.allowRemember() || "emergency".equals(method)))
+            throw new ApiException(HttpStatus.FORBIDDEN,"remember_disabled","此账号或服务器不允许保持登录，请改用临时登录");
+        var limits=web?policy.web():persistent?policy.remembered():policy.temporary();
+        var now=tokens.now();
+        var expires=now.plus(Duration.ofMinutes(limits.maxMinutes()));
+        return issuePair(account,id,device,method,now,now,expires,now,persistent,limits.accessMinutes(),limits.idleMinutes(),null);
+    }
+
+    private static String tag(String session){return session.replace("-","").substring(0,12);}
+    private static Instant earlier(Instant a,Instant b){return a.isBefore(b)?a:b;}
+    static ApiException unauthorized(){
+        return new ApiException(HttpStatus.UNAUTHORIZED,"unauthorized","请重新登录");
+    }
+
+    private LoginResponse issuePair(UserAccount account,String id,String device,String method,Instant created,Instant now,
+                                    Instant expires,Instant lastUsed,boolean persistent,int accessMinutes,int idleMinutes,
+                                    TokenRecord previous) {
+        var access=earlier(now.plus(Duration.ofMinutes(accessMinutes)),expires);
+        String plain=tokenService.issue(),refresh=tokenService.issue();
+        var record=new TokenRecord(tokenService.sha256Hex(plain),account.id(),expires,false,created,id,device,method,
+                lastUsed,tokenService.sha256Hex(refresh),persistent,access,accessMinutes,idleMinutes);
+        if(previous==null)tokens.insert(record);
+        else if(!tokens.rotate(previous,record,now))throw unauthorized();
+        return new LoginResponse(plain,expires,UserView.of(account),tag(id),refresh,id,access,now,idleMinutes,lastUsed,persistent);
+    }
+
+    @Transactional
+    public LoginResponse refresh(String refresh,boolean active,String webSession,String webAccess) {
+        boolean browser=webSession!=null;
+        String hash=tokenService.sha256Hex(refresh),device=browser?"web":"desktop";
+        var found=tokens.renewable(hash,device);
+        if(found.isEmpty()){
+            tokens.recordRejection(hash,browser,true);
+            throw unauthorized();
+        }
+        // Login, password changes and directory revocations take this same account lock first.
+        var account=users.lockById(found.get().userId()).filter(u->!u.disabled()).orElseThrow(AuthService::unauthorized);
+        var old=tokens.renewable(hash,device).orElseThrow(AuthService::unauthorized);
+        if(browser && (!old.sessionId().equals(webSession) || !old.tokenHash().equals(webAccess)))throw unauthorized();
+        var now=tokens.now();
+        return issuePair(account,old.sessionId(),device,old.method(),old.createdAt(),now,old.expiresAt(),
+                active?now:old.lastUsedAt(),old.remember(),old.accessMinutes(),old.idleMinutes(),old);
+    }
+
+    @Transactional(noRollbackFor=ApiException.class)
+    public LoginResponse forget(TokenRecord device) {
+        if(!device.remember() || !"desktop".equals(device.device()))throw unauthorized();
+        var account=users.lockById(device.userId()).filter(u->!u.disabled()).orElseThrow(AuthService::unauthorized);
+        var limits=policies.current(true).temporary();
+        var old=tokens.findActiveByHash(device.tokenHash()).orElseThrow(AuthService::unauthorized);
+        var expires=earlier(old.expiresAt(),old.createdAt().plus(Duration.ofMinutes(limits.maxMinutes())));
+        var now=tokens.now();
+        if(!expires.isAfter(now) || !old.lastUsedAt().plus(Duration.ofMinutes(limits.idleMinutes())).isAfter(now)){
+            tokens.revokeByHash(old.tokenHash());
+            throw unauthorized();
+        }
+        var response=issuePair(account,old.sessionId(),old.device(),old.method(),old.createdAt(),now,expires,now,false,
+                limits.accessMinutes(),limits.idleMinutes(),old);
+        events.publishEvent(new IdentityAudit(account.id(),account.id(),"session-forget",old.method(),"success"));
+        return response;
     }
 
     @Transactional

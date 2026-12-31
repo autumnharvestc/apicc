@@ -236,6 +236,30 @@ class EnterpriseIdentityTest {
                 .andExpect(jsonPath("$.user.role").value("USER")).andExpect(jsonPath("$.token").isNotEmpty());
         mvc.perform(post(auth+"exchange").contentType("application/json").content(input)).andExpect(status().isBadRequest());
     }
+
+    @Test void rememberedOidcMustKeepItsTrustedDirectoryBindingAndEmergencySignInIsTemporary() throws Exception {
+        mvc.perform(get("/api/v1/auth/config")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.adminOrigin").value("http://127.0.0.1:8080"));
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("username","admin","password","synthetic-root","remember",true))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("remember_disabled"));
+        String verifier="v".repeat(43);
+        var callback=query(URI.create(finish(start(true,verifier),"ok").getResponse().getRedirectedUrl()).getRawQuery());
+        var input=json.writeValueAsBytes(Map.of("code",callback.get("code"),"verifier",verifier,"remember",true));
+        var login=body(mvc.perform(post(auth+"exchange").contentType("application/json").content(input))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.remember").value(true)).andReturn());
+        String refresh="/api/v1/auth/refresh";
+        var renewed=body(mvc.perform(post(refresh).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("refreshToken",login.path("refreshToken").asText()))))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(db.update("UPDATE external_identity SET manual_hold=TRUE WHERE issuer=? AND subject=?",issuer,subject)).isOne();
+        var body=json.writeValueAsBytes(Map.of("refreshToken",renewed.path("refreshToken").asText()));
+        mvc.perform(post(refresh).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+        db.update("UPDATE external_identity SET manual_hold=FALSE WHERE issuer=? AND subject=?",issuer,subject);
+        mvc.perform(post(refresh).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/me").header("Authorization","Bearer "+renewed.path("token").asText()))
+                .andExpect(status().isUnauthorized());
+    }
     @Test void existingBindingSurvivesExplicitPlatformHandoffWithoutBindingByName() throws Exception {
         var first=finish(start(false,null),"ok").getResponse().getCookie("apicc_session");
         var user=session(first,200).path("user");

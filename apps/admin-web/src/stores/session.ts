@@ -1,6 +1,6 @@
 import { resetOrgLocations } from "./orgLocations.js";
 import { createPinia, defineStore } from "pinia";
-import { AdminApiError, type AdminClient } from "../api/client.js";
+import { AdminApiError, AdminProtocolError, type AdminClient } from "../api/client.js";
 import type { AdminRegisterInput, AdminUser } from "../api/contract.js";
 
 /** token 持久化键（裁定 B；与语言偏好 `apicc.admin.locale` 同命名空间）。 */
@@ -135,7 +135,8 @@ export function createSessionStore(deps: SessionStoreDeps) {
             ? await client.resumeWebSession()
             : await (async () => { client.setToken(saved!); return {token:saved!,user:await client.me()}; })();
           if (owner !== generation) return;
-          if (storage.getItem(marker) !== saved) {
+          if (storage.getItem(marker) !== saved ||
+              (client.resumeWebSession && !interactive && saved!==null && resume.token!==saved)) {
             this.clearSession(false);
             this.notice = "switched";
             deps.onSessionExpired?.();
@@ -152,7 +153,8 @@ export function createSessionStore(deps: SessionStoreDeps) {
           this.notice = null;
         } catch (e) {
           if (owner !== generation) return;
-          const retry = e instanceof AdminApiError && (e.status === 0 || e.status >= 500);
+          const retry = e instanceof AdminProtocolError || e instanceof AdminApiError &&
+            (e.status===0 || e.status>=500 || e.status===408 || e.status===429);
           this.clearSession(!retry);
           if (retry) this.notice = 'retry';
           if (saved || retry) deps.onSessionExpired?.();
@@ -217,7 +219,7 @@ export function createSessionStore(deps: SessionStoreDeps) {
 
       /**
        * 登出：先吊销服务端（client.logout 内 204 后自清 client token），失败不阻断——
-       * 本地登出照常完成（token 留服务端 30 天自然过期，desktop 同语义）；随后清本地三处
+       * 本地登出照常完成，服务端撤销未确认时提示用户。随后清理本地状态
        * 并触发 onSignedOut（终审 Important 2：装配层重置工作区上下文）。
        */
       async logout(): Promise<void> {

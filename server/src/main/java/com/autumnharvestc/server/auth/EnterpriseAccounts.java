@@ -56,6 +56,11 @@ class EnterpriseAccounts {
 
     @Transactional
     public LoginResponse login(String issuer,Subject identity,String device,String linkTokenHash) {
+        return login(issuer,identity,device,linkTokenHash,null);
+    }
+
+    @Transactional
+    public LoginResponse login(String issuer,Subject identity,String device,String linkTokenHash,Boolean remember) {
         lock();
         var settings=config.byIssuer(issuer).orElseThrow(EnterpriseAccounts::invalid);
         var bound=find(issuer,identity.id()).orElse(null);
@@ -84,7 +89,7 @@ class EnterpriseAccounts {
             events.publishEvent(new IdentityAudit(user.id(),user.id(),"identity-linked","oidc","success"));
         }
         if(bound==null || bound.version()==0)access.directoryMemberships(user,user.id(),settings.desired(identity.groups()));
-        var result=auth.issue(user,device,"oidc");
+        var result=auth.issue(user,device,"oidc",remember);
         events.publishEvent(new IdentityAudit(user.id(),user.id(),"login","oidc","success"));
         return result;
     }

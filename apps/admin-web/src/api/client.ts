@@ -4,7 +4,7 @@
  * 包隔离下同构重写，不 import desktop 代码。与桌面端的两处环境差异（裁定③④）：
  * - baseUrl 默认同源相对路径 `/api/v1`（可经 VITE_API_BASE 覆盖供分离部署）——URL 拼装为
  *   字符串拼接（相对地址无法经 new URL 解析，也无跨源校验诉求），查询串经 URLSearchParams；
- * - token 的 localStorage 持久化由会话 store（任务 2）负责，本客户端只持有内存态。
+ * - 管理台访问和续期凭据仅用 HttpOnly Cookie。store 只保存公开会话标识。
  * fetch 以形依赖注入（生产 = globalThis.fetch，测试 = 假 fetch），未传时运行时取全局。
  *
  * 错误归一（裁定④：同 desktop onlineClient 语义）：
@@ -174,24 +174,71 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
   let rejectedEpoch = -1;
   let loginSequence = 0;
   let csrfToken: string | undefined;
+  let accessUntil = Infinity;
+  let renewing: { epoch:number; result:Promise<void> } | undefined;
   const webSchema = z.object({
     sessionId: z.string().min(1), csrfToken: z.string().min(1),
     expiresAt: z.string().min(1), user: AdminUserSchema,
+    accessExpiresAt: z.string().nullish(), serverTime: z.string().optional(),
   });
+
+  type BrowserSession=z.infer<typeof webSchema>;
+  async function withCookieLock<T>(operation:()=>Promise<T>):Promise<T>{
+    // A late Set-Cookie can replace a different tab's newer identity before JS sees its response.
+    const lock=globalThis.navigator?.locks;
+    if(!lock)return operation();
+    return await lock.request('apitern.admin.session.cookies',operation);
+  }
+  function applyBrowserSession(result: BrowserSession) {
+    const remaining=result.accessExpiresAt && result.serverTime
+      ? Date.parse(result.accessExpiresAt)-Date.parse(result.serverTime) : Infinity;
+    if(Number.isNaN(remaining))throw new AdminProtocolError("Invalid session time",200);
+    // Same-origin tabs share cookies, but only keep a public ID and a volatile CSRF proof in JS.
+    accessUntil=Date.now()+remaining-5000;
+    csrfToken=result.csrfToken;
+  }
+
+  function renewBrowserSession(epoch:number,owner:string) {
+    if(renewing?.epoch===epoch)return renewing.result;
+    const ensureOwner=(session?:BrowserSession)=>{
+      if(epoch!==authenticationEpoch || owner!==token || (session && session.sessionId!==owner))
+        throw new AdminApiError(409,'session_changed','Session changed');
+    };
+    const rotate=async()=>{
+      ensureOwner();
+      // Another tab or a response lost in transit may have rotated already. Re-read the
+      // HttpOnly pair under the origin lock before exchanging it. Neither call touches idle.
+      const current=await request({method:'GET',path:'/auth/web/session',schema:webSchema}) as BrowserSession;
+      ensureOwner(current);
+      applyBrowserSession(current);
+      if(accessUntil>Date.now())return;
+      const renewed=await request({method:'POST',path:'/auth/web/refresh',schema:webSchema}) as BrowserSession;
+      ensureOwner(renewed);
+      applyBrowserSession(renewed);
+    };
+    const result=withCookieLock(rotate).finally(()=>{if(renewing?.epoch===epoch)renewing=undefined;});
+    renewing={epoch,result};
+    return result;
+  }
 
   async function webSession(credentials?: {username:string;password:string}): Promise<AdminLoginResult> {
     const epoch = authenticationEpoch, sequence = ++loginSequence;
-    const result = await request({
-      method: credentials ? 'POST' : 'GET',
-      path: credentials ? '/auth/web/login' : '/auth/web/session',
-      body: credentials, anonymous: true, schema: webSchema
-    }) as z.infer<typeof webSchema>;
+    const read=()=>{
+      if(epoch!==authenticationEpoch || sequence!==loginSequence)
+        throw new AdminApiError(409,'session_changed','Session changed');
+      return request({
+        method: credentials ? 'POST' : 'GET',
+        path: credentials ? '/auth/web/login' : '/auth/web/session',
+        body: credentials, anonymous: true, schema: webSchema
+      }) as Promise<BrowserSession>;
+    };
+    const result = await (credentials ? withCookieLock(read) : read());
     if (epoch !== authenticationEpoch || sequence !== loginSequence) {
       throw new AdminApiError(409, 'session_changed', 'Session changed');
     }
+    applyBrowserSession(result);
     authenticationEpoch++;
     token = result.sessionId;
-    csrfToken = result.csrfToken;
     return { token, user: result.user, expiresAt: result.expiresAt };
   }
   /** 会话失效钩子：deps.onUnauthorized 为初值，可经 setOnUnauthorized 运行期覆盖（组合根接线）。 */
@@ -221,6 +268,14 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     const epoch = authenticationEpoch;
     const requestToken = token;
     const tokenAttached = !opts.anonymous && requestToken !== undefined;
+    // Refresh before issuing a business operation, never by replaying a failed write.
+    if(deps.webSession && tokenAttached && !opts.path.startsWith('/auth/web/') &&
+       (renewing?.epoch===epoch || Date.now()>=accessUntil)){
+      await renewBrowserSession(epoch,requestToken);
+      if(epoch!==authenticationEpoch || token!==requestToken)
+        throw new AdminApiError(409,"session_changed","Session changed");
+    }
+    const proof=csrfToken;
     if (deps.webSession) {
       headers['X-ApiTern-Web'] = headers['X-APICC-Web'] = '1';
       if (tokenAttached) {
@@ -258,7 +313,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
       }
       const parsed = AdminErrorSchema.safeParse(body);
       if (!parsed.success) throw new AdminProtocolError(`错误响应缺少 { code, message }（HTTP ${response.status}）`, response.status);
-      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && requestToken === token
+      if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && requestToken === token && proof===csrfToken
           && rejectedEpoch !== epoch && (parsed.data.code === "unauthorized" || parsed.data.code === "token_expired")) {
         rejectedEpoch = epoch;
         onUnauthorized?.();
@@ -267,9 +322,12 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     }
 
     const text = opts.schema === undefined ? "" : await response.text();
-    if (tokenAttached && opts.path !== "/auth/logout" && (epoch !== authenticationEpoch || token !== requestToken)) {
+    if (tokenAttached && opts.path!=="/auth/logout" && opts.path!=="/auth/web/logout"
+        && (epoch!==authenticationEpoch || token!==requestToken)) {
       throw new AdminApiError(409, "session_changed", "Session changed");
     }
+    if (deps.webSession && tokenAttached && opts.path==="/admin/session-policy" && opts.method==="PUT")
+      accessUntil=0;
     if (opts.schema === undefined) return undefined;
     let body: unknown;
     try {
@@ -329,6 +387,8 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     clearToken() {
       authenticationEpoch++;
       loginSequence++;
+      accessUntil = Infinity;
+      renewing = undefined;
       csrfToken = undefined;
       token = undefined;
     },
@@ -362,7 +422,7 @@ export function createAdminClient(deps: AdminClientDeps = {}): AdminClient {
     async logout() {
       requireToken();
       const epoch = authenticationEpoch;
-      await request({ method: "POST", path: "/auth/logout" });
+      await request({ method: "POST", path: deps.webSession && Number.isFinite(accessUntil) ? "/auth/web/logout" : "/auth/logout" });
       if (epoch === authenticationEpoch) { authenticationEpoch++; token = undefined; }
     },
 

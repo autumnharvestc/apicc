@@ -8,7 +8,143 @@ const ok=(data:unknown)=>Response.json(data);
 const marker='apicc.admin.browser';
 const pending='apicc.oidc.pending';
 const web={sessionId:'winner',csrfToken:'fixture',user,expiresAt:login.expiresAt};
+const expiring={...web,accessExpiresAt:'2027-01-01T01:00:00Z',serverTime:'2027-01-01T01:00:00Z'};
+const renewed={...expiring,csrfToken:'rotated',accessExpiresAt:'2027-01-01T02:00:00Z'};
+
+it('signs out with a matching browser pair even when short access has expired',async()=>{
+ const paths:string[]=[];
+ const session=createSessionStore({client:createAdminClient({webSession:true,fetch:async url=>{
+   paths.push(String(url));
+   return String(url).endsWith('/login')?ok(expiring):new Response(null,{status:204});
+ }})});
+ await session.login(credentials);
+ await session.logout();
+ expect(paths).toEqual(['/api/v1/auth/web/login','/api/v1/auth/web/logout']);
+ expect(session.notice).toBe('signedOut');
+});
+
+it('rechecks the new browser deadline after an administrator tightens the active policy',async()=>{
+ const paths:string[]=[];
+ const client=createAdminClient({webSession:true,fetch:async url=>{
+   paths.push(String(url));
+   if(String(url).endsWith('/session'))return ok(expiring);
+   if(String(url).endsWith('/me'))return ok(user);
+   return ok(renewed);
+ }});
+ await client.login(credentials);
+ await client.request({method:'PUT',path:'/admin/session-policy',body:{}});
+ await client.me();
+ expect(paths.slice(-3)).toEqual(['/api/v1/auth/web/session','/api/v1/auth/web/refresh','/api/v1/me']);
+});
+
+it('coalesces expired browser access before a write, without ever sending a desktop bearer',async()=>{
+ const requests:{path:string;headers:Headers;method:string}[]=[];
+ const client=createAdminClient({webSession:true,fetch:async(url,init)=>{
+   const path=String(url).slice('/api/v1'.length);
+   requests.push({path,headers:new Headers(init?.headers),method:init!.method!});
+   if(path==='/auth/web/login'||path==='/auth/web/session')return ok(expiring);
+   if(path==='/auth/web/refresh')return ok(renewed);
+   if(path==='/me')return ok(user);
+   return new Response(null,{status:204});
+ }});
+ await client.login(credentials);
+ await Promise.all([client.me(),client.me(),client.request({method:'POST',path:'/publish'})]);
+ expect(requests.filter(r=>r.path==='/auth/web/refresh')).toHaveLength(1);
+ expect(requests.filter(r=>r.path==='/publish')).toHaveLength(1);
+ expect(requests.find(r=>r.path==='/auth/web/refresh')?.headers.get('X-ApiTern-CSRF')).toBe('fixture');
+ expect(requests.find(r=>r.path==='/publish')?.headers.get('X-ApiTern-CSRF')).toBe('rotated');
+ expect(requests.every(r=>!r.headers.has('Authorization'))).toBe(true);
+});
+
+it('keeps the marker on transport errors and never replays a refused write',async()=>{
+ let offline=true,writes=0;
+ const rejected=vi.fn();
+ const client=createAdminClient({webSession:true,onUnauthorized:rejected,fetch:async url=>{
+   if(String(url).endsWith('/login')||String(url).endsWith('/session'))return ok(expiring);
+   if(String(url).endsWith('/refresh')){
+     if(offline)throw new Error('offline');
+     return ok(renewed);
+   }
+   writes++;
+   return Response.json({code:'unauthorized',message:'denied'},{status:401});
+ }});
+ await client.login(credentials);
+ await expect(client.request({method:'PUT',path:'/share'})).rejects.toMatchObject({status:0});
+ expect(client.token).toBe(web.sessionId);
+ expect(rejected).not.toHaveBeenCalled();
+ expect(writes).toBe(0);
+ offline=false;
+ await expect(client.request({method:'PUT',path:'/share'})).rejects.toMatchObject({status:401});
+ expect(rejected).toHaveBeenCalledTimes(1);
+ expect(writes).toBe(1);
+});
+
+it('rejects a late renewal once per generation and never applies it to a different identity',async()=>{
+ let finish!:(r:Response)=>void;
+ const denied=vi.fn();
+ let next=false;
+ const client=createAdminClient({webSession:true,onUnauthorized:denied,fetch:async url=>{
+   if(String(url).endsWith('/login'))return ok(next?{...renewed,sessionId:'second'}:expiring);
+   if(String(url).endsWith('/session'))return ok(expiring);
+   if(String(url).endsWith('/refresh'))return new Promise<Response>(resolve=>{finish=resolve});
+   return ok(user);
+ }});
+ await client.login(credentials);
+ const waiting=Promise.allSettled([client.me(),client.me()]);
+ await vi.waitFor(()=>expect(finish).toBeDefined());
+ client.clearToken();next=true;
+ await client.login(credentials);
+ finish(Response.json({code:'unauthorized',message:'stale'},{status:401}));
+ expect((await waiting).map(item=>item.status)).toEqual(['rejected','rejected']);
+ expect(client.token).toBe('second');
+ expect(denied).not.toHaveBeenCalled();
+});
 const initialPath=location.href;
+it('a stale cookie cannot replace a newer browser marker during ordinary startup',async()=>{
+ localStorage.setItem(marker,'new-account');
+ const client=createAdminClient({webSession:true,fetch:async()=>ok(web)});
+ const session=createSessionStore({client});
+ await session.initialize();
+ expect(session.user).toBeNull();
+ expect(client.token).toBeUndefined();
+ expect(session.notice).toBe('switched');
+ expect(localStorage.getItem(marker)).toBe('new-account');
+});
+
+it('serializes password login with a rotation already setting cookies in a sibling tab',async()=>{
+ let finish!:(r:Response)=>void;
+ let tail=Promise.resolve();
+ const old=Object.getOwnPropertyDescriptor(navigator,'locks');
+ Object.defineProperty(navigator,'locks',{configurable:true,value:{
+   request(_name:string,fn:()=>Promise<void>){const turn=tail.then(fn);tail=turn.catch(()=>undefined);return turn;}
+ }});
+ const order:string[]=[];
+ try{
+  const first=createAdminClient({webSession:true,fetch:async url=>{
+   if(String(url).endsWith('/login')||String(url).endsWith('/session'))return ok(expiring);
+   if(String(url).endsWith('/refresh')){
+    const reply=await new Promise<Response>(done=>{finish=done});
+    order.push('rotate');
+    return reply;
+   }
+   return ok(user);
+  }});
+  const next=createAdminClient({webSession:true,fetch:async()=>{
+   order.push('login');
+   return ok({...renewed,sessionId:'new'});
+  }});
+  await first.login(credentials);
+  const read=first.me();
+  await vi.waitFor(()=>expect(finish).toBeDefined());
+  const login=next.login(credentials);
+  finish(ok(renewed));
+  await Promise.all([read,login]);
+  expect(order).toEqual(['rotate','login']);
+ }finally{
+   if(old)Object.defineProperty(navigator,'locks',old);
+   else Reflect.deleteProperty(navigator,'locks');
+ }
+});
 afterEach(()=>{
  history.replaceState(null,'',initialPath);
  sessionStorage.removeItem(pending);

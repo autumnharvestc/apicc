@@ -51,9 +51,18 @@ abstract class JobsFixture {
     void wire(String name,Object value)throws Exception{Files.writeString(Path.of(System.getProperty("apicc.build.directory"),name+".json"),json.writeValueAsString(value));}
     ResultActions member(F f,org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,Object content)throws Exception{return mvc.perform(request.header("Authorization","Bearer "+f.token()).contentType("application/json").content(json.writeValueAsString(content)));}
     ResultActions agent(F f,org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,Object content)throws Exception{return mvc.perform(request.header("Authorization","Bearer "+f.agentToken()).contentType("application/json").content(json.writeValueAsString(content)));}
+    String adminLoginToken() throws Exception {
+        return body(mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content("{\"username\":\"admin\",\"password\":\"admin-pass-2026\"}"))
+                .andExpect(status().isOk())).get("token").asText();
+    }
     F fixture()throws Exception{
-        clock.set(Instant.parse("2030-01-01T00:00:00Z"));
-        String token=body(mvc.perform(post("/api/v1/auth/login").contentType("application/json").content("{\"username\":\"admin\",\"password\":\"admin-pass-2026\"}")).andExpect(status().isOk())).get("token").asText();
+        return fixtureAt(Instant.parse("2030-01-01T00:00:00Z"));
+    }
+    F fixtureAt(Instant start)throws Exception{
+        // Issue the session at the scenario's starting time. Later clock advances still expire it normally.
+        clock.set(start);
+        String token=adminLoginToken();
         String ws=body(mvc.perform(get("/api/v1/connect").header("Authorization","Bearer "+token)).andExpect(status().isOk())).get("workspaceId").asText();
         String group=body(mvc.perform(get("/api/v1/workspaces/"+ws+"/groups").header("Authorization","Bearer "+token)).andExpect(status().isOk())).get(0).get("id").asText();
         String project=body(mvc.perform(post("/api/v1/workspaces/"+ws+"/projects").header("Authorization","Bearer "+token).contentType("application/json").content(json.writeValueAsString(Map.of("groupId",group,"name","task six")))).andExpect(status().isCreated())).get("id").asText();

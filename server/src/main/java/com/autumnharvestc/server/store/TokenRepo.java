@@ -33,6 +33,11 @@ public class TokenRepo {
 
     private static final Logger log = LoggerFactory.getLogger(TokenRepo.class);
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private java.time.Clock clock=java.time.Clock.systemUTC();
+
+    public Instant now(){return clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);}
+    private static OffsetDateTime utc(Instant at){return at==null?null:at.atOffset(ZoneOffset.UTC);}
     @org.springframework.beans.factory.annotation.Value("${apicc.server.idle-timeout-minutes:60}")
     private int idleMinutes = 60;
     @org.springframework.beans.factory.annotation.Value("${apicc.identity.require-oidc:false}")
@@ -77,13 +82,16 @@ public class TokenRepo {
     /** 登录签发落库（仅存 SHA-256 哈希）。token_hash 为主键，重复签发同哈希即约束冲突。 */
     public void insert(TokenRecord token) {
         jdbc.update("""
-                INSERT INTO tokens (token_hash, user_id, expires_at, revoked, created_at, session_id, device_type, auth_method)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO tokens (token_hash, user_id, expires_at, revoked, created_at, session_id, device_type, auth_method,
+                    refresh_hash,remembered,access_issued_at,access_expires_at,access_minutes,idle_minutes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 token.tokenHash(), token.userId(),
                 OffsetDateTime.ofInstant(token.expiresAt(), ZoneOffset.UTC),
                 token.revoked(),
-                OffsetDateTime.ofInstant(token.createdAt(), ZoneOffset.UTC),token.sessionId(),token.device(),token.method());
+                utc(token.createdAt()),token.sessionId(),token.device(),token.method(),
+                token.refreshHash(),token.remember(),utc(token.createdAt()),utc(token.accessExpiresAt()),
+                token.accessMinutes(),token.idleMinutes());
     }
 
     /** 认证过滤器用：按哈希取活动令牌——已吊销或已过期的令牌不返回（等效不存在 → 401）。 */
@@ -96,22 +104,59 @@ public class TokenRepo {
     }
 
     private Optional<TokenRecord> active(String tokenHash,String device) {
-        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        return lookup(tokenHash,device,false);
+    }
+
+    public Optional<TokenRecord> renewable(String hash,String device){
+        return lookup(hash,device,true);
+    }
+
+    private Optional<TokenRecord> lookup(String hash,String device,boolean refresh) {
+        var now=utc(now());
+        String credential=refresh?"refresh_hash = ?":"token_hash = ? AND COALESCE(access_expires_at,expires_at)>?";
+        var params=new java.util.ArrayList<Object>();
+        params.add(hash);
+        if(!refresh)params.add(now);
+        java.util.Collections.addAll(params,device,now,idleMinutes,now,requireOidc,requireOidc,emergencyAdmin);
         List<Session> rows = jdbc.query("""
-                SELECT token_hash, tokens.user_id, expires_at, revoked, created_at, session_id, device_type, auth_method, identity_link.issuer
-                """ + SESSION_SOURCE + """
-                WHERE token_hash = ? AND device_type = ? AND revoked = FALSE AND expires_at > ?
-                  AND COALESCE(last_used_at, created_at) > ?
+                SELECT tokens.*,identity_link.issuer
+                """ + SESSION_SOURCE + " WHERE " + credential + """
+                  AND device_type=? AND NOT revoked AND expires_at>?
+                  AND DATEADD(MINUTE,COALESCE(idle_minutes,?),COALESCE(last_used_at,created_at))>?
                 """ + METHOD_ALLOWED, (rs,i) -> new Session(mapRow(rs), trustedSource(rs)),
-                tokenHash, device, now, now.minusMinutes(idleMinutes),
-                requireOidc,requireOidc,emergencyAdmin);
+                params.toArray());
         if (rows.isEmpty()) return Optional.empty();
         Session session = rows.getFirst();
         if (!session.trusted()) {
-            rejectSession(tokenHash);
+            rejectSession(session.token().tokenHash());
             return Optional.empty();
         }
         return Optional.of(session.token());
+    }
+
+    /** Recheck the generation and both session deadlines in the same write that consumes the grant. */
+    public boolean rotate(TokenRecord previous,TokenRecord next,Instant at) {
+        var now=utc(at);
+        return jdbc.update("""
+            UPDATE tokens SET token_hash=?,refresh_hash=?,remembered=?,access_issued_at=?,access_expires_at=?,
+                   access_minutes=?,idle_minutes=?,expires_at=?,last_used_at=GREATEST(COALESCE(last_used_at,created_at),?)
+            WHERE token_hash=? AND refresh_hash=? AND NOT revoked AND expires_at>?
+              AND DATEADD(MINUTE,idle_minutes,COALESCE(last_used_at,created_at))>?
+              AND expires_at=? AND idle_minutes=? AND access_minutes=?
+            """,next.tokenHash(),next.refreshHash(),next.remember(),now,utc(next.accessExpiresAt()),next.accessMinutes(),
+                next.idleMinutes(),utc(next.expiresAt()),utc(next.lastUsedAt()),previous.tokenHash(),previous.refreshHash(),
+                now,now,utc(previous.expiresAt()),previous.idleMinutes(),previous.accessMinutes())==1;
+    }
+
+    public void release(String hash) {
+        jdbc.update("""
+            UPDATE tokens SET revoked=TRUE,revocation_reason='revoked'
+            WHERE refresh_hash=? AND device_type='desktop' AND NOT revoked
+            """,hash);
+    }
+
+    public void revokeBrowser(String hash) {
+        jdbc.update("UPDATE tokens SET revoked=TRUE,revocation_reason='revoked' WHERE token_hash=? AND device_type='web' AND NOT revoked",hash);
     }
 
     /** A deployment removing an issuer must invalidate even devices not used during that deployment. */
@@ -176,36 +221,48 @@ public class TokenRepo {
 
     /** Only validated requests advance activity. Never renew absolute expiry. */
     public Instant touch(String tokenHash) {
-        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        var now=utc(now());
         int updated=jdbc.update("""
             UPDATE tokens SET last_used_at=? WHERE token_hash=? AND NOT revoked AND expires_at>?
-              AND COALESCE(last_used_at,created_at)>? AND COALESCE(last_used_at,created_at)<?
-            """, now,tokenHash,now,now.minusMinutes(idleMinutes),now.minusSeconds(10));
+              AND COALESCE(access_expires_at,expires_at)>?
+              AND DATEADD(MINUTE,COALESCE(idle_minutes,?),COALESCE(last_used_at,created_at))>?
+              AND COALESCE(last_used_at,created_at)<?
+            """, now,tokenHash,now,now,idleMinutes,now,now.minusSeconds(10));
         return updated==1?now.toInstant():null;
     }
 
     public record Device(String sessionId, String device, String method, Instant createdAt, Instant lastUsedAt,
-                         Instant expiresAt, boolean current, boolean active,Boolean providerLogout,int idleMinutes,Instant serverTime) {
+                         Instant expiresAt, boolean current, boolean active,Boolean providerLogout,int idleMinutes,Instant serverTime,
+                         Instant accessExpiresAt, boolean remember) {
         public Device withProviderLogout(boolean allowed) {
-            return new Device(sessionId,device,method,createdAt,lastUsedAt,expiresAt,current,active,allowed,idleMinutes,serverTime);
+            return new Device(sessionId,device,method,createdAt,lastUsedAt,expiresAt,current,active,allowed,idleMinutes,serverTime,
+                    accessExpiresAt,remember);
         }
     }
 
     public List<Device> devices(long userId,String currentHash) {
-        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        var now=utc(now());
         return jdbc.query("""
             SELECT session_id, device_type, auth_method, created_at, COALESCE(last_used_at,created_at),
-                   expires_at, token_hash=?, NOT revoked AND expires_at>? AND COALESCE(last_used_at,created_at)>?
-            """ + METHOD_ALLOWED + ", identity_link.issuer " + SESSION_SOURCE + """
-            WHERE tokens.user_id=? ORDER BY (token_hash=?) DESC, created_at DESC LIMIT 100
+                   expires_at, token_hash=?, NOT revoked AND expires_at>?
+                     AND DATEADD(MINUTE,COALESCE(idle_minutes,?),COALESCE(last_used_at,created_at))>?
+                     AND (refresh_hash IS NOT NULL OR COALESCE(access_expires_at,expires_at)>?)
+            """ + METHOD_ALLOWED + ",identity_link.issuer,COALESCE(idle_minutes,?),COALESCE(access_expires_at,expires_at),remembered " + SESSION_SOURCE + """
+            WHERE tokens.user_id=? ORDER BY (token_hash=?) DESC, revoked, created_at DESC LIMIT 100
             """, (rs,i) -> new Device(rs.getString(1),rs.getString(2),rs.getString(3),
                 rs.getObject(4,OffsetDateTime.class).toInstant(),rs.getObject(5,OffsetDateTime.class).toInstant(),
-                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8) && trustedSource(rs),null,idleMinutes,now.toInstant()),
-                currentHash,now,now.minusMinutes(idleMinutes),requireOidc,requireOidc,emergencyAdmin,userId,currentHash);
+                rs.getObject(6,OffsetDateTime.class).toInstant(),rs.getBoolean(7),rs.getBoolean(8) && trustedSource(rs),null,
+                rs.getInt(10),now.toInstant(),rs.getObject(11,OffsetDateTime.class).toInstant(),rs.getBoolean(12)),
+                currentHash,now,idleMinutes,now,now,requireOidc,requireOidc,emergencyAdmin,idleMinutes,userId,currentHash);
     }
 
     public boolean revokeDevice(long userId,String sessionId) {
         return jdbc.update("UPDATE tokens SET revoked=TRUE WHERE user_id=? AND session_id=? AND NOT revoked",userId,sessionId)==1;
+    }
+
+    public void revokeOthers(long userId,String sessionId) {
+        jdbc.update("UPDATE tokens SET revoked=TRUE,revocation_reason='revoked' WHERE user_id=? AND session_id<>? AND NOT revoked",
+                userId,sessionId);
     }
 
     /** 登出吊销：幂等（无行受影响不报错）。 */
@@ -230,30 +287,39 @@ public class TokenRepo {
 
     /** Only for the controlled server log. Do not return the classification to an unauthenticated client. */
     public void recordRejection(String hash,boolean browser) {
-        var now=OffsetDateTime.now(ZoneOffset.UTC);
+        recordRejection(hash,browser,false);
+    }
+
+    public void recordRejection(String hash,boolean browser,boolean refresh) {
+        var now=utc(now());
         String device=browser?"web":"desktop";
         var category=jdbc.query("""
             SELECT CASE WHEN u.disabled THEN 'account_disabled'
               WHEN t.revoked THEN COALESCE(t.revocation_reason,'revoked')
               WHEN t.expires_at<=? THEN 'absolute_expiry'
-              WHEN COALESCE(t.last_used_at,t.created_at)<=? THEN 'idle_expiry'
+              WHEN DATEADD(MINUTE,COALESCE(t.idle_minutes,?),COALESCE(t.last_used_at,t.created_at))<=? THEN 'idle_expiry'
+              WHEN NOT ? AND t.access_expires_at<=? THEN 'access_expiry'
               ELSE 'identity_changed' END
-            FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.device_type=?
-            """, (rs,i)->rs.getString(1),now,now.minusMinutes(idleMinutes),hash,device);
+            FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.device_type=? AND
+            """+(refresh?"t.refresh_hash=?":"t.token_hash=?"),(rs,i)->rs.getString(1),now,idleMinutes,now,refresh,now,device,hash);
         if (category.isEmpty()) return;
         String reason=category.getFirst();
-        if (!Set.of("account_disabled","revoked","absolute_expiry","idle_expiry","identity_changed","password_changed").contains(reason)) reason="revoked";
-        log.info("session stage=authenticate client={} reason={} correlation={} serverTime={}",
-                device,reason,java.util.UUID.randomUUID(),now);
+        if (!Set.of("account_disabled","revoked","absolute_expiry","idle_expiry","access_expiry","identity_changed","password_changed").contains(reason)) reason="revoked";
+        log.info("session stage={} client={} reason={} correlation={} serverTime={}",
+                refresh?"refresh":"authenticate",device,reason,java.util.UUID.randomUUID(),now);
     }
 
     private static TokenRecord mapRow(ResultSet rs) throws SQLException {
+        var created=rs.getObject("created_at",OffsetDateTime.class).toInstant();
+        var used=rs.getObject("last_used_at",OffsetDateTime.class);
+        var access=rs.getObject("access_expires_at",OffsetDateTime.class);
         return new TokenRecord(
                 rs.getString("token_hash"),
                 rs.getLong("user_id"),
                 rs.getObject("expires_at", OffsetDateTime.class).toInstant(),
                 rs.getBoolean("revoked"),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getString("session_id"),rs.getString("device_type"),rs.getString("auth_method"));
+                created,rs.getString("session_id"),rs.getString("device_type"),rs.getString("auth_method"),
+                used==null?created:used.toInstant(),rs.getString("refresh_hash"),rs.getBoolean("remembered"),
+                access==null?null:access.toInstant(),rs.getObject("access_minutes",Integer.class),rs.getObject("idle_minutes",Integer.class));
     }
 }

@@ -18,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +41,8 @@ public class AuthController {
     @Autowired private LocalFactors factors;
     @Autowired private AuthAttempts attempts;
     @Autowired private TokenRepo tokens;
+    @Autowired private TokenService secrets;
+    @Autowired private SessionPolicies policies;
     @Autowired private ApplicationEventPublisher events;
 
     public AuthController(AuthService auth) {
@@ -49,9 +52,29 @@ public class AuthController {
     /** 认证面公开配置（无认证）：登录页按 registrationOpen 决定是否显示注册入口。 */
     @GetMapping("/api/v1/auth/config")
     public Map<String, Object> config() {
-        return Map.of("allowRegistration", auth.registrationOpen(),"oidcEnabled",identity.issuer()!=null,
+        var config=new java.util.LinkedHashMap<String,Object>(Map.of("allowRegistration", auth.registrationOpen(),"oidcEnabled",identity.issuer()!=null,
                 "oidcRequired",identity.requireOidc(),"oidcLogout",identity.choices().stream().anyMatch(EnterpriseIdentity.Choice::logout),
-                "oidcProviders",identity.choices(),"otpEnabled",factors.enabled(),"recoveryEnabled",factors.mailAvailable());
+                "oidcProviders",identity.choices(),"otpEnabled",factors.enabled(),"recoveryEnabled",factors.mailAvailable(),
+                "sessionPolicy",policies.current(false)));
+        if(identity.publicOrigin()!=null)config.put("adminOrigin",identity.publicOrigin().toString());
+        return config;
+    }
+
+    @GetMapping("/api/v1/admin/session-policy")
+    public SessionPolicies.Policy policy(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor) {
+        return policies.read(actor);
+    }
+
+    @GetMapping("/api/v1/admin/session-policy/limits")
+    public SessionPolicies.Constraints limits(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor) {
+        policies.read(actor);
+        return policies.constraints();
+    }
+
+    @PutMapping("/api/v1/admin/session-policy")
+    public SessionPolicies.Policy update(@RequestAttribute(AuthFilter.ATTR_USER) UserAccount actor,
+                                         @Valid @RequestBody SessionPolicies.Policy input) {
+        return policies.update(actor,input);
     }
 
     /** 201 {id, username, displayName}；409 username_taken；403 registration_disabled；400 校验。 */
@@ -64,9 +87,37 @@ public class AuthController {
     @PostMapping("/api/v1/auth/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request,HttpServletRequest req,HttpServletResponse response) {
         response.setHeader("Cache-Control","no-store");
-        if(ProtocolHeaders.read(req,"Web")!=null || req.getHeader("Sec-Fetch-Site")!=null)
-            throw new ApiException(HttpStatus.FORBIDDEN,"web_login_required","浏览器请通过管理台登录");
+        requireDesktop(req);
         return login(request,req,"desktop");
+    }
+
+    static void requireDesktop(HttpServletRequest req) {
+        if(ProtocolHeaders.read(req,"Web")!=null || req.getHeader("Sec-Fetch-Site")!=null || req.getHeader("Origin")!=null)
+            throw new ApiException(HttpStatus.FORBIDDEN,"web_login_required","浏览器请通过管理台登录");
+    }
+
+    public record Refresh(@NotBlank @Pattern(regexp="[A-Za-z0-9_-]{43}")String refreshToken,boolean active) {
+        @Override public String toString(){return "Refresh[redacted]";}
+    }
+
+    @PostMapping("/api/v1/auth/refresh")
+    public LoginResponse refresh(@Valid @RequestBody Refresh request,HttpServletRequest req,HttpServletResponse resp) {
+        resp.setHeader("Cache-Control","no-store");
+        requireDesktop(req);
+        return auth.refresh(request.refreshToken(),request.active(),null,null);
+    }
+
+    @PostMapping("/api/v1/auth/release")
+    public ResponseEntity<Void> release(@Valid @RequestBody Refresh request,HttpServletRequest req) {
+        requireDesktop(req);
+        tokens.release(secrets.sha256Hex(request.refreshToken()));
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/v1/auth/forget")
+    public LoginResponse forget(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device,HttpServletRequest req) {
+        requireDesktop(req);
+        return auth.forget(device);
     }
 
     private LoginResponse login(LoginRequest input,HttpServletRequest req,String device) {
@@ -89,6 +140,19 @@ public class AuthController {
     public WebSessions.Session current(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device,
                                        @RequestAttribute(AuthFilter.ATTR_USER) UserAccount user,HttpServletRequest req) {
         return web.view(device,web.cookie(req),UserView.of(user));
+    }
+
+    @PostMapping("/api/v1/auth/web/refresh")
+    public WebSessions.Session refreshBrowser(HttpServletRequest req,HttpServletResponse resp) {
+        resp.setHeader("Cache-Control","no-store");
+        web.require(req);
+        String access=web.cookie(req),refresh=web.refreshCookie(req),session=ProtocolHeaders.read(req,"Session");
+        if(access==null || refresh==null || session==null || req.getHeader("Authorization")!=null)
+            throw AuthService.unauthorized();
+        if(!web.csrf(access).equals(ProtocolHeaders.read(req,"CSRF")))
+            throw new ApiException(HttpStatus.FORBIDDEN,"csrf_failed","安全校验失效，请刷新后重试");
+        var renewed=auth.refresh(refresh,false,session,secrets.sha256Hex(access));
+        return web.write(renewed,req,resp);
     }
 
     public record Change(@NotBlank String username,@NotBlank String password,@NotBlank String newPassword,@Pattern(regexp="[0-9]{6}")String otp) {}
@@ -141,9 +205,15 @@ public class AuthController {
         return audited(device,"logout-all");
     }
 
-    @PostMapping("/api/v1/auth/logout")
+    @PostMapping("/api/v1/auth/logout-others")
+    public ResponseEntity<Void> logoutOthers(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
+        tokens.revokeOthers(device.userId(),device.sessionId());
+        return audited(device,"logout-others");
+    }
+
+    @PostMapping({"/api/v1/auth/logout","/api/v1/auth/web/logout"})
     public ResponseEntity<Void> logout(@RequestAttribute(AuthFilter.ATTR_DEVICE) TokenRecord device) {
-        auth.logout(device.tokenHash());
+        tokens.revokeDevice(device.userId(),device.sessionId());
         return audited(device,"logout");
     }
 

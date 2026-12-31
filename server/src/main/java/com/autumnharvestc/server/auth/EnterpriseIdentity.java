@@ -17,7 +17,12 @@ import java.util.*;
 
 @Configuration(proxyBeanMethods=false)
 @EnableConfigurationProperties(EnterpriseIdentity.class)
+@org.springframework.context.annotation.Import(SessionPolicies.class)
 class IdentityConfiguration {
+    @Bean @Order(0)
+    ApplicationRunner reconcileSessionPolicy(SessionPolicies policies) {
+        return args -> policies.reconcile();
+    }
     @Bean
     TokenRepo.OidcIssuers sessionIssuers(EnterpriseIdentity identity) {
         return identity.trustedIssuers()::contains;

@@ -54,6 +54,13 @@ class ExecutionRetentionTest extends JobsFixture {
     @Autowired CapturedSchedule scheduled;
     @MockitoSpyBean AgentService observedAgents;
     @MockitoSpyBean JobRepo observedJobs;
+    private F signInAfterTwoDays(F previous) throws Exception {
+        clock.set(clock.instant().plus(Duration.ofDays(2)));
+        member(previous,get("/api/v1/me"),Map.of()).andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("unauthorized"));
+        return new F(adminLoginToken(),previous.ws(),previous.group(),previous.project(),previous.snapshot(),
+                previous.agent(),previous.agentToken(),previous.assets());
+    }
     byte[] content="{\"executionId\":\"retained\",\"verdict\":\"rejected\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
     String archive(F f, boolean complete)throws Exception{
         var submit=submission(f,java.util.UUID.randomUUID().toString());String job=seed(f,"preparing",submit);
@@ -68,7 +75,7 @@ class ExecutionRetentionTest extends JobsFixture {
         member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isOk())
             .andExpect(header().string("Cache-Control","no-store")).andExpect(content().bytes(content));
         member(f,put(f.url()+"/execution-settings"),Map.of("expectedVersion","1","agentIds",List.of(f.agent()),"defaultAgentId",f.agent(),"policy",Map.of("resultRetentionDays",1))).andExpect(status().isOk());
-        clock.set(clock.instant().plus(Duration.ofDays(2)));
+        var current=signInAfterTwoDays(f);
         var authorized=new CountDownLatch(1);var cleanupCommitted=new CountDownLatch(1);var readerThread=new AtomicReference<Thread>();
         org.mockito.Mockito.doAnswer(invocation->{
             var actual=invocation.callRealMethod();
@@ -79,7 +86,7 @@ class ExecutionRetentionTest extends JobsFixture {
             return actual;
         }).when(observedAgents).requireCapability(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.eq(f.ws()),org.mockito.ArgumentMatchers.eq(f.project()),org.mockito.ArgumentMatchers.eq(Capability.HISTORY_READ));
         try(var pool=Executors.newSingleThreadExecutor()){
-            var read=pool.submit(()->{readerThread.set(Thread.currentThread());return member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andReturn().getResponse();});
+            var read=pool.submit(()->{readerThread.set(Thread.currentThread());return member(current,get("/api/v1/jobs/"+job+"/report"),Map.of()).andReturn().getResponse();});
             try{
                 assertThat(authorized.await(10,TimeUnit.SECONDS)).as("real project authorization completed before cleanup").isTrue();
                 scheduled.tick();
@@ -97,12 +104,12 @@ class ExecutionRetentionTest extends JobsFixture {
         assertThat(expired.reportHash()).isEqualTo(original.reportHash());assertThat(expired.reportBytes()).isEqualTo(original.reportBytes());
         assertThat(expired.intent()).isEqualTo(original.intent());assertThat(expired.intentHash()).isEqualTo(original.intentHash());
         assertThat(jobRepo.receipt(Long.parseLong(f.agent()),"ended-"+job)).isEqualTo(receipt);
-        member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
+        member(current,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
     }
     @Test void reportDownloadKeepsOriginalBytesWhenCleanupCommitsAfterPayloadRead()throws Exception{
         var f=fixture();String job=archive(f,true);long jobId=Long.parseLong(job);var original=jobRepo.require(jobId,false);
         member(f,put(f.url()+"/execution-settings"),Map.of("expectedVersion","1","agentIds",List.of(f.agent()),"defaultAgentId",f.agent(),"policy",Map.of("resultRetentionDays",1))).andExpect(status().isOk());
-        clock.set(clock.instant().plus(Duration.ofDays(2)));
+        var current=signInAfterTwoDays(f);
         var payloadRead=new CountDownLatch(1);var cleanupCommitted=new CountDownLatch(1);var readerThread=new AtomicReference<Thread>();
         org.mockito.Mockito.doAnswer(invocation->{
             var actual=invocation.callRealMethod();
@@ -113,7 +120,7 @@ class ExecutionRetentionTest extends JobsFixture {
             return actual;
         }).when(observedJobs).reportPayload(jobId);
         try(var pool=Executors.newSingleThreadExecutor()){
-            var read=pool.submit(()->{readerThread.set(Thread.currentThread());return member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andReturn().getResponse();});
+            var read=pool.submit(()->{readerThread.set(Thread.currentThread());return member(current,get("/api/v1/jobs/"+job+"/report"),Map.of()).andReturn().getResponse();});
             try{
                 assertThat(payloadRead.await(10,TimeUnit.SECONDS)).as("real report row image read before cleanup").isTrue();
                 scheduled.tick();
@@ -127,7 +134,7 @@ class ExecutionRetentionTest extends JobsFixture {
         }finally{
             cleanupCommitted.countDown();org.mockito.Mockito.doCallRealMethod().when(observedJobs).reportPayload(jobId);
         }
-        member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
+        member(current,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
         var expired=jobRepo.require(jobId,false);assertThat(expired.reportHash()).isEqualTo(original.reportHash());assertThat(expired.reportBytes()).isEqualTo(original.reportBytes());
         assertThat(jobRepo.receipt(Long.parseLong(f.agent()),"ended-"+job)).isNotNull();
     }
@@ -173,11 +180,11 @@ class ExecutionRetentionTest extends JobsFixture {
         String active=archive(f,false),pending=seed(f,"ended"),referenced=archive(f,true);
         jobRepo.outbox(Long.parseLong(f.agent()),Long.parseLong(referenced),Long.parseLong(execution(referenced)),"cancel","held-reference",Map.of("synthetic","unacknowledged"));
         jdbc.update("INSERT INTO execution_management_audit(actor_id,action,scope_type,scope_id,created_at) VALUES(1,'retention-old','project',?,?)",Long.parseLong(f.project()),OffsetDateTime.ofInstant(clock.instant().minus(Duration.ofDays(2)),ZoneOffset.UTC));
-        clock.set(clock.instant().plus(Duration.ofDays(2)));
+        var current=signInAfterTwoDays(f);
         jdbc.update("UPDATE execution_management_audit SET created_at=? WHERE action<>'retention-old'",OffsetDateTime.ofInstant(clock.instant(),ZoneOffset.UTC));
         scheduled.tick(); // No new bean/method lookup: absent production scheduling simply has no effect.
         assertThat(old).allSatisfy(job->assertThat(jobRepo.reportContent(Long.parseLong(job))).isEqualTo(content));
-        member(f,put(f.url()+"/execution-settings"),Map.of("expectedVersion","1","agentIds",List.of(f.agent()),"defaultAgentId",f.agent(),"policy",Map.of("resultRetentionDays",1))).andExpect(status().isOk());
+        member(current,put(f.url()+"/execution-settings"),Map.of("expectedVersion","1","agentIds",List.of(f.agent()),"defaultAgentId",f.agent(),"policy",Map.of("resultRetentionDays",1))).andExpect(status().isOk());
         scheduled.tick();
         org.assertj.core.api.SoftAssertions softly=new org.assertj.core.api.SoftAssertions();
         softly.assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_jobs WHERE project_id=? AND report_state='expired'",Long.class,Long.parseLong(f.project()))).isEqualTo(2);
@@ -193,16 +200,16 @@ class ExecutionRetentionTest extends JobsFixture {
             assertThat(jobRepo.reportContent(Long.parseLong(job))).isNull();
             var saved=jobRepo.require(Long.parseLong(job),false);assertThat(saved.reportHash()).isEqualTo(Hashes.sha256Hex(content));assertThat(saved.reportBytes()).isEqualTo((long)content.length);
             assertThat(jobRepo.receipt(Long.parseLong(f.agent()),"ended-"+job)).isNotNull();
-            member(f,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
+            member(current,get("/api/v1/jobs/"+job+"/report"),Map.of()).andExpect(status().isGone()).andExpect(jsonPath("$.code").value("report_expired"));
             // The same historical intent returns the same identity, never a new queued execution.
-            member(f,post(f.url()+"/jobs"),originalSubmissions.get(job)).andExpect(status().isCreated()).andExpect(jsonPath("$.jobId").value(job));
+            member(current,post(f.url()+"/jobs"),originalSubmissions.get(job)).andExpect(status().isCreated()).andExpect(jsonPath("$.jobId").value(job));
             mvc.perform(put("/api/v1/runner/jobs/"+job+"/report?executionId="+execution(job)).header("Authorization","Bearer "+f.agentToken()).header("X-Report-Hash",Hashes.sha256Hex(content)).contentType("application/octet-stream").content(content)).andExpect(status().isOk());
             assertThat(jobRepo.reportContent(Long.parseLong(job))).isNull();
             assertThat(jobRepo.require(Long.parseLong(job),false).reportState()).isEqualTo("expired");
         }
         assertThat(jobRepo.reportContent(Long.parseLong(active))).isEqualTo(content);assertThat(jobRepo.require(Long.parseLong(pending),false).reportState()).isNotEqualTo("expired");assertThat(jobRepo.reportContent(Long.parseLong(referenced))).isEqualTo(content);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM execution_snapshots WHERE id=?",Long.class,Long.parseLong(f.snapshot()))).isEqualTo(1);
-        String unknown=archive(f,true);
+        String unknown=archive(current,true);
         jdbc.update("UPDATE execution_jobs SET report_retained_at=NULL WHERE id=?",Long.parseLong(unknown));
         clock.set(clock.instant().plus(Duration.ofDays(91)));scheduled.tick();
         var anchor=jdbc.queryForObject("SELECT report_retained_at FROM execution_jobs WHERE id=?",OffsetDateTime.class,Long.parseLong(unknown));

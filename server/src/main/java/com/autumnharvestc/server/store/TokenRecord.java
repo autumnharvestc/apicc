@@ -14,7 +14,18 @@ public record TokenRecord(
         Instant createdAt,
         String sessionId,
         String device,
-        String method) {
+        String method,
+        Instant lastUsedAt,
+        String refreshHash,
+        boolean remember,
+        Instant accessExpiresAt,
+        Integer accessMinutes,
+        Integer idleMinutes) {
+    public TokenRecord(String hash,Long userId,Instant expiresAt,boolean revoked,Instant createdAt,
+                       String sessionId,String device,String method) {
+        this(hash,userId,expiresAt,revoked,createdAt,sessionId,device,method,createdAt,null,false,null,null,null);
+    }
+    @Override public String toString(){return "TokenRecord[redacted]";}
     public TokenRecord(String hash, Long userId, Instant expiresAt, boolean revoked, Instant createdAt) {
         this(hash, userId, expiresAt, revoked, createdAt, java.util.UUID.randomUUID().toString(), "desktop", "password");
     }

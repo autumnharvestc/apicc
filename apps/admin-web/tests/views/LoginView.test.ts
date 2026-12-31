@@ -12,7 +12,7 @@ import { createWorkspacesStore } from "../../src/stores/workspaces.js";
 import { createUsersStore } from "../../src/stores/users.js";
 import { createOrgStore } from "../../src/stores/org.js";
 import { createAppRouter } from "../../src/router/index.js";
-import { loginTarget } from "../../src/router/memberPublication.js";
+import { loginTarget,rememberMemberTarget,consumeMemberTarget } from "../../src/router/memberPublication.js";
 import App from "../../src/App.vue";
 
 interface CapturedRequest { url: string; method: string; headers: Record<string, string>; body?: unknown }
@@ -249,6 +249,73 @@ describe("LoginView 注册流（不建立登录态）", () => {
 });
 
 describe("credential and device controls", () => {
+  it("keeps only a recognized governance destination through enterprise sign-in",async()=>{
+    const {router}=await mountApp();
+    for(const target of ["/workspaces/1/ai-policy?from=desktop","/workspaces/1/projects/7/sync-policy?from=desktop"]){
+      expect(loginTarget(router,target)).toBe(target);
+      rememberMemberTarget(target);
+      expect(consumeMemberTarget()).toBe(target);
+      expect(consumeMemberTarget()).toBeNull();
+      rememberMemberTarget(target+"&token=secret");
+      expect(consumeMemberTarget()).toBeNull();
+    }
+  });
+  it("exits other signed-in devices only after explicit confirmation and hides policy from members",async()=>{
+    let active=true;
+    const now="2027-01-01T00:00:00Z";
+    const item={device:"desktop",method:"password",createdAt:now,lastUsedAt:now,accessExpiresAt:"2027-01-01T01:00:00Z",
+      expiresAt:"2027-04-01T00:00:00Z",idleMinutes:43200,remember:true};
+    const {wrapper,session,router,calls}=await mountApp(req=>{
+      if(req.url.endsWith("/auth/sessions"))return json(200,[{...item,sessionId:"here",current:true,active:true,device:"web",remember:false},
+        {...item,sessionId:"other",current:false,active}]);
+      if(req.url.endsWith("/auth/logout-others")){active=false;return new Response(null,{status:204});}
+      return defaultHandler(req);
+    });
+    await session.login({username:"alice",password:"password8"});
+    await router.push("/security"); await flushPromises();
+    const view=wrapper.get("[data-testid=account-security]");
+    expect(view.text()).toMatch(/短期访问|Access expires/i);
+    expect(view.text()).toMatch(/保持登录|Remembered/);
+    expect(view.text()).toMatch(/30\s*天|30 days/);
+    expect(calls.some(r=>r.url.includes("session-policy"))).toBe(false);
+    await view.get("[data-testid=logout-others]").trigger("click");await flushPromises();
+    document.querySelector<HTMLButtonElement>("[data-testid=identity-confirm-cancel]")!.click();await flushPromises();
+    expect(active).toBe(true);
+    await view.get("[data-testid=logout-others]").trigger("click");await flushPromises();
+    document.querySelector<HTMLButtonElement>("[data-testid=identity-confirm-confirm]")!.click();await flushPromises();
+    expect(active).toBe(false);
+    expect(session.isAuthenticated).toBe(true);
+    expect(calls.filter(r=>r.url.endsWith("/auth/logout-others"))).toHaveLength(1);
+  });
+  it("edits bounded platform session durations without coupling web and desktop",async()=>{
+    const short={accessMinutes:60,idleMinutes:60,maxMinutes:720};
+    let policy={allowRemember:true,revision:8,remembered:{...short,idleMinutes:43200,maxMinutes:129600},temporary:short,web:short};
+    const {wrapper,session,router,calls}=await mountApp(req=>{
+      if(req.url.endsWith("/auth/login"))return json(200,{...LOGIN_OK,user:{...USER,role:"SUPERADMIN"}});
+      if(req.url.endsWith("/auth/sessions"))return json(200,[]);
+      if(req.url.endsWith("/session-policy/limits"))return json(200,{allowRemember:true,idleMinutes:129600,maxMinutes:129600});
+      if(req.url.endsWith("/session-policy")){
+        if(req.method==="PUT")policy={...req.body as typeof policy,revision:9};
+        return json(200,policy);
+      }
+      return defaultHandler(req);
+    });
+    await session.login({username:"alice",password:"password8"});
+    await router.push("/security");await flushPromises();
+    expect(wrapper.text()).toMatch(/登录策略|Sign-in policy/);
+    const field=wrapper.get("[data-testid=web-accessMinutes]");
+    await field.setValue("3");
+    await wrapper.get("[data-testid=session-policy-cancel]").trigger("click");
+    expect((field.element as HTMLInputElement).value).toBe("60");
+    await field.setValue("0");
+    expect(wrapper.get("[data-testid=session-policy-save]").attributes("disabled")).toBeDefined();
+    await field.setValue("5");
+    await wrapper.get("[data-testid=session-policy-form]").trigger("submit");await flushPromises();
+    expect(policy.web.accessMinutes).toBe(5);
+    expect(policy.temporary.accessMinutes).toBe(60);
+    expect(calls.filter(r=>r.method==="PUT" && r.url.endsWith("/session-policy"))).toHaveLength(1);
+    expect(calls.filter(r=>r.method==="GET" && r.url.endsWith("/session-policy"))).toHaveLength(2);
+  });
   it("offers enterprise sign-in and requires a new password after an administrator reset", async () => {
     const { wrapper, calls } = await mountApp(req => {
       if (req.url.endsWith("/auth/config")) return json(200, {allowRegistration:false,oidcEnabled:true,oidcProviders:[{id:"default",label:"Main"},{id:"partner",label:"Partner"}]});
