@@ -7,12 +7,12 @@ import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { AiPurpose, AiBudgetOverrides, AiApplicationProtection } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 import { modelLabel } from "../../ai/settings.js";
-const props = defineProps<{ ai: AiStore; caseBinding?: boolean; protectionOnly?: boolean }>();
+const props = defineProps<{ ai: AiStore; suggestedPurpose?: AiPurpose; protectionOnly?: boolean; projectKey?: string }>();
 const { t } = useI18n();
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const modelId = ref(props.ai.settings?.models[0]?.id ?? "");
-const purpose = ref<AiPurpose>(props.caseBinding ? props.ai.businessPurpose : "case-suggestion");
-const layer = ref<"model" | "modelPurpose" | "application" | "binding">(props.caseBinding ? "binding" : "model");
+const purpose = ref<AiPurpose>(props.suggestedPurpose ?? "case-suggestion");
+const layer = ref<"model" | "modelPurpose" | "application" | "binding" | "project">(props.suggestedPurpose ? "binding" : "model");
 const draft = ref<AiBudgetOverrides>({});
 const protection = ref<AiApplicationProtection>(clone(props.ai.settings!.application.protection));
 const baseline = ref<unknown>({}), protectionBaseline = ref<AiApplicationProtection>(clone(protection.value));
@@ -28,6 +28,14 @@ const updatesBinding = computed(() => layer.value === 'binding' && modelId.value
 const assignedId = computed(() => props.ai.settings?.bindings.find(b => b.purpose === purpose.value)?.modelProfileId);
 const editingAssignment = ref<string>();
 const staleAssignment = computed(() => layer.value === "binding" && assignedId.value !== editingAssignment.value);
+const project = computed(() => props.ai.settings?.projectOverrides.find(row => row.purpose === purpose.value && row.projectKey === props.projectKey));
+const projectModel = computed(() => project.value?.modelProfileId ?? assignedId.value ?? "");
+watch(() => props.projectKey, () => {
+  if (layer.value === "project") {
+    layer.value = "model";
+    loadBudget();
+  }
+});
 const currentBudget = () => ({ budgets: draft.value, ...(layer.value === 'binding' ? { modelId: modelId.value } : {}) });
 const budgetDirty = computed(() => !sameProjectSaveValue(currentBudget(), baseline.value));
 const protectionDirty = computed(() => !sameProjectSaveValue(protection.value, protectionBaseline.value));
@@ -35,7 +43,7 @@ const hasDraft = () => budgetDirty.value || protectionDirty.value;
 function savedBudget() {
   const settings = props.ai.settings!, model = settings.models.find(m => m.id === modelId.value);
   const binding = settings.bindings.find(b => b.purpose === purpose.value);
-  const budgets = layer.value === "application" ? settings.application.purposeDefaults[purpose.value] : layer.value === "model" ? model?.budgets : layer.value === "modelPurpose" ? model?.purposeBudgets[purpose.value] : binding?.budgets;
+  const budgets = layer.value === "application" ? settings.application.purposeDefaults[purpose.value] : layer.value === "model" ? model?.budgets : layer.value === "modelPurpose" ? model?.purposeBudgets[purpose.value] : layer.value === "project" ? project.value?.budgets : binding?.budgets;
   return { budgets: clone(budgets ?? {}), ...(layer.value === 'binding' ? { modelId: binding?.modelProfileId ?? modelId.value } : {}) };
 }
 function loadBudget() {
@@ -57,13 +65,14 @@ function open(id: string, targetPurpose?: AiPurpose) {
   loadBudget();
   return true;
 }
-defineExpose({ hasDraft, discard, open, budgetDirty, protectionDirty });
+defineExpose({ hasDraft, discard, open, budgetDirty, protectionDirty, save, saveProtection });
 function choose(field: 'model' | 'purpose' | 'layer', event: Event) {
   const input = event.target as HTMLSelectElement, previous = field === 'model' ? modelId.value : field === 'purpose' ? purpose.value : layer.value;
   if (props.ai.savingConfig || budgetDirty.value && !window.confirm(t('aiDraft.confirmDiscard'))) { input.value = previous; return; }
   if (field === 'model') modelId.value = input.value;
   else if (field === 'purpose') purpose.value = input.value as AiPurpose;
   else layer.value = input.value as typeof layer.value;
+  if (layer.value === "project") modelId.value = projectModel.value;
   if (field !== 'model' && layer.value === 'binding') modelId.value = props.ai.settings?.bindings.find(b => b.purpose === purpose.value)?.modelProfileId ?? modelId.value;
   loadBudget();
 }
@@ -77,16 +86,22 @@ watch(() => props.ai.settings, settings => {
   }
   if (!budgetDirty.value && !budgetSaving.value) {
     const binding = layer.value === 'binding' && settings.bindings.find(b => b.purpose === purpose.value);
-    if (binding) modelId.value = binding.modelProfileId;
+    if (layer.value === "project") modelId.value = projectModel.value;
+    else if (binding) modelId.value = binding.modelProfileId;
     else if (!settings.models.some(model => model.id === modelId.value)) modelId.value = settings.models.length === 1 ? settings.models[0]!.id : '';
     loadBudget();
   }
   if (!protectionDirty.value && !protectionSaving.value) { protection.value = clone(settings.application.protection); protectionBaseline.value = clone(protection.value); }
 }, { immediate: true });
-const resolved = computed(() => { try { return props.ai.resolveSettings(modelId.value, purpose.value); } catch { return null; } });
+const resolved = computed(() => { try { return props.ai.resolveSettings(modelId.value, purpose.value, layer.value === "project" ? props.projectKey : undefined); } catch { return null; } });
 const itemUnits: Record<string, string> = { candidateCount: 'items', evidenceCount: 'items' };
 const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field.endsWith('Ms') ? 'ms' : field.endsWith('Bytes') ? 'bytes' : field.endsWith('Tokens') ? 'tokens' : 'count')}`);
-const sourceLabel = (key: keyof AiBudgetOverrides) => resolved.value?.sources[key] ? t(`aiSettings.sourceLabels.${resolved.value.sources[key]?.source}`) : t('aiSettings.unknown');
+const sourceLabel = (key: keyof AiBudgetOverrides) => {
+  const result = resolved.value;
+  const source = result?.sources[key]?.source;
+  if (source === "model" && result?.model.purposeBudgets[purpose.value]?.[key] !== undefined) return t("aiLibrary.modelPurpose");
+  return source ? t(`aiSettings.sourceLabels.${source}`) : t("aiSettings.unknown");
+};
 const isLimited = (key: keyof AiBudgetOverrides) => Boolean(resolved.value?.sources[key]?.limitedBy);
 const isOverridden = (key: keyof AiBudgetOverrides) => draft.value[key] !== undefined;
 function change(event: Event, key: keyof AiBudgetOverrides) { const raw = (event.target as HTMLInputElement).value; if (raw === "") delete draft.value[key]; else draft.value[key] = Number(raw); }
@@ -104,7 +119,13 @@ async function save(restoreKey?: keyof AiBudgetOverrides) {
   try {
     let success = false;
     if (layer.value === "application") success = await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, application: { ...settings.application, purposeDefaults: { ...settings.application.purposeDefaults, [purpose.value]: budgets } } });
-    else if (layer.value === "binding") {
+    else if (layer.value === "project") {
+      const projectKey = props.projectKey;
+      if (!projectKey || projectModel.value !== modelId.value) return;
+      const projectOverrides = settings.projectOverrides.filter(row => row !== project.value);
+      if (project.value?.modelProfileId || Object.keys(budgets).length) projectOverrides.push({ ...project.value, projectKey, purpose: purpose.value, budgets });
+      success = await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, projectOverrides });
+    } else if (layer.value === "binding") {
       const binding = { purpose: purpose.value, modelProfileId: modelId.value, budgets };
       const bindings = settings.bindings.some(b => b.purpose === purpose.value) ? settings.bindings.map(b => b.purpose === purpose.value ? binding : b) : [...settings.bindings, binding];
       success = await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, bindings });
@@ -153,10 +174,11 @@ async function saveProtection() {
     </div>
     <div class="ai-card ai-budget-card">
       <div class="ai-grid ai-filters">
-        <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings!, model) }}</option></select></label>
+        <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" :disabled="layer === 'project'" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings!, model) }}</option></select></label>
         <label>{{ t('aiSettings.purpose') }}<select :value="purpose" data-testid="budget-purpose" @change="choose('purpose', $event)"><option v-for="value in AiPurposeSchema.options" :key="value" :value="value">{{ t(`aiSettings.purposes.${value}`) }}</option></select></label>
-        <label>{{ t('aiSettings.layer') }}<select :value="layer" data-testid="budget-layer" @change="choose('layer', $event)"><option v-for="value in ['model', 'modelPurpose', 'application', 'binding']" :key="value" :value="value">{{ t(`aiSettings.${value}`) }}</option></select></label>
+        <label>{{ t('aiSettings.layer') }}<select :value="layer" data-testid="budget-layer" @change="choose('layer', $event)"><option v-if="projectKey" value="project">{{ t("aiLibrary.project") }}</option><option v-for="value in ['model', 'modelPurpose', 'application', 'binding']" :key="value" :value="value">{{ t(`aiSettings.${value}`) }}</option></select></label>
       </div>
+      <small v-if="resolved" class="ai-muted">{{ t("aiLibrary.request") }} {{ resolved.budgets.maxOutputTokens.toLocaleString() }} Token · {{ t("aiLibrary.total") }} {{ resolved.budgets.totalOutputTokens.toLocaleString() }} Token · {{ t("aiLibrary.accounting") }}</small>
       <p v-if="staleAssignment" class="ai-note is-warn" role="alert">{{ t('aiSetup.staleAssignment') }}</p>
       <p v-else-if="updatesBinding && modelId" class="ai-note is-warn">{{ t("aiSetup.reassign", { purpose: t("aiSettings.purposes." + purpose) }) }}</p>
       <div class="ai-table-wrap">

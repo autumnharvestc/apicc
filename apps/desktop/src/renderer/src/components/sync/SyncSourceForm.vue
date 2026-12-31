@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch, computed, onBeforeUnmount } from 'vue';
+import { inject, reactive, ref, watch, computed, onBeforeUnmount } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { SyncSourceSchema, type SyncSource } from '@apitern/core/sync/shared';
 import { SyncNetworkCredentialSchema } from '@apitern/execution/contract';
@@ -8,12 +8,13 @@ import type { ApiccApi } from '../../../../shared/types.js';
 import type { SyncScope, SyncMaterialStatus } from '../../../../shared/synchronization.js';
 import type { SyncSourceDraft } from '../../stores/synchronization.js';
 import { readableReason } from './presentation.js';
-const props = defineProps<{ draft?: SyncSourceDraft; sessionEpoch?: number; source: SyncSource | null; modules: { id: string; name: string }[]; scope: SyncScope; materials: SyncMaterialStatus[]; api?: ApiccApi; contractProjectId?: string; disabled?: boolean; savingSource?: boolean; canReadMaterials?: boolean; canManageMaterials?: boolean }>();
+const props = defineProps<{ draft?: SyncSourceDraft; sessionEpoch?: number; source: SyncSource | null; modules: { id: string; name: string }[]; scope: SyncScope; beginLocalWrite?: (scope: Extract<SyncScope, { kind: 'local' }>) => () => void; materials: SyncMaterialStatus[]; api?: ApiccApi; contractProjectId?: string; disabled?: boolean; savingSource?: boolean; canReadMaterials?: boolean; canManageMaterials?: boolean }>();
 const emit = defineEmits<{ draft: [value: SyncSourceDraft]; busy: [value: boolean]; save: [source: SyncSource, expectedRevision: string]; materialSaved: []; cancel: [] }>();
 const { t, te, locale } = useI18n();
 const form = reactive({ alias: '', kind: 'url' as SyncSource['kind'], moduleId: '', url: '', repositoryUrl: '', ref: 'main', filePath: 'openapi.yaml', authRef: '', networkProfileRef: '', privateKeyRef: '', knownHostsRef: '', passphraseRef: '' });
 const error = ref(''), savingMaterial = ref(false), materialFeedback = ref(''), headerName = ref('Authorization'), materialValue = ref(''), purpose = ref<'authRef' | 'privateKeyRef' | 'knownHostsRef' | 'passphraseRef' | 'networkProfileRef'>('authRef');
 const tlsDraft = () => ({ caPem: '', clientCertPem: '', clientKeyPem: '', clientKeyPassphrase: '' });
+const manageNetwork = inject<(id:string)=>void>("manageLocalNetwork");
 const network = reactive({ kind: 'direct' as 'direct' | 'proxy', name: '', proxyUrl: '', username: '', password: '', targetOrigin: '', target: tlsDraft(), proxy: tlsDraft() });
 const clearNetworkSecrets = () => { network.password = ''; network.target.clientKeyPem = ''; network.target.clientKeyPassphrase = ''; network.proxy.clientKeyPem = ''; network.proxy.clientKeyPassphrase = ''; };
 let epoch = 0;
@@ -79,6 +80,7 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
   if (!props.api || !props.canManageMaterials || !materialRef.value) return; const token = epoch, scope = props.scope, ref = { id: materialRef.value, policy: 'test-auto' as const }; savingMaterial.value = true; error.value = ''; materialFeedback.value = '';
   const value = networkValue ?? (purpose.value === 'authRef' ? JSON.stringify({ formatVersion: 1, kind: 'http-headers', headers: [{ name: headerName.value, value: materialValue.value }] }) : materialValue.value);
   materialValue.value = '';
+  const finish = scope.kind === 'local' ? props.beginLocalWrite?.(scope) : undefined;
   try {
     if (scope.kind === 'local') {
       if (importFile) { const result = await props.api.networkSecretImport({ locator: scope.locator, ref, locale: locale.value === 'en' ? 'en' : 'zh-CN' }); if (result.outcome !== 'saved') throw Error('SYNC_MATERIAL_INVALID'); }
@@ -98,7 +100,10 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
     }
     if (token === epoch) { materialFeedback.value = t(remove ? 'onlineMaterials.removed' : 'sync.materialSaved'); emit('materialSaved'); }
   } catch (cause) { if (token === epoch) error.value = readableReason(cause instanceof Error ? cause.message : 'SYNC_MATERIAL_INVALID', t, te, locale.value); }
-  finally { if (token === epoch) savingMaterial.value = false; }
+  finally {
+    finish?.();
+    if (token === epoch) savingMaterial.value = false;
+  }
 }
 </script>
 <template>
@@ -107,7 +112,7 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
       <h3>{{ source ? t('sync.editSource') : t('sync.newSource') }}</h3>
       <button type="button" data-testid="sync-source-cancel" :disabled="savingMaterial || savingSource" @click="emit('cancel')">{{ draft ? (locale === 'en' ? 'Discard source edits' : '放弃来源修改') : t('common.cancel') }}</button>
     </div>
-    <p class="sync-note">{{ t('sync.referencesOnly') }}</p>
+    <p class="sync-note">{{ t(scope.kind==='online' ? 'sync.onlineReferences' : 'sync.referencesOnly') }}</p>
     <p v-if="stale" class="sync-alert" role="alert">{{ locale === 'en' ? 'The source has changed. Compare your draft before discarding it and reopening the source.' : '来源已更新。请先核对草稿，放弃修改后重新打开来源。' }}</p>
     <p v-if="materialFeedback" role="status" class="sync-note">{{ materialFeedback }} · {{ locale === 'en' ? 'Source edits are separate. Discarding them will not undo the material change.' : '来源需单独保存。放弃来源修改不会撤销已保存的材料变更。' }}</p>
     <p v-if="source?.schedule.enabled" class="sync-reason">{{ locale === 'en' ? 'Saving this source pauses scheduled checks. Reauthorize the edited source to resume.' : '保存来源将暂停定时检查。修改后需重新授权才能恢复。' }}</p>
@@ -132,6 +137,8 @@ async function saveMaterial(importFile = false, networkValue?: string, remove = 
           <div class="sync-field-grid">
             <div class="sync-field-with-status">
               <label class="sync-field">{{ t('sync.networkRef') }}<input v-model="form.networkProfileRef" :placeholder="t('sync.direct')" /></label>
+              <button v-if="scope.kind==='local' && manageNetwork" data-testid="sync-project-network" type="button" class="ghost-button"
+                @click="manageNetwork(form.networkProfileRef?.trim() ?? '')">{{ t("workbench.projectNetwork") }}</button>
               <p v-if="form.networkProfileRef" class="sync-material-status"><span class="sync-pill" :class="statusTone(form.networkProfileRef, true)">{{ status(form.networkProfileRef, true) }}</span></p>
             </div>
             <template v-if="form.kind !== 'git-ssh'">

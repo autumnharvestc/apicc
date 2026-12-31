@@ -9,25 +9,46 @@ const props = defineProps<{
   items: readonly { key: string; label: string; checked?: boolean; disabled?: boolean; testId?: string; locale?: string; divider?: boolean; danger?: boolean }[];
   disabled?: boolean;
   hidden?: boolean;
+  placement?: "rail";
+  contextual?: boolean;
 }>();
 const emit = defineEmits<{ select: [key: string]; opened: [] }>();
 const trigger = ref<HTMLButtonElement>();
+let anchor: HTMLElement | undefined;
+let point: DOMRect | undefined;
+function showAt(origin: HTMLElement, x?: number, y?: number) {
+  if (!props.contextual) return;
+  anchor = origin;
+  point = x || y ? new DOMRect(x ?? 0, y ?? 0, 0, 0) : undefined;
+  void show();
+}
 const menu = ref<HTMLElement>();
 const open = ref(false);
 const position = ref({ top: "0px", left: "0px", maxHeight: "0px" });
 const buttons = () => Array.from(menu.value?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
 
 function placeMenu() {
-  if (!trigger.value || !menu.value) return;
-  const rect = trigger.value.getBoundingClientRect();
+  const origin = props.contextual ? anchor : trigger.value;
+  if (!origin || !menu.value) return;
+  if (props.contextual && !origin.isConnected) { close(false); return; }
+  const rect = point ?? origin.getBoundingClientRect();
   const width = menu.value.offsetWidth;
+  if (props.placement === "rail") {
+    const height = Math.min(menu.value.scrollHeight, window.innerHeight - 8);
+    position.value = {
+      top: Math.max(4, Math.min(window.innerHeight - 4, rect.bottom) - height) + "px",
+      left: Math.max(4, Math.min(rect.right + 9, window.innerWidth - width - 4)) + "px",
+      maxHeight: Math.max(0, window.innerHeight - 8) + "px",
+    };
+    return;
+  }
   const below = window.innerHeight - rect.bottom - 8;
   const above = rect.top - 8;
   const openUp = below < Math.min(menu.value.scrollHeight, 160) && above > below;
   const height = Math.max(0, openUp ? above : below);
   position.value = {
     top: `${openUp ? Math.max(4, rect.top - Math.min(menu.value.scrollHeight, height) - 4) : rect.bottom + 4}px`,
-    left: `${Math.max(4, Math.min(rect.right - width, window.innerWidth - width - 4))}px`,
+    left: `${Math.max(4, Math.min(props.contextual ? rect.left : rect.right - width, window.innerWidth - width - 4))}px`,
     maxHeight: `${height}px`,
   };
 }
@@ -45,7 +66,9 @@ async function show(last = false) {
 function close(restoreFocus = true) {
   if (!open.value) return;
   open.value = false;
-  if (restoreFocus) trigger.value?.focus({ preventScroll: true });
+  if (restoreFocus) (anchor ?? trigger.value)?.focus({ preventScroll: true });
+  anchor = undefined;
+  point = undefined;
 }
 
 function toggle() {
@@ -100,18 +123,18 @@ watch(open, (visible) => {
 });
 onBeforeUnmount(stopListening);
 watch(() => props.hidden, (hidden) => { if (hidden) close(false); }, { flush: "sync" });
-defineExpose({ close, hasFocus: () => open.value || trigger.value === document.activeElement });
+defineExpose({ showAt, close, hasFocus: () => open.value || trigger.value === document.activeElement });
 </script>
 
 <template>
   <button
-    ref="trigger"
+    v-if="!contextual" ref="trigger"
     v-bind="$attrs"
     type="button"
     class="menu-trigger"
     :data-testid="testId"
     :aria-label="label"
-    :title="label"
+    :title="placement ? undefined : label"
     aria-haspopup="menu"
     :aria-expanded="open"
     :disabled="disabled"

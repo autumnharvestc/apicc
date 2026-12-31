@@ -27,6 +27,9 @@ const hasDraft = () => configDirty.value || key.value.length > 0;
 function leave() { return !props.ai.savingConfig && (!hasDraft() || window.confirm(t('aiDraft.confirmDiscard'))); }
 const audienceDirty = computed(() => { const old = props.ai.settings?.connections.find(c => c.id === selected.value); return old && (draft.value.baseUrl !== old.baseUrl || JSON.stringify(draft.value.auth) !== JSON.stringify(old.auth)); });
 watch(audienceDirty, dirty => { props.ai.pendingConnectionAudienceId = dirty ? selected.value : null; }, { immediate: true });
+watch(() => JSON.stringify([draft.value.id, draft.value.baseUrl.replace(/\/+$/, ""), draft.value.auth]), () => {
+  key.value = "";
+}, { flush: "sync" });
 onBeforeUnmount(() => {
   props.ai.pendingConnectionAudienceId = null;
   props.ai.beginCatalogImport();
@@ -64,12 +67,14 @@ function closeCatalog() {
   confirmConflicts.value = false;
 }
 function newConnection() {
-  if (!leave()) return;
+  if (!leave()) return false;
   editing.value = true;
   resetNew();
   cleanFeedback();
+  return true;
 }
-function backToList() { if (leave()) discard(); }
+function backToList() { if (leave()) cancel(); }
+function cancel() { discard(); emit("cancel"); }
 function list() { editing.value = false; closeCatalog(); }
 function fromTemplate() {
   const template = props.ai.catalog?.catalog.find(value => value.id === templateId.value);
@@ -107,7 +112,7 @@ async function importFile(event: Event) {
     if (generation === props.ai.catalogImportGeneration) { props.ai.settingsFailure(error); if (props.ai.settingsIssue) props.ai.settingsIssue.file = file.name; }
   }
 }
-const emit = defineEmits<{ models: [connectionId: string]; remove: [connectionId: string] }>();
+const emit = defineEmits<{ models: [connectionId: string, creating?: boolean]; remove: [connectionId: string]; cancel: [] }>();
 const presets = computed(() => props.ai.catalog?.catalog ?? []);
 const selectedPreset = ref("");
 const retrySetup = ref(false);
@@ -158,8 +163,12 @@ const suggested = ref<unknown>();
 function fillTemplate(template: AiProviderTemplate) {
   const { credentialRef: _ref, ...connection } = createAiConnectionFromTemplate(template, { id: draft.value.id, name: template.name });
   draft.value = connection;
+  setProtocol(template.defaultProtocol);
   selectedPreset.value = template.id;
   headerRows.value = Object.entries(connection.headers).map(([name, value]) => ({ name, value }));
+}
+function setProtocol(protocol: typeof draft.value.protocols[number]) {
+  draft.value.protocols = [protocol, ...draft.value.protocols.filter(p => p !== protocol)];
 }
 function invalid(field: NonNullable<typeof validation.value>) {
   validation.value = field;
@@ -206,7 +215,7 @@ async function save() {
   draft.value = JSON.parse(JSON.stringify(safe));
   headerRows.value = Object.entries(safe.headers).map(([name, value]) => ({ name, value }));
   if (!creating || key.value !== secret || mode.value !== storage) return;
-  if (!authRequired.value) { editing.value = false; emit("models", id); return; }
+  if (!authRequired.value) { editing.value = false; emit("models", id, true); return; }
   retrySetup.value = true;
   if (secret) await bind();
 }
@@ -224,11 +233,16 @@ async function bind() {
   if (retrySetup.value && !configDirty.value) {
     retrySetup.value = false;
     editing.value = false;
-    emit("models", id);
+    emit("models", id, true);
   }
 }
 const blockedId = computed(() => hasDraft() ? selected.value : undefined);
-defineExpose({ hasDraft, discard, open, blockedId, list });
+async function saveDrafts() {
+  if (configDirty.value) await save();
+  if (key.value && !configDirty.value && !props.ai.settingsIssue) await bind();
+  return !hasDraft() && !props.ai.settingsIssue;
+}
+defineExpose({ hasDraft, discard, open, blockedId, list, newConnection, saveDrafts });
 function discard() {
   if (props.ai.savingConfig) return;
   if (selected.value) load(selected.value);
@@ -265,11 +279,11 @@ watch(() => props.ai.settings, settings => {
           <tbody>
             <tr v-for="c in matches" :key="c.id">
               <td>
-                <button type="button" class="ai-provider-name" :title="c.name" @click="open(c.id)">{{ c.name }}</button>
+                <button type="button" class="ai-provider-name" :title="c.name" @click="emit('models', c.id)">{{ c.name }}</button>
                 <span class="ai-sub ai-mono" :title="c.baseUrl">{{ c.baseUrl }}</span>
               </td>
               <td><span class="ai-capsule" :class="c.auth.kind === 'none' ? 'is-muted' : credentialClass(c.credentialState)">{{ c.auth.kind === 'none' ? authLabel('none') : t('aiSettings.credential.' + c.credentialState) }}</span></td>
-              <td><button type="button" class="ai-btn-ghost" :data-testid="'ai-provider-models-' + c.id" @click="emit('models', c.id)">
+              <td><button type="button" class="ai-btn-ghost" :data-testid="'ai-provider-models-' + c.id" @click="emit('models', c.id, !modelCount(c.id))">
                 {{ modelCount(c.id) ? t('aiSetup.seeModels', {count: modelCount(c.id)}) : t('aiSetup.addModel') }}
               </button></td>
               <td class="ai-col-action">
@@ -328,6 +342,7 @@ watch(() => props.ai.settings, settings => {
       <fieldset class="ai-fieldset">
         <legend>{{ t('aiSettings.auth') }}</legend>
         <div class="ai-grid">
+          <label>{{ t('aiLibrary.protocol') }}<select :value="draft.protocols[0]" data-testid="connection-default-protocol" @change="setProtocol(($event.target as HTMLSelectElement).value as typeof draft.protocols[number])"><option v-for="p in AiProtocolSchema.options" :key="p" :value="p">{{ t('aiOptions.protocol.' + p) }}</option></select></label>
           <label>{{ t('aiSettings.auth') }}<select :value="draft.auth.kind" data-testid="connection-auth" @change="auth"><option value="bearer">Bearer</option><option value="api-key">API Key</option><option value="none">{{ t('aiSettings.noAuthentication') }}</option></select></label>
           <label v-if="draft.auth.kind === 'api-key'">{{ t('aiSettings.authHeader') }}<input v-model="draft.auth.header" data-testid="connection-auth-header"></label>
         </div>
@@ -355,10 +370,10 @@ watch(() => props.ai.settings, settings => {
         <span v-if="configDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
         <span class="ai-head-spacer"></span>
         <button v-if="updateTemplate" type="button" class="ai-btn-accent" data-testid="connection-template-update" @click="adoptTemplate">{{ t('aiSettings.templateUpdate') }}</button>
-        <button type="button" data-testid="connection-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
+        <button type="button" data-testid="connection-cancel" :disabled="ai.savingConfig" @click="cancel">{{ t('common.cancel') }}</button>
         <button type="button" class="ai-btn-primary" data-testid="connection-save"
           :disabled="ai.savingConfig || (!selected && authRequired && !!key && keyBlocked) || (!!selected && !configDirty)" @click="save">
-          {{ !selected && (!authRequired || key) ? t('aiSetup.saveContinue') : t('aiSettings.saveConnection') }}
+          {{ !selected && (!authRequired || key) ? t('aiLibrary.saveAndAdd') : t('aiSettings.saveConnection') }}
         </button>
       </div>
     </div>

@@ -511,7 +511,46 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
-  it("R7 项目工具随目录布局迁移，A 到 B 时同步面板关闭并清旧作用域", async () => {
+  it("计划库范围位于本地版本历史，切换不写入项目", async () => {
+    const wrapper = await mountApp(document.body);
+    try {
+      await openLocalDir(wrapper);
+      await openProjectTool(wrapper, "project-revisions-entry");
+      await vi.waitFor(() => expect(expectBody("plan-revisions-entry").attributes("disabled")).toBeUndefined());
+      await expectBody("plan-revisions-entry").trigger("click");
+      await vi.waitFor(() => expect(expectBody("plan-revisions-entry").attributes("aria-pressed")).toBe("true"));
+      await expectBody("project-revisions-scope").trigger("click");
+      await vi.waitFor(() => expect(expectBody("project-revisions-scope").attributes("aria-pressed")).toBe("true"));
+    } finally { wrapper.unmount(); }
+  });
+
+  it("keeps a hidden local source draft with its own project across Home and restores the selected edit", async () => {
+    const wrapper=await mountApp(document.body);
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    const tabs=wrapper.getComponent(ProjectTabs).props("tabs");
+    const tabId=tabs.activeTabId!;
+    await openProjectTool(wrapper,"sync-entry");
+    await wrapper.get("#sync-sources .sync-card-actions button").trigger("click");
+    const input=wrapper.get('[data-testid="sync-project-network"]').element.parentElement!.querySelector("input")!;
+    input.value="private-link";
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    await flushPromises();
+    await wrapper.get(".sync-workbench").trigger("keydown",{key:"Escape"});
+    await wrapper.get('[data-testid="topbar-home"]').trigger("click");
+    await flushPromises();
+    expect(tabs.projectHasDrafts(tabId)).toBe(true);
+    await tabs.activateTab(tabId);
+    await flushPromises();
+    await wrapper.get('[data-testid="nav-dirty"]').trigger("click");
+    await flushPromises();
+    await vi.waitFor(()=>expect(expectBody("nav-drafts").text()).toContain("规范同步"));
+    await expectBody("nav-drafts").findAll("button.name").find(item=>item.text().includes("规范同步"))!.trigger("click");
+    await flushPromises();
+    await vi.waitFor(()=>expect(wrapper.get('[data-testid="sync-project-network"]').element.parentElement!.querySelector("input")!.value).toBe("private-link"));
+  });
+
+  it("R7 项目工具固定侧栏，A 到 B 时同步面板关闭并清旧作用域", async () => {
     const wrapper = await mountApp(document.body);
     await openLocalDir(wrapper);
     const root = await failingApi.treeGet();
@@ -524,7 +563,13 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     try {
       await workspace.refresh();
       const tools = () => wrapper.get('[data-testid="project-tools"]');
-      expect(wrapper.get('[data-testid="sidebar-api"]').find('[data-testid="project-tools"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="module-rail"]').find('[data-testid="project-tools"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="sidebar-api"]').get('[data-testid="directory-assets"]').text()).toBe('模型与组件');
+      await tools().trigger("click");
+      expect(Array.from(document.querySelectorAll('[data-menu-owner="project-tools"] button'), el => el.getAttribute("data-testid"))).toEqual([
+        "project-assets-entry", "project-mock-entry", "project-network-entry", "sync-entry", "project-revisions-entry", "project-proposals-entry",
+      ]);
+      await expectBody("project-mock-entry").trigger("keydown", {key:"Escape"});
       await openProjectTool(wrapper, "sync-entry");
       expect(wrapper.find('[data-testid="sync-panel"]').exists()).toBe(true);
       await tabs.openProjectTab({ kind: "local", dir: workspace.root }, { locator: second.locator, name: second.label });
@@ -579,6 +624,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(wrapper.find('[data-testid="request-editor"]').exists()).toBe(false);
       await openProjectTool(wrapper, "project-assets-entry");
       await vi.waitFor(() => expect(expectBody("project-tool-title").text()).toContain("示例项目"));
+      expect(document.activeElement?.closest('[role="dialog"]')).toBe(expectBody("project-tool-title").element.closest('[role="dialog"]'));
       expect(expectBody("assets-panel").element.tagName).toBe("SECTION");
       expect(expectBody(`asset-model-select-${model.id}`).text()).toBe("工具模型");
       await expectBody(`asset-component-select-parameter-${component.id}`).trigger("click");
@@ -752,9 +798,9 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
           if (restoring) expect(expectBody(field).element).toHaveProperty("value", input);
         });
       } else {
-        await wrapper.get('[data-testid="settings-toggle"]').trigger("click");
-        await expectBody("settings-network").trigger("click"); await flushPromises();
+        await openProjectTool(wrapper, "project-network-entry");
         await vi.waitFor(() => expect(expectBody("network-discard").attributes("disabled")).toBeUndefined());
+        if(!restoring) await expectBody("network-new").trigger("click");
       }
     };
     const close = async () => {
@@ -821,6 +867,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await new DOMWrapper(expectBody("local-project-tool").element.closest('[role="dialog"]')!).find(".ant-modal-close").trigger("click");
       await flushPromises();
       expect(wrapper.getComponent(MockPanel).props("active")).toBe(false);
+      expect(wrapper.get('[data-testid="status-mock"]').text()).toContain("Mock");
       const before = get.mock.calls.length;
       vi.useFakeTimers();
       await vi.advanceTimersByTimeAsync(4_500);
@@ -845,6 +892,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await expectBody("dialog-cancel").trigger("click");
 
       await tabs.openProjectTab({ kind: "local", dir: workspace.root }, { locator: second.locator, name: second.label });
+      expect(wrapper.find('[data-testid="status-mock"]').exists()).toBe(false);
       await openProjectTool(wrapper, "project-mock-entry");
       expect(get).toHaveBeenLastCalledWith(second.locator);
       expect((expectBody("mock-config").element as HTMLTextAreaElement).value).not.toContain("keep-A-draft");
@@ -854,13 +902,21 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await tabs.activateTab(originalTab.tabId);
       await flushPromises();
       expect(wrapper.findComponent(MockPanel).exists()).toBe(false);
-      await openProjectTool(wrapper, "project-mock-entry");
+      await wrapper.get('[data-testid="status-mock"]').trigger('click');
+      await flushPromises();
       expect(get).toHaveBeenLastCalledWith(project.locator);
       expect(expectBody("mock-status").attributes("data-status")).toBe("running");
       expect((expectBody("mock-config").element as HTMLTextAreaElement).value).toBe(draftText);
       await expectBody("mock-new-free-request").trigger("click");
       await vi.waitFor(() => expect(wrapper.getComponent(RequestEditor).props("requestTab")?.source.kind).toBe("free"));
       expect(wrapper.getComponent(RequestEditor).props("requestTab")?.project).toEqual(project.locator);
+      await vi.waitFor(()=>expect(wrapper.find('[data-testid="request-more"]').exists()).toBe(true));
+      await wrapper.get('[data-testid="request-more"]').trigger("click");
+      await expectBody("debug-project-mock").trigger("click");
+      await flushPromises();
+      await expectBody("mock-stop").trigger("click");
+      await vi.waitFor(() => expect(wrapper.find('[data-testid="status-mock"]').exists()).toBe(false));
+      expect(stop).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
       get.mockRestore();
@@ -1099,8 +1155,6 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     try {
       const wrapper = await mountApp();
       await gotoServerWorkspaces(wrapper);
-      await wrapper.get('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
       await wrapper.get('[data-testid="project-card-300"]').trigger("click");
       const tabs = wrapper.getComponent(ProjectTabs).props("tabs") as ReturnType<typeof createTabsStore>;
       await vi.waitFor(() => expect(tabs.activeTab).toMatchObject({ projectId: "300" }));
@@ -1114,6 +1168,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(expectBody("online-user").text()).toContain("示例用户"));
       const online = wrapper.getComponent(OnlineLoginDialog).props("online");
       expect(online.activeBaseUrl).toBe(ONLINE_SERVER);
+      expect(document.querySelectorAll('[data-testid="online-close"]')).toHaveLength(1);
       await expectBody("online-close").trigger("click");
       await flushPromises();
 
@@ -1450,14 +1505,14 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await flushPromises();
         expect(online.sessions["11"]?.projects).toEqual([]);
         expect(online.sessions["11"]?.recovery).toMatchObject([{previous:{id:"33",groupId:"22"},reason:"access"}]);
-        expect(failingApi.onlineTreeView).not.toHaveBeenCalledWith("22", true);
+        expect(vi.mocked(failingApi.onlineTreeView).mock.calls.some(([id]) => id === "22")).toBe(false);
         expect(tabs.tabs.some(tab => tab.projectName === asset.name)).toBe(true);
         return;
       }
       if (entry === "page") await alert.get('[data-testid="return-to-project-list"]').trigger("click");
       else await wrapper.get('[data-testid="topbar-home"]').trigger("click");
       await flushPromises();
-      expect(failingApi.onlineTreeView).toHaveBeenCalledWith("11", true);
+      expect(failingApi.onlineTreeView).toHaveBeenCalledWith("11", true, {baseUrl:"http://127.0.0.1:8080",userId:"7"});
       expect(wrapper.findComponent(HomeView).exists()).toBe(true);
       expect(wrapper.get('[data-testid="home-ws-projects-11"]').text()).toContain("仍可访问的项目");
       expect(tabs.tabs.some(tab => tab.projectName === asset.name)).toBe(true);
@@ -2306,7 +2361,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(inspect).toHaveBeenLastCalledWith(expect.objectContaining({ operation: "capture", input: expect.objectContaining({
         selection: expect.objectContaining({ business: expect.objectContaining({ purpose: "case-suggestion" }) }),
       }) }));
-      await expectBody("ai-config-close").trigger("click");
+      await expectBody("settings-close").trigger("click");
       await flushPromises();
       expect(document.activeElement).toBe(title.element);
 
@@ -2321,7 +2376,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(bodyFind("ai-config-body")).toBeNull();
       await expectBody("ai-open-case-settings").trigger("click");
       await vi.waitFor(() => expect(bodyFind("ai-settings-for-suggestion")).not.toBeNull());
-      await expectBody("ai-config-close").trigger("click");
+      await expectBody("settings-close").trigger("click");
       await flushPromises();
       expect(document.activeElement).toBe(more.element);
 
@@ -2333,7 +2388,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       expect(bodyFind("ai-config-body")).toBeNull();
       await expectBody("ai-open-case-settings").trigger("click");
       await vi.waitFor(() => expect(bodyFind("ai-settings-for-suggestion")).not.toBeNull());
-      await expectBody("ai-config-close").trigger("click");
+      await expectBody("settings-close").trigger("click");
       await flushPromises();
       expect(document.activeElement).toBe(designTrigger.element);
       expect(inspect).toHaveBeenCalledTimes(3);
@@ -2342,7 +2397,7 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await expectBody("settings-ai").trigger("click");
       await vi.waitFor(() => expect(bodyFind("ai-config-body")).not.toBeNull());
       expect(bodyFind("ai-settings-for-suggestion")).toBeNull();
-      await expectBody("ai-config-close").trigger("click");
+      await expectBody("settings-close").trigger("click");
       await flushPromises();
       expect(document.activeElement).toBe(wrapper.get('[data-testid="settings-toggle"]').element);
     } finally {
@@ -4121,13 +4176,13 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(wrapper.get('[data-testid="project-tab-0"]').attributes("aria-selected")).toBe("true"));
       expect((wrapper.get('[data-testid="tree-search"]').element as HTMLInputElement).value).toBe("示例集合");
       expect(wrapper.get('[data-testid="tree-container-row"]').classes()).toContain("selected");
-      await wrapper.get('[data-testid="project-tab-1"]').trigger("click");
-      await vi.waitFor(() => expect(wrapper.get('[data-testid="directory-project-more"]').attributes("aria-label")).toContain(other.label));
-      const openProjectMenu = () => wrapper.get('[data-testid="directory-project-more"]').trigger("click");
+      expect(wrapper.find('[data-testid="directory-project-more"]').exists()).toBe(false);
+      const openProjectMenu = () => wrapper.get('[data-testid="project-tab-1"]').trigger("contextmenu");
+      expect(wrapper.get('[data-testid="project-tab-0"]').attributes("aria-selected")).toBe("true");
       const refresh = vi.spyOn(workspace, "refresh").mockRejectedValue(new Error("injected directory refresh"));
       try {
         await openProjectMenu();
-        await expectBody("directory-project-rename").trigger("click");
+        await expectBody("tab-project-rename").trigger("click");
         await expectBody("dialog-input").setValue("Directory project renamed");
         const rename = vi.spyOn(failingApi, "nodeRename");
         try {
@@ -4139,11 +4194,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
         await vi.waitFor(() => expect(wrapper.get('[data-testid="project-tab-1"]').text()).toContain("Directory project renamed"));
         await vi.waitFor(() => expect(wrapper.get('[data-testid="app-error"]').text()).toContain("项目更改已保存"));
         await openProjectMenu();
-        await expectBody("directory-project-delete").trigger("click");
+        await expectBody("tab-project-delete").trigger("click");
         await expectBody("dialog-cancel").trigger("click");
         expect(wrapper.find('[data-testid="project-tab-1"]').exists()).toBe(true);
         await openProjectMenu();
-        await expectBody("directory-project-delete").trigger("click");
+        await expectBody("tab-project-delete").trigger("click");
+        await vi.waitFor(() => expect(expectBody("dialog-confirm").attributes("disabled"),document.querySelector(".ant-modal-body")?.textContent ?? "").toBeUndefined());
         const remove = vi.spyOn(failingApi, "nodeDelete");
         try {
           await expectBody("dialog-confirm").trigger("click");
@@ -5196,8 +5252,6 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
 
       await wrapper.get('[data-testid="topbar-home"]').trigger("click");
       await gotoServerWorkspaces(wrapper);
-      await wrapper.find('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
 
       expect(wrapper.find('[data-testid="home-view"]').exists()).toBe(true);
       expect(debug.selectedEnvName).toBe("fix1-dev");
@@ -5870,22 +5924,27 @@ describe("App 在线模式装配（M3-B 任务 2）", () => {
       await wrapper.find('[data-testid="home-manage-connections"]').trigger("click");
       await flushPromises();
       await wrapper.find('[data-testid="connections-add"]').trigger("click");
-      await wrapper.find('[data-testid="connections-url"]').setValue("http://127.0.0.1:8080");
-      await wrapper.find('[data-testid="connections-name"]').setValue("团队服务器");
-      await wrapper.find('[data-testid="connections-save"]').trigger("click");
+      await expectBody("connections-url").setValue("http://127.0.0.1:8080");
+      await expectBody("connections-name").setValue("团队服务器");
+      await expectBody("connections-save").trigger("click");
       await flushPromises();
       // 行内「登录」：激活档案 + 打开登录对话框（a-modal 传送门渲染于 body）
       await wrapper.find('[data-testid="connection-login"]').trigger("click");
       await flushPromises();
       expect(bodyFind("online-body")).not.toBeNull();
-      // 登录（memory 替身接受任意登录）→ 对话框切已登录区，连接行同步登录身份
+      // 登录回到原目标。已登录的连接卡片可独立打开账号管理。
       await expectBody("online-username").setValue("alice");
       await expectBody("online-password").setValue("password8");
       await expectBody("online-login-submit").trigger("click");
-      await flushPromises();
-      expect(expectBody("online-user").text()).toContain("示例用户");
+      await vi.waitFor(()=>expect(wrapper.find('[data-testid=home-ws-projects-ws-online-1]').exists()).toBe(true));
+      expect(wrapper.get('[data-testid=home-server-account]').text()).toContain("示例用户");
+      await wrapper.get('[data-testid=home-manage-connections]').trigger("click");
       expect(wrapper.get('[data-testid="connection-logged-in"]').text()).toContain("示例用户");
+      await wrapper.get('[data-testid=connection-login]').trigger("click");
+      await vi.waitFor(()=>expect(expectBody("online-user").text()).toContain("示例用户"));
       await expectBody("online-logout").trigger("click");
+      await vi.waitFor(()=>expect(expectBody("connection-impact").text()).toContain("团队服务器"));
+      await expectBody("connection-impact-confirm").trigger("click");
       await flushPromises();
       expect(bodyFind("online-login-form")).not.toBeNull();
       expect(wrapper.find('[data-testid="connection-logged-in"]').exists()).toBe(false);
@@ -5924,13 +5983,15 @@ describe("App 在线模式装配（M3-B 任务 2）", () => {
       expect(wrapper.find('[data-testid="app-error"]').exists()).toBe(false);
       await wrapper.get('[data-testid="project-tab-0"]').trigger("click");
       await flushPromises();
-      expect(tabs.error).toBe("online-workspace-session-missing");
+      // A retry of an unbound offline tab must not guess a server or attach to the current account.
+      expect(tabs.error).toBe("online-tab-server-unknown");
       expect(tabs.activeTabId).toBeNull();
       expect(tabs.tabs).toHaveLength(1);
-      expect(wrapper.get('[data-testid="app-error"]').text()).toContain("项目签已标记离线");
+      expect(tabs.offlineTabIds).toEqual([tabs.tabs[0]!.tabId]);
+      expect(wrapper.get('[data-testid="app-error"]').text()).toContain("请在主页选择正确的服务器");
       locale.setLocale("en"); await flushPromises();
-      expect(wrapper.get('[data-testid="app-error"]').text()).toContain("The project tab is offline");
-      expect(wrapper.get('[data-testid="app-error"]').text()).not.toContain("online-workspace-session-missing");
+      expect(wrapper.get('[data-testid="app-error"]').text()).toContain("Select the correct server on Home");
+      expect(wrapper.get('[data-testid="app-error"]').text()).not.toContain("online-tab-server-unknown");
     } finally { locale.setLocale("zh-CN"); }
   });
 
@@ -5987,8 +6048,7 @@ describe("App 在线模式装配（M3-B 任务 2）", () => {
       await online.refreshWorkspaces();
       const first = online.workspaces[0]!;
       await wrapper.get(`[data-testid="home-side-server-${server}"]`).trigger("click");
-      await wrapper.get(`[data-testid="home-ws-${first.id}"]`).trigger("click");
-      await flushPromises();
+      await vi.waitFor(()=>expect(wrapper.find(`[data-testid="home-ws-projects-${first.id}"]`).exists()).toBe(true));
       const project = online.projects[0]!;
       await wrapper.get(`[data-testid="project-card-${project.id}"]`).trigger("click");
       await flushPromises();
@@ -6042,12 +6102,13 @@ describe("App 在线模式装配（M3-B 任务 2）", () => {
       online.loggedIn = false;
       online.user = null;
       await flushPromises();
-      expect(wrapper.get('[data-testid="retained-online-workspace"]').text()).toContain(first.name);
+      expect(wrapper.get('[data-testid="retained-online-workspace"]').text()).not.toContain(first.name);
+      expect(wrapper.get('[data-testid="retained-online-workspace"]').text()).toContain("受保护的工作区");
       expect(wrapper.get('[data-testid="home-server-login"]').text().replace(/\s/g, "")).toBe("登录");
       await openAction("online-exit");
       await expectBody("dialog-confirm").trigger("click");
       await flushPromises();
-      expect(workspaceClose).toHaveBeenCalledExactlyOnceWith({ workspaceId: first.id });
+      expect(workspaceClose).toHaveBeenCalledExactlyOnceWith({ workspaceId: first.id,baseUrl:server,userId:"u-online-1" });
       expect(tabs.tabs).toHaveLength(0);
       expect(online.sessions[first.id]).toBeUndefined();
       expect(online.sessions["another-workspace"]).toBeDefined();
@@ -6197,79 +6258,114 @@ async function mountAppKeepingStorage() {
 }
 
 describe("App 启动按签恢复（计划 C 任务 5：签表驱动）", () => {
-  it("R7 在线项目签只在保存的连接恢复，另一服务器同编号项目需单独打开", async () => {
-    const serverA = "http://127.0.0.1:8080";
-    const serverB = "http://127.0.0.1:8081";
-    const workspaceId = "ws-online-1";
-    const selector = '[data-testid="project-card-300"]';
-    const persistServers = (active: string) => localStorage.setItem("apicc.onlineServers", JSON.stringify({
-      active, servers: [{ baseUrl: `${serverA}/`, name: "服务器 A" }, { baseUrl: serverB, name: "服务器 B" }],
-    }));
-    const open = vi.spyOn(failingApi, "onlineWorkspaceOpen");
-    const login = async (baseUrl: string) => failingApi.onlineLogin({ baseUrl, username: "alice", password: "password8" });
+  it("同号项目直切、重开当前签、退出只处理对应服务和草稿", async () => {
+    const serverA="http://127.0.0.1:8080",serverB="http://127.0.0.1:8081";
+    const wrapper = await mountApp(document.body);
+    const tabs = wrapper.getComponent(ProjectTabs).props("tabs");
+    const online = wrapper.getComponent(OnlineLoginDialog).props("online");
+    const ws="ws-online-1";
+    async function enter(url:string) {
+      expect(online.addProfile(url,url)).toBe(true);
+      expect(online.activeBaseUrl).toBe(url);
+      await online.login("alice","password8");
+      expect(online.loggedIn,online.error??"login").toBe(true);
+      await online.refreshWorkspaces();
+      await online.openWorkspace(online.workspaces[0]!);
+      expect(online.sessions[ws]?.baseUrl,online.error??"workspace").toBe(url);
+      await tabs.openProjectTab({kind:"online",workspaceId:ws,name:online.activeWorkspace!.name},{id:"300",name:"同名项目"});
+      await flushPromises();
+    }
     try {
-      await login(`${serverA}/`);
-      persistServers(`${serverA}/`);
-      const first = await mountApp();
-      await first.get(`[data-testid="home-side-server-${serverA}/"]`).trigger("click");
-      await first.get(`[data-testid="home-ws-${workspaceId}"]`).trigger("click");
+      await enter(serverA);
+      await wrapper.get('[data-testid=rail-envs]').trigger("click");
       await flushPromises();
-      await first.get(selector).trigger("click");
+      tabs.activateHome();
+      await enter(serverB);
+      const path="300/collections/c/apis/a/api.yaml";
+      const session = online.sessions[ws]!;
+      session.buffers[path]={path,kind:"api",api:{} as never,raw:"",problems:[],version:1,snapshot:"",loading:false};
+      expect(tabs.projectHasDrafts(tabs.tabs[1]!.tabId)).toBe(true);
+      await tabs.activateTab(tabs.tabs[0]!.tabId);
       await flushPromises();
-      const savedA = JSON.parse(localStorage.getItem("apicc.projectTabs")!);
-      expect(savedA.tabs[0].workspaceRef.baseUrl).toBe(serverA);
-      expect(savedA.activeIndex).toBe(0);
-      first.unmount();
-
-      open.mockClear();
-      await login(serverB);
-      persistServers(serverB);
-      const second = await mountAppKeepingStorage();
-      expect(open).not.toHaveBeenCalled();
-      expect(second.get('[data-testid="project-tab-0"]').attributes("data-offline")).toBe("true");
-      await second.get(`[data-testid="home-side-server-${serverB}"]`).trigger("click");
-      await second.get(`[data-testid="home-ws-${workspaceId}"]`).trigger("click");
-      await flushPromises();
-      await second.get('[data-testid="project-tab-0"]').trigger("click");
-      expect(second.get('[data-testid="topbar-home"]').attributes("aria-selected")).toBe("true");
-      await second.get(selector).trigger("click");
-      await flushPromises();
-      const tabs = second.getComponent(ProjectTabs).props("tabs") as ReturnType<typeof createTabsStore>;
-      expect(tabs.tabs.map((tab) => tab.workspaceRef)).toMatchObject([{ baseUrl: serverA }, { baseUrl: serverB }]);
-      expect(tabs.activeTab?.workspaceRef).toMatchObject({ baseUrl: serverB });
-      const online = second.getComponent(OnlineLoginDialog).props("online");
-      const path = "300/collections/c/apis/a/api.yaml";
-      const session = online.sessions[workspaceId]!;
-      session.buffers[path] = { path, kind: "api", api: {} as never, raw: "", problems: [], version: 1, snapshot: "", loading: false };
+      expect(online.activeBaseUrl).toBe(serverA);
       expect(tabs.projectHasDrafts(tabs.tabs[0]!.tabId)).toBe(false);
       expect(tabs.projectHasDrafts(tabs.tabs[1]!.tabId)).toBe(true);
-      await second.get('[data-testid="topbar-home"]').trigger("click");
-      await second.get(`[data-testid="home-side-server-${serverB}"]`).trigger("click");
-      await flushPromises();
-      await second.get('[data-testid="workspace-actions"]').trigger("click");
-      await expectBody("online-exit").trigger("click");
-      await flushPromises();
-      expect(expectBody("online-exit-draft").text()).toContain("草稿");
-      expect(bodyFind("online-exit-tab-1")).toBeNull();
-      await expectBody("dialog-cancel").trigger("click");
-      second.unmount();
-
-      await login(`${serverA}/`);
-      persistServers(`${serverA}/`);
-      const third = await mountAppKeepingStorage();
-      await third.get('[data-testid="project-tab-0"]').trigger("click");
-      await flushPromises();
-      expect(third.getComponent(ProjectTabs).props("tabs").activeTab?.workspaceRef).toMatchObject({ baseUrl: serverA });
-      expect(third.get('[data-testid="project-tab-1"]').attributes("data-offline")).toBe("true");
+      expect(online.sessions[ws]!.buffers[path]).toBeUndefined();
+      await tabs.activateTab(tabs.tabs[1]!.tabId);
+      expect(online.sessions[ws]!.buffers[path]).toBeTruthy();
+      await tabs.activateTab(tabs.tabs[0]!.tabId);
+      wrapper.unmount();
+      localStorage.setItem("apicc.onlineServers",JSON.stringify({active:serverB,servers:[{baseUrl:serverA,name:"A"},{baseUrl:serverB,name:"B"}]}));
+      const resume = vi.spyOn(failingApi,"onlineResume");
+      const next = await mountAppKeepingStorage();
+      try {
+        expect(next.getComponent(ProjectTabs).props("tabs").activeTab?.workspaceRef).toMatchObject({baseUrl:serverA});
+        expect(resume.mock.calls.map(([row])=>row.baseUrl)).toEqual([serverA]);
+        await next.get('[data-testid=project-tab-1]').trigger("click");
+        await vi.waitFor(()=>expect(next.getComponent(ProjectTabs).props("tabs").activeTab?.workspaceRef).toMatchObject({baseUrl:serverB}));
+      } finally {resume.mockRestore();next.unmount();}
     } finally {
-      open.mockRestore();
+      if (wrapper.exists() && wrapper.element?.isConnected) wrapper.unmount();
       localStorage.removeItem("apicc.projectTabs");
       localStorage.removeItem("apicc.onlineServers");
-      await failingApi.onlineLogout();
+      for(const baseUrl of [serverA,serverB]) await failingApi.onlineConnection({action:"remove",baseUrl});
     }
   });
 
-  it("R7 旧在线签仍可从唯一连接恢复，多个连接时从主页显式绑定", async () => {
+  it("认证边界按服务器列影响，取消、脏稿与在途不清除连接",async()=>{
+    const wrapper=await mountApp(document.body);
+    const online=wrapper.getComponent(OnlineLoginDialog).props("online");
+    const tabs=wrapper.getComponent(ProjectTabs).props("tabs");
+    const url="https://guard.example.test";
+    try {
+      online.addProfile(url,"Guard");
+      await online.login("alice","password8");await online.refreshWorkspaces();
+      const ws=online.workspaces[0]!;
+      await online.openWorkspace(ws);
+      await tabs.openProjectTab({kind:"online",workspaceId:ws.id,name:ws.name},{id:"300",name:"Guard target"});
+      await flushPromises();
+      const guard=wrapper.getComponent(OnlineLoginDialog).props("beforeLogout")!;
+      const session=online.sessions[ws.id]!;
+      const path="300/file";
+      session.buffers[path]={path,kind:"api",api:{} as never,raw:"",problems:[],version:1,snapshot:"",loading:false};
+      const pending=guard();
+      await flushPromises();
+      expect(expectBody("connection-impact").text()).toContain(tabs.tabs[0]!.projectName);
+      expect(expectBody("connection-impact-confirm").attributes("disabled")).toBeDefined();
+      await expectBody("connection-impact-cancel").trigger("click");
+      expect(await pending).toBe(false);
+      expect(online.loggedIn).toBe(true);
+      expect(tabs.tabs).toHaveLength(1);
+      expect(online.activeBaseUrl).toBe(url);
+      const id=online.user!.id;
+      tabs.activateHome();
+      await flushPromises();
+      online.expireSession({baseUrl:url,userId:id});
+      online.dialogOpen=false;
+      await flushPromises();
+      expect(wrapper.get('[data-testid="project-tab-0"]').text()).not.toContain("Guard target");
+      expect(wrapper.get('[data-testid="project-tab-0"]').attributes("title")).not.toContain(ws.name);
+      await tabs.closeTab(tabs.tabs[0]!.tabId);
+      expect(tabs.tabs).toHaveLength(1);
+      online.chooseServer(url);
+      expect(online.user).toBeNull();
+      expect(online.sessionLocked).toBe(true);
+      const next=guard();await flushPromises();
+      expect(expectBody("connection-impact").text()).not.toContain("Guard target");
+      expect(expectBody("connection-impact-confirm").attributes("disabled")).toBeDefined();
+      await expectBody("discard-locked-drafts").setValue(true);
+      await expectBody("connection-impact-confirm").trigger("click");
+      expect(await next).toBe(true);
+      expect(tabs.tabs).toHaveLength(0);
+      const logout=vi.spyOn(failingApi,"onlineLogout");
+      try {
+        await online.logout();
+        expect(logout).toHaveBeenCalledExactlyOnceWith({baseUrl:url,userId:id});
+      } finally { logout.mockRestore(); }
+    } finally {wrapper.unmount();await failingApi.onlineLogout();}
+  });
+
+  it("R7 旧在线签缺少身份时统一从主页显式绑定", async () => {
     const server = "http://127.0.0.1:8080";
     const legacy = { tabs: [{ workspaceRef: { kind: "online", workspaceId: "ws-online-1", name: "旧工作区" }, projectId: "300", projectName: "旧项目" }], activeIndex: 0 };
     await failingApi.onlineLogin({ baseUrl: server, username: "alice", password: "password8" });
@@ -6278,16 +6374,14 @@ describe("App 启动按签恢复（计划 C 任务 5：签表驱动）", () => {
     localStorage.setItem("apicc.projectTabs", JSON.stringify(legacy));
     try {
       const single = await mountAppKeepingStorage();
-      expect(single.getComponent(ProjectTabs).props("tabs").activeTab?.workspaceRef).toMatchObject({ baseUrl: server });
+      expect(single.getComponent(ProjectTabs).props("tabs").activeTab).toBeNull();
       single.unmount();
 
       localStorage.setItem("apicc.onlineServers", JSON.stringify({ active: server, servers: [...servers, { baseUrl: "http://127.0.0.1:8081", name: "另一服务器" }] }));
       localStorage.setItem("apicc.projectTabs", JSON.stringify(legacy));
       const multiple = await mountAppKeepingStorage();
       expect(multiple.get('[data-testid="project-tab-0"]').attributes("data-offline")).toBe("true");
-      await multiple.get(`[data-testid="home-side-server-${server}"]`).trigger("click");
-      await multiple.get('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
+      await gotoServerWorkspaces(multiple);
       const online = multiple.getComponent(OnlineLoginDialog).props("online");
       const path = "300/collections/c/apis/a/api.yaml";
       const session = online.sessions["ws-online-1"]!;
@@ -6301,9 +6395,7 @@ describe("App 启动按签恢复（计划 C 任务 5：签表驱动）", () => {
 
       localStorage.setItem("apicc.projectTabs", JSON.stringify(legacy));
       const rebound = await mountAppKeepingStorage();
-      await rebound.get(`[data-testid="home-side-server-${server}"]`).trigger("click");
-      await rebound.get('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
+      await gotoServerWorkspaces(rebound);
       await rebound.get('[data-testid="project-card-300"]').trigger("click");
       await flushPromises();
       const reboundTabs = rebound.getComponent(ProjectTabs).props("tabs");
@@ -7421,10 +7513,11 @@ async function cleanupOnlineLogin() {
   await failingApi.onlineLogout();
 }
 
-/** 主页 → 服务器视图 → 等工作区行出现（refreshOnline 异步）。 */
+/** 单工作区自动展开，等待项目列表就绪后再操作。 */
 async function gotoServerWorkspaces(wrapper: import("@vue/test-utils").VueWrapper) {
   await wrapper.find(`[data-testid="home-side-server-${ONLINE_SERVER}"]`).trigger("click");
-  await vi.waitFor(() => expect(wrapper.find('[data-testid="home-ws-ws-online-1"]').exists()).toBe(true));
+  await vi.waitFor(() => expect(wrapper.find('[data-testid="home-ws-projects-ws-online-1"]').exists()).toBe(true));
+  expect(wrapper.get('[data-testid="home-ws-ws-online-1"]').attributes("aria-expanded")).toBe("true");
 }
 
 /** 等待激活态项目签出现（成签链路是多拍宏任务：签元素先于激活完成渲染）。 */
@@ -7446,8 +7539,6 @@ describe("App 主页在线入口（终审 Important 1：纯在线用户死胡同
       expect(wrapper.find('[data-testid="home-view"]').exists()).toBe(true);
       await gotoServerWorkspaces(wrapper);
       // 打开在线工作区后保留主页，活跃工作区下的项目卡片承接成签入口。
-      await wrapper.find('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
       expect(wrapper.find('[data-testid="home-view"]').exists()).toBe(true);
       expect(wrapper.find('[data-testid="project-card-300"]').exists()).toBe(true);
       await wrapper.find('[data-testid="project-card-300"]').trigger("click");
@@ -7476,8 +7567,6 @@ describe("App 主页在线入口（终审 Important 1：纯在线用户死胡同
     try {
       const wrapper = await mountApp(document.body);
       await gotoServerWorkspaces(wrapper);
-      await wrapper.find('[data-testid="home-ws-ws-online-1"]').trigger("click");
-      await flushPromises();
       expect(wrapper.find('[data-testid="home-view"]').exists()).toBe(true); // 工作区仍从主页展示项目
       // 回主页 → 服务器视图：活跃工作区下列出其项目卡片（online.projects，ProjectCard 复用）
       await wrapper.find('[data-testid="topbar-home"]').trigger("click");

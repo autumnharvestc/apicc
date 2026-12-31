@@ -269,10 +269,6 @@ const createItems = computed(() => [
   ...(createTarget.value && props.importTargetKey
     ? [{ key: "import", label: t("projectTools.importInterfaces"), testId: "directory-import-interfaces" }] : []),
 ]);
-const projectManageItems = computed(() => [
-  { key: "rename", label: t("tree.renameTooltip"), testId: "directory-project-rename" },
-  { key: "delete", label: t("tree.deleteTooltip"), testId: "directory-project-delete", divider: true, danger: true },
-]);
 function reveal(locator: ApiLocator | FolderLocator) {
   const keys = new Set(expanded.value);
   const project = activeProjectNode.value;
@@ -706,9 +702,6 @@ function locatorForNode(node: Extract<LocalTreeNodeDTO, { kind: "group" | "proje
           <ActionMenu v-if="(onlineProject || createTarget) && createItems.length" :key="JSON.stringify([scopeKey, (onlineProject ?? createTarget)?.key])"
             test-id="directory-create" :label="t('workbench.createIn', { name: (onlineProject ?? createTarget)?.label })" :items="createItems"
             :hidden="hidden" @opened="openedImportTarget = importTargetKey" @select="selectDirectoryAction"><PlusOutlined /></ActionMenu>
-          <ActionMenu v-if="activeProjectNode && !isReadOnly" :key="`project:${scopeKey}`"
-            test-id="directory-project-more" :label="t('projectDirectory.projectActions', { name: activeProjectNode.label })"
-            :items="projectManageItems" :hidden="hidden" @select="runNodeAction(activeProjectNode, $event)"><MoreOutlined /></ActionMenu>
         </div>
       </div>
       <slot name="search" />

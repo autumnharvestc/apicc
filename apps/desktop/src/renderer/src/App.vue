@@ -21,7 +21,8 @@ import { placeKey, useNavigation, type Place, type DraftLink } from "./stores/na
 import { watchOnlineReportAccess, restoreWorkflowReport, reportForWorkflow } from "./stores/navigationReports.js";
 import { evidenceRow, evidenceRowKey } from "./execution/evidenceRows.js";
 import { newWorkbenchPosition, workbenchPositionKey, type PendingLocalLaunch } from "./stores/workbenchPosition.js";
-import { EllipsisOutlined } from "@ant-design/icons-vue";
+import { BlockOutlined } from "@ant-design/icons-vue";
+import RailIcon from "./components/RailIcon.vue";
 import { useI18n } from "vue-i18n";
 import {
   ConfigProvider,
@@ -71,6 +72,8 @@ import ActionMenu from "./components/ActionMenu.vue";
 import { debugEnvironmentSelection } from "./debugEnvironment.js";
 import { environmentIdForLegacyName, legacyEnvironmentName } from "./projectEnvironment.js";
 import SideTree from "./components/SideTree.vue";
+import ConnectionImpact from "./components/ConnectionImpact.vue";
+import TabProjectActions from "./components/TabProjectActions.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import MemberTarget from "./components/online/MemberTarget.vue";
 import ProjectRevisions from "./components/ProjectRevisions.vue";
@@ -119,7 +122,6 @@ import DesignPanel from "./components/DesignPanel.vue";
 import ContractImpactReview from "./components/ContractImpactReview.vue";
 import WfDesigner from "./components/WfDesigner.vue";
 import StressPanel from "./components/StressPanel.vue";
-import AiConfigDialog from "./components/AiConfigDialog.vue";
 import AiSuggestionsDrawer from "./components/AiSuggestionsDrawer.vue";
 import PluginsView from "./components/PluginsView.vue";
 import { useWorkspaceStore } from "./stores/workspace.js";
@@ -239,6 +241,13 @@ function beginMockSave(key: string) {
 }
 function trackNetwork(key:string,dirty:boolean,busy:boolean){
   if(dirty||busy)networkDrafts.set(key,{dirty,busy});else networkDrafts.delete(key);
+}
+const mockRuntimes = shallowReactive(new Map<string, { port?:number }>());
+function updateMockRuntime(key: string, status: import("../../shared/mock.js").MockStatus) {
+  if (key !== localProjectToolsKey.value) return;
+  if (status.address && status.status !== "stopped") mockRuntimes.set(key, {port: status.address.port});
+  else if (status.simulated && status.status === "running") mockRuntimes.set(key, {});
+  else mockRuntimes.delete(key);
 }
 const mockDrafts = shallowReactive(new Map<string, { changed?:boolean; text: string; revision: string; port: number }>());
 let debugInstance: ReturnType<typeof useDebugStore> | null = null;
@@ -386,10 +395,15 @@ const launchLabel = useLaunchMessages();
 function residentOnlineProjects(session: OnlineSession): string[] {
   const baseUrl = normalizeOnlineBaseUrl(session.baseUrl);
   return tabs.tabs.flatMap(tab => "projectId" in tab && tab.workspaceRef.workspaceId === session.workspace.id &&
-    tab.workspaceRef.baseUrl === baseUrl ? [tab.projectId] : []);
+    tab.workspaceRef.baseUrl === baseUrl && (!tab.workspaceRef.ownerId || tab.workspaceRef.ownerId===session.ownerId) ? [tab.projectId] : []);
 }
 const online = createOnlineStore({ api: apicc, residentProjects: residentOnlineProjects,
   confirmNewSubmission: id => window.confirm(launchLabel("confirmAnother", { id })) });
+const connectionImpact=ref<InstanceType<typeof ConnectionImpact>>();
+provide("connectionGuard", (baseUrl:string,reason:"remove"|"address") => connectionImpact.value?.ask(baseUrl,reason) ?? Promise.resolve(false));
+function beforeLogout():Promise<boolean> {
+  return online.activeBaseUrl && connectionImpact.value ? connectionImpact.value.ask(online.activeBaseUrl,"logout") : Promise.resolve(false);
+}
 const homeView = ref<InstanceType<typeof HomeView> | null>(null);
 async function manageConnections() {
   online.dialogOpen = false;
@@ -492,6 +506,10 @@ const evictSessions = createEvictProjectSessions({
   mockProjectClose: (root, locator) => apicc.mockProjectClose({ root, locator }),
 });
 const containerTabs = createContainerTabs();
+const synchronization = createSynchronizationStore(apicc, async () => {
+  if (syncScope.value?.kind === 'online') { await online.execution.load(); if (online.execution.error) throw Error(online.execution.error); }
+  else await refreshCommittedProject();
+});
 const tabs = createTabsStore({
   workspace,
   tree,
@@ -515,13 +533,15 @@ const tabs = createTabsStore({
       session?.$dispose();
       stressSessions.delete(key);
       localAssetSessions.evict(key);
+      synchronization.discardLocalProjectDrafts(tab.workspaceRef.dir,tab.projectLocator);
       networkDrafts.delete(key);
       mockDrafts.delete(key);
+      mockRuntimes.delete(key);
     }
     containerTabs.clear(positions.get(tab.tabId)?.owner);
     positions.delete(tab.tabId);
     if ('projectId' in tab) {
-      const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
+      const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: tab.workspaceRef.ownerId ?? online.sessionFor(tab.workspaceRef)?.ownerId };
       onlineDirectory.discardTab(owner);
       online.schedules.evictProjectDrafts(owner);
       await onlineProjectAdapter.evictTab(owner);
@@ -539,8 +559,11 @@ const tabs = createTabsStore({
   confirmTestingDraft: () => onlineAssetsView.value?.confirmLeave() ?? true,
   onlineProjectSaving: tab => {
     if (containerTabs.saving(positions.get(tab.tabId)?.owner)) return true;
-    const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
-    return online.saving || onlineProjectAdapter.assetSaving(owner) || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
+    const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: tab.workspaceRef.ownerId ?? online.sessionFor(tab.workspaceRef)?.ownerId };
+    const target=online.savingTarget;
+    const saving=online.saving && (!target || (target.baseUrl===owner.baseUrl && target.ownerId===owner.ownerId &&
+      target.workspaceId===owner.workspaceId && target.projectId===owner.projectId));
+    return saving || onlineProjectAdapter.assetSaving(owner) || online.execution.hasUnresolvedAssetWrite(owner) || onlineDirectory.tabHasUnresolvedWrite(owner) || !!onlineProjectAdapter.stressEditor(owner)?.saving;
   },
   beginProjectTransition: () => {
     projectTransitionCount.value += 1;
@@ -548,7 +571,8 @@ const tabs = createTabsStore({
   },
   localProjectSaving: (root,project) => {
     const key = projectSessionKey(root, project);
-    if (mockSaves.has(key) || networkDrafts.get(key)?.busy) return true;
+    const activity=synchronization.localProjectState(root,project);
+    if (activity.saving || activity.running || mockSaves.has(key) || networkDrafts.get(key)?.busy) return true;
     if (containerTabs.saving(projectSessionKey(root,project)) || localAssetSessions.saving(projectSessionKey(root,project))) return true;
     // Recheck the owning session even on Home or with another tab in front.
     const plans = stressSessions.get(projectSessionKey(root,project));
@@ -566,14 +590,14 @@ const tabs = createTabsStore({
   },
   testingHasDrafts: (root, project) => {
     const key = projectSessionKey(root, project);
-    return [...positions.values()].some(slot=>slot.owner===key && !!slot.position.revisionCandidate) || !!mockDrafts.get(key)?.changed || !!networkDrafts.get(key)?.dirty || localAssetSessions.hasDrafts(key)
+    return synchronization.localProjectState(root,project).dirty || [...positions.values()].some(slot=>slot.owner===key && !!slot.position.revisionCandidate) || !!mockDrafts.get(key)?.changed || !!networkDrafts.get(key)?.dirty || localAssetSessions.hasDrafts(key)
       || testing.hasDraft(root, project) || workflowDesign.hasParkedDraft(root, project) || !!stressSessions.get(key)?.hasDraft(root, project);
   },
   environmentHasDrafts: (root, project, deletedOnly) => hasEnvironmentDrafts(envs, root, project, deletedOnly)
     || (!deletedOnly && containerTabs.dirty(projectSessionKey(root, project))),
   onlineDirectoryHasDraft: (tab) => {
     if (positions.get(tab.tabId)?.position.revisionCandidate || containerTabs.dirty(positions.get(tab.tabId)?.owner)) return true;
-    const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: online.sessions[tab.workspaceRef.workspaceId]?.ownerId };
+    const owner = { ...tab.workspaceRef, projectId: tab.projectId, ownerId: tab.workspaceRef.ownerId ?? online.sessionFor(tab.workspaceRef)?.ownerId };
     return hasOnlinePlanEdits(positions.get(tab.tabId)?.position) || onlineDirectory.tabHasDraft(owner) || onlineProjectAdapter.hasDrafts(owner) || online.schedules.hasProjectDrafts(owner);
   },
 });
@@ -726,36 +750,17 @@ async function restoreLastApiForTab(tab: ProjectTab, isCurrent: () => boolean = 
  * （登录态已由 online.init/resume 验活；重开失败由 tabs.restore 标记离线，可再激活）。
  * 已驻留的工作区跳过；refreshWorkspaces/openWorkspace 内部消化错误，全程不抛。
  */
-async function reopenOnlineWorkspaces(): Promise<void> {
-  const baseUrl = online.activeBaseUrl;
-  if (!online.loggedIn || !baseUrl) return;
-  const normalized = normalizeOnlineBaseUrl(baseUrl);
-  const workspaceIds = new Set<string>();
-  const allowLegacy = online.profiles.length === 1;
-  for (const row of readPersistedTabs(localStorage).tabs) {
-    const ref = row.workspaceRef;
-    if (ref.kind === "online" && (ref.baseUrl ? ref.baseUrl === normalized : allowLegacy)) workspaceIds.add(ref.workspaceId);
-  }
-  if (workspaceIds.size === 0) return;
-  await online.refreshWorkspaces();
-  for (const workspaceId of workspaceIds) {
-    if (!online.loggedIn || online.activeBaseUrl !== baseUrl) return;
-    if (online.sessions[workspaceId]) continue;
-    const target = online.workspaces.find((w) => w.id === workspaceId);
-    if (target) await online.openWorkspace(target);
-  }
-}
-
 onMounted(async () => {
   ai.init().catch(() => undefined);
   plugins.init().catch(() => undefined);
   // 在线静默恢复（token 续登）优先——登录态是在线签重建的前置
   try {
-    await online.init();
+    const saved = readPersistedTabs(localStorage);
+    const selected = saved.activeIndex === null ? undefined : saved.tabs[saved.activeIndex]?.workspaceRef;
+    await online.init(selected?.kind === "online" && selected.ownerId ? selected.baseUrl : undefined);
   } catch {
     // init 内部已消化错误
   }
-  await reopenOnlineWorkspaces();
   // 启动按签恢复（不变量 5）：本地签重开目录、活跃签走完整激活编排（含 lastApi 按项目
   // 过滤恢复）；失败签标记离线（可再激活），活跃落空 → 停留主页
   await tabs.restore();
@@ -782,8 +787,8 @@ const position = computed(() => {
   const tab = tabs.activeTab;
   if (!tab) return homePosition;
   const owner = isLocalProjectTab(tab) ? projectSessionKey(tab.workspaceRef.dir, tab.projectLocator)
-    : JSON.stringify([tab.workspaceRef.baseUrl, online.sessions[tab.workspaceRef.workspaceId]?.ownerId ?? online.user?.id,
-      tab.workspaceRef.workspaceId, online.sessions[tab.workspaceRef.workspaceId]?.projects.find(row => row.id === tab.projectId)?.groupId, tab.projectId]);
+    : JSON.stringify([tab.workspaceRef.baseUrl, tab.workspaceRef.ownerId ?? online.sessionFor(tab.workspaceRef)?.ownerId,
+      tab.workspaceRef.workspaceId, online.sessionFor(tab.workspaceRef)?.projects.find(row => row.id === tab.projectId)?.groupId, tab.projectId]);
   const existing = positions.get(tab.tabId);
   if (existing?.owner === owner) return existing.position;
   const position = newWorkbenchPosition(isLocalProjectTab(tab)
@@ -868,17 +873,14 @@ async function selectDirectoryEntry(node:TreeNodeDTO|NodeCreatedDTO){
 const apiSubView = computed<ApiSubView>({ get: () => position.value.apiSubView, set: value => { position.value.contractFocus=null; position.value.apiSubView = value; } });
 const workbenchBody = ref<HTMLElement>();
 const workbenchWidth = ref(window.innerWidth);
-const workbenchHeight = ref(window.innerHeight - 46);
 const directoryOpen = ref(false);
 const apiDirectory = computed(() => !isHome.value && view.value === "api");
 const onlineMaterialsOpen = ref(false);
 const onlineAssetsOpen = ref(false);
 const onlineExecutionDetailsOpen = ref(false);
 const compactDirectory = computed(() => workbenchWidth.value < 1024);
-const directoryOverlay = computed(() => apiDirectory.value && (workbenchWidth.value < 900
-  || workbenchWidth.value - (compactDirectory.value ? 264 : 312) < 600));
+const directoryOverlay = computed(() => apiDirectory.value && (workbenchWidth.value - 48 - (compactDirectory.value ? 220 : 264) < 600));
 const directoryVisible = computed(() => apiDirectory.value && (!directoryOverlay.value || directoryOpen.value));
-const useDirectoryTools = computed(() => apiDirectory.value && !directoryOverlay.value && workbenchHeight.value >= 300);
 const treeSearch = ref<{ focus(): void }>();
 const sideTree = ref<InstanceType<typeof SideTree>>();
 const projectToolsMenu = ref<InstanceType<typeof ActionMenu>>();
@@ -888,7 +890,6 @@ function setWorkbenchBody(component: Element | ComponentPublicInstance | null) {
 let workbenchResize: ResizeObserver | undefined;
 function updateWorkbenchSize() {
   workbenchWidth.value = workbenchBody.value?.clientWidth || window.innerWidth;
-  workbenchHeight.value = workbenchBody.value?.clientHeight || window.innerHeight - 46;
 }
 onMounted(() => {
   updateWorkbenchSize();
@@ -987,7 +988,7 @@ watch(directoryVisible, (visible) => {
 const onlineRecoveryIssue = computed(() => {
   const tab = activeOnlineProjectTab.value;
   if (!tab || online.sessionLocked) return;
-  const session = online.sessions[tab.workspaceRef.workspaceId];
+  const session = online.sessionFor(tab.workspaceRef);
   if (!session || session.ownerId !== online.user?.id || session.baseUrl !== online.activeBaseUrl) return;
   return session.recovery?.find(row => row.previous.id === tab.projectId)?.reason
     ?? (session.workspaceUnverified ? "unverified" :
@@ -997,20 +998,21 @@ const onlineProjectContextAvailable = computed(() => {
   const workspace = online.activeWorkspace;
   const tab = activeOnlineProjectTab.value;
   return !onlineRecoveryIssue.value && !!workspace && (!tab || (tab.workspaceRef.workspaceId === workspace.id
+    && (!tab.workspaceRef.ownerId || tab.workspaceRef.ownerId===online.user?.id)
     && (!tab.workspaceRef.baseUrl || tab.workspaceRef.baseUrl === normalizeOnlineBaseUrl(online.activeBaseUrl))));
 });
 const activeOnlineWorkspaceTarget = computed<OnlineWorkspaceActionTarget | null>(() => {
   const { activeWorkspaceId: workspaceId, activeBaseUrl: baseUrl } = online;
   if (!online.loggedIn || !online.user?.id || (workspaceId&&online.sessions[workspaceId]?.ownerId!==online.user.id) || onlineSessionErrorKey(online.error) === "online.sessionErrors.online-not-signed-in"
       || !workspaceId || !baseUrl || online.sessions[workspaceId]?.baseUrl !== baseUrl) return null;
-  return { baseUrl, workspaceId };
+  return { baseUrl, workspaceId, ownerId:online.user.id };
 });
 const retainedOnlineWorkspaceTarget = computed<OnlineWorkspaceActionTarget | null>(() => {
   const workspaceId = online.activeWorkspaceId;
   const resident=workspaceId?online.sessions[workspaceId]:undefined;
   if(online.user?.id && resident?.ownerId!==online.user.id)return null;
   const baseUrl = resident?.baseUrl;
-  return workspaceId && baseUrl ? { baseUrl, workspaceId } : null;
+  return workspaceId && baseUrl ? { baseUrl, workspaceId, ownerId:resident?.ownerId } : null;
 });
 
 interface WorkspaceExitImpact {
@@ -1031,16 +1033,16 @@ let workspaceActionOrigin: HTMLElement | null = null;
 function isCurrentWorkspaceAction(selection: WorkspaceActionSelection, action: OnlineWorkspaceAction) {
   const active = action === "migrate" ? activeOnlineWorkspaceTarget.value : retainedOnlineWorkspaceTarget.value;
   const { baseUrl, workspaceId } = selection.target;
-  return active?.baseUrl === baseUrl && active.workspaceId === workspaceId && online.sessions[workspaceId] === selection.session;
+  return active?.baseUrl === baseUrl && active.ownerId===selection.target.ownerId && active.workspaceId === workspaceId && online.sessions[workspaceId] === selection.session;
 }
 
 function affectedWorkspaceTabs(ref: OnlineWorkspaceRef): WorkspaceExitImpact[] {
   return tabs.tabs.filter((tab) => sameWorkspaceRef(tab.workspaceRef, ref))
-    .map((tab) => ({ tabId: tab.tabId, projectName: tab.projectName, hasDrafts: tabs.projectHasDrafts(tab.tabId) }));
+    .map((tab) => ({ tabId:tab.tabId, projectName:tabs.isProtected(tab) ? t("tabs.protected") : tab.projectName, hasDrafts:tabs.projectHasDrafts(tab.tabId) }));
 }
 
 function requestOnlineWorkspaceAction(action: OnlineWorkspaceAction, target: OnlineWorkspaceActionTarget) {
-  const session = online.sessions[target.workspaceId];
+  const session = online.sessionFor(target);
   if (!session || !isCurrentWorkspaceAction({ target, session }, action) || workspaceExitBusy.value || online.migrating) return;
   workspaceActionOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   workspaceActionError.value = null;
@@ -1048,7 +1050,7 @@ function requestOnlineWorkspaceAction(action: OnlineWorkspaceAction, target: Onl
     migrateWorkspace.value = { target, session };
     online.migrateDialogOpen = true;
   } else {
-    exitWorkspace.value = { target, session, impact: affectedWorkspaceTabs({ kind: "online", ...target, name: session.workspace.name }) };
+    exitWorkspace.value = { target, session, impact: affectedWorkspaceTabs({ kind: "online", ...target, ownerId:session.ownerId, name: session.workspace.name }) };
   }
 }
 
@@ -1073,7 +1075,7 @@ async function confirmWorkspaceExit() {
     cancelWorkspaceExit();
     return;
   }
-  const ref = { kind: "online", ...pending.target, name: pending.session.workspace.name } as const;
+  const ref = { kind: "online", ...pending.target, ownerId:pending.session.ownerId, name: pending.session.workspace.name } as const;
   const impact = affectedWorkspaceTabs(ref);
   if (JSON.stringify(impact) !== JSON.stringify(pending.impact)) {
     pending.impact = impact;
@@ -1139,7 +1141,7 @@ const homeReturnServer=computed(()=>{
   const tab=tabs.contextTab;
   if(tab&&!isLocalProjectTab(tab)){
     const url=tab.workspaceRef.baseUrl;
-    const preferred=online.sessions[tab.workspaceRef.workspaceId]?.baseUrl;
+    const preferred=online.sessionFor(tab.workspaceRef)?.baseUrl;
     if(preferred&&normalizeOnlineBaseUrl(preferred)===url)return preferred;
     return online.profiles.find(p=>normalizeOnlineBaseUrl(p.baseUrl)===url)?.baseUrl??url;
   }
@@ -1149,7 +1151,7 @@ const homeReturnServer=computed(()=>{
 const homeOnlineKeys=computed(()=>{
   const target=activeOnlineWorkspaceTarget.value;
   return new Set(tabs.tabs.flatMap(tab=>!isLocalProjectTab(tab)&&target&&tab.workspaceRef.workspaceId===target.workspaceId&&
-    (tab.workspaceRef.baseUrl===normalizeOnlineBaseUrl(target.baseUrl))?[tab.projectId]:[]));
+    (tab.workspaceRef.baseUrl===normalizeOnlineBaseUrl(target.baseUrl))&&tab.workspaceRef.ownerId===target.ownerId?[tab.projectId]:[]));
 });
 watch(()=>tabs.activeTab,tab=>{
   if(!tab)return;
@@ -1157,7 +1159,7 @@ watch(()=>tabs.activeTab,tab=>{
     const p=tab.projectLocator;
     homeNavigation.update(JSON.stringify(["local",tab.workspaceRef.dir,p.workspaceId]),"open",projectSessionKey(tab.workspaceRef.dir,p));
   }else{
-    const session=online.sessions[tab.workspaceRef.workspaceId];
+    const session=online.sessionFor(tab.workspaceRef);
     if(!session?.baseUrl||!session.ownerId||session.ownerId!==online.user?.id||normalizeOnlineBaseUrl(session.baseUrl)!==tab.workspaceRef.baseUrl)return;
     homeNavigation.update(JSON.stringify(["online",session.baseUrl,session.ownerId,tab.workspaceRef.workspaceId]),"open",tab.projectId);
   }
@@ -1170,7 +1172,8 @@ function projectImpact(locator:ProjectLocator){
   const matches=(dir:string,project:ProjectLocator)=>dir===root && sameProjectLocator(locator,project);
   const workflow=workflowDesign.activeRun;
   const plans=stressSessions.get(projectSessionKey(root,locator));
-  const running=!!(plans?.running || (workflow&&matches(workflow.root,workflow.locator)) ||
+  const sync=synchronization.localProjectState(root,locator);
+  const running=!!(sync.running || plans?.running || (workflow&&matches(workflow.root,workflow.locator)) ||
     (run.running&&run.owner&&matches(run.owner.root,run.owner.project))||
     (run.caseRunning&&run.caseOwner&&matches(run.caseOwner.root,run.caseOwner.project))||
     testing.runningFor(root,locator)||
@@ -1182,9 +1185,10 @@ function projectImpact(locator:ProjectLocator){
   const drafts=dirty?(names?.length?[...names]:[t("tabs.draft")]):[];
   const key=projectSessionKey(root,locator);
   if(mockDrafts.get(key)?.changed && !drafts.includes(t("mockPanel.title"))) drafts.push(t("mockPanel.title"));
+  if(sync.dirty && !drafts.some(name=>name.startsWith(t('sync.title')))) drafts.push(t('sync.title'));
   const network=networkDrafts.get(key);
   if(network?.dirty && !drafts.includes(t("quality.tabs.network"))) drafts.push(t("quality.tabs.network"));
-  return {running,saving:!!(network?.busy||mockSaves.has(key)||tab&&tabs.projectSaving(tab.tabId)),drafts};
+  return {running,saving:!!(sync.saving||network?.busy||mockSaves.has(key)||tab&&tabs.projectSaving(tab.tabId)),drafts};
 }
 async function afterProjectDeleted(root:string,locator:ProjectLocator){
   const tab=homeTab(root,locator);
@@ -1208,7 +1212,22 @@ provide(boundFileSizeKey, (path: string) => {
   return file && store.materialMetadata.attachments.find(item => item.refId === file.refId
     && file.version === item.version && file.hash === item.hash)?.size;
 });
-const lockOnlineProject = computed(() => online.sessionLocked && !isHome.value && onlineMode.value);
+const lockOnlineProject = computed(() => online.sessionLocked && !isHome.value && onlineMode.value &&
+  activeOnlineProjectTab.value?.workspaceRef.baseUrl===online.activeBaseUrl);
+const aiPolicyLink = computed(() => {
+  const ctx=onlineDirectoryContext.value, actor=online.activeWorkspace;
+  const role=online.projects.find(row=>row.id===ctx?.scope.projectId)?.myRole;
+  const manages=(r?:string)=>r==="ADMIN" || r==="OWNER";
+  const baseUrl=online.activeBaseUrl;
+  if (!baseUrl || !ctx || !actor || !online.loggedIn || (!manages(role) && !manages(actor.myRole))) return;
+  return async (source?:"workspace"|"project"|"both") => {
+    if (onlineDirectoryContext.value!==ctx || online.activeBaseUrl!==baseUrl || online.user?.id!==ctx.ownerId) return;
+    try {
+      await apicc.onlineIdentity({action:"policy",baseUrl,userId:ctx.ownerId,workspaceId:ctx.scope.workspaceId,
+        ...(manages(role) && !(source==="workspace" && manages(actor.myRole)) ? {projectId:ctx.scope.projectId} : {})});
+    } catch { reportError(t("connectionExit.policyDenied")); }
+  };
+});
 provide("projectSessionLocked", lockOnlineProject);
 const stopSessionEvents = apicc.onOnlineExpired?.(event => online.expireSession(event));
 onBeforeUnmount(() => stopSessionEvents?.());
@@ -1667,7 +1686,8 @@ function cancelOnlineDirectoryDraft() {
 let onlineActivation = 0;
 let activeOnlineLoad: Promise<void> = Promise.resolve();
 const onlineRequestActivating = ref(false);
-watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProjectId.value, online.activeBaseUrl, online.user?.id]), async () => {
+watch(() => JSON.stringify([isHome.value, onlineMode.value, homeActiveOnlineProjectId.value, online.activeBaseUrl, online.user?.id,
+  tabs.activeTabId, online.activeWorkspaceId, onlineDirectoryContext.value?.scope.groupId]), async () => {
   const activation = ++onlineActivation;
   const context = online.executionContext(homeActiveOnlineProjectId.value);
   online.execution.activate(context);
@@ -1981,6 +2001,7 @@ const activeDiskConflict = computed<DiskDraftConflict | null>(() => {
 
 let suggestionEntry: { isCurrent: () => boolean; trigger: HTMLElement } | undefined;
 const aiSettingsForSuggestion = ref(false);
+const suggestionPurpose = ref<typeof ai.businessPurpose>();
 let suggestionEntryGeneration = 0;
 watch([view, apiSubView], () => { suggestionEntryGeneration += 1; }, { flush: "sync" });
 
@@ -1999,16 +2020,28 @@ function restoreSuggestionFocus() {
   });
 }
 
+// 抽屉尚未接管焦点时，记录断言、在线用例和报告的实际入口。
+watch(() => ai.drawerOpen, open => {
+  if (!open || suggestionEntry || !(document.activeElement instanceof HTMLElement)) return;
+  const trigger = document.activeElement;
+  if (trigger===document.body || trigger.closest(".ant-drawer") || trigger.dataset.analysisId) return;
+  const tab = tabs.activeTabId, generation = suggestionEntryGeneration;
+  const navigation = historyNavigationGeneration.value;
+  suggestionEntry={ trigger, isCurrent: () => tabs.activeTabId===tab &&
+    generation===suggestionEntryGeneration && navigation===historyNavigationGeneration.value };
+}, {flush:"sync"});
 watch(() => ai.drawerOpen, (open) => { if (!open && !aiSettingsForSuggestion.value) restoreSuggestionFocus(); });
 watch(() => ai.configDialogOpen, (open) => {
   if (open || !aiSettingsForSuggestion.value) return;
   aiSettingsForSuggestion.value = false;
+  suggestionPurpose.value=undefined;
   restoreSuggestionFocus();
 });
 
 function openSuggestionSettings() {
   if (suggestionEntry && !suggestionEntry.isCurrent() || !ai.drawerOpen) return;
   aiSettingsForSuggestion.value = true;
+  suggestionPurpose.value=ai.businessPurpose;
   ai.dismissSuggestions();
   ai.configDialogOpen = true;
 }
@@ -2167,6 +2200,7 @@ function onRequestTabCloseCancel() { finishRequestTabClose(false); }
 // 槽 dirty + workflowDesign 单会话 + online 各驻留会话任一缓冲槽 dirty（遍历全表，任务 4
 // 移交口径；判定先例同 editorDirty/projectHasDrafts 的快照比对）。
 function aggregateHasDrafts(): boolean {
+  if (topBar.value?.settingsDirty()) return true;
   if ([...positions.values()].some(slot => slot.position.revisionCandidate)) return true;
   if (localTasks.size) return true;
   const stressState = onlineAssetsView.value?.stressState;
@@ -2185,7 +2219,7 @@ function aggregateHasDrafts(): boolean {
     if (debug.isRequestTabDirty(tabId) || debug.isRequestTabRunning(tabId)) return true;
   }
   if (workflowDesign.dirty) return true;
-  for (const session of Object.values(online.sessions)) {
+  for (const session of [...Object.values(online.sessions), ...online.parked.values()]) {
     for (const buffer of Object.values(session.buffers)) {
       if (hasOnlineEditorDrafts(buffer)) return true;
     }
@@ -2259,6 +2293,11 @@ function localTabForProject(root: string, locator: ProjectLocator) {
   return tabs.tabs.find((tab) => isLocalProjectTab(tab) && tab.workspaceRef.dir === root && sameProjectLocator(tab.projectLocator, locator));
 }
 
+const tabProjectActions = ref<InstanceType<typeof TabProjectActions>>();
+provide("localProjectMenu", (tab:ProjectTab, event:MouseEvent | KeyboardEvent) => {
+  if (!projectTransitionPending.value) tabProjectActions.value?.show(tab, event);
+});
+
 function onDirectoryProjectRenamed(root: string, locator: ProjectLocator, name: string) {
   const tab = localTabForProject(root, locator);
   const project = workspace.root === root ? workspace.findProject(locator) : null;
@@ -2267,6 +2306,7 @@ function onDirectoryProjectRenamed(root: string, locator: ProjectLocator, name: 
 }
 
 async function onDirectoryProjectDeleted(root: string, locator: ProjectLocator) {
+  homeNavigation.update(JSON.stringify(["local",root,locator.workspaceId]), "delete", projectSessionKey(root,locator));
   if (workspace.root === root && workspace.tree?.id === locator.workspaceId) {
     const group = workspace.tree.children.find((node) => node.kind === "group" && node.id === locator.groupId);
     if (group?.kind === "group") group.children = group.children.filter((node) => node.id !== locator.projectId);
@@ -2318,6 +2358,13 @@ async function refreshLocalProject() {
   await ensureProjectAssets(scope.root, scope.project.locator, true);
 }
 
+const toolHeading = ref<HTMLElement>();
+function enterTool() {
+  const heading=toolHeading.value;
+  if (!localTool.value || !heading?.isConnected || heading.closest('[role="dialog"]')?.contains(document.activeElement)) return;
+  heading.focus({preventScroll:true});
+}
+watch([localTool,toolHeading],()=>{void nextTick(enterTool);},{flush:"post"});
 function projectToolFocus() {
   return document.querySelector<HTMLElement>('[data-testid="project-tools"]');
 }
@@ -2407,10 +2454,6 @@ const syncScope = computed<SyncScope | null>(() => {
   if (onlineMode.value) return online.execution.context ? { kind: 'online', context: online.execution.context } : null;
   const project = selectedProjectContext.value; return project?.root ? { kind: 'local', root: project.root, locator: project.locator } : null;
 });
-const synchronization = createSynchronizationStore(apicc, async () => {
-  if (syncScope.value?.kind === 'online') { await online.execution.load(); if (online.execution.error) throw Error(online.execution.error); }
-  else await refreshCommittedProject();
-});
 watch(() => online.sessionLocked, locked => {
   if (!locked) return;
   synchronization.invalidateSessionConfirmations();
@@ -2421,13 +2464,26 @@ watch(() => online.loggedIn, loggedIn => {
     void synchronization.load();
   }
 });
-watch(() => [online.loggedIn,online.activeBaseUrl,online.user?.id,onlineMode.value && !isHome.value] as const, ([loggedIn,baseUrl,userId,activeProject],_,cleanup) => {
+watch(() => online.loggedIn && !online.sessionLocked && !onlineProjectAccessLost.value &&
+  onlineDirectoryContext.value && online.execution.interruptedSelection()?.runId, runId=>{
+  if (runId) void online.execution.recheckInterrupted();
+}, {flush:"post"});
+const browsingServer = ref<string|null>(null);
+provide("serverActivity",(baseUrl:string|null)=> { browsingServer.value=baseUrl; });
+const foregroundServer = computed(() => online.dialogOpen || (isHome.value ? !!browsingServer.value && browsingServer.value===online.activeBaseUrl :
+  !!activeOnlineProjectTab.value && activeOnlineProjectTab.value.workspaceRef.baseUrl===online.activeBaseUrl &&
+  activeOnlineProjectTab.value.workspaceRef.ownerId===online.user?.id));
+watch(() => [online.loggedIn,online.activeBaseUrl,online.user?.id,foregroundServer.value] as const, ([loggedIn,baseUrl,userId,activeProject],_,cleanup) => {
   sessionNotice.value=null;
   if (!loggedIn || !baseUrl || !userId || !activeProject || !window.apicc) return;
   const tracker = observeDeviceActivity(async active => {
     const result=await apicc.onlineIdentity({action:active?"activity":"devices",baseUrl,userId});
     return Array.isArray(result) ? result.find(row=>row.current) : undefined;
-  }, notice => { sessionNotice.value=notice; });
+  }, notice => { sessionNotice.value=notice; }, event => {
+    if (!foregroundServer.value || !online.loggedIn || baseUrl!==online.activeBaseUrl || online.user?.id!==userId) return false;
+    const target = event.target;
+    return target instanceof Element && !target.closest('[data-testid="application-settings"],[data-testid="project-tabs"],[data-testid="topbar"],[data-testid^="home-side-server-"]');
+  });
   deviceActivity=tracker;
   cleanup(()=>{tracker.dispose();deviceActivity=undefined;});
 }, {immediate:true});
@@ -2524,22 +2580,37 @@ async function afterHistoryRestore(){
 onMounted(()=>window.addEventListener("apicc:revision",showRevisions));
 onBeforeUnmount(()=>window.removeEventListener("apicc:revision",showRevisions));
 watch([projectToolsKey,historyBlocked],()=>{revisionFocus.value=null;reviewingProposals.value=false;},{flush:"sync"});
-const projectToolItems = computed(() => [
-  ...(syncScope.value && (localProjectTools.value || online.execution.project&&!online.execution.projectAccessLost) ?
-    [{key:"revisions",label:sessionLocale.value.startsWith("zh")?"版本历史":"Version history",testId:"project-revisions-entry"},
-     {key:"proposals",label:sessionLocale.value.startsWith("zh")?"自动化提案":"Automation proposals",testId:"project-proposals-entry"}] : []),
-  ...(localProjectTools.value ? [
-    { key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" },
-    { key: "plan-revisions", label: sessionLocale.value.startsWith("zh")?"本地计划库历史":"Local plan history", testId: "plan-revisions-entry" },
-    { key: "mock", label: t("mockPanel.title"), testId: "project-mock-entry" },
-  ] : []),
-  ...(syncScope.value ? [{ key: "sync", label: t("sync.title"), testId: "sync-entry" }] : []),
-  ...(syncScope.value?.kind === "online" && !online.execution.projectAccessLost ? [
-    ...(online.execution.project ? [{ key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" }] : []),
-    ...(online.execution.project ? [{ key: "materials", label: t("onlineExecution.panes.materials"), testId: "project-materials-entry" }] : []),
-    { key: "collaboration", label: t("collaboration.title"), testId: "collaboration-entry" },
-  ] : []),
-]);
+const projectToolItems = computed(() => {
+  const items: { key: string; label: string; testId: string; divider?: boolean }[] = [];
+  const local = !!localProjectTools.value;
+  const remote = syncScope.value?.kind === "online" && !historyBlocked.value;
+  if (local || (remote && online.execution.project)) {
+    items.push({ key: "assets", label: t("contract.projectAssets"), testId: "project-assets-entry" });
+    if (local) items.push(
+      { key: "mock", label: t("mockPanel.title"), testId: "project-mock-entry" },
+      { key: "network", label: t("workbench.projectNetwork"), testId: "project-network-entry" },
+    );
+    else items.push({ key: "materials", label: t("onlineExecution.panes.materials"), testId: "project-materials-entry" });
+  }
+  if (syncScope.value && (local || remote)) {
+    items.push({ key: "sync", label: t("sync.title"), testId: "sync-entry", divider: !!items.length });
+    if (local || online.execution.project) items.push(
+      { key: "revisions", label: sessionLocale.value.startsWith("zh") ? "版本历史" : "Version history", testId: "project-revisions-entry" },
+      { key: "proposals", label: sessionLocale.value.startsWith("zh") ? "自动化提案" : "Automation proposals", testId: "project-proposals-entry" },
+    );
+    if (remote) items.push({ key: "collaboration", label: t("collaboration.title"), testId: "collaboration-entry", divider: true });
+  }
+  return items;
+});
+const canOpenAssets = computed(() => projectToolItems.value.some(item => item.key === "assets"));
+function openDirectoryAssets(event: MouseEvent) {
+  if (!canOpenAssets.value || !directoryVisible.value || projectTransitionPending.value) return;
+  if (onlineMode.value) onlineAssetsOpen.value = true;
+  else void openLocalTool("assets", null, event.currentTarget as HTMLElement);
+}
+provide("manageLocalNetwork", (id:string) => {
+  if (syncOpen.value && syncScope.value?.kind === "local" && localProjectTools.value) topBar.value?.openNetwork(id);
+});
 function openSyncPanel() {
   if (!syncScope.value) return;
   closeLocalTool(true);
@@ -2556,7 +2627,7 @@ function selectProjectTool(action: string) {
   }
   if (action === "revisions") { showRevisions(); return; }
   if (action === "proposals") { reviewingProposals.value=true; return; }
-  if (action === "plan-revisions") { showRevisions(undefined,true); return; }
+  if (action === "network") { topBar.value?.openNetwork(); return; }
   if (action === "sync") openSyncPanel();
   if (action === "materials") onlineMaterialsOpen.value = true;
   if (action === "collaboration") openDocumentSharing();
@@ -2583,12 +2654,14 @@ watch(syncScopeKey, () => {
   synchronization.activate(syncScope.value);
 }, { immediate: true, flush: "sync" });
 watch(projectToolsKey, () => {
+  openedProjectToolsKey.value = null;
   const restoreFocus = projectToolsMenu.value?.hasFocus();
   projectToolsMenu.value?.close(false);
   directoryOpen.value = false;
   if (restoreFocus) void nextTick(() => document.querySelector<HTMLElement>('[data-testid="project-tabs"] [aria-selected="true"]')?.focus());
 });
-watch(useDirectoryTools, () => {
+watch(() => projectToolItems.value.map(item => item.key).join(","), () => {
+  openedProjectToolsKey.value = null;
   const restoreFocus = projectToolsMenu.value?.hasFocus();
   projectToolsMenu.value?.close(false);
   if (restoreFocus) void nextTick(() => projectToolFocus()?.focus());
@@ -3624,7 +3697,7 @@ const paletteCommands = computed<PaletteCommand[]>(() => {
   for (const tab of tabs.tabs) {
     items.push({
       id: `tab:${tab.tabId}`,
-      label: tab.projectName,
+      label: tabs.isProtected(tab) ? t("tabs.protected") : tab.projectName,
       group: t("palette.group.projects"),
       hint: tab.workspaceRef.kind === "online" ? t("palette.online") : tab.workspaceRef.dir,
       disabled: tabs.isTabOffline(tab.tabId),
@@ -4031,6 +4104,12 @@ async function restorePlace(target: Place, valid: () => boolean) {
       await openLocalTool("mock");
       return valid();
     }
+    if (!onlineMode.value && pane === "sync-source" && id) {
+      await nextTick();
+      if (!valid() || !synchronization.revealLocalDraft(ctx.root,ctx.project,id)) return false;
+      openSyncPanel();
+      return true;
+    }
     if (!onlineMode.value && pane === "network") {
       return id === localProjectToolsKey.value && !!networkDrafts.get(id)?.dirty && !!topBar.value?.openNetwork();
     }
@@ -4347,6 +4426,19 @@ const unsaved = computed<DraftLink[]>(() => {
       discardState:selected.discardState, discard:() => onlineAssetsView.value?.discardStress() });
   } else {
     const owner = projectSessionKey(root, project);
+    const activity=synchronization.localProjectState(root,project);
+    if (activity.dirty && syncScope.value?.kind==="local" && owner===localProjectToolsKey.value) {
+      for (const [id, draft] of synchronization.sourceDrafts) {
+        const name = draft.alias || (id==="new" ? t("sync.newSource")
+          : syncModules.value.find(module=>module.id===draft.moduleId)?.name || id.slice(0,8));
+        result.push({key:"sync-source:"+id,
+          place:{view:"api",pane:"sync-source",id,title:t("sync.title")+" · "+name},
+          blocked:activity.saving || activity.running, status:status(activity.saving,false) ?? t("workbench.projectTools"),
+          discardState:()=>synchronization.sourceDrafts.get(id),
+          discard:()=>{ synchronization.discardLocalProjectDrafts(root,project,id); },
+        });
+      }
+    }
     const network = networkDrafts.get(owner);
     if (network?.dirty) result.push({ key:"network:" + owner, place:{view:"api", pane:"network", id:owner, title:t("quality.tabs.network")},
       discardState:()=>networkDrafts.get(owner), blocked:network.busy, status:status(network.busy, false) ?? t("settings.title"), discard:() => {
@@ -4439,13 +4531,14 @@ const reviewTabs = computed(()=>tabs.tabs.filter(tab=>closeReview.value?.tabId
   ? tab.tabId===closeReview.value.tabId
   : tabs.projectHasDrafts(tab.tabId) || tabs.projectSaving(tab.tabId) || (tab.tabId===tabs.activeTabId && unsaved.value.length)));
 function otherDrafts(tab:ProjectTab) {
+  if (tabs.isProtected(tab)) return [];
   if (isLocalProjectTab(tab)) return Object.values(requestTabs.tabs)
     .filter(item=>item.root===tab.workspaceRef.dir && sameProjectLocator(item.project,tab.projectLocator) && debug.isRequestTabRunning(item.tabId))
     .map(item=>requestCloseItem(item).name+" · "+t("requestTabs.stopOnClose"));
-  const owner={...tab.workspaceRef,projectId:tab.projectId,ownerId:online.sessions[tab.workspaceRef.workspaceId]?.ownerId};
+  const owner={...tab.workspaceRef,projectId:tab.projectId,ownerId:tab.workspaceRef.ownerId ?? online.sessionFor(tab.workspaceRef)?.ownerId};
   const names=online.schedules.draftNames(owner).map(name=>[t("nav.schedules"),name].filter(Boolean).join(" · "));
   if (onlineDirectory.tabHasDraft(owner)) names.push(t("nav.request"));
-  const buffers=online.sessions[owner.workspaceId]?.buffers ?? {};
+  const buffers=online.sessionFor(owner)?.buffers ?? {};
   if (!unsaved.value.some(item => item.key.startsWith("online-api:") && tab.tabId === tabs.activeTabId)
     && Object.entries(buffers).some(([path,buffer])=>path.startsWith(tab.projectId+"/") && hasOnlineEditorDrafts(buffer))) names.push(t("nav.api"));
   return names;
@@ -4499,12 +4592,15 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
   <!-- autoInsertSpaceInButton=false：两个汉字的按钮不再被 antd 插空格（「登录」而不是「登 录」），与密集型工具的排版一致 -->
   <ConfigProvider :locale="antdLocale" :theme="antdThemeConfig" :auto-insert-space-in-button="false">
     <a-layout class="app" data-testid="app-root" :inert="lockOnlineProject" :style="lockOnlineProject ? { visibility: 'hidden' } : undefined">
-      <TopBar ref="topBar" @network-state="trackNetwork" :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
+      <TopBar ref="topBar" :for-suggestion="aiSettingsForSuggestion" :suggestion-purpose="suggestionPurpose" @network-state="trackNetwork" :workspace="workspace" :api="apicc" :online="online" :plugins="plugins" :tabs="tabs" :ai="ai" :report-error="reportError" @open-palette="openPalette">
         <template #navigation>
           <WorkbenchNavigation :active="!isHome && !projectTransitionPending" :entries="navEntries"
             :index="travel.index.value + (originIndex >= 0 ? 1 : 0)" :dirty="dirtyPlace" @go="historyGo" />
         </template>
       </TopBar>
+      <TabProjectActions ref="tabProjectActions" :api="localApi" :workspace="workspace" :tabs="tabs"
+        :impact="projectImpact" :report-error="reportError"
+        @renamed="onDirectoryProjectRenamed" @deleted="onDirectoryProjectDeleted" />
       <div v-for="task in backgroundTasks" :key="task.launch.token" role="status" class="background-task" data-testid="background-run">
         <span :title="[task.name, task.launch.name].join(' · ')">{{ task.name }} · {{ launchLabel(task.launch.kind) }} · {{ task.launch.name }}</span>
         <strong>{{ t(task.launch.stopping ? "runImprovements.stopping" : "runImprovements.active") }}</strong>
@@ -4538,7 +4634,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       </div>
       <a-modal v-if="(localTool || mockPanelMounted || assetsPanelMounted) && localProjectTools" :open="!!localTool" :footer="null" :mask-closable="false"
         :focus-trigger-after-close="false" :width="920" class="local-project-tool" @cancel="closeLocalTool()">
-        <template #title><span data-testid="project-tool-title">{{ localToolTitle }} · {{ localProjectTools.project.label }}</span></template>
+        <template #title><span ref="toolHeading" tabindex="-1" data-testid="project-tool-title">{{ localToolTitle }} · {{ localProjectTools.project.label }}</span></template>
         <div class="project-tool-content" data-testid="local-project-tool">
           <div v-if="assetsPanelMounted" v-show="lastLocalTool === 'assets'">
             <ProjectAssetsPanel v-if="assetReadyKey === localProjectToolsKey" :key="localProjectToolsKey" direct :target="assetTarget"
@@ -4555,7 +4651,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           <MockPanel v-if="mockPanelMounted" v-show="lastLocalTool === 'mock'" embedded :active="localTool === 'mock'"
             :key="localProjectToolsKey" :api="apicc" :root="localProjectTools.root"
             :locator="localProjectTools.project.locator" :read-only="workspace.readOnly" :draft-memory="mockDrafts.get(localProjectToolsKey)"
-            @draft="rememberMockDraft" :begin-save="beginMockSave"
+            @runtime="updateMockRuntime" @draft="rememberMockDraft" :begin-save="beginMockSave"
             @new-free-request="openFreeRequestTab(); closeLocalTool()" />
         </div>
       </a-modal>
@@ -4570,11 +4666,11 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           @update:view="selectModule"
           @toggle-directory="toggleDirectory"
         >
-          <template v-if="projectToolItems.length && !useDirectoryTools" #tools>
-            <ActionMenu ref="projectToolsMenu" class="rail-project-tools" test-id="project-tools"
+          <template v-if="projectToolItems.length" #tools>
+            <ActionMenu ref="projectToolsMenu" class="rail-project-tools" placement="rail" test-id="project-tools"
               :label="t('workbench.projectTools')" :items="projectToolItems"
               @opened="openedProjectToolsKey = projectToolsKey" @select="selectProjectTool">
-              <EllipsisOutlined />
+              <RailIcon name="tools" />
             </ActionMenu>
           </template>
         </ModuleRail>
@@ -4631,11 +4727,10 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                 :aria-label="t('tree.search')" :placeholder="t('tree.search')" />
             </template>
           </SideTree>
-          <div v-if="projectToolItems.length && useDirectoryTools" class="directory-project-tools">
-            <ActionMenu ref="projectToolsMenu" test-id="project-tools" :label="t('workbench.projectTools')" :items="projectToolItems"
-              @opened="openedProjectToolsKey = projectToolsKey" @select="selectProjectTool">
-              <EllipsisOutlined /> {{ t("workbench.projectTools") }}
-            </ActionMenu>
+          <div v-if="canOpenAssets" class="directory-project-tools">
+            <button type="button" data-testid="directory-assets" @click="openDirectoryAssets">
+              <BlockOutlined aria-hidden="true" /> {{ t("contract.projectAssets") }}
+            </button>
           </div>
         </div>
         <div class="right-col-wrap">
@@ -4703,7 +4798,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
             :refresh-local-workspace="refreshLocalWorkspaceFromDisk"
             :open-local-project-keys="homeOpenLocalProjectKeys"
             :navigation="homeNavigation" :return-server="homeReturnServer" :open-online-keys="homeOnlineKeys"
-            :project-impact="projectImpact" :after-deletion="afterProjectDeleted"
+            :project-impact="projectImpact" :after-deletion="afterProjectDeleted" @project-renamed="onDirectoryProjectRenamed"
             :open-online-workspace="openOnlineWorkspaceFromHome"
             :open-online-project="openOnlineProjectFromHome"
             :active-online-project-id="homeActiveOnlineProjectId"
@@ -4806,6 +4901,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
                   :compact-suggest="compactApiTools"
                   :capture-response-expansion="captureResponseExpansion"
                   project-tools
+                  @open-mock="trigger=>openLocalTool('mock', null, trigger)"
                   :has-drafts="activeRequestTab ? requestHasDrafts(activeRequestTab.tabId) : editor.dirty"
                   :project-node="activeRequestTab ? workspace.findProject(activeRequestTab.project) : null"
                   :create-free-module="createFreeRequestModule"
@@ -4994,6 +5090,10 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       <ProjectStatusBar v-if="!isHome && footerEnvironment" :owner="footerEnvironment.owner"
         :environment="footerEnvironment" :disabled="projectTransitionPending" :execution="onlineMode ? online.execution : undefined"
         @details="onlineExecutionDetailsOpen = true">
+        <button v-if="localProjectTools && mockRuntimes.has(localProjectToolsKey)" type="button" class="mock-runtime" data-testid="status-mock"
+          :title="t('mockPanel.title')" @click="openLocalTool('mock', null, $event.currentTarget as HTMLElement)">
+          <span aria-hidden="true">●</span> Mock{{ mockRuntimes.get(localProjectToolsKey)?.port ? ' :' + mockRuntimes.get(localProjectToolsKey)?.port : '' }}
+        </button>
         <WorkbenchDrafts v-if="unsaved.length" :owner="position" :items="unsaved"
           @visit="item => navigation.go(-1, item.place)" @discard="discardItem" />
       </ProjectStatusBar>
@@ -5032,10 +5132,12 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
     <AutomationProposals v-if="reviewingProposals && syncScope && !historyBlocked" :key="projectToolsKey" :api="apicc" :scope="syncScope"
       :writable="onlineMode ? onlineDirectory.writable.value : !workspace.readOnly" :dirty="!!unsaved.length || projectTransitionPending"
       @close="reviewingProposals=false" @applied="afterHistoryRestore" />
-    <ProjectRevisions :collaboration="collaboration" v-if="revisionFocus && syncScope && !historyBlocked" :key="projectToolsKey" :api="apicc" :scope="syncScope" :initial="revisionFocus"
+    <ProjectRevisions :collaboration="collaboration" v-if="revisionFocus && syncScope && !historyBlocked" :key="projectToolsKey + ':' + !!revisionFocus.library" :api="apicc" :scope="syncScope" :initial="revisionFocus"
+      @scope="library => { if(syncScope?.kind === 'local' && !position.revisionCandidate) revisionFocus = library ? {library:true} : {}; }"
       :writable="onlineMode ? onlineDirectory.writable.value : !workspace.readOnly" :dirty="unsaved.some(item=>item.key!=='revision-candidate') || projectTransitionPending"
       :open-api-draft="openRevisionApi" @close="closeRevisions" @denied="revisionAccessDenied" :apply-receipt="applyRevisionReceipt" @sync="revisionSync" />
-    <OnlineLoginDialog :online="online" :apicc="apicc" :tabs="tabs" @manage-connections="manageConnections" />
+    <ConnectionImpact ref="connectionImpact" :api="apicc" :online="online" :tabs="tabs" :report-error="reportError" />
+    <OnlineLoginDialog :before-logout="beforeLogout" :online="online" :apicc="apicc" :tabs="tabs" @manage-connections="manageConnections" />
     <!-- 在线推送冲突对话框（任务 3 裁定 C）：online.conflict 驱动 -->
     <OnlineConflictDialog :online="online" />
     <OnlineMigrateDialog :online="online" :api="apicc" :report-error="reportError" :can-migrate="canMigrateWorkspace" />
@@ -5049,7 +5151,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       @cancel="cancelWorkspaceExit"
     >
       <div v-if="exitWorkspace" class="exit-impact" data-testid="online-exit-impact">
-        <p><strong>{{ exitWorkspace.session.workspace.name }}</strong> · {{ exitWorkspace.target.baseUrl }}</p>
+        <p><strong>{{ online.loggedIn && online.user?.id===exitWorkspace.target.ownerId ? exitWorkspace.session.workspace.name : t("tabs.protectedWorkspace") }}</strong> · {{ exitWorkspace.target.baseUrl }}</p>
         <p>{{ t("online.exitConfirmDesc", { count: exitWorkspace.impact.length }) }}</p>
         <ul v-if="exitWorkspace.impact.length">
           <li v-for="(tab, index) in exitWorkspace.impact" :key="tab.tabId" :data-testid="`online-exit-tab-${index}`">
@@ -5061,8 +5163,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       </div>
     </ConfirmDialog>
     <!-- AI 配置对话框与建议抽屉（M6-C 任务 1）：接口头部入口按钮置显隐/拉取 -->
-    <AiConfigDialog :ai="ai" :for-suggestion="aiSettingsForSuggestion" />
-    <AiSuggestionsDrawer @evidence="rememberAnalysis" :ai="ai" :open-case-settings="openSuggestionSettings" />
+    <AiSuggestionsDrawer :open-ai-policy="aiPolicyLink" @evidence="rememberAnalysis" :ai="ai" :open-case-settings="openSuggestionSettings" />
     <ConfirmDialog v-if="settings.pendingClose.value" open danger
       :title="t('common.close') + ' · ' + settings.title(settings.pendingClose.value.tab)"
       :confirm-text="t('common.discardClose')" @cancel="settings.finishClose(false)" @confirm="settings.finishClose(true)">
@@ -5073,6 +5174,8 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
       :confirm-text="closeReview?.tabId ? t('common.discardClose') : (currentLocale()==='zh-CN'?'继续退出':'Continue quitting')">
       <div class="close-review" data-testid="close-review">
         <section v-for="tab in reviewTabs" :key="tab.tabId">
+          <button v-if="tabs.isProtected(tab)" @click="reviewItem(tab.tabId)">{{ t("tabs.protected") }}</button>
+          <template v-else>
           <strong>{{tab.projectName}}</strong>
           <span v-if="draftLabels.get(tab.tabId)?.length"> · {{ draftLabels.get(tab.tabId)?.length }} {{currentLocale()==='zh-CN'?'项未保存':'unsaved'}}</span>
           <template v-if="tab.tabId===tabs.activeTabId && unsaved.length">
@@ -5085,6 +5188,7 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
           </template>
           <div v-else><button @click="reviewItem(tab.tabId)">{{draftLabels.get(tab.tabId)?.join(' · ')||t('tabs.draft')}}</button></div>
           <div v-for="(name,i) in otherDrafts(tab)" :key="i">{{name}}</div>
+          </template>
         </section>
         <p v-if="!closeReview?.tabId">{{currentLocale()==='zh-CN'?'放弃并退出将清除以上项目的所有未保存修改。':'Discarding and quitting clears all unsaved changes in these projects.'}}</p>
         <p v-else>{{currentLocale()==='zh-CN'?'放弃并关闭会清除本项目的全部未保存修改。':'Discard and close removes all unsaved changes in this project.'}}</p>
@@ -5124,7 +5228,9 @@ watch(view, next => { if (next !== "wf") position.value.workflowReport = ""; }, 
 
 <style>
 /* Project dialogs are teleported outside the inert workbench. Only authentication and its discard confirmation stay visible. */
-body:has([data-testid="app-root"][inert]) .ant-modal-root:not(:has([data-testid="online-body"], [data-testid="online-logout-impact"])) {
+[data-testid="app-root"][inert],
+body:has([data-testid="app-root"][inert]) :is(.ant-drawer, .ant-dropdown, .ant-popover, .ant-tooltip, .ant-notification, .action-menu),
+body:has([data-testid="app-root"][inert]) .ant-modal-root:not(:has([data-testid="online-body"], [data-testid="online-logout-impact"], [data-testid="connection-impact"])) {
   display: none !important;
 }
 .background-task { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--accent-weak); padding: 5px 12px; font-size: 13px; }
@@ -5152,7 +5258,7 @@ body:has([data-testid="app-root"][inert]) .ant-modal-root:not(:has([data-testid=
 html, body, #app { height: 100%; margin: 0; }
 .app { height: 100%; min-height: 0; overflow: hidden; background: var(--workbench-background); color: var(--text); }
 .app > .app-error { margin: 8px 10px 0; border-radius: var(--radius-md, 8px); }
-.body { position: relative; flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--workbench-background); }
+.body { --project-rail-width: 48px; position: relative; flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--workbench-background); }
 .disk-refresh-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; margin: 8px 10px 0; padding: 8px 12px; background: var(--info-weak); border: 1px solid var(--info-border); border-radius: var(--radius-md, 8px); color: var(--text); font-size: 12.5px; overflow-wrap: anywhere; }
 .disk-refresh-notice[role="alert"] { background: var(--fail-weak); border-color: var(--fail-border); }
 .form-workbench { --workbench-rail: var(--workbench-form-rail); }
@@ -5168,12 +5274,16 @@ html, body, #app { height: 100%; margin: 0; }
 }
 .side-col { flex: 1; min-height: 0; }
 .directory-project-tools { padding: 8px 10px; border-top: 1px solid var(--border); }
-.directory-project-tools > button { width: 100%; justify-content: flex-start; }
-.rail-project-tools { width: 100%; }
-.directory-overlay { position: absolute; z-index: 12; left: 68px; inset-block: 0; width: min(264px, calc(100% - 68px)); box-shadow: var(--shadow-lg); }
+.directory-project-tools > button { display: flex; align-items: center; gap: 8px; padding: 7px 8px; width: 100%; font: inherit; border: none; background: transparent; color: var(--text); border-radius: var(--radius-sm); cursor:pointer; }
+.directory-project-tools > button:hover { background: var(--hover); }
+.mock-runtime { font: inherit; padding: 2px 8px; color: var(--text); border: none; border-radius: 4px; background: transparent; cursor: pointer; white-space: nowrap; }
+.mock-runtime > span { color: var(--success, #169660); }
+.mock-runtime:hover { background: var(--hover); }
+.rail-project-tools.menu-trigger { width: 38px; height:38px; padding: 0; }
+.directory-overlay { position: absolute; z-index: 12; left: var(--project-rail-width); inset-block: 0; width: min(264px, calc(100% - var(--project-rail-width))); box-shadow: var(--shadow-lg); }
 @media (max-width: 1023px) {
   .sider-col-wrap:not(.directory-overlay) { width: 220px; }
-  .directory-overlay { left: 60px; width: min(264px, calc(100% - 60px)); }
+
 }
 .right-col-wrap { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; flex: 1; }
 .right-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; flex: 1; }

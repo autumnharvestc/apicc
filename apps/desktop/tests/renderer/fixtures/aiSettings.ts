@@ -79,7 +79,7 @@ export function createSafeAiSettingsFixture(options: {
         if (input.mode === "persistent") document = { ...document, revision: document.revision + 1,
           connections: document.connections.map(value => value.id === input.connectionId ? { ...value, revision: value.revision + 1 } : value) };
       } else {
-        const { operation: _operation, expectedRevision: _expectedRevision, ...preferences } = input;
+        const { operation: _operation, expectedRevision: _expectedRevision, copyOf: _copy, replaceTarget: _replace, ...preferences } = input;
         document = AiConfigDocumentSchema.parse({ ...document, ...preferences,
           ...(preferences.models ? { models: preferences.models.map(value => ({ ...value, revision: (document.models.find(old => old.id === value.id)?.revision ?? 0) + 1 })) } : {}),
           revision: document.revision + 1 });

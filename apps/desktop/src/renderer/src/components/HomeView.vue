@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {createHomeNavigation, type HomeMode, type HomeNavigation, type HomeSource} from "../stores/homeNavigation.js";
 import { useI18n } from "vue-i18n";
 import { Button as AButton, Input as AInput, Modal as AModal, Select as ASelect, Tag as ATag, Tooltip as ATooltip } from "ant-design-vue";
@@ -29,6 +29,7 @@ import ProjectCard from "./ProjectCard.vue";
 import ImportWizard from "./ImportWizard.vue";
 import ActionMenu from "./ActionMenu.vue";
 import { onlineSessionErrorKey } from "../i18n/index.js";
+import { connectionMessages } from "../i18n/connectionMessages.js";
 import type { OnlineWorkspaceAction, OnlineWorkspaceActionTarget } from "../onlineWorkspaceActions.js";
 
 const props = defineProps<{
@@ -61,8 +62,10 @@ const props = defineProps<{
   activeOnlineWorkspaceTarget?: OnlineWorkspaceActionTarget | null;
   retainedOnlineWorkspaceTarget?: OnlineWorkspaceActionTarget | null;
 }>();
-const emit = defineEmits<{ "online-workspace-action": [action: OnlineWorkspaceAction, target: OnlineWorkspaceActionTarget] }>();
+const emit = defineEmits<{ "project-renamed": [root:string, locator:ProjectLocator, name:string]; "online-workspace-action": [action: OnlineWorkspaceAction, target: OnlineWorkspaceActionTarget] }>();
 const { t } = useI18n();
+const {t:serverLabel}=useI18n({useScope:"local",messages:connectionMessages});
+const serverActivity=inject<(url:string|null)=>void>("serverActivity");
 
 // —— 左栏选中态：本地全部 / 某分组 / 某服务器 / 连接管理 ——
 const navigation=props.navigation??createHomeNavigation();
@@ -154,7 +157,7 @@ const projectQuery = computed(() => projectFilter.value.trim().toLocaleLowerCase
 /** 在分组浏览中输入名称，也能查找本地工作区的所有项目。 */
 const browserScope=computed(()=>{
   const source=selection.value;
-  if(source.kind==="server")return JSON.stringify(["online",source.baseUrl,props.online.user?.id,
+  if(source.kind==="server")return JSON.stringify(["online",source.baseUrl,props.online.activeBaseUrl===source.baseUrl?props.online.user?.id:null,
     props.activeOnlineWorkspaceTarget?.baseUrl===source.baseUrl?props.activeOnlineWorkspaceTarget.workspaceId:""]);
   return source.kind==="connections"?"connections":localScope.value;
 });
@@ -180,9 +183,11 @@ function restorePosition(id:string){
 }
 onMounted(()=>{
   restorePosition(positionId.value);
-  if(selectedBaseUrl.value&&canBrowseServer.value&&!props.online.workspaces.length)void refreshOnline();
+  // A tab may have changed the active server between home navigation and this mount.
+  // Restore the already verified owner only. Re-activation belongs to explicit selection.
+  if(selectedBaseUrl.value && canBrowseServer.value)void enterServer(selectedBaseUrl.value,false,true);
 });
-onBeforeUnmount(()=>rememberPosition());
+onBeforeUnmount(()=>{rememberPosition();serverActivity?.(null);});
 watch(positionId,(id,previous)=>{rememberPosition(previous);restorePosition(id)},{flush:"sync"});
 function changeMode(next:HomeMode){mode.value=next;focusProject.value="";if(main.value)main.value.scrollTop=0;}
 function applyMode<T extends {key:string}>(projects:T[]){
@@ -232,8 +237,7 @@ function selectGroup(locator: GroupLocator) {
   selection.value = { kind: "group", locator: { ...locator } };
 }
 function selectServer(baseUrl: string) {
-  selection.value = { kind: "server", baseUrl };
-  if (canBrowseServer.value) void refreshOnline();
+  void enterServer(baseUrl);
 }
 function selectConnections() {
   selection.value = { kind: "connections" };
@@ -251,6 +255,7 @@ const dialog = ref<{
   kind: DialogKind;
   groupLocator: GroupLocator | null;
   projectLocator: ProjectLocator | null;
+  projectRevision?: string;
   name: string;
   error: string;
 }>({ open: false, busy: false, current: () => false, kind: "create-group", groupLocator: null, projectLocator: null, name: "", error: "" });
@@ -292,8 +297,18 @@ function onGroupAction(action: string, group: GroupView) {
 
 function openRenameProject(p: { name: string; locator: ProjectLocator }) {
   rememberDialogTrigger();
-  dialog.value = { open: true, ...operation(), kind: "rename-project", groupLocator: null, projectLocator: { ...p.locator }, name: p.name, error: "" };
+  dialog.value = { open: true, ...operation(), kind: "rename-project", groupLocator: null,
+    projectLocator: { ...p.locator }, projectRevision: props.workspace.revision, name: p.name, error: "" };
 }
+function renameIssue(target: typeof dialog.value) {
+  if (target.kind !== "rename-project" || !target.open) return "";
+  const ws = props.workspace, locator = target.projectLocator;
+  if (!locator || !target.current() || ws.hasPendingOpen() || ws.hasPendingDiskRefresh() ||
+      ws.revision !== target.projectRevision || ws.findProject(locator)?.label !== target.name) return t("quality.projectChanged");
+  if (ws.readOnly) return t("workspace.readonlyBadge");
+  return props.projectImpact?.(locator).saving ? t("quality.saving") : "";
+}
+const renameWarning = computed(() => renameIssue(dialog.value));
 // A project operation belongs to one directory revision. Moving a project changes
 // its locator and must meet the same preconditions as removing the old locator.
 const mockCheck=ref<"idle"|"pending"|"active"|"unknown">("idle");
@@ -372,7 +387,19 @@ async function onDialogConfirm(name: string | null) {
       } else if (kind === "rename-group") {
         if (!groupLocator) return; await props.api.nodeRename({ kind: "group", locator: groupLocator }, value);
       } else if (kind === "rename-project") {
-        if (!projectLocator) return; await props.api.nodeRename({ kind: "project", locator: projectLocator }, value);
+        if (!projectLocator || renameIssue(active)) return;
+        if (!value) { active.error = t("tree.namePlaceholder"); return; }
+        const root = props.workspace.root;
+        await props.api.nodeRename({ kind: "project", locator: projectLocator }, value);
+        // The write has succeeded. A later read failure must not offer to submit it again.
+        if (current()) closeDialog();
+        if (!active.current()) return;
+        if (props.workspace.revision === active.projectRevision && props.workspace.findProject(projectLocator)?.label === active.name) {
+          emit("project-renamed", root, projectLocator, value);
+        }
+        try { await props.workspace.refresh(); }
+        catch { if (active.current()) props.reportError(t("projectDirectory.projectRefreshFailed")); }
+        return;
       } else if (kind === "delete-project") {
         if (!projectLocator||deletionBlocked.value) return;
         const root=props.workspace.root, scope=localScope.value;
@@ -519,6 +546,101 @@ const remoteProfiles = computed(() => {
 });
 const retrySession = computed(() => props.online.activeBaseUrl === selectedBaseUrl.value && props.online.resumeRetry);
 const serverConnected = computed(() => props.online.loggedIn && props.online.activeBaseUrl === selectedBaseUrl.value);
+const browserOwner=computed(()=>serverConnected.value && props.online.user?.id
+  ? JSON.stringify([selectedBaseUrl.value,props.online.user.id]):"");
+const expanded=ref(""),verified=ref(""),entering=ref("");
+const accessibleWorkspaces=computed(()=>verified.value && verified.value===browserOwner.value
+  ? props.online.workspaces.filter(ws=>!!ws.myRole && ["OWNER","ADMIN","EDITOR","VIEWER"].includes(ws.myRole)) : []);
+function activeWorkspace(id:string){
+  const target=props.activeOnlineWorkspaceTarget;
+  return !!target && target.baseUrl===selectedBaseUrl.value && target.workspaceId===id && props.online.activeWorkspace?.id===id &&
+    (!target.ownerId || target.ownerId===props.online.user?.id);
+}
+function expandedWorkspace(id:string){return expanded.value===id && activeWorkspace(id) && !serverError.value;}
+let epoch=0;
+type Entry={id:number;url:string;origin:HomeSource;trigger:HTMLElement|null};
+let pendingEntry:Entry|undefined;
+watch([selectedBaseUrl,()=>selection.value.kind],([url])=>{
+  ++epoch;
+  pendingEntry=undefined;
+  verified.value=expanded.value=entering.value=loadingServer.value=openingWorkspace.value="";
+  serverActivity?.(url||null);
+},{immediate:true,flush:"sync"});
+watch(browserOwner,()=>{
+  verified.value=expanded.value=openingWorkspace.value=loadingServer.value="";
+},{flush:"sync"});
+watch(()=>props.online.profiles.map(row=>row.baseUrl),urls=>{
+  for(const key of navigation.lastWorkspace.keys()){
+    let server;
+    try{[server]=JSON.parse(key);}catch{continue;}
+    if(!urls.includes(server))navigation.rememberWorkspace(key);
+  }
+});
+function openAccount(baseUrl:string){
+  if(props.online.loggedIn && props.online.activeBaseUrl===baseUrl &&
+     onlineSessionErrorKey(props.online.error)!=="online.sessionErrors.online-not-signed-in"){
+    props.online.openConnectionAccount(baseUrl);
+    return;
+  }
+  void enterServer(baseUrl,true);
+}
+
+async function enterServer(url:string,account=false,returning=false){
+  if(entering.value===url || loadingServer.value===url || pendingEntry?.url===url)return;
+  if(!account && url===selectedBaseUrl.value && canBrowseServer.value && !serverError.value &&
+     !!verified.value && verified.value===browserOwner.value)return;
+  const origin=selection.value;
+  const trigger=document.activeElement instanceof HTMLElement?document.activeElement:null;
+  if(!account)selection.value={kind:"server",baseUrl:url};
+  if(!props.online.profiles.some(row=>row.baseUrl===url))return;
+  const entry={id:++epoch,url,origin,trigger};
+  entering.value=url;
+  pendingEntry=undefined;
+  try{
+    const ready=await props.online.ensureServer(url);
+    if(!mounted || entry.id!==epoch || props.online.activeBaseUrl!==url)return;
+    if(!ready){
+      if(props.online.resumeRetry){
+        if(account)selection.value={kind:"server",baseUrl:url};
+        return;
+      }
+      // Merely returning home after a cancelled/locked task must leave a way out.
+      if(returning)return;
+      pendingEntry=entry;
+      props.online.openConnectionAccount(url,true);
+      return;
+    }
+    if(account){props.online.openConnectionAccount(url,true);return;}
+    await refreshOnline(false,returning);
+  }catch(e){if(mounted && entry.id===epoch)props.reportError(e);}
+  finally{if(entry.id===epoch)entering.value="";}
+}
+
+watch(()=>[props.online.loggedIn,props.online.dialogOpen,props.online.activeBaseUrl] as const,([loggedIn,open,url],[wasLoggedIn,,previousUrl])=>{
+  // Signing out inside Account leaves the same dialog open for a fresh login.
+  // Closing an unchanged account must not reload or move the workspace list.
+  if(!pendingEntry && wasLoggedIn && !loggedIn && open && url && url===previousUrl &&
+     (selectedBaseUrl.value===url || selection.value.kind==="connections")){
+    pendingEntry={id:++epoch,url,origin:selection.value,trigger:null};
+    entering.value="";
+    return;
+  }
+  const entry=pendingEntry;
+  if(!entry || entry.id!==epoch || props.online.dialogOpen)return;
+  pendingEntry=undefined;
+  if(props.online.activeBaseUrl!==entry.url)return;
+  if(props.online.loggedIn){
+    selection.value={kind:"server",baseUrl:entry.url};
+    void refreshOnline();
+  }else{
+    selection.value=entry.origin;
+    void nextTick(()=>{
+      if(entry.trigger?.isConnected)entry.trigger.focus({preventScroll:true});
+      else Array.from(main.value?.querySelectorAll<HTMLElement>(".conn-row")??[])
+        .find(row=>row.dataset.testid==="connection-"+entry.url)?.querySelector<HTMLElement>(".conn-primary")?.focus({preventScroll:true});
+    });
+  }
+});
 const serverError = computed(() => {
   if (props.online.activeBaseUrl !== selectedBaseUrl.value || !props.online.error) return null;
   const key = onlineSessionErrorKey(props.online.error);
@@ -528,13 +650,18 @@ const serverNeedsReconnect = computed(() => props.online.activeBaseUrl === selec
   && onlineSessionErrorKey(props.online.error) === "online.sessionErrors.online-not-signed-in");
 const canBrowseServer = computed(() => serverConnected.value && !serverNeedsReconnect.value);
 /** 该服务器正在验活（展示层加载态，避免对着空白页猜）。 */
-const serverRestoring = computed(() => props.online.restoring && props.online.activeBaseUrl === selectedBaseUrl.value);
+const serverRestoring = computed(() => (props.online.restoring && props.online.activeBaseUrl === selectedBaseUrl.value) ||
+  !!selectedBaseUrl.value && entering.value===selectedBaseUrl.value && !serverConnected.value);
 const retainedWorkspace = computed(() => {
   const target = props.retainedOnlineWorkspaceTarget;
-  return target?.baseUrl === selectedBaseUrl.value ? props.online.sessions[target.workspaceId]?.workspace ?? null : null;
+  if(!target || target.baseUrl!==selectedBaseUrl.value ||
+     (serverConnected.value && target.ownerId && target.ownerId!==props.online.user?.id))return null;
+  const ws=props.online.sessionFor(target)?.workspace;
+  if (!ws) return null;
+  return serverConnected.value ? ws : {...ws,name:t("tabs.protectedWorkspace")};
 });
 const showRetainedWorkspace = computed(() => retainedWorkspace.value
-  && (!canBrowseServer.value || !props.online.workspaces.some((workspace) => workspace.id === retainedWorkspace.value?.id)));
+  && (!canBrowseServer.value || !accessibleWorkspaces.value.some((workspace) => workspace.id === retainedWorkspace.value?.id)));
 const workspaceExit = computed(() => ({ key: "exit", label: t("online.exitOnline"), testId: "online-exit", disabled: props.online.migrating }));
 const workspaceActions = computed(() => [
   { key: "migrate", label: t("online.migrate"), testId: "online-migrate", disabled: props.online.migrating },
@@ -548,27 +675,54 @@ function requestWorkspaceAction(action: string, workspaceId: string) {
   }
 }
 
-async function refreshOnline(refreshProjects=false) {
-  if(loadingServer.value)return;
+async function refreshOnline(refreshProjects=false,returning=false) {
+  const url=selectedBaseUrl.value,owner=browserOwner.value,generation=epoch;
+  if(!url || !owner || loadingServer.value===url || openingWorkspace.value)return;
+  const current=()=>mounted && generation===epoch && browserOwner.value===owner;
   try {
-    loadingServer.value=selectedBaseUrl.value;
+    loadingServer.value=url;
     await props.online.refreshWorkspaces();
-    const current=props.activeOnlineWorkspaceTarget;
-    if(refreshProjects&&mounted&&current?.baseUrl===loadingServer.value&&selectedBaseUrl.value===loadingServer.value&&
-       props.online.workspaces.some(w=>w.id===current.workspaceId)&&canBrowseServer.value&&!serverError.value){
-      await props.online.refreshTreeView(true);
+    if(!current())return;
+    if(serverError.value || !canBrowseServer.value){verified.value=expanded.value="";return;}
+    verified.value=owner;
+    const rows=accessibleWorkspaces.value;
+    const previous=navigation.lastWorkspace.get(owner);
+    const active=rows.find(ws=>activeWorkspace(ws.id));
+    const target=rows.length===1?rows[0]:returning && active?active:rows.find(ws=>ws.id===previous);
+    if(!target){
+      expanded.value="";
+      if(previous)navigation.rememberWorkspace(owner);
+      return;
     }
+    if(active?.id===target.id){
+      expanded.value=target.id;
+      navigation.rememberWorkspace(owner,target.id);
+      if(refreshProjects || !returning)await props.online.refreshTreeView(true);
+    }else await openRemote(target);
+    if(current() && !serverError.value)restorePosition(positionId.value);
   } catch (e) {
-    props.reportError(e);
-  } finally {loadingServer.value="";}
+    if(current())props.reportError(e);
+  } finally {if(current())loadingServer.value="";}
 }
 
 /** 打开在线工作区（终审 Important 1 ①）：经组合根回调——组合根打开驻留会话并切接口模块
  * （视图态在组合根手里），失败由组合根上屏错误通道；组件内零 store 写、零工厂调用。 */
 async function openRemote(ws: OnlineWorkspaceSummary) {
-  if(openingWorkspace.value)return;
+  if(openingWorkspace.value || !canBrowseServer.value || !accessibleWorkspaces.value.some(row=>row.id===ws.id))return;
+  if(expandedWorkspace(ws.id)){expanded.value="";return;}
+  const owner=browserOwner.value,generation=epoch;
+  const current=()=>mounted && owner===browserOwner.value && generation===epoch;
+  expanded.value="";
   openingWorkspace.value=ws.id;
-  try{await props.openOnlineWorkspace(ws);}catch(e){props.reportError(e);}finally{openingWorkspace.value="";}
+  try{
+    await props.openOnlineWorkspace(ws);
+    await nextTick();
+    if(current() && activeWorkspace(ws.id) && !serverError.value){
+      expanded.value=ws.id;
+      navigation.rememberWorkspace(owner,ws.id);
+    }
+  }catch(e){if(current())props.reportError(e);}
+  finally{if(current())openingWorkspace.value="";}
 }
 
 // —— 本地目录 打开/新建（计划 C 任务 2：裁定 E 互斥退役——本地打开不退在线，并存驻留） ——
@@ -761,10 +915,11 @@ async function onCreateWsConfirm(name: string | null) {
       <ConnectionPanel
         v-if="selection.kind === 'connections'"
         :online="online"
+        :open-account="openAccount"
         @browse="selectServer"
       />
 
-      <!-- 服务器视图：团队空间只读清单 -->
+      <!-- 仅已核实的服务及账号可以查看工作区和项目。 -->
       <template v-else-if="selection.kind === 'server'">
         <div class="content-head">
           <span class="content-title" data-testid="home-server-title">
@@ -772,8 +927,9 @@ async function onCreateWsConfirm(name: string | null) {
           </span>
           <span v-if="serverRestoring" class="content-status is-info">{{ t("home.connectionStatusConnecting") }}</span>
           <span v-else-if="canBrowseServer && !serverError" class="content-status is-pass">{{ t("home.active") }}</span>
-          <a-button v-if="serverConnected && !serverNeedsReconnect" size="small" data-testid="home-server-account" @click="online.openConnectionAccount(selectedBaseUrl)">
-            {{ t("home.connectionAccount") }}
+          <a-button v-if="serverConnected && !serverNeedsReconnect" size="small" data-testid="home-server-account"
+            :aria-label="serverLabel('account',{name:online.user?.displayName})" @click="openAccount(selectedBaseUrl)">
+            {{ online.user?.displayName || online.user?.username }}
           </a-button>
         </div>
         <p v-if="serverError" class="error server-error" role="alert">{{ serverError }}</p>
@@ -792,21 +948,25 @@ async function onCreateWsConfirm(name: string | null) {
         </div>
         <template v-if="canBrowseServer">
           <div class="content-toolbar">
-            <span class="muted">{{ t("home.serverWorkspaces") }}</span>
+            <span class="muted">{{ serverLabel("workspace") }}</span>
             <span class="spacer"></span>
-            <a-button size="small" data-testid="home-refresh-online" :loading="loadingServer===selectedBaseUrl" @click="refreshOnline(true)">{{ t("home.refresh") }}</a-button>
+            <a-button size="small" data-testid="home-refresh-online" :disabled="!!openingWorkspace" :loading="loadingServer===selectedBaseUrl" @click="refreshOnline(true)">{{ t("home.refresh") }}</a-button>
           </div>
-          <p v-if="loadingServer===selectedBaseUrl" role="status" class="muted">{{t("quality.loadingProjects")}}</p>
+          <p v-if="loadingServer===selectedBaseUrl && !openingWorkspace" role="status" class="muted">{{t("quality.loadingProjects")}}</p>
           <div class="ws-list" data-testid="home-ws-list">
-            <template v-for="w in online.workspaces" :key="w.id">
+            <template v-for="w in accessibleWorkspaces" :key="w.id">
               <div class="ws-row">
                 <a-tooltip :title="w.name" :trigger="['hover', 'focus']">
-                  <button type="button" class="ws-name" :aria-expanded="activeOnlineWorkspaceTarget?.baseUrl===selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId===w.id" :disabled="!!openingWorkspace" :title="w.name" :data-testid="`home-ws-${w.id}`" @click="openRemote(w)">
-                    {{ w.name }}
+                  <button type="button" class="ws-name ws-select" :aria-expanded="expandedWorkspace(w.id)"
+                    :disabled="!!openingWorkspace || !!loadingServer" :title="w.name" :data-testid="`home-ws-${w.id}`" @click="openRemote(w)">
+                    <DownOutlined class="ws-arrow" aria-hidden="true"/>
+                    <strong>{{w.name}}</strong>
+                    <span class="ws-role">{{serverLabel("roles."+w.myRole)}}</span>
+                    <span class="ws-state">{{serverLabel(expandedWorkspace(w.id)?"expanded":"expand")}}</span>
                   </button>
                 </a-tooltip>
                 <ActionMenu
-                  v-if="activeOnlineWorkspaceTarget?.baseUrl === selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId === w.id"
+                  v-if="activeWorkspace(w.id)"
                   test-id="workspace-actions"
                   :label="t('home.workspaceActions')"
                   :items="workspaceActions"
@@ -816,7 +976,7 @@ async function onCreateWsConfirm(name: string | null) {
                 </ActionMenu>
               </div>
               <p v-if="openingWorkspace===w.id" class="muted" role="status">{{t("quality.loadingProjects")}}</p>
-              <section v-else-if="!serverError && activeOnlineWorkspaceTarget?.baseUrl===selectedBaseUrl && activeOnlineWorkspaceTarget.workspaceId===w.id"
+              <section v-else-if="expandedWorkspace(w.id) && !loadingServer"
                 class="online-projects" :aria-label="w.name">
                 <div class="project-filter">
                   <div class="filter-input">
@@ -842,21 +1002,21 @@ async function onCreateWsConfirm(name: string | null) {
                 </div>
               </section>
             </template>
-            <div v-if="online.workspaces.length === 0 && !loadingServer && !serverError" class="ws-empty">
+            <div v-if="!accessibleWorkspaces.length && !loadingServer && !serverError && verified" class="ws-empty">
               <CloudServerOutlined class="ws-empty-icon" aria-hidden="true" />
-              <span class="muted">{{ t("home.noWorkspaces") }}</span>
+              <span class="muted">{{ serverLabel("none") }}</span>
             </div>
           </div>
         </template>
-        <div v-else class="empty-block" data-testid="home-empty-login">
+        <div v-else-if="!serverRestoring" class="empty-block" data-testid="home-empty-login">
           <CloudServerOutlined class="empty-icon" aria-hidden="true" />
-          <p class="empty-text">{{ t(retrySession ? "online.resumeUnavailable" : "home.loginToBrowse") }}</p>
+          <p class="empty-text">{{ retrySession ? t("online.resumeUnavailable") : serverLabel("signInToBrowse") }}</p>
           <a-button
             v-if="online.profiles.some((profile) => profile.baseUrl === selectedBaseUrl)"
             size="small"
             type="primary"
             data-testid="home-server-login"
-            @click="retrySession ? online.resume(selectedBaseUrl) : online.openConnectionAccount(selectedBaseUrl)"
+            @click="selectServer(selectedBaseUrl)"
           >
             {{ t(retrySession ? "online.retrySession" : "home.connectionLogin") }}
           </a-button>
@@ -1033,7 +1193,7 @@ async function onCreateWsConfirm(name: string | null) {
 
     <!-- 分组/项目命名与删除确认（M10：错误显示在对话框内） -->
     <ConfirmDialog
-      :open="dialog.open" :confirm-disabled="dialog.kind === 'delete-project' && deletionBlocked"
+      :open="dialog.open" :confirm-disabled="!!renameWarning || (dialog.kind === 'delete-project' && deletionBlocked)"
       :danger="dialog.kind.startsWith('delete-')" :confirm-text="t(dialog.kind.startsWith('delete-') ? 'common.delete' : dialog.kind.startsWith('rename-') ? 'common.save' : 'common.create')"
       :busy="dialog.busy"
       :busy-message="t('home.operationContinues')"
@@ -1044,6 +1204,7 @@ async function onCreateWsConfirm(name: string | null) {
       @confirm="onDialogConfirm"
       @cancel="closeDialog"
     >
+      <p v-if="renameWarning" role="alert">{{ renameWarning }}</p>
       <p v-if="dialog.kind === 'delete-group' || dialog.kind === 'delete-project'" class="dialog-name">{{ dialog.name }}</p>
       <p v-if="dialog.kind === 'delete-group'" class="muted">{{ t("home.deleteGroupHint") }}</p>
       <div v-if="dialog.kind === 'delete-project'" data-testid="home-delete-impact">
@@ -1472,6 +1633,14 @@ async function onCreateWsConfirm(name: string | null) {
   cursor: pointer;
 }
 .ws-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-row:has(.ws-select){padding:0 8px 0 0}
+.ws-select{display:flex;align-items:center;gap:10px;min-height:44px;padding:8px 12px}
+.ws-select strong{overflow:hidden;text-overflow:ellipsis;font-weight:600;min-width:0}
+.ws-arrow{font-size:11px;color:var(--text-muted)}
+.ws-select[aria-expanded=false] .ws-arrow{transform:rotate(-90deg)}
+.ws-role{font-size:12px;color:var(--text-muted);background:var(--subtle);border-radius:5px;padding:2px 7px}
+.ws-state{margin-inline-start:auto;font-size:12px;color:var(--accent)}
+.ws-select:disabled{opacity:.65;cursor:progress}
 .retained-ws-name { cursor: default; }
 .ws-empty {
   display: flex;

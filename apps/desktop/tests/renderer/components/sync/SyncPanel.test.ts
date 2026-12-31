@@ -7,6 +7,107 @@ import { withLocalSync } from '../../../main/sync/fixtures.js';
 import { onlineDetailFailure } from '../../../main/sync/detail-error-fixture.js';
 
 describe('readable synchronization panel', () => {
+  it.each(['existing', 'new'] as const)('TOOL-15/17 reopens a retained %s draft after returning from another project and discards it explicitly', async kind => {
+    const scope = localScope();
+    if (scope.kind !== 'local') throw Error('local fixture required');
+    const second = { ...source, id: id(86) };
+    const f = await mountSyncPanel('en', { transport: input => input.operation === 'sources' ? Promise.resolve([source, second]) : undefined });
+    try {
+      f.store.activate(scope); await f.store.load(); await f.flush();
+      if (kind === 'existing') {
+        f.store.selectSource(second.id); await f.flush();
+        await f.wrapper.get('[data-testid="sync-edit-source"]').trigger('click');
+      } else {
+        await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      }
+      expect(f.store.localProjectState(scope.root, scope.locator).dirty).toBe(false);
+      await f.wrapper.get('[data-testid="sync-alias"]').setValue('Original unsaved alias');
+      await f.wrapper.trigger('keydown', { key: 'Escape' }); await f.flush();
+      expect(f.wrapper.find('.sync-source-form').exists()).toBe(false);
+      f.store.activate(null); f.store.activate(localScope(id(90))); await f.flush();
+      expect(f.store.revealLocalDraft(scope.root, scope.locator)).toBe(false);
+      f.store.activate(scope);
+      expect(f.store.revealLocalDraft(scope.root, scope.locator)).toBe(true);
+      await f.flush();
+      expect((f.wrapper.get('[data-testid="sync-alias"]').element as HTMLInputElement).value).toBe('Original unsaved alias');
+      if (kind === 'existing') expect(f.store.selectedSource?.id).toBe(second.id);
+      await f.wrapper.get('[data-testid="sync-source-cancel"]').trigger('click'); await f.flush();
+      expect(f.store.localProjectState(scope.root, scope.locator).dirty).toBe(false);
+      expect(f.savedSources()).toHaveLength(0);
+    } finally { f.unmount(); }
+  });
+  it.each(['new', 'existing'] as const)('TOOL-15/17 safely restores a %s draft when the source list fails and later retries', async kind => {
+    const scope = localScope();
+    if (scope.kind !== 'local') throw Error('local fixture required');
+    let unavailable = false;
+    const f = await mountSyncPanel('en', { transport: input => {
+      if (input.operation === 'sources' && unavailable) return Promise.reject(new Error('SYNC_HOST_UNAVAILABLE'));
+    } });
+    try {
+      f.store.activate(scope); await f.store.load(); await f.flush();
+      if (kind === 'new') await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      else await f.wrapper.get('[data-testid="sync-edit-source"]').trigger('click');
+      await f.wrapper.get('[data-testid="sync-alias"]').setValue('Retained on retry');
+      f.store.activate(null); await f.flush();
+      unavailable = true;
+      f.store.activate(scope);
+      expect(f.store.revealLocalDraft(scope.root, scope.locator, kind === 'new' ? 'new' : source.id)).toBe(true);
+      await f.flush();
+      expect(f.store.error).toBe('SYNC_HOST_UNAVAILABLE');
+      expect(f.wrapper.find('.sync-source-form').exists()).toBe(kind === 'new');
+      if (kind === 'new') {
+        expect(f.wrapper.get<HTMLInputElement>('[data-testid="sync-alias"]').element.value).toBe('Retained on retry');
+        await f.wrapper.get('[data-testid="sync-alias"]').setValue('Edited during outage');
+      }
+      unavailable = false;
+      await f.store.refresh(); await f.flush();
+      expect(f.store.selectedSource?.id).toBe(source.id);
+      expect(f.wrapper.get<HTMLInputElement>('[data-testid="sync-alias"]').element.value)
+        .toBe(kind === 'new' ? 'Edited during outage' : 'Retained on retry');
+      expect(f.wrapper.get('.sync-source-form h3').text()).toBe(kind === 'new' ? 'Add source' : 'Edit source');
+      expect(f.savedSources()).toHaveLength(0);
+    } finally { f.unmount(); }
+  });
+  it('TOOL-15/17 keeps the active source editor intact after discarding a different draft', async () => {
+    const scope = localScope();
+    if (scope.kind !== 'local') throw Error('local fixture required');
+    const f = await mountSyncPanel('en');
+    try {
+      f.store.activate(scope); await f.store.load(); await f.flush();
+      await f.wrapper.findAll('button').find(button => button.text() === 'Add source')!.trigger('click');
+      await f.wrapper.get('[data-testid="sync-alias"]').setValue('Temporary source');
+      await f.wrapper.trigger('keydown', { key: 'Escape' });
+      await f.wrapper.get('[data-testid="sync-edit-source"]').trigger('click');
+      await f.wrapper.get('[data-testid="sync-alias"]').setValue('Active source');
+      await f.wrapper.trigger('keydown', { key: 'Escape' });
+      expect(f.store.revealLocalDraft(scope.root, scope.locator, source.id)).toBe(true);
+      await f.flush();
+      expect(f.store.discardLocalProjectDrafts(scope.root, scope.locator, 'new')).toBe(true);
+      await f.flush();
+      expect((f.wrapper.get('[data-testid="sync-alias"]').element as HTMLInputElement).value).toBe('Active source');
+      expect(f.store.discardLocalProjectDrafts(scope.root, scope.locator, source.id)).toBe(true);
+      await f.flush();
+      expect(f.wrapper.find('.sync-source-form').exists()).toBe(false);
+    } finally { f.unmount(); }
+  });
+  it('TOOL-15/17 holds a local credential write through unmount without recording the secret as a draft', async () => {
+    const scope = localScope();
+    if (scope.kind !== 'local') throw Error('local fixture required');
+    const gate = deferred<unknown>(), credentialPut = vi.fn(() => gate.promise);
+    const f = await mountSyncPanel('en', { api: { credentialPut } as unknown as ApiccApi });
+    try {
+      f.store.activate(scope); await f.store.load(); await f.flush();
+      await f.wrapper.get('[data-testid="sync-edit-source"]').trigger('click');
+      await f.wrapper.get('.sync-material-setup input[type="password"]').setValue('synthetic-local-value');
+      await f.wrapper.get('.sync-material-setup .sync-form-actions button').trigger('click');
+      expect(credentialPut).toHaveBeenCalledOnce();
+      f.store.activate(null);
+    } finally { f.unmount(); }
+    try {
+      expect(f.store.localProjectState(scope.root, scope.locator)).toEqual({ dirty: false, saving: true, running: false });
+    } finally { gate.resolve({ ok: true }); await f.flush(); }
+    expect(f.store.localProjectState(scope.root, scope.locator).saving).toBe(false);
+  });
   it.each(['zh-CN', 'en'] as const)('shows distinct schedule and check identities when following an earlier check in %s', async language => {
     const f = await mountSyncPanel(language, { transport(input) {
       if (input.operation === 'checkStatus') return Promise.resolve({ formatVersion: 1, checkId: input.checkId, sourceId: source.id,

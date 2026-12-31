@@ -89,23 +89,51 @@ async function createSecondWorkspace(api: ApiccApi): Promise<OnlineWorkspaceSumm
 }
 
 describe("打开/关闭在线工作区（计划 C 任务 2：会话表语义）", () => {
-  it("R7 a second server with the same workspace ID cannot replace the resident session", async () => {
+  it("keeps two servers with equal IDs resident, and closes only the selected identity", async () => {
     const { api, store } = await opened();
     const workspace = store.workspaces[0]!;
     const original = store.sessions[workspace.id]!;
+    const second = "http://127.0.0.1:8081";
     const open = vi.spyOn(api, "onlineWorkspaceOpen");
-    store.addProfile("http://127.0.0.1:8081", "乙");
+    store.addProfile(second, "乙");
     await store.login("alice", "password8");
     await store.openWorkspace({ ...workspace, name: "另一服务器的同编号工作区" });
-    expect(open).not.toHaveBeenCalled();
-    expect(store.error).toBe("online-workspace-server-conflict");
-    expect(store.activeWorkspace).toBeNull();
-    expect(store.sessions[workspace.id]).toBe(original);
+    const other = store.sessions[workspace.id]!;
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({baseUrl:second,userId:original.ownerId,workspaceId:workspace.id}));
+    expect(store.error).toBeNull();
+    expect(store.activeWorkspace?.name).toBe("另一服务器的同编号工作区");
+    expect(other.buffers).not.toBe(original.buffers);
+    expect(store.sessionFor({baseUrl:SERVER,ownerId:original.ownerId,workspaceId:workspace.id})).toBe(original);
+    expect(store.sessionFor({baseUrl:SERVER,ownerId:"another",workspaceId:workspace.id})).toBeUndefined();
+    expect(await store.ensureServer(SERVER)).toBe(true);
     await store.activateWorkspace(workspace.id);
-    expect(store.activeWorkspace).toBeNull();
-    store.setActive(SERVER);
     expect(store.activeWorkspace).toBe(original.workspace);
+    await store.logout();
+    expect(store.sessionFor({baseUrl:SERVER,ownerId:original.ownerId,workspaceId:workspace.id})).toBeUndefined();
+    expect(await store.ensureServer(second)).toBe(true);
+    expect(store.sessions[workspace.id]).toBe(other);
     open.mockRestore();
+  });
+
+  it("joins duplicate entry, ignores old replies and isolates a suspended connection", async () => {
+    const { store, api } = await opened();
+    const second = "https://second.example.test";
+    store.profiles.push({baseUrl:second,name:"Second"});
+    const user = {...store.user!};
+    const resume = vi.spyOn(api,"onlineResume");
+    let finish!:()=>void;
+    resume.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({outcome:"restored",user})}));
+    const a = store.ensureServer(second), b = store.ensureServer(second);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(await store.ensureServer(SERVER)).toBe(true);
+    finish();
+    expect(await a).toBe(false);
+    expect(await b).toBe(false);
+    expect(store.activeBaseUrl).toBe(SERVER);
+    store.expireSession({baseUrl:second,userId:user.id});
+    expect(store.loggedIn).toBe(true);
+    expect(store.sessionLocked).toBe(false);
+    expect(store.dialogOpen).toBe(false);
   });
 
   it("R7 a pending migration scan cannot map or push files after switching server", async () => {

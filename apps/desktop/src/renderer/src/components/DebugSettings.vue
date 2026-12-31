@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, InputNumber as AInputNumber, Modal as AModal, Table as ATable } from "ant-design-vue";
 import type { ApiccApi, DebugCookieSummary } from "../../../shared/types.js";
@@ -17,6 +17,13 @@ const props = defineProps<{
   editor?: ReturnType<typeof useEditorStore>;
   requestTab?: RequestTab | null;
 }>();
+const dialogBody=ref<HTMLElement>();
+watch([()=>props.open,dialogBody],([open,body])=>{
+  if (!open || !body) return;
+  void nextTick(()=>{
+    if (props.open && body.isConnected && !body.contains(document.activeElement)) body.focus({preventScroll:true});
+  });
+},{flush:"post"});
 const emit = defineEmits<{ (event: "update:overrides", value: import("@apitern/core").RequestSettingsOverride): void; (event: "close"): void }>();
 const { t, locale } = useI18n();
 const cookies = ref<Awaited<ReturnType<ApiccApi["debugCookiesList"]>>>([]);
@@ -24,7 +31,8 @@ const cookieError = ref("");
 const loadingCookies = ref(false);
 
 const requestTabState = computed(() => props.requestTab ? props.debug?.requestTabState(props.requestTab) : null);
-const settings = computed(() => props.overrides ?? requestTabState.value?.settings ?? props.debug?.settings ?? {});
+const original = computed(() => props.overrides ?? requestTabState.value?.settings ?? props.debug?.settings ?? {});
+const settings = ref<import("@apitern/core").RequestSettingsOverride>({});
 const environmentId = computed(() => requestTabState.value?.selectedEnvironmentId
   ?? props.editor?.envs.find((item) => item.name === props.debug?.selectedEnvName)?.id);
 const cookieInput = computed(() => props.overrides || props.requestTab?.source.kind === "free" ? null : props.editor?.locator
@@ -57,9 +65,16 @@ function settingValue(key: NumericSetting): number {
 }
 
 function updateSettings(value: typeof settings.value) {
+  settings.value = value;
+}
+
+function apply() {
+  if (!props.open) return;
+  const value = {...settings.value};
   if (requestTabState.value) requestTabState.value.settings = value;
   else if (props.overrides) emit("update:overrides", value);
   else if (props.debug) props.debug.settings = value;
+  emit("close");
 }
 
 function updateSetting(key: NumericSetting, value: number | null) {
@@ -117,16 +132,16 @@ async function clearCookies() {
 }
 
 watch(() => [props.open, props.editor?.activeKey, props.requestTab?.tabId, environmentId.value] as const, ([open]) => {
+  settings.value = open ? {...original.value} : {};
   if (open) void refreshCookies();
-});
+}, {immediate:true});
 </script>
 
 <template>
-  <a-modal :open="open" :title="t('debugLoop.settingsTitle')" :footer="null" width="min(760px, calc(100vw - 24px))" centered :body-style="{ maxHeight: 'calc(100dvh - 180px)', overflow: 'auto' }" @cancel="emit('close')">
-    <div class="settings" data-testid="debug-settings">
-      <div v-if="overrides" class="settings-note">
+  <a-modal :open="open" :title="t('debugLoop.settingsTitle')" :mask-closable="false" width="min(760px, calc(100vw - 24px))" centered :body-style="{ maxHeight: 'calc(100dvh - 180px)', overflow: 'auto' }" @cancel="emit('close')">
+    <div ref="dialogBody" tabindex="-1" class="settings" data-testid="debug-settings">
+      <div class="settings-note">
         {{ locale.startsWith("zh") ? "仅当前页签" : "Current tab only" }} · {{ t(agent ? 'onlineExecution.agent' : 'onlineExecution.local') }}
-        <a-button type="link" size="small" data-testid="debug-settings-reset" @click="updateSettings({})">{{ locale.startsWith("zh") ? "恢复默认" : "Reset" }}</a-button>
       </div>
 
       <section class="setting-card" data-testid="debug-settings-timeouts">
@@ -192,10 +207,19 @@ watch(() => [props.open, props.editor?.activeKey, props.requestTab?.tabId, envir
         </a-table>
       </section>
     </div>
+    <template #footer>
+      <div class="footer-actions">
+        <a-button type="link" data-testid="debug-settings-reset" @click="updateSettings({})">{{ locale.startsWith("zh") ? "恢复默认" : "Reset" }}</a-button>
+        <a-button data-testid="debug-settings-cancel" @click="emit('close')">{{ t("common.cancel") }}</a-button>
+        <a-button type="primary" data-testid="debug-settings-apply" @click="apply">{{ t("quality.apply") }}</a-button>
+      </div>
+    </template>
   </a-modal>
 </template>
 
 <style scoped>
+.footer-actions {display:flex;align-items:center;gap:8px;}
+.footer-actions > :first-child {margin-inline-end:auto;padding-inline-start:0;}
 .settings { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .settings-note { margin: 0; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.6; }
 .setting-card {

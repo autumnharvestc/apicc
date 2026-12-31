@@ -18,7 +18,7 @@ const props = withDefaults(defineProps<{
   active?: boolean; draftMemory?: MockDraft | null; embedded?: boolean;
   beginSave?: (key: string) => () => void;
 }>(), { active: true });
-const emit = defineEmits<{ "new-free-request": []; draft: [value: MockDraft | null, key: string] }>();
+const emit = defineEmits<{ runtime: [key:string, status: MockStatus]; "new-free-request": []; draft: [value: MockDraft | null, key: string] }>();
 const { t } = useI18n();
 const state = ref<MockStatus | null>(null);
 const draft = ref("");
@@ -234,6 +234,7 @@ function adopt(next: MockStatus, context: PanelContext, resetDraft = false): voi
   if (!isCurrent(context)) return;
   const preserveDraft = hasUnsavedDraft.value || (!state.value && !!draftBaseRevision.value);
   state.value = next;
+  emit("runtime", context.key, next);
   if (resetDraft || !preserveDraft) {
     draft.value = savedText(next.config);
     draftBaseRevision.value = next.sourceProjectRevision;

@@ -42,7 +42,11 @@ it("returns to sign-in with an expiry notice on device 401",async()=>{
   await expectBody("online-devices").trigger("click");
   await flushPromises();
   expect(online.loggedIn).toBe(false);
+  expect(online.sessionLocked).toBe(true);
+  expect(expectBody("online-back-home").text()).toContain("回到主页");
   expect(expectBody("online-form-error").text()).toContain("重新登录");
+  await expectBody("online-back-home").trigger("click");
+  expect(online.dialogOpen).toBe(false);
 });
 it("reports local sign-out separately when the provider browser cannot open",async()=>{
   const {online,api}=await mountDialog({logins:1,open:false});
@@ -58,9 +62,9 @@ it("reports local sign-out separately when the provider browser cannot open",asy
   await flushPromises();
   await expectBody("online-devices").trigger("click");
   await flushPromises();
-  await expectBody("online-signed-in").get(".identity-actions button:last-child").trigger("click");
+  await expectBody("online-device-provider").trigger("click");
   await flushPromises();
-  await expectBody("online-signed-in").get("div:not(.device-list):not(.identity-actions) > p + button").trigger("click");
+  await expectBody("online-device-confirm").trigger("click");
   await flushPromises();
   expect(online.loggedIn).toBe(false);
   expect(expectBody("online-form-error").text()).toContain("当前设备已退出。浏览器未能打开");
@@ -153,6 +157,131 @@ async function mountDialog({ open = true, logins = 0 }: { open?: boolean; logins
 }
 
 describe("OnlineLoginDialog", () => {
+  it("BROW-2 leaves server validation to the initiating store, including a signed-out result",async()=>{
+    const {api,online}=await mountDialog({open:false});
+    const checked=vi.spyOn(api,"onlineResume").mockResolvedValue({outcome:"signed-out"});
+    await online.resume(SERVER_A);
+    online.dialogOpen=true;
+    await flushPromises();
+    expect(checked).toHaveBeenCalledTimes(1);
+    expect(bodyHas("online-login-form")).toBe(true);
+  });
+  const temporary={accessMinutes:60,idleMinutes:60,maxMinutes:720};
+  const sessionPolicy={allowRemember:true,remembered:{accessMinutes:60,idleMinutes:43200,maxMinutes:129600},temporary,web:temporary};
+  const device=(current=true)=>({device:"desktop" as const,method:"password" as const,current,active:true,remember:true,
+    sessionId:current?"55555555-3333-4000-9111-777777777777":"88888888-3333-4000-9111-777777777777",
+    serverTime:"2027-01-05T18:20:12.001Z",idleMinutes:43200,
+    createdAt:"2027-01-04T18:20:12.001Z",lastUsedAt:"2027-01-05T18:20:12.001Z",
+    accessExpiresAt:"2027-01-05T19:20:12.001Z",expiresAt:"2027-04-04T18:20:12.001Z"});
+
+  it("AUTH-1/2/4 remembers the editable account and method but never a previous password",async()=>{
+    const {api,online}=await mountDialog({open:false});
+    api.authConfig=async()=>({allowRegistration:true,sessionPolicy});
+    api.onlineConnection=async()=>({username:"last-account",method:"password",secureStorage:true,hasSession:false});
+    const sent=vi.spyOn(api,"onlineLogin");
+    online.dialogOpen=true;
+    await flushPromises();
+    expect(document.body.querySelector(".ant-modal-title")?.textContent).toContain("团队服务器");
+    expect((expectBody("online-username").element as HTMLInputElement).value).toBe("last-account");
+    expect((expectBody("online-password").element as HTMLInputElement).value).toBe("");
+    expect(expectBody("online-login-form").text()).toContain("上次使用密码登录");
+    await expectBody("online-username").setValue("edited");
+    await expectBody("online-password").setValue("ephemeral");
+    await expectBody("online-remember").setValue(true);
+    await expectBody("online-login-submit").trigger("click");
+    await flushPromises();
+    expect(sent).toHaveBeenCalledWith({baseUrl:SERVER_A,username:"edited",password:"ephemeral",remember:true});
+    expect(JSON.stringify(online.$state)).not.toContain("ephemeral");
+  });
+
+  it.each([true,false])("AUTH-7 explains temporary sign-in when policy or protection is unavailable (storage %s)",async secureStorage=>{
+    const {api,online}=await mountDialog({open:false});
+    api.authConfig=async()=>({allowRegistration:false,sessionPolicy:{...sessionPolicy,allowRemember:!secureStorage}});
+    api.onlineConnection=async()=>({secureStorage,hasSession:false});
+    online.dialogOpen=true;
+    await flushPromises();
+    expect((expectBody("online-remember").element as HTMLInputElement).disabled).toBe(true);
+    expect(expectBody("online-remember-note").text()).toContain(secureStorage?"服务器":"系统安全存储");
+    expect(expectBody("online-remember-note").text()).toContain("临时登录");
+  });
+
+  it("AUTH-4 clears sensitive fields when moving between registration, recovery and login",async()=>{
+    await mountDialog();
+    await expectBody("online-password").setValue("only-in-login");
+    await expectBody("online-tab-register").trigger("click");await flushPromises();
+    expect((expectBody("online-reg-password").element as HTMLInputElement).value).toBe("");
+    await expectBody("online-reg-password").setValue("only-in-registration");
+    await expectBody("online-tab-login").trigger("click");await flushPromises();
+    expect((expectBody("online-password").element as HTMLInputElement).value).toBe("");
+    await expectBody("online-recover").trigger("click");
+    await expectBody("online-recovery").get("input").setValue("transient-activation");
+    await expectBody("online-password-cancel").trigger("click");
+    await expectBody("online-recover").trigger("click");
+    expect((expectBody("online-recovery").get("input").element as HTMLInputElement).value).toBe("");
+  });
+
+  it("BROW-9/11 DEV-1 shows a scoped account with service times, device identity and protected password change",async()=>{
+    const {api,online,wrapper}=await mountDialog({logins:1,open:false});
+    const leave=vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await wrapper.setProps({beforeLogout:leave});
+    const received:Parameters<ApiccApi["onlineIdentity"]>[0][]=[];
+    api.onlineIdentity=async input=>{received.push(input);return input.action==="devices"?[device()]:[];};
+    online.dialogOpen=true;await flushPromises();
+    expect(document.body.querySelector(".ant-modal-title")?.textContent).toContain("账号与安全");
+    expect(document.body.querySelector(".ant-modal-footer")).toBeNull();
+    expect(expectBody("online-user").text()).toContain("alice");
+    expect(expectBody("online-signed-in").text()).toContain("55555555");
+    expect(expectBody("online-signed-in").text()).toContain("闲置上限");
+    expect(expectBody("online-signed-in").text()).toContain("短期访问");
+    expect(expectBody("online-signed-in").text()).toContain("最长授权");
+    const stamp=expectBody("online-signed-in").get("time");
+    expect(stamp.text()).toMatch(/\.001/);
+    expect(stamp.text()).toMatch(/UTC|GMT|时/);
+    expect(stamp.attributes("datetime")).toBe("2027-01-05T18:20:12.001Z");
+    await expectBody("online-change-password").trigger("click");
+    await expectBody("online-current-password").setValue("old-synthetic");
+    await expectBody("online-new-password").setValue("new-synthetic");
+    await expectBody("online-recovery").trigger("submit");await flushPromises();
+    expect(received.map(x=>x.action)).toEqual(["devices"]);
+    expect(online.loggedIn).toBe(true);
+    await expectBody("online-recovery").trigger("submit");await flushPromises();
+    expect(received.at(-1)).toMatchObject({action:"change",baseUrl:SERVER_A,username:"alice"});
+    expect(online.loggedIn).toBe(false);
+    expect(expectBody("online-body").text()).toContain("密码已更新");
+  });
+
+  it.each(["others","forget","revoke"] as const)("DEV-2/3/4 requires targeted confirmation without signing out current for %s",async kind=>{
+    const {api,online}=await mountDialog({logins:1,open:false});
+    api.authConfig=async()=>({allowRegistration:false,sessionPolicy});
+    const rows=[device(),device(false)];
+    const writes:Parameters<ApiccApi["onlineIdentity"]>[0][]=[];
+    api.onlineIdentity=async input=>{
+      if(input.action==="devices")return rows;
+      writes.push(input);
+      if(input.action==="forget")rows[0]!.remember=false;
+      else rows[1]!.active=false;
+      return [];
+    };
+    online.dialogOpen=true;await flushPromises();
+    await expectBody("online-device-"+kind).trigger("click");
+    await expectBody("online-device-cancel").trigger("click");
+    expect(writes).toHaveLength(0);
+    await expectBody("online-device-"+kind).trigger("click");
+    expect(expectBody("online-device-confirm").text().trim()).not.toBe("确认");
+    await expectBody("online-device-confirm").trigger("click");await flushPromises();
+    expect(writes).toEqual([{action:kind,baseUrl:SERVER_A,userId:"u-online-1",...(kind==="revoke"?{sessionId:device(false).sessionId}:{})}]);
+    expect(online.loggedIn).toBe(true);
+    if(kind==="forget")expect(expectBody("online-body").text()).toContain("临时登录");
+  });
+
+  it("BROW-13 waits for the current owner's leave guard before logout",async()=>{
+    const {online,wrapper}=await mountDialog({logins:1});
+    const guard=vi.fn().mockResolvedValue(false);
+    await wrapper.setProps({beforeLogout:guard});
+    await expectBody("online-logout").trigger("click");await flushPromises();
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(online.loggedIn).toBe(true);
+  });
   it("连接失败后可直接重试验活，不重复提交密码", async () => {
     const { online, api } = await mountDialog({open:false});
     const resume = vi.spyOn(api, "onlineResume").mockResolvedValueOnce({outcome:"retry"})
@@ -239,12 +368,12 @@ describe("OnlineLoginDialog", () => {
     expect(bodyHas("online-login-form")).toBe(true);
   });
 
-  it.each(["login", "resume"] as const)("LOGIN-001 loads current workspaces when %s completes after the dialog opened", async (operation) => {
+  it.each(["login", "resume"] as const)("BROW-9 shows the authenticated account without fetching workspace lists when %s completes", async (operation) => {
     const { online, api } = await mountDialog({ open: false });
-    api.onlineWorkspaceList = async () => [{ id: "current-ws", name: "Current target workspace", myRole: "OWNER", createdAt: "2026-11-07T00:00:00Z" }];
+    const workspaceReads=vi.spyOn(api,"onlineWorkspaceList");
     let restore!: (value: Awaited<ReturnType<ApiccApi["onlineResume"]>>) => void;
     if (operation === "resume") api.onlineResume = () => new Promise(resolve => { restore = resolve; });
-    online.dialogOpen = true;
+    online.openConnectionAccount(SERVER_A);
     await flushPromises();
     if (operation === "login") {
       await expectBody("online-username").setValue("alice");
@@ -252,8 +381,15 @@ describe("OnlineLoginDialog", () => {
       await expectBody("online-login-submit").trigger("click");
     } else restore({ outcome: "restored", user: { id: "1", username: "alice", displayName: "Alice" } });
     await flushPromises();
-    expect(expectBody("online-ws-list").text()).toContain("Current target workspace");
-    expect(expectBody("online-ws-list").text()).not.toContain("online.roles.");
+    expect(online.user?.username).toBe("alice");
+    if (operation==="login") {
+      expect(online.dialogOpen).toBe(false);
+      online.openConnectionAccount(SERVER_A);
+      await flushPromises();
+    }
+    expect(expectBody("online-user").text()).toContain("alice");
+    expect(bodyHas("online-ws-list")).toBe(false);
+    expect(workspaceReads).not.toHaveBeenCalled();
   });
 
   it.each(["login", "register", "resume"] as const)("LOGIN-001 ignores a late %s failure after closing and reopening the same target", async (operation) => {
@@ -299,7 +435,7 @@ describe("OnlineLoginDialog", () => {
     await expectBody("online-close").trigger("click");
     await flushPromises();
     api.onlineResume = async () => ({ outcome: "restored", user: { id: "new", username: "current-user", displayName: "Current user" } });
-    online.dialogOpen = true;
+    online.openConnectionAccount(SERVER_A);
     await flushPromises();
     complete(operation === "login" ? { user: oldUser, expiresAt: "2099-01-01T00:00:00Z" } : { outcome: "restored", user: oldUser });
     await action;
@@ -347,7 +483,7 @@ describe("OnlineLoginDialog", () => {
     online.dialogOpen = true;
     await flushPromises();
     // 模态标题在 a-modal 头部（不在 body 插槽内），登录页签在内层 body
-    expect(document.body.textContent).toContain("在线模式");
+    expect(document.body.querySelector(".ant-modal-title")?.textContent).toContain("团队服务器");
     // 轨三收口：档案增删改不在对话框内（唯一入口 = 主页管理连接面板）
     expect(bodyHas("online-server-select")).toBe(false);
     expect(bodyHas("online-server-url")).toBe(false);
@@ -371,9 +507,9 @@ describe("OnlineLoginDialog", () => {
     expect(online.loggedIn).toBe(false);
   });
 
-  it("提交登录调 store：载荷携带档案 baseUrl，成功后登录态上屏（对话框切已登录区）", async () => {
+  it("提交登录调 store：成功后收起登录窗，重开账号页显示对应用户", async () => {
     const sent: Parameters<ApiccApi["onlineLogin"]>[0][] = [];
-    const { api } = await mountDialog();
+    const { api,online } = await mountDialog();
     const original = api.onlineLogin.bind(api);
     api.onlineLogin = async (input) => {
       sent.push(input);
@@ -383,7 +519,10 @@ describe("OnlineLoginDialog", () => {
     await expectBody("online-password").setValue("password8");
     await expectBody("online-login-submit").trigger("click");
     await flushPromises();
-    expect(sent).toEqual([{ baseUrl: SERVER_A, username: "alice", password: "password8" }]);
+    expect(sent).toEqual([{ baseUrl: SERVER_A, username: "alice", password: "password8", remember:false }]);
+    expect(online.dialogOpen).toBe(false);
+    online.openConnectionAccount(SERVER_A);
+    await flushPromises();
     expect(bodyHas("online-signed-in")).toBe(true);
     expect(expectBody("online-user").text()).toContain("示例用户");
     expect(expectBody("online-user").text()).toContain("团队服务器");
@@ -579,7 +718,7 @@ describe("OnlineLoginDialog 登出前草稿确认（终审 Important 2）", () =
     await flushPromises();
     expect(online.loggedIn).toBe(true);
     expect(tabs.tabs).toHaveLength(1);
-    expect(tabs.tabs[0]!.workspaceRef).toEqual({ kind: "online", workspaceId: wsId, name: "示例在线空间", baseUrl: online.activeBaseUrl });
+    expect(tabs.tabs[0]!.workspaceRef).toEqual({ kind: "online", workspaceId: wsId, name: "示例在线空间", baseUrl: online.activeBaseUrl, ownerId:"u-online-1" });
     expect(online.sessions[wsId]).toBeDefined();
     expect(bodyFind("online-logout-impact")).toBeNull();
   });

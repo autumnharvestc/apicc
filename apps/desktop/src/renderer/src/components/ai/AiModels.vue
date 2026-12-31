@@ -1,44 +1,48 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { CheckCircleOutlined, PlusOutlined } from "@ant-design/icons-vue";
+import { CheckCircleOutlined, CloseOutlined } from "@ant-design/icons-vue";
 import { AiModelCapabilitiesSchema, AiModelProfileSchema, AiProtocolSchema, AiPurposeSchema } from "@apitern/core/schema";
 import { createInitialAiModelBudgets } from "@apitern/core/ai/config";
 import type { AiModelProfile, AiPurpose } from "@apitern/core";
 import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
-import { connectionLabel, hasCredential, modelDefaults, modelLabel } from "../../ai/settings.js";
+import { sameTarget, modelName } from "../../../../shared/ai/modelChanges.js";
+import { connectionLabel, hasCredential, modelDefaults } from "../../ai/settings.js";
 import type { AiStore } from "../../stores/ai.js";
+import AiModelList from "./AiModelList.vue";
+import AiModelBatch from "./AiModelBatch.vue";
+import AiModelLimits from "./AiModelLimits.vue";
 
-const props = defineProps<{ ai: AiStore; suggestedPurpose?: AiPurpose; pendingConnection?: string }>();
-const emit = defineEmits<{ connection: [id?: string]; bindings: []; budget: [id: string] }>();
+const props = defineProps<{ ai: AiStore; suggestedPurpose?: AiPurpose; pendingConnection?: string; projectKey?: string; projectName?: string }>();
+const emit = defineEmits<{ connection: [id?: string]; bindings: [id: string]; budget: [id: string]; back: []; remove: [action: "model" | "connection" | "credential", id: string] }>();
 const { t } = useI18n();
-const selected = ref("");
+const list = ref<InstanceType<typeof AiModelList>>();
+const batch = ref<InstanceType<typeof AiModelBatch>>();
+const limits = ref<InstanceType<typeof AiModelLimits>>();
+const panel = ref<HTMLElement>();
+const advanced = ref<HTMLDetailsElement>();
 const numericCaps = ["contextWindowTokens", "maxInputTokens", "maxOutputTokens"] as const;
+const scope = ref("");
+const editing = ref(false);
+const copying = ref("");
+const selected = ref("");
+const customContext = ref(false);
+const initializeReasoning = ref(false);
 const unbound = computed(() => AiPurposeSchema.options.filter(p => !props.ai.settings?.bindings.some(b => b.purpose === p)));
 const purposes = ref<AiPurpose[]>([]);
-const initializeReasoning = ref(false);
+const initialPurposes = ref<AiPurpose[]>([]);
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
-const defaults = (id: string) => modelDefaults(props.ai.settings?.connections.find(c => c.id === id), props.ai.catalog?.catalog);
+const service = (id: string) => props.ai.settings?.connections.find(c => c.id === id);
+const defaults = (id: string) => modelDefaults(service(id), props.ai.catalog?.catalog);
 function blank(connectionId = props.ai.settings?.connections[0]?.id ?? ""): AiModelProfile {
-  return {
-    id: crypto.randomUUID(), revision: 1, connectionId, ...defaults(connectionId), streaming: true,
-    supportedParameters: [], capabilities: { status: "unconfirmed", source: "manual" }, budgets: {}, purposeBudgets: {},
-  };
+  return { id: crypto.randomUUID(), revision: 1, connectionId, ...defaults(connectionId), streaming: true,
+    supportedParameters: [], capabilities: { status: "unconfirmed", source: "manual" }, budgets: {}, purposeBudgets: {} };
 }
 const draft = ref<AiModelProfile>(blank());
-const editable = (model: AiModelProfile) => {
-  const { revision: _revision, budgets: _budgets, purposeBudgets: _purposeBudgets, ...value } = model;
-  return value;
-};
-const baseline = ref<unknown>(clone(editable(draft.value)));
-const initialPurposes = ref<AiPurpose[]>([]);
-const modelDirty = computed(() => !sameProjectSaveValue(editable(draft.value), baseline.value) || initializeReasoning.value ||
-  !sameProjectSaveValue(purposes.value, initialPurposes.value));
-const hasDraft = () => modelDirty.value;
-const connection = computed(() => props.ai.settings?.connections.find(c => c.id === draft.value.connectionId));
-const audienceDirty = computed(() => props.ai.pendingConnectionAudienceId === draft.value.connectionId ||
-  props.pendingConnection === draft.value.connectionId);
-const ready = computed(() => !!connection.value && hasCredential(connection.value) && !audienceDirty.value);
+const baseline = ref<AiModelProfile>(clone(draft.value));
+const connection = computed(() => service(draft.value.connectionId));
+const ready = computed(() => !!connection.value && hasCredential(connection.value) && props.ai.pendingConnectionAudienceId !== draft.value.connectionId &&
+  props.pendingConnection !== draft.value.connectionId);
 const supported = computed(() => connection.value?.protocols.includes(draft.value.protocol) ?? false);
 const formats = computed(() => AiModelProfileSchema.shape.structuredOutput.options.filter(format =>
   draft.value.protocol !== "anthropic-messages" || format !== "json-object"));
@@ -50,203 +54,277 @@ const canDiscover = computed(() => {
   return !!props.ai.catalog?.catalog.some(template => template.id === source.id && template.revision === source.revision
     && template.modelDiscovery && template.baseUrl === c.baseUrl && sameProjectSaveValue(template.auth, c.auth));
 });
-const scope = ref("");
-const visibleModels = computed(() => props.ai.settings?.models.filter(m => !scope.value || m.connectionId === scope.value) ?? []);
-const assigned = computed(() => props.ai.settings?.bindings.filter(row => row.modelProfileId === selected.value) ?? []);
-const advanced = ref<HTMLDetailsElement>();
-function load(id: string, connectionId?: string) {
+const modelDirty = computed(() => !sameProjectSaveValue(draft.value, baseline.value) || initializeReasoning.value || !!batch.value?.hasDraft() ||
+  !sameProjectSaveValue(purposes.value, initialPurposes.value));
+const hasDraft = () => modelDirty.value;
+const reviewed = ref<number>();
+const stale = ref(false);
+const failed = ref(false);
+const tested = ref("");
+const batchVersion = ref(0);
+const change = computed(() => !!selected.value && !sameTarget(draft.value, baseline.value));
+const assigned = computed(() => props.ai.settings?.bindings.filter(b => b.modelProfileId === selected.value) ?? []);
+const affectedProjects = computed(() => props.ai.settings?.projectOverrides.filter(row => row.modelProfileId
+  ? row.modelProfileId === selected.value : assigned.value.some(b => b.purpose === row.purpose)) ?? []);
+const single = computed(() => !!selected.value || !!copying.value || batch.value?.single);
+const duplicate = computed(() => props.ai.settings?.models.find(m => m.id !== selected.value && sameTarget(m, draft.value) &&
+  (copying.value ? modelName(m) === modelName(draft.value) : change.value)));
+const route = (protocol: AiModelProfile["protocol"]) => protocol === "openai-chat-completions" ? "chat/completions" : protocol === "openai-responses" ? "responses" : "messages";
+const displayTarget = (m: AiModelProfile) => [service(m.connectionId)?.name, service(m.connectionId)?.baseUrl, t("aiOptions.protocol." + m.protocol), m.modelId].join(" · ");
+const clearResult = () => {
+  void props.ai.cancelAuxiliary();
+  if (props.ai.testResult === "failure") { props.ai.settingsIssue = null; props.ai.error = null; }
+  props.ai.testResult = null;
+  props.ai.discovery = null;
+  tested.value = "";
+};
+function load(id: string, connectionId?: string, copy = false) {
   const model = props.ai.settings?.models.find(m => m.id === id);
-  selected.value = model?.id ?? "";
+  selected.value = copy ? "" : model?.id ?? "";
+  copying.value = copy && model ? model.id : "";
+  customContext.value = false;
+  reviewed.value = undefined;
+  stale.value = false;
+  failed.value = false;
   initializeReasoning.value = false;
   draft.value = model ? clone(model) : blank(connectionId);
-  baseline.value = clone(editable(draft.value));
+  if (copy) { draft.value.id = crypto.randomUUID(); draft.value.revision = 1; delete draft.value.displayName; }
+  baseline.value = clone(draft.value);
+  batchVersion.value++;
   const suggested = props.suggestedPurpose;
   initialPurposes.value = model ? [] : unbound.value.filter(p => suggested ? p === suggested : !props.ai.settings?.models.length);
   purposes.value = [...initialPurposes.value];
   if (advanced.value) advanced.value.open = false;
 }
-function edit(id: string, connectionId = draft.value.connectionId) {
-  if (id && id === selected.value && connectionId === draft.value.connectionId) return true;
-  if (props.ai.savingConfig || (hasDraft() && !window.confirm(t("aiDraft.confirmDiscard")))) return false;
-  load(id, connectionId);
+function canSwitch() {
+  return !props.ai.savingConfig && (!hasDraft() || window.confirm(t("aiDraft.confirmDiscard")));
+}
+function edit(id: string, custom = false, copy = false, connectionId?: string) {
+  if (!canSwitch()) return false;
+  clearResult();
+  load(id, connectionId || undefined, copy);
+  customContext.value = custom;
+  editing.value = true;
   props.ai.savedNotice = false;
   props.ai.error = null;
   props.ai.settingsIssue = null;
+  void nextTick(() => panel.value?.querySelector<HTMLInputElement>(custom ? '[data-testid="model-limit-context"]' : copy ? '[data-testid="model-name"]' : '[data-testid="model-id"]')?.focus());
   return true;
 }
-function open(connectionId?: string, modelId?: string) {
-  if (connectionId) {
-    const saved = props.ai.settings?.models.find(m => m.id === selected.value);
-    const target = saved?.connectionId === connectionId ? saved : props.ai.settings?.models.find(m => m.connectionId === connectionId);
-    const continuing = !selected.value && !target && draft.value.connectionId === connectionId && hasDraft();
-    if (!continuing && !edit(target?.id ?? "", connectionId)) return false;
-  } else if (modelId && !edit(modelId)) return false;
+function open(connectionId?: string, modelId?: string, creating = false) {
+  if (scope.value === (connectionId ?? "") && !modelId && !creating) return true;
+  if (modelId || creating) {
+    if (!edit(modelId ?? "", false, false, connectionId)) return false;
+  } else {
+    if (!canSwitch()) return false;
+    editing.value = false;
+    load(props.ai.settings?.models.find(m => !connectionId || m.connectionId === connectionId)?.id ?? "", connectionId);
+    clearResult();
+  }
   scope.value = connectionId ?? "";
   return true;
 }
 function discard() {
   if (props.ai.savingConfig) return;
-  const saved = visibleModels.value;
-  load(selected.value || saved.find(m => m.connectionId === draft.value.connectionId)?.id || saved[0]?.id || "", draft.value.connectionId);
+  clearResult();
+  const id = selected.value || copying.value;
+  editing.value = false;
+  load(id || props.ai.settings?.models.find(m => !scope.value || m.connectionId === scope.value)?.id || "", scope.value || undefined);
   props.ai.settingsIssue = null;
   props.ai.error = null;
-  props.ai.testResult = null;
-  props.ai.discovery = null;
+  void list.value?.locate(id);
 }
-defineExpose({ hasDraft, discard, open });
-let initialized = false;
-watch(() => props.ai.settings, settings => {
+async function test(id: string) {
+  const target = props.ai.settings?.models.find(m => m.id === id);
+  if (!target || !service(target.connectionId) || !hasCredential(service(target.connectionId)!) ||
+    props.pendingConnection === target.connectionId || props.ai.pendingConnectionAudienceId === target.connectionId || hasDraft()) return;
+  tested.value = id;
+  await props.ai.testConnection(id);
+}
+watch(() => props.ai.settings, (settings, previous) => {
   if (!settings) return;
-  if (!initialized) {
-    initialized = true;
-    load(settings.models[0]?.id ?? "");
-  } else if (!selected.value && !modelDirty.value && settings.connections.length && !settings.models.some(m => m.id === draft.value.id)) {
-    const id = draft.value.connectionId;
-    if (!id || !sameProjectSaveValue(defaults(id), editableDefaults())) load("", id || settings.connections[0]!.id);
+  if (previous) {
+    const previousService = previous.connections.find(c => c.id === draft.value.connectionId);
+    const moved = previousService && !sameProjectSaveValue(previousService, connection.value);
+    if (moved && editing.value) {
+      if (hasDraft()) stale.value = true;
+      else load(copying.value || selected.value, draft.value.connectionId, !!copying.value);
+    }
+    if (moved || previous.revision !== settings.revision || props.ai.testResult) clearResult();
+    reviewed.value = undefined;
+  }
+  if (!hasDraft() && !props.ai.savingConfig && !editing.value) {
+    load(settings.models.find(m => m.id === selected.value)?.id ?? settings.models[0]?.id ?? "", scope.value || undefined);
   }
 }, { immediate: true });
-function editableDefaults() {
-  const { protocol, modelId, structuredOutput, chatCompletionTokenParameter } = draft.value;
-  return { protocol, modelId, structuredOutput, ...(chatCompletionTokenParameter ? {chatCompletionTokenParameter} : {}) };
-}
-watch([() => draft.value.id, () => draft.value.connectionId, () => draft.value.modelId, () => draft.value.protocol], ([id], [previous]) => {
-  if (id === previous && draft.value.capabilities.status === "confirmed" && !sameProjectSaveValue(editable(draft.value), baseline.value)) {
-    draft.value.capabilities = { status: "unconfirmed", source: "manual" };
-    if (advanced.value) advanced.value.open = true;
-  }
+watch([() => JSON.stringify(props.ai.catalog?.catalog), () => props.pendingConnection], () => {
+  if (props.ai.discovery || props.ai.testResult || props.ai.activeOperationId) clearResult();
 });
-watch([() => draft.value.id, () => draft.value.connectionId, () => connection.value?.revision, modelDirty, ready], () => {
-  if (props.ai.testResult === "failure") { props.ai.settingsIssue = null; props.ai.error = null; }
-  void props.ai.cancelAuxiliary();
-  props.ai.testResult = null;
-  props.ai.discovery = null;
+watch([() => draft.value.id, () => draft.value.connectionId, () => draft.value.modelId.trim(), () => draft.value.protocol], ([id], [previous]) => {
+  if (id !== previous || !modelDirty.value) return;
+  reviewed.value = undefined;
+  initializeReasoning.value = false;
+  draft.value.capabilities = { status: "unconfirmed", source: "manual" };
+  draft.value.budgets = {};
+  draft.value.purposeBudgets = {};
+  delete draft.value.limits;
+  clearResult();
 });
+watch(modelDirty, dirty => { if (dirty && props.ai.testResult) clearResult(); });
 function chooseConnection(event: Event) {
-  const id = (event.target as HTMLSelectElement).value;
-  const old = defaults(draft.value.connectionId);
-  const next = defaults(id);
-  const follow = !selected.value && (!draft.value.modelId || draft.value.modelId === old.modelId);
-  scope.value = "";
+  const input = event.target as HTMLSelectElement, id = input.value;
+  if (id === draft.value.connectionId) return;
+  if (!selected.value) {
+    if (hasDraft() && !window.confirm(t("aiLibrary.confirmDiscard"))) { input.value = draft.value.connectionId; return; }
+    clearResult(); load("", id);
+    return;
+  }
   draft.value.connectionId = id;
-  if (follow) Object.assign(draft.value, next);
-  if (!supported.value) draft.value.protocol = next.protocol;
-  if (!formats.value.includes(draft.value.structuredOutput)) draft.value.structuredOutput = next.structuredOutput;
-  if (follow || draft.value.protocol !== "openai-chat-completions") draft.value.chatCompletionTokenParameter = next.chatCompletionTokenParameter;
+  Object.assign(draft.value, { ...defaults(id), modelId: draft.value.modelId });
+  changeProtocol();
 }
 function changeProtocol() {
   if (draft.value.protocol !== "openai-chat-completions") delete draft.value.chatCompletionTokenParameter;
   if (!formats.value.includes(draft.value.structuredOutput)) draft.value.structuredOutput = "prompt-json";
+  if (props.ai.discovery) clearResult();
 }
-const route = (protocol: AiModelProfile["protocol"]) => protocol === "openai-chat-completions" ? "chat/completions" : protocol === "openai-responses" ? "responses" : "messages";
 function cap(event: Event, key: typeof numericCaps[number]) {
   const raw = (event.target as HTMLInputElement).value;
   if (raw === "") delete draft.value.capabilities[key];
   else draft.value.capabilities[key] = Number(raw);
 }
-function pick(id: string) {
-  draft.value.modelId = id;
-  props.ai.discovery = null;
+
+async function recheck() {
+  const before = connection.value, previous = props.ai.settings?.revision;
+  const discovery = props.ai.discovery;
+  await props.ai.init();
+  if (props.ai.settingsIssue || !connection.value) return;
+  const changed = !sameProjectSaveValue(before, connection.value);
+  const original = props.ai.settings?.models.find(m => m.id === selected.value);
+  stale.value = changed || !!selected.value && (!original || !sameProjectSaveValue(original, baseline.value));
+  failed.value = stale.value;
+  if (stale.value) { props.ai.settingsIssue = { code: "revision-conflict" }; return; }
+  if (previous === props.ai.settings?.revision && discovery) props.ai.discovery = discovery;
 }
-async function save() {
-  const ai = props.ai;
-  const settings = ai.settings;
-  if (!settings || ai.savingConfig || !supported.value || !validFormat.value) return;
-  const model = clone(draft.value);
-  const id = model.id;
-  const submitted = editable(model), submittedReasoning = initializeReasoning.value;
-  model.modelId = model.modelId.trim();
-  const current = settings.models.find(m => m.id === id);
-  if (current) { model.budgets = clone(current.budgets); model.purposeBudgets = clone(current.purposeBudgets); }
-  if (!selected.value && initializeReasoning.value) model.budgets = createInitialAiModelBudgets({ ...model.capabilities, outputIncludesReasoning: true });
-  const parsed = AiModelProfileSchema.safeParse(model);
-  if (!parsed.success) {
-    const path = parsed.error.issues[0]?.path;
-    if (advanced.value && path?.[0] !== "modelId") advanced.value.open = true;
-    ai.settingsIssue = { code: "invalid-configuration", field: String(path?.at(-1) ?? "modelId") };
-    ai.savedNotice = false;
-    return;
+async function save(mode: "normal" | "new" | "replace" = "normal") {
+  const ai = props.ai, settings = ai.settings;
+  if (!settings || ai.savingConfig || !supported.value || !validFormat.value || failed.value || stale.value || single.value && limits.value?.invalid) return false;
+  const model = clone(draft.value), submitted = clone(model);
+  const current = settings.models.find(m => m.id === selected.value);
+  if (selected.value && (!current || !sameTarget(current, baseline.value))) { stale.value = true; return false; }
+  if (change.value && (mode === "normal" || reviewed.value !== settings.revision)) {
+    reviewed.value = settings.revision;
+    return false;
   }
-  const models = current ? settings.models.map(m => m.id === id ? model : m) : [...settings.models, model];
-  const additions = current ? [] : unbound.value.filter(p => purposes.value.includes(p)).map(purpose => ({ purpose, modelProfileId: id, budgets: {} }));
-  if (await ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, models,
-    ...(additions.length ? { bindings: [...settings.bindings, ...additions] } : {}),
-  }) && draft.value.id === id) {
-    const saved = ai.settings?.models.find(m => m.id === id);
-    if (!saved) return;
-    const unchanged = sameProjectSaveValue(editable(draft.value), submitted) && initializeReasoning.value === submittedReasoning;
-    baseline.value = clone(editable(saved));
-    selected.value = id;
-    purposes.value = [];
-    initialPurposes.value = [];
-    if (unchanged) { draft.value = clone(saved); initializeReasoning.value = false; }
-    else draft.value.revision = saved.revision;
+  if (duplicate.value || copying.value && !model.displayName?.trim()) return false;
+  if (current && !change.value) {
+    const totalChanged = model.budgets.totalOutputTokens !== baseline.value.budgets.totalOutputTokens;
+    model.budgets = clone(current.budgets);
+    model.purposeBudgets = clone(current.purposeBudgets);
+    if (totalChanged) {
+      if (submitted.budgets.totalOutputTokens === undefined) delete model.budgets.totalOutputTokens;
+      else model.budgets.totalOutputTokens = submitted.budgets.totalOutputTokens;
+    }
   }
+  if (mode === "new") { model.id = crypto.randomUUID(); model.revision = 1; }
+  if (!current && initializeReasoning.value) model.budgets = createInitialAiModelBudgets({ ...model.capabilities, outputIncludesReasoning: true });
+  const entries = selected.value || copying.value ? [model] : batch.value?.valid ?? [];
+  if (!entries.length) return false;
+  const additions = entries.map((row, index) => {
+    // Only the first manual row owns the advanced editor. A filtered or invalid
+    // first row must never transfer its settings to the first successful item.
+    const source = "useDefaults" in row && row.useDefaults ? blank(model.connectionId) : model;
+    const item = { ...source, id: index ? crypto.randomUUID() : model.id, modelId: row.modelId.trim(), displayName: row.displayName?.trim() };
+    if (!item.displayName) delete item.displayName;
+    return item;
+  });
+  for (const item of additions) {
+    const parsed = AiModelProfileSchema.safeParse(item);
+    if (!parsed.success) {
+      const path = parsed.error.issues[0]?.path;
+      if (advanced.value && path?.[0] !== "modelId") advanced.value.open = true;
+      ai.settingsIssue = { code: "invalid-configuration", field: String(path?.at(-1) ?? "modelId") };
+      ai.savedNotice = false;
+      return false;
+    }
+  }
+  const replacing = !!current && mode !== "new";
+  const models = replacing ? settings.models.map(m => m.id === model.id ? additions[0]! : m) : [...settings.models, ...additions];
+  const bindings = current || copying.value || !single.value ? [] : unbound.value.filter(p => purposes.value.includes(p)).map(purpose => ({ purpose, modelProfileId: model.id, budgets: {} }));
+  const saved = await ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, models,
+    ...(copying.value ? { copyOf: copying.value } : {}), ...(mode === "replace" ? { replaceTarget: model.id } : {}),
+    ...(bindings.length ? { bindings: [...settings.bindings, ...bindings] } : {}),
+  });
+  reviewed.value = undefined;
+  if (!saved) { failed.value = ai.settingsIssue?.code === "revision-conflict"; return false; }
+  const fresh = ai.settings?.models.find(m => m.id === model.id);
+  if (!fresh) return false;
+  if (!sameProjectSaveValue(submitted, draft.value)) {
+    selected.value = fresh.id; baseline.value = clone(fresh); draft.value.revision = fresh.revision; return false;
+  }
+  editing.value = false;
+  load(fresh.id);
+  clearResult();
+  await list.value?.locate(fresh.id, !replacing);
+  return true;
 }
+defineExpose({ hasDraft, discard, open, save, scope, clearResult, locate: (id: string) => list.value?.locate(id) });
 </script>
 <template>
-  <section class="ai-section" aria-labelledby="ai-models-title">
-    <div class="ai-section-head">
-      <h3 id="ai-models-title" tabindex="-1">{{ t('aiSettings.models') }}</h3>
-      <span class="ai-head-spacer"></span>
-      <button v-if="scope && ai.settings && visibleModels.length !== ai.settings.models.length" type="button" class="ai-btn-ghost" data-testid="all-models" @click="scope = ''">{{ t('aiSetup.allModels') }}</button>
-      <button v-if="selected" type="button" class="ai-btn-accent" data-testid="model-new" @click="edit('')"><PlusOutlined />{{ t('aiSettings.newModel') }}</button>
-    </div>
-    <div v-if="!ai.settings?.connections.length" class="ai-blank">
-      <p>{{ t('aiSetup.needConnection') }}</p>
-      <button type="button" class="ai-btn-primary" @click="emit('connection')">{{ t('aiSetup.nav.connections') }}</button>
-    </div>
-    <template v-else>
-      <div v-if="visibleModels.length" class="ai-choices">
-        <button v-for="model in visibleModels" :key="model.id" type="button" :aria-pressed="model.id === selected"
-          :data-testid="'model-edit-' + model.id" @click="edit(model.id)">
-          {{ modelLabel(ai.settings, model) }}
-          <small v-if="model.capabilities.contextWindowTokens">{{ model.capabilities.contextWindowTokens }} Token</small>
-        </button>
-      </div>
-      <div class="ai-card ai-editor">
+  <section v-if="ai.settings" class="ai-section ai-models" aria-labelledby="ai-models-title">
+    <AiModelList ref="list" :inert="editing" :ai="ai" :provider="scope" :pending-connection="pendingConnection" :project-key="projectKey" :tested="tested" :dirty="modelDirty"
+      @back="emit('back')" @create="id => edit('', false, false, id)" @edit="(id, custom) => edit(id, custom)" @copy="id => edit(id,false,true)"
+      @test="test" @bindings="id => emit('bindings', id)" @budget="id => emit('budget', id)" @remove="id => emit('remove', 'model', id)"
+      @connection="id => emit('connection', id)" @remove-connection="id => emit('remove', 'connection', id)" @credential="id => emit('remove', 'credential', id)" />
+    <div v-if="ai.settings.connections.length" v-show="editing" class="ai-model-layer">
+      <div ref="panel" role="dialog" aria-labelledby="ai-model-editor-title" class="ai-model-panel" :class="{ 'is-batch': !selected && !copying }">
         <div class="ai-card-head">
-          <h4>{{ selected ? draft.modelId : t('aiSetup.modelStep') }}</h4>
+          <h3 id="ai-model-editor-title">{{ t(copying ? 'aiLibrary.copy' : selected ? 'aiLibrary.edit' : 'aiLibrary.add') }}</h3>
+          <span v-if="connection" class="ai-muted">{{ connectionLabel(ai.settings, connection) }}</span>
           <span class="ai-head-spacer"></span>
-          <button type="button" class="ai-btn-ghost" @click="emit('connection', draft.connectionId)">{{ t('aiSetup.editConnection') }}</button>
+          <button type="button" class="ai-btn-ghost ai-btn-icon" :aria-label="t('common.close')" @click="canSwitch() && discard()"><CloseOutlined /></button>
         </div>
-        <div class="ai-grid ai-model-select">
-          <label>{{ t('aiSetup.serviceName') }}
-            <select :value="draft.connectionId" data-testid="model-connection" @change="chooseConnection">
-              <option v-for="c in ai.settings.connections" :key="c.id" :value="c.id">{{ connectionLabel(ai.settings, c) }}</option>
-            </select>
-          </label>
-          <label>{{ t("aiSettings.modelId") }}
-            <span class="ai-inline">
-              <input v-model="draft.modelId" data-testid="model-id" spellcheck="false" :placeholder="t('aiSetup.modelHint')" @input="ai.discovery = null">
-              <button v-if="canDiscover" type="button" data-testid="model-discover" :disabled="ai.testing || !ready" @click="ai.runAuxiliary('discover', draft.connectionId)">{{ t('aiSettings.discover') }}</button>
-            </span>
-          </label>
-        </div>
-        <p v-if="!ready" class="ai-note is-warn">{{ t(audienceDirty ? 'aiSetup.pendingConnection' : 'aiSetup.needKey') }}</p>
-        <p v-if="ai.discovery?.status === 'unsupported'" role="status" class="ai-note is-warn">{{ t('aiSettings.discoveryUnsupported') }}</p>
-        <div v-if="ai.discovery?.status === 'available'" class="ai-offers">
-          <div class="ai-card-head">
-            <strong>{{ t(ai.discovery.models.length ? 'aiSettings.discovered' : 'aiSetup.noneFound') }}</strong>
-            <button type="button" class="ai-btn-ghost" @click="ai.discovery = null">{{ t('common.close') }}</button>
-          </div>
-          <div class="ai-choices">
-            <button v-for="(model, index) in ai.discovery.models" :key="model.id" type="button" :data-testid="'model-pick-' + index" @click="pick(model.id)">{{ model.id }}</button>
-          </div>
-        </div>
-        <div v-if="!selected && unbound.length" class="ai-purposes">
-          <h4>{{ t('aiSetup.useFor') }}</h4>
-          <div class="ai-check-row">
-            <label v-for="purpose in unbound" :key="purpose"><input v-model="purposes" type="checkbox" :value="purpose" :data-testid="'model-use-' + purpose">{{ t('aiSettings.purposes.' + purpose) }}</label>
-          </div>
-        </div>
-        <div v-else class="ai-btn-row">
-          <strong>{{ t('aiSetup.nav.bindings') }}</strong>
-          <span v-for="row in assigned" :key="row.purpose" class="ai-capsule is-info">{{ t('aiSettings.purposes.' + row.purpose) }}</span>
-          <span v-if="!assigned.length" class="ai-muted">{{ t('aiReview.unbound') }}</span>
-          <button type="button" class="ai-btn-ghost" @click="emit('bindings')">{{ t('aiSetup.manageBindings') }}</button>
-        </div>
+        <div class="ai-model-scroll">
+          <template v-if="reviewed !== undefined">
+            <div class="ai-replacement" data-testid="model-review">
+              <h4>{{ t("aiLibrary.review") }}</h4>
+              <p>{{ t('aiLibrary.from') }} · {{ displayTarget(baseline) }}</p>
+              <p>{{ t('aiLibrary.to') }} · {{ displayTarget(draft) }}</p>
+              <p class="ai-note is-warn">{{ t('aiLibrary.reset') }}</p>
+              <ul v-if="assigned.length || affectedProjects.length">
+                <li v-for="b in assigned" :key="b.purpose">{{ t("aiSettings.purposes." + b.purpose) }}</li>
+                <li v-for="b in affectedProjects" :key="b.projectKey + b.purpose">{{ b.projectKey === projectKey ? projectName : b.projectKey }} · {{ t("aiSettings.purposes." + b.purpose) }}</li>
+              </ul>
+              <p v-else>{{ t('aiMaintenance.noLinks') }}</p>
+            </div>
+          </template>
+          <div v-show="reviewed === undefined" class="ai-model-form">
+            <label v-show="!copying && (!scope || !!selected)">{{ t('aiSetup.serviceName') }}
+              <select :value="draft.connectionId" data-testid="model-connection" :disabled="!!scope && !selected || !!copying" @change="chooseConnection">
+                <option v-for="c in ai.settings.connections" :key="c.id" :value="c.id">{{ connectionLabel(ai.settings, c) }}</option>
+              </select>
+            </label>
+            <p v-if="!ready" class="ai-note is-warn">{{ t(connection && hasCredential(connection) ? 'aiSetup.pendingConnection' : 'aiSetup.needKey') }}</p>
+            <div v-if="selected || copying" class="ai-grid">
+              <label>{{ t('aiSettings.modelId') }}<input v-model="draft.modelId" :readonly="!!copying" data-testid="model-id" maxlength="256" spellcheck="false"></label>
+              <label>{{ t('aiLibrary.name') }}<input v-model="draft.displayName" data-testid="model-name" :placeholder="draft.modelId" maxlength="256"></label>
+            </div>
+            <AiModelBatch v-else :key="batchVersion" ref="batch" :ai="ai" :draft="draft" :default-protocol="defaults(draft.connectionId).protocol" :discoverable="canDiscover" :ready="ready" />
+            <p v-if="duplicate || copying && !draft.displayName?.trim()" class="ai-field-error" role="alert">{{ t(copying ? 'aiLibrary.differentName' : 'aiLibrary.exists') }}</p>
+            <template v-if="single">
+              <AiModelLimits v-if="selected || copying" :key="batchVersion" ref="limits" :ai="ai" :draft="draft" :purpose="suggestedPurpose" :project-key="projectKey" :custom-context="customContext" />
+              <div v-if="!selected && !copying && unbound.length" class="ai-purposes">
+                <h4>{{ t('aiSetup.useFor') }}</h4>
+                <div class="ai-check-row">
+                  <label v-for="purpose in unbound" :key="purpose"><input v-model="purposes" type="checkbox" :value="purpose" :data-testid="'model-use-' + purpose">{{ t('aiSettings.purposes.' + purpose) }}</label>
+                </div>
+              </div>
+            </template>
+            <details v-if="!batch?.discovery" ref="advanced" class="ai-extra">
+              <summary>{{ t(single ? 'aiLibrary.advanced' : 'aiLibrary.firstRow') }}<small>{{ t('aiOptions.protocol.' + draft.protocol) }}</small></summary>
+              <AiModelLimits v-if="!selected && !copying" :key="batchVersion" ref="limits" :ai="ai" :draft="draft" />
         <div class="ai-grid">
-          <label>{{ t('aiSettings.protocol') }}<select v-model="draft.protocol" data-testid="model-protocol" @change="changeProtocol">
+          <label>{{ t('aiSettings.protocol') }}<select v-model="draft.protocol" :disabled="!!copying" data-testid="model-protocol" @change="changeProtocol">
             <option v-for="protocol in AiProtocolSchema.options" :key="protocol" :value="protocol" :disabled="!connection?.protocols.includes(protocol)">{{ t('aiOptions.protocol.' + protocol) }}</option>
           </select></label>
           <label>{{ t('aiSettings.structuredOutput') }}<select v-model="draft.structuredOutput" data-testid="model-format">
@@ -255,8 +333,6 @@ async function save() {
         </div>
         <p v-if="!validFormat" role="alert" class="ai-note is-warn">{{ t('aiSetup.badFormat') }}</p>
         <p v-if="!supported" role="alert" class="ai-note is-warn">{{ t('aiSetup.unsupported') }}</p>
-        <details ref="advanced" class="ai-extra">
-          <summary>{{ t('aiSetup.modelAdvanced') }}</summary>
           <div class="ai-grid">
             <label v-if="draft.protocol === 'openai-chat-completions'">{{ t('aiSettings.tokenParameter') }}<select v-model="draft.chatCompletionTokenParameter"><option :value="undefined">{{ t('aiSettings.inherit') }}</option><option value="max_completion_tokens">max_completion_tokens</option><option value="max_tokens">max_tokens</option></select></label>
             <div class="ai-check-row">
@@ -272,25 +348,38 @@ async function save() {
               <label v-for="key in numericCaps" :key="key">{{ t(key === 'contextWindowTokens' ? `aiSettings.fields.${key}` : `aiSettings.capabilityLabels.${key}`) }} (Token)<input :value="draft.capabilities[key]" type="number" :min="AiModelCapabilitiesSchema.shape[key].unwrap().minValue ?? undefined" :max="AiModelCapabilitiesSchema.shape[key].unwrap().maxValue ?? undefined" :data-testid="`capability-${key}`" @input="cap($event, key)"></label>
               <label v-for="key in ['sharedContextWindow', 'outputIncludesReasoning'] as const" :key="key">{{ t(`aiSettings.fields.${key}`) }}<select v-model="draft.capabilities[key]" :data-testid="`capability-${key}`"><option :value="undefined">{{ t('aiSettings.unknown') }}</option><option :value="true">{{ t('aiSettings.yes') }}</option><option :value="false">{{ t('aiSettings.no') }}</option></select></label>
             </div>
-            <label v-if="!selected" class="ai-check-row">{{ t('aiSettings.createReasoning') }}<input v-model="initializeReasoning" type="checkbox" data-testid="model-init-reasoning"></label>
+            <label v-if="!selected && !copying" class="ai-check-row">{{ t('aiSettings.createReasoning') }}<input v-model="initializeReasoning" type="checkbox" data-testid="model-init-reasoning"></label>
           </fieldset>
           <label>{{ t('aiSettings.stableId') }}<input :value="draft.id" readonly></label>
           <p class="ai-long ai-mono ai-muted">{{ t('aiSettings.discoverUrl') }} · {{ connection?.baseUrl }}/models</p>
-        </details>
         <div class="ai-preview">
           <p class="ai-long ai-mono" data-testid="model-final-url">{{ t('aiSettings.finalUrl') }} · {{ connection?.baseUrl }}/{{ route(draft.protocol) }}</p>
           <p class="ai-hint">{{ t(canDiscover ? 'aiSettings.networkWarning' : 'aiSetup.manualWarning') }}</p>
         </div>
-        <div class="ai-btn-row ai-submit">
-          <button v-if="selected" type="button" data-testid="model-probe" :disabled="ai.testing || modelDirty || !ready || !supported || !validFormat" @click="ai.testConnection(selected)">{{ t('aiSettings.probe') }}</button>
-          <span v-if="ai.testResult === 'success'" role="status" data-testid="ai-test-ok" class="ai-capsule is-pass"><CheckCircleOutlined />{{ t('ai.testOk') }}</span>
-          <button v-if="selected" type="button" class="ai-btn-ghost" @click="emit('budget', selected)">{{ t('aiSetup.nav.budgets') }}</button>
-          <span class="ai-head-spacer"></span>
-          <span v-if="modelDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
-          <button type="button" data-testid="model-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
-          <button type="button" class="ai-btn-primary" data-testid="model-save" :disabled="ai.savingConfig || !supported || !validFormat || (!!selected && !modelDirty)" @click="save">{{ t('aiSettings.saveModel') }}</button>
+
+            </details>
+            <p v-if="failed || stale" class="ai-note is-warn">{{ t(stale ? 'aiLibrary.stale' : 'aiLibrary.changed') }}</p>
+          </div>
+        </div>
+        <div class="ai-btn-row ai-model-actions">
+          <template v-if="reviewed !== undefined">
+            <button type="button" data-testid="model-review-back" @click="reviewed = undefined">{{ t("aiLibrary.backEdit") }}</button>
+            <span class="ai-head-spacer"></span>
+            <button type="button" data-testid="model-save-new" @click="save('new')">{{ t("aiLibrary.asNew") }}</button>
+            <button type="button" class="ai-btn-primary" data-testid="model-replace" @click="save('replace')">{{ t("aiLibrary.replace") }}</button>
+          </template>
+          <template v-else>
+            <button v-if="selected" type="button" data-testid="model-probe" :title="t('aiLibrary.cost')" :disabled="ai.testing || modelDirty || !ready || !supported || !validFormat" @click="test(selected)">{{ t('aiSettings.probe') }}</button>
+            <span v-if="tested === selected && ai.testResult === 'success'" role="status" data-testid="ai-test-ok" class="ai-capsule is-pass"><CheckCircleOutlined />{{ t('ai.testOk') }}</span>
+            <span class="ai-head-spacer"></span>
+            <button type="button" data-testid="model-cancel" :disabled="ai.savingConfig" @click="discard">{{ t('common.cancel') }}</button>
+            <button v-if="failed && !stale" type="button" data-testid="model-recheck" @click="recheck">{{ t('aiLibrary.recheck') }}</button>
+            <button type="button" class="ai-btn-primary" data-testid="model-save" :disabled="ai.savingConfig || !supported || !validFormat || !!duplicate || !!selected && (!modelDirty || !draft.modelId.trim()) || !!copying && !draft.displayName?.trim() || !!batch && !batch.valid.length || failed || stale || limits?.invalid" @click="save()">
+              {{ selected || copying ? t('aiSettings.saveModel') : t('aiLibrary.addCount', { count: batch?.valid.length ?? 0 }) }}
+            </button>
+          </template>
         </div>
       </div>
-    </template>
+    </div>
   </section>
 </template>

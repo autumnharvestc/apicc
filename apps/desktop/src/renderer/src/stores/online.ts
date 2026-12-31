@@ -1,3 +1,5 @@
+import { normalizeOnlineBaseUrl, onlineWorkspaceKey, type OnlineOwner } from "../../../shared/online/ownership.js";
+import type { OnlineConnectionStatus } from "../../../shared/online/identity.js";
 import { hasAssetBodyEdits, assetBodyRevision, carryBodyDrafts } from "../lib/requestBody.js";
 import { addressError } from "../lib/requestAddress.js";
 import { createPinia, defineStore } from "pinia";
@@ -31,6 +33,13 @@ import { clearAssetControlDrafts, hasAssetControlDrafts, hasOnlineEditorDrafts, 
  * 留在 main 进程 tokenStore 安全存储），无需加密；选 localStorage 使档案随渲染层偏好
  * 同生命周期，且组件测试（jsdom）可直接注入内存 Storage 替身隔离。
  */
+type SessionRef = { baseUrl?:string; ownerId?:string; workspaceId:string };
+function endpoint(value: string) {
+  try { return normalizeOnlineBaseUrl(value); } catch { return ""; }
+}
+function identity(row?: OnlineSession | null): OnlineOwner | undefined {
+  return row?.baseUrl && row.ownerId ? {baseUrl:row.baseUrl,userId:row.ownerId} : undefined;
+}
 export const STORAGE_KEY = "apicc.onlineServers";
 
 /** localStorage 持久化形状：档案列表 + 上次激活的服务器（重启恢复登录态的目标）。 */
@@ -43,18 +52,25 @@ export function readPersisted(storage: Storage): PersistedOnlineServers {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (e) {
-    console.warn(`在线服务器档案存储损坏，已忽略: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    console.warn("在线服务器档案存储损坏，已忽略");
     return { active: null, servers: [] };
   }
   if (typeof parsed !== "object" || parsed === null || !Array.isArray((parsed as PersistedOnlineServers).servers)) {
     console.warn("在线服务器档案存储形状不符，已忽略（请重新配置服务器）");
     return { active: null, servers: [] };
   }
-  const servers = (parsed as PersistedOnlineServers).servers.filter(
+  const entries = (parsed as PersistedOnlineServers).servers.filter(
     (s): s is OnlineServerProfile => typeof s === "object" && s !== null && typeof s.baseUrl === "string" && typeof s.name === "string",
   );
-  const active = (parsed as PersistedOnlineServers).active;
+  const servers: OnlineServerProfile[] = [];
+  for (const item of entries) {
+    // Preserve legacy addresses for explicit repair, without sending credentials to them.
+    const baseUrl = endpoint(item.baseUrl) || item.baseUrl;
+    if (!servers.some(profile => profile.baseUrl === baseUrl)) servers.push({baseUrl, name:item.name});
+  }
+  const saved = (parsed as PersistedOnlineServers).active;
+  const active = typeof saved === "string" ? endpoint(saved) || saved : null;
   // active 必须指向存在的档案，否则复位（悬空激活位无意义）
   return { active: servers.some((s) => s.baseUrl === active) ? active : null, servers };
 }
@@ -94,8 +110,8 @@ function emptyBuffer(): OnlineEditorBuffer {
   return { path: null, kind: null, api: null, raw: "", problems: [], version: 0, snapshot: "", loading: false };
 }
 
-async function projectAssetProblems(api: ApiccApi, workspaceId: string, projectId: string, asset: ApiAsset): Promise<string[]> {
-  const tree = await api.onlineTreeGet(workspaceId);
+async function projectAssetProblems(api: ApiccApi, workspaceId: string, projectId: string, asset: ApiAsset, owner?:OnlineOwner): Promise<string[]> {
+  const tree = await api.onlineTreeGet(workspaceId,owner);
   if (tree.workspaceId !== workspaceId || !tree.projects.some((project) => project.id === projectId)) {
     return [`项目资产上下文不可用: ${projectId}`];
   }
@@ -110,7 +126,7 @@ async function projectAssetProblems(api: ApiccApi, workspaceId: string, projectI
   const components: ComponentAsset[] = [];
   const problems: string[] = [];
   for (const paths of chunk(relatedPaths, 200)) {
-    const result = await api.onlineFilesGet({ workspaceId, paths });
+    const result = await api.onlineFilesGet({ workspaceId, paths, ...owner });
     for (const missing of result.missing) problems.push(`项目资产不可读: ${missing}`);
     for (const file of result.files) {
       try {
@@ -161,7 +177,7 @@ function blockedPath(session: OnlineSession, path: string) {
 /** 活跃驻留会话定位（getter/action 共用的表语义中枢）；无活跃指针 → null。 */
 function activeSessionOf(state: {user?:OnlineUser|null; sessions: Record<string, OnlineSession>; activeWorkspaceId: string | null; activeBaseUrl: string | null }): OnlineSession | null {
   const session = state.activeWorkspaceId !== null ? state.sessions[state.activeWorkspaceId] : undefined;
-  if(session?.ownerId&&state.user&&session.ownerId!==state.user.id)return null;
+  if (session?.ownerId && session.ownerId !== state.user?.id) return null;
   return session && (!session.baseUrl || session.baseUrl === state.activeBaseUrl) ? session : null;
 }
 
@@ -230,6 +246,9 @@ export function createOnlineStore(deps: {
   watch(() => [execution.context, execution.visible] as const, ([context, visible]) => schedules.activate(context, visible), { flush: 'sync' });
   // Renderer results belong to the authentication attempt that selected their target.
   let authenticationGeneration = 0;
+  let resumeFlight: {generation:number; baseUrl:string; request:Promise<void>} | undefined;
+  let listFlight: {generation:number; request:Promise<void>} | undefined;
+  let workspaceGeneration = 0;
   let directoryTreeGeneration = 0;
   function residentIds(session: OnlineSession) {
     const ids = new Set(deps.residentProjects?.(session) ?? []);
@@ -264,7 +283,7 @@ export function createOnlineStore(deps: {
     const session = store.sessions[workspaceId];
     const isCurrent = () => authenticationGeneration === generation && store.activeBaseUrl === activeBaseUrl
       && store.activeWorkspaceId === workspaceId && store.sessions[workspaceId] === session;
-    return { workspaceId, isCurrent };
+    return { workspaceId, owner: identity(session), isCurrent };
   }
   const store = defineStore("online", {
     state: () => ({
@@ -284,6 +303,7 @@ export function createOnlineStore(deps: {
       /** 提交在途（登录/注册按钮 loading 与防重复提交）。 */
       submitting: false,
       /** api 失败文案（登录/注册/登出/恢复共享一条错误通道；组件上屏）。 */
+      activationIssue: null as string | null,
       error: null as string | null,
       /** 在线工作区列表（refreshWorkspaces 产出；列表 UI 归任务 3）。 */
       workspaces: [] as OnlineWorkspaceSummary[],
@@ -291,12 +311,16 @@ export function createOnlineStore(deps: {
       dialogOpen: false,
 
       // —— 任务 3：在线工作区浏览/编辑/迁移（裁定 A–E）；计划 C 任务 2 会话表化 ——
-      /** 驻留在线工作区会话表（key = workspaceId）：本地 1 + 在线 N 并存驻留（裁定 E 互斥退役）。 */
+      // The active table is a view for exactly one principal. Hidden editors must
+      // never be reachable by a bare numerical workspace ID from another server.
+      parked: new Map<string,OnlineSession>(),
+      lastWorkspace: new Map<string,string>(),
       sessions: {} as Record<string, OnlineSession>,
       /** 活跃在线工作区 id；null = 无活跃（在线树/编辑面走本地上下文）。切换只由 activateWorkspace 显式驱动。 */
       activeWorkspaceId: null as string | null,
       /** 保存与冲突（裁定 C：409 → conflict 状态驱动冲突对话框）。 */
       saving: false,
+      savingTarget:null as {workspaceId:string;projectId:string;baseUrl?:string;ownerId?:string}|null,
       /** 迁移（裁定 D）：单活动护栏 + 分批进度 + 结果清单。 */
       migrating: false,
       migrationProgress: "",
@@ -419,6 +443,116 @@ export function createOnlineStore(deps: {
       },
     },
     actions: {
+      sessionFor(ref: SessionRef): OnlineSession | undefined {
+        const live = this.sessions[ref.workspaceId];
+        const url = ref.baseUrl ? endpoint(ref.baseUrl) : undefined;
+        if (ref.baseUrl && !url) return;
+        if (live && (!url || live.baseUrl === url) && (!ref.ownerId || ref.ownerId === live.ownerId)) return live;
+        if (url && ref.ownerId) return this.parked.get(onlineWorkspaceKey(url,ref.ownerId,ref.workspaceId));
+      },
+      parkWorkspaces():void {
+        for (const ws of Object.values(this.sessions)) {
+          if (!ws.baseUrl || !ws.ownerId) continue;
+          this.parked.set(onlineWorkspaceKey(ws.baseUrl,ws.ownerId,ws.workspace.id),ws);
+          if (ws.workspace.id===this.activeWorkspaceId) this.lastWorkspace.set(JSON.stringify([ws.baseUrl,ws.ownerId]),ws.workspace.id);
+        }
+        this.activeWorkspaceId=null;
+        this.sessions={};
+        this.migrationResult=null;
+        this.migrationProgress="";
+        this.migrateDialogOpen=false;
+      },
+      restorePrincipal(baseUrl:string, userId:string):void {
+        if (Object.values(this.sessions).some(row=>row.ownerId && (row.ownerId!==userId || row.baseUrl!==baseUrl))) this.parkWorkspaces();
+        for (const [key,ws] of this.parked) {
+          if (ws.baseUrl!==baseUrl || ws.ownerId!==userId) continue;
+          this.sessions[ws.workspace.id]=ws;
+          this.parked.delete(key);
+        }
+        const previous=this.lastWorkspace.get(JSON.stringify([baseUrl,userId]));
+        if (previous && this.sessions[previous] && !this.activeWorkspaceId) this.activeWorkspaceId=previous;
+      },
+      async connectionStatus(baseUrl:string):Promise<OnlineConnectionStatus> {
+        return api.onlineConnection({action:"status",baseUrl:normalizeOnlineBaseUrl(baseUrl)});
+      },
+      async testConnection(baseUrl:string):Promise<OnlineConnectionStatus> {
+        return api.onlineConnection({action:"test",baseUrl:normalizeOnlineBaseUrl(baseUrl)});
+      },
+      async ensureServer(url:string):Promise<boolean> {
+        const baseUrl=endpoint(url);
+        if (!baseUrl || !this.profiles.some(p=>p.baseUrl===baseUrl)) return false;
+        if (baseUrl!==this.activeBaseUrl) this.chooseServer(baseUrl);
+        else if (this.loggedIn && this.user && !this.sessionLocked) {
+          if (!/online-not-signed-in/.test(this.error ?? "")) return true;
+          this.parkWorkspaces();
+          this.clearLoginState(true);
+        }
+        if (!this.submitting && !this.sessionLocked) await this.resume(baseUrl);
+        return this.activeBaseUrl===baseUrl && this.loggedIn && !!this.user && !this.sessionLocked;
+      },
+      chooseServer(baseUrl:string) {
+        authenticationGeneration++;
+        this.submitting=this.restoring=false;
+        this.parkWorkspaces();
+        this.clearLoginState(true);
+        this.activeBaseUrl=baseUrl;
+        this.error=null;
+        this.persistProfiles();
+      },
+      async prepareWorkspace(ref:SessionRef, projectId:string, current:()=>boolean, interactive=false):Promise<boolean> {
+        if (!ref.baseUrl || !ref.ownerId || !current()) return false;
+        const baseUrl=endpoint(ref.baseUrl);
+        if (!baseUrl || !this.profiles.some(profile=>profile.baseUrl===baseUrl)) return false;
+        this.activationIssue=null;
+        const previous=activeSessionOf(this);
+        let ready=await this.ensureServer(baseUrl);
+        if (!current() || this.activeBaseUrl!==baseUrl) return false;
+        // Only a deliberate tab click may ask for credentials. Startup and a
+        // failed network probe must not force authentication for every tab.
+        if (!ready && interactive && !this.resumeRetry && !this.submitting) {
+          this.openConnectionAccount(baseUrl,true);
+          await new Promise<void>(resolve=>{
+            const stop=watch(()=>[this.dialogOpen,this.activeBaseUrl,current()] as const,
+              ([open,url,valid])=>{ if (!open || url!==baseUrl || !valid) {stop();resolve();} },{flush:"post"});
+          });
+          if (!current() || this.activeBaseUrl!==baseUrl) return false;
+          ready=this.loggedIn && !this.sessionLocked;
+        }
+        if (ready && await this.checkWorkspaceTarget(ref,baseUrl,projectId,current)) return true;
+        if (!current() || this.activeBaseUrl!==baseUrl) return false;
+        const problem=this.error ?? (this.resumeRetry ? "online-recheck-failed" : "online-not-signed-in");
+        // The selected tab has not changed. Restore its verified principal and
+        // live tree too, otherwise the tab would look active but lose its editor.
+        if (previous?.baseUrl && previous.ownerId && previous.baseUrl!==baseUrl &&
+            await this.ensureServer(previous.baseUrl) && current() && this.user?.id===previous.ownerId) {
+          await this.refreshWorkspaces();
+          if (current() && this.activeBaseUrl===previous.baseUrl && this.user?.id===previous.ownerId) {
+            const ws=this.workspaces.find(row=>row.id===previous.workspace.id);
+            if (ws && !this.error) await this.openWorkspace(ws);
+            else if (this.sessions[previous.workspace.id]) this.sessions[previous.workspace.id]!.workspaceUnverified=true;
+          }
+        }
+        if (current()) this.activationIssue=problem;
+        return false;
+      },
+      async checkWorkspaceTarget(ref:SessionRef, baseUrl:string, projectId:string, current:()=>boolean):Promise<boolean> {
+        if (this.user?.id!==ref.ownerId || this.activeBaseUrl!==baseUrl) {
+          if(current())this.error="online-owner-mismatch";
+          return false;
+        }
+        const generation=authenticationGeneration;
+        const still=()=>current() && generation===authenticationGeneration && this.activeBaseUrl===baseUrl && this.user?.id===ref.ownerId;
+        // A parked tree may predate a role or group change. Verify the original
+        // identity and its latest read permission before the editor is revealed.
+        await this.refreshWorkspaces();
+        if (!still() || this.error) return false;
+        const ws=this.workspaces.find(item=>item.id===ref.workspaceId);
+        if (!ws) { this.error="online-workspace-session-missing";return false; }
+        await this.openWorkspace(ws);
+        if (!still() || this.error) return false;
+        const session=this.sessions[ws.id];
+        return this.activeWorkspaceId===ws.id && !!session && !blockedPath(session,projectId);
+      },
       executionContext(projectId: string | null) {
         const session = activeSessionOf(this);
         if (session?.ownerId && session.ownerId !== this.user?.id) return null;
@@ -557,7 +691,14 @@ export function createOnlineStore(deps: {
       },
 
       expireSession(event:{baseUrl:string;userId:string}): void {
-        if (!this.loggedIn || this.activeBaseUrl !== event.baseUrl || this.user?.id !== event.userId || this.sessionLocked) return;
+        if (this.activeBaseUrl!==event.baseUrl) {
+          if ([...this.parked.values()].some(ws=>ws.baseUrl===event.baseUrl && ws.ownerId===event.userId)) {
+            this.lockedOwners[event.baseUrl]=event.userId;
+            schedules.invalidateSession(event.baseUrl+"/api/v1",event.userId);
+          }
+          return;
+        }
+        if (!this.loggedIn || this.user?.id !== event.userId || this.sessionLocked) return;
         authenticationGeneration++;
         this.lockedOwners[event.baseUrl] = event.userId;
         this.loggedIn = this.submitting = this.restoring = this.resumeRetry = false;
@@ -591,17 +732,23 @@ export function createOnlineStore(deps: {
        * 启动装配（App 组合根 onMounted 调用，void 之）：载入档案并对激活档案尝试恢复
        * 登录态。全程不抛（存储损坏降级空白、resume 失败返回登出态）。
        */
-      async init(): Promise<void> {
+      async init(preferred?:string): Promise<void> {
         const persisted = readPersisted(storage);
         this.profiles = persisted.servers;
-        this.activeBaseUrl = persisted.active;
+        this.activeBaseUrl = preferred && this.profiles.some(p=>p.baseUrl===preferred) ? preferred : persisted.active;
         if (this.activeBaseUrl) await this.resume(this.activeBaseUrl);
       },
 
       /** 只接受最后一次目标连接的验活结果。 */
       async resume(baseUrl: string): Promise<void> {
-        if (this.lockedOwners[baseUrl]) return;
-        const generation = ++authenticationGeneration;
+        if (this.lockedOwners[baseUrl] || this.activeBaseUrl!==baseUrl || !endpoint(baseUrl)) return;
+        if (resumeFlight?.baseUrl===baseUrl && resumeFlight.generation===authenticationGeneration) return resumeFlight.request;
+        const generation=++authenticationGeneration;
+        const request=this.resumeIdentity(baseUrl,generation);
+        resumeFlight={baseUrl,generation,request};
+        try { await request; } finally { if (resumeFlight?.generation===generation) resumeFlight=undefined; }
+      },
+      async resumeIdentity(baseUrl:string,generation:number):Promise<void> {
         this.restoring = true;
         this.submitting = false;
         try {
@@ -609,6 +756,7 @@ export function createOnlineStore(deps: {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.resumeRetry = false;
           if (out.outcome === "restored") {
+            this.restorePrincipal(baseUrl,out.user.id);
             this.user = out.user;
             this.loggedIn = true;
             this.error = null;
@@ -634,18 +782,14 @@ export function createOnlineStore(deps: {
       addProfile(baseUrl: string, name: string): boolean {
         const parsed = OnlineBaseUrlSchema.safeParse(baseUrl.trim());
         if (!parsed.success) return false;
-        const url = parsed.data;
+        const url = endpoint(parsed.data);
+        if(!url) return false;
         const switched = this.activeBaseUrl !== url;
         const existing = this.profiles.find((p) => p.baseUrl === url);
         if (existing) existing.name = name.trim();
         else this.profiles.push({ baseUrl: url, name: name.trim() });
-        this.activeBaseUrl = url;
-        this.persistProfiles();
-        if (switched) {
-          this.clearLoginState(true);
-          this.error = null;
-          void this.resume(url);
-        }
+        if (switched) this.setActive(url);
+        else this.persistProfiles();
         return true;
       },
 
@@ -654,16 +798,15 @@ export function createOnlineStore(deps: {
         const parsed = OnlineBaseUrlSchema.safeParse(baseUrl.trim());
         const index = this.profiles.findIndex(profile => profile.baseUrl === originalBaseUrl);
         if (!parsed.success || index < 0) return "invalid";
-        const equivalent = (url: string) => url.trim().replace(/\/+$/, "");
+        if (!endpoint(parsed.data)) return "invalid";
+        const equivalent = (url:string) => endpoint(url) || url;
         const changed = equivalent(originalBaseUrl) !== equivalent(parsed.data);
         if (changed && this.profiles.some((profile, other) => other !== index && equivalent(profile.baseUrl) === equivalent(parsed.data))) return "duplicate";
-        const url = changed ? parsed.data : originalBaseUrl;
+        const url = changed ? endpoint(parsed.data) : originalBaseUrl;
         this.profiles[index] = { baseUrl: url, name: name.trim() };
-        if (changed && this.activeBaseUrl === originalBaseUrl) {
-          this.activeBaseUrl = url;
-          this.clearLoginState(true);
-          this.error = null;
-          void this.resume(url);
+        if (changed) {
+          this.releaseConnection(originalBaseUrl);
+          if (this.activeBaseUrl === originalBaseUrl) this.setActive(url);
         }
         this.persistProfiles();
         return "updated";
@@ -673,18 +816,30 @@ export function createOnlineStore(deps: {
        * 删除档案；若删除的是当前登录目标：尽力吊销服务端 token + 清本地登录态（档案与
        * 登录态分离的反向操作）。吊销失败静默（网络断时本地态已清，token 30 天自然过期）。
        */
-      removeProfile(baseUrl: string): void {
+      releaseConnection(baseUrl:string, userId?:string):void {
+        for (const [key,session] of this.parked) {
+          if (session.baseUrl===baseUrl && (!userId || session.ownerId===userId)) this.parked.delete(key);
+        }
+        for (const key of this.lastWorkspace.keys()) {
+          const [url,owner]=JSON.parse(key);
+          if(url===baseUrl && (!userId || owner===userId)) this.lastWorkspace.delete(key);
+        }
+        if(!userId || this.lockedOwners[baseUrl]===userId) delete this.lockedOwners[baseUrl];
+        if(this.activeBaseUrl===baseUrl) {this.activeWorkspaceId=null;this.sessions={};}
+      },
+      removeProfile(baseUrl: string, revoked=false): void {
         const index = this.profiles.findIndex((p) => p.baseUrl === baseUrl);
         if (index < 0) return;
         this.profiles.splice(index, 1);
+        this.releaseConnection(baseUrl);
         if (this.activeBaseUrl === baseUrl) {
           authenticationGeneration++;
           this.restoring = false;
           this.submitting = false;
           this.activeBaseUrl = null;
           this.error = null;
-          if (this.loggedIn) {
-            api.onlineLogout().catch(() => undefined);
+          if (!revoked && this.loggedIn) {
+            api.onlineLogout(this.user?{baseUrl,userId:this.user.id}:undefined).catch(() => undefined);
           }
           this.clearLoginState(true);
         }
@@ -694,28 +849,25 @@ export function createOnlineStore(deps: {
       /** 切换激活档案：先清本地登录态（旧服务器的登录展示不得挂在目标服务器上），再 resume。 */
       setActive(baseUrl: string): void {
         if (!this.profiles.some((p) => p.baseUrl === baseUrl)) return;
-        this.activeBaseUrl = baseUrl;
-        this.clearLoginState(true);
-        this.error = null;
-        this.persistProfiles();
+        this.chooseServer(baseUrl);
         void this.resume(baseUrl);
       },
 
-      openConnectionAccount(baseUrl: string): void {
+      openConnectionAccount(baseUrl: string, checked = false): void {
         if (!this.profiles.some((profile) => profile.baseUrl === baseUrl)) return;
         if (this.activeBaseUrl !== baseUrl) {
           this.setActive(baseUrl);
         } else if (this.loggedIn && /(?:^|Error: )online-not-signed-in(?:['"])?$/.test(this.error ?? "")) {
           this.clearLoginState(true);
           void this.resume(baseUrl);
-        } else if (!this.loggedIn && !this.restoring && !this.submitting) {
+        } else if (!checked && !this.loggedIn && !this.restoring && !this.submitting) {
           void this.resume(baseUrl);
         }
         this.dialogOpen = true;
       },
 
       /** 登录（目标 = 激活档案）：成功 → 登录态上屏；失败 → error 且不清旧态。 */
-      async login(username: string, password: string, enterprise=false,provider?:string,otp?:string): Promise<void> {
+      async login(username: string, password: string, enterprise=false,provider?:string,otp?:string,remember?:boolean): Promise<void> {
         const baseUrl = this.activeBaseUrl;
         if (!baseUrl || !this.hasActiveProfile || this.submitting) return;
         const generation = ++authenticationGeneration;
@@ -723,18 +875,20 @@ export function createOnlineStore(deps: {
         this.restoring = false;
         this.error = null;
         try {
-          const out = await api.onlineLogin(enterprise?{baseUrl,method:"oidc",...(provider?{provider}:{})}:{ baseUrl, username, password,...(otp?{otp}:{}) });
+          const preference = remember === undefined ? {} : {remember};
+          const out = await api.onlineLogin(enterprise ? {baseUrl, method:"oidc", ...(provider ? {provider} : {}), ...preference} : { baseUrl, username, password,...(otp?{otp}:{}), ...preference });
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           const owner = this.lockedOwners[baseUrl];
           if (owner) {
             if (owner !== out.user.id) throw new Error("online-owner-mismatch");
             // 只读复核，保持原编辑对象和版本。失权时保留隔离，不自动提交或代替用户放弃。
+            this.restorePrincipal(baseUrl, owner);
             const owned = Object.values(this.sessions).filter(row => row.ownerId === owner && row.baseUrl === baseUrl);
             if (owned.length) {
-              const accessible = await api.onlineWorkspaceList();
+              const accessible = await api.onlineWorkspaceList({baseUrl,userId:owner});
               const reviewed = await Promise.all(owned.map(async session => {
                 const ws = accessible.find(item => item.id === session.workspace.id);
-                const tree = ws ? await api.onlineTreeGet(ws.id).catch(() => null) : null;
+                const tree = ws ? await api.onlineTreeGet(ws.id,{baseUrl,userId:owner}).catch(() => null) : null;
                 const current = ws && tree?.workspaceId === ws.id ? tree : null;
                 const recovery = checkProjectAccess(session, current?.projects ?? [], !!ws && !current);
                 return { session, ws, current, recovery };
@@ -772,11 +926,12 @@ export function createOnlineStore(deps: {
             if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
             delete this.lockedOwners[baseUrl];
           }
+          this.restorePrincipal(baseUrl,out.user.id);
           this.user = out.user;
           this.resumeRetry = false;
           this.expiresAt = out.expiresAt;
           this.loggedIn = true;
-          if (owner) this.dialogOpen = false;
+          this.dialogOpen = false;
         } catch (e) {
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.error = e instanceof Error ? e.message : String(e);
@@ -811,29 +966,38 @@ export function createOnlineStore(deps: {
        * 不再逐会话 closeWorkspace，出表即弃各会话编辑缓冲）。
        */
       async logout(): Promise<void> {
+        const baseUrl=this.activeBaseUrl;
+        const userId=this.user?.id ?? (baseUrl ? this.lockedOwners[baseUrl] : undefined);
+        if (!baseUrl || !userId) return;
         const generation = ++authenticationGeneration;
         this.restoring = false;
         this.submitting = false;
         try {
-          await api.onlineLogout();
+          await api.onlineLogout({baseUrl,userId});
         } catch (e) {
           if (generation === authenticationGeneration) this.error = e instanceof Error ? e.message : String(e);
         }
         if (generation !== authenticationGeneration) return;
-        this.lockedOwners = {};
+        this.releaseConnection(baseUrl,userId);
         this.sessions = {};
         this.activeWorkspaceId = null;
         this.migrationResult = null;
         this.migrationProgress = "";
-        this.clearLoginState();
+        this.clearLoginState(true);
       },
 
       /** 在线工作区列表拉取：失败经 error 通道呈现（列表 UI 保留旧清单）。 */
       async refreshWorkspaces(): Promise<void> {
         const generation = authenticationGeneration;
+        if (listFlight?.generation === generation) return listFlight.request;
+        const request=this.readWorkspaceList(generation);
+        listFlight={generation,request};
+        try { await request; } finally { if (listFlight?.generation===generation) listFlight=undefined; }
+      },
+      async readWorkspaceList(generation:number):Promise<void> {
         const baseUrl = this.activeBaseUrl;
         try {
-          const workspaces = await api.onlineWorkspaceList();
+          const workspaces = await api.onlineWorkspaceList(baseUrl && this.user ? {baseUrl,userId:this.user.id} : undefined);
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.workspaces = workspaces;
           this.error = null;
@@ -876,9 +1040,12 @@ export function createOnlineStore(deps: {
           return;
         }
         const previousActiveId = this.activeWorkspaceId;
+        const intent=++workspaceGeneration;
+        const owner=baseUrl && this.user ? {baseUrl,userId:this.user.id} : undefined;
         try {
-          const view = await api.onlineWorkspaceOpen({ workspaceId: ws.id, name: ws.name, myRole: ws.myRole });
-          if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+          const view = await api.onlineWorkspaceOpen({ workspaceId: ws.id, name: ws.name, myRole: ws.myRole, ...owner });
+          if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl || workspaceGeneration!==intent) return;
+          if (view.workspaceId !== ws.id) throw Error("online-workspace-server-conflict");
           this.sessions[ws.id] = {
             workspace: { id: ws.id, name: ws.name, myRole: ws.myRole },
             baseUrl: baseUrl ?? undefined,
@@ -892,10 +1059,10 @@ export function createOnlineStore(deps: {
           this.activeWorkspaceId = ws.id;
           this.migrationResult = null;
         } catch (e) {
-          if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+          if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl || intent!==workspaceGeneration) return;
           this.error = e instanceof Error ? e.message : String(e);
-          if (previousActiveId !== null && previousActiveId !== ws.id) {
-            await api.onlineWorkspaceActivate(previousActiveId).catch(() => undefined);
+          if (previousActiveId !== null && previousActiveId !== ws.id && intent===workspaceGeneration) {
+            await api.onlineWorkspaceActivate(previousActiveId,owner).catch(() => undefined);
           }
         }
       },
@@ -915,12 +1082,14 @@ export function createOnlineStore(deps: {
           this.error = "online-workspace-server-conflict";
           return;
         }
+        const intent=++workspaceGeneration;
         try {
-          await api.onlineWorkspaceActivate(workspaceId);
+          await api.onlineWorkspaceActivate(workspaceId,identity(this.sessions[workspaceId]));
+          if(intent!==workspaceGeneration)return;
           if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.activeWorkspaceId = workspaceId;
         } catch (e) {
-          if (generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
+          if (intent!==workspaceGeneration || generation !== authenticationGeneration || this.activeBaseUrl !== baseUrl) return;
           this.error = e instanceof Error ? e.message : String(e);
         }
       },
@@ -936,7 +1105,7 @@ export function createOnlineStore(deps: {
         if (target === null) return;
         const session = this.sessions[target];
         try {
-          await api.onlineWorkspaceClose({ workspaceId: target });
+          await api.onlineWorkspaceClose({ workspaceId: target, ...identity(session) });
         } catch {
           // main 侧已无会话（或在线未配置）——本地照常清理，不阻断退出
         }
@@ -956,7 +1125,7 @@ export function createOnlineStore(deps: {
         const { workspaceId, isCurrent } = capture;
         const generation = ++directoryTreeGeneration;
         try {
-          const view = fresh?await api.onlineTreeView(workspaceId,true):await api.onlineTreeView(workspaceId);
+          const view = await api.onlineTreeView(workspaceId, fresh, capture.owner);
           if (!isCurrent() || generation !== directoryTreeGeneration) return false;
           const session = this.sessions[workspaceId];
           if (!session) return false;
@@ -1047,7 +1216,7 @@ export function createOnlineStore(deps: {
               return;
             }
           }
-          const result = await api.onlineFilesGet({ workspaceId: wsId, paths: [id] });
+          const result = await api.onlineFilesGet({ workspaceId: wsId, paths: [id], ...identity(session) });
           if (!ownsSlot()) return;
           const file = result.files[0];
           if (!file) {
@@ -1084,7 +1253,7 @@ export function createOnlineStore(deps: {
               slot.api = parsed.data;
               const projectId = id.split("/", 1)[0] ?? "";
               try {
-                const problems = await projectAssetProblems(api, wsId, projectId, parsed.data);
+                const problems = await projectAssetProblems(api, wsId, projectId, parsed.data,identity(session));
                 if (!ownsSlot()) return;
                 slot.problems = problems;
               } catch (e) {
@@ -1141,6 +1310,7 @@ export function createOnlineStore(deps: {
           buffer.snapshot = JSON.stringify(value);
           if (buffer.api && JSON.stringify(buffer.api) === submitted && bodyVersion === assetBodyRevision(buffer.api)) buffer.api = value;
         };
+        this.savingTarget={workspaceId:wsId,projectId:path.split("/")[0]!,baseUrl:session.baseUrl,ownerId:session.ownerId};
         this.saving = true;
         this.error = null;
         try {
@@ -1200,6 +1370,7 @@ export function createOnlineStore(deps: {
             { models: [], components: [] }, boundaryUpdates) : parsed.data;
           const content = stringifyYaml(JSON.parse(JSON.stringify(reviewed)) as Record<string, unknown>);
           const outcome = await api.onlineFilePut({
+            ...identity(session),
             workspaceId: wsId,
             path,
             content,
@@ -1218,6 +1389,7 @@ export function createOnlineStore(deps: {
           if (isCurrent()) this.error = e instanceof Error ? e.message : String(e);
         } finally {
           this.saving = false;
+          this.savingTarget = null;
         }
       },
 
@@ -1244,8 +1416,8 @@ export function createOnlineStore(deps: {
        * 指定驻留工作区缓冲表的该项目槽；根级配置叶无项目前缀不受
        * 牵连；活跃槽被逐则指针复位 null。指定会话不存在时 no-op。
        */
-      evictProjectBuffers(workspaceId: string, projectId: string): void {
-        const session = this.sessions[workspaceId];
+      evictProjectBuffers(workspaceId: string, projectId: string, ref?:SessionRef): void {
+        const session = ref ? this.sessionFor(ref) : this.sessions[workspaceId];
         if (!session) return;
         const prefix = `${projectId}/`;
         for (const path of Object.keys(session.buffers)) {
@@ -1269,7 +1441,7 @@ export function createOnlineStore(deps: {
       async migratePull(dir: string): Promise<void> {
         const target = captureMigration(this);
         if (this.migrating || !target) return;
-        const { workspaceId, isCurrent } = target;
+        const { workspaceId, isCurrent, owner } = target;
         this.migrating = true;
         this.migrationResult = null;
         this.migrationProgress = "";
@@ -1277,8 +1449,8 @@ export function createOnlineStore(deps: {
         try {
           const [scan, tree, groups] = await Promise.all([
             api.onlineMigrateScan(dir),
-            api.onlineTreeGet(workspaceId),
-            api.onlineGroupsList(workspaceId),
+            api.onlineTreeGet(workspaceId,owner),
+            api.onlineGroupsList(workspaceId,owner),
           ]);
           if (!isCurrent()) return;
           // 实体路径 → 本地名称路径还原（项目名=tree.projects、组名=groups 清单；双向对照表
@@ -1303,7 +1475,7 @@ export function createOnlineStore(deps: {
           for (const batch of chunk(plan.toFetch, 200)) {
             const paths = batch.map(p => entityByLocal.get(p) ?? p);
             const expected = new Set(paths);
-            const result = await api.onlineFilesGet({ workspaceId, paths });
+            const result = await api.onlineFilesGet({ workspaceId, paths, ...owner });
             if (!isCurrent()) return;
             for (const file of result.files) {
               const path = localByEntity.get(file.path);
@@ -1363,13 +1535,13 @@ export function createOnlineStore(deps: {
       async migratePush(dir: string): Promise<void> {
         const target = captureMigration(this);
         if (this.migrating || !target) return;
-        const { workspaceId, isCurrent } = target;
+        const { workspaceId, isCurrent, owner } = target;
         this.migrating = true;
         this.migrationResult = null;
         this.migrationProgress = "";
         this.error = null;
         try {
-          const [scan, tree] = await Promise.all([api.onlineMigrateScan(dir), api.onlineTreeGet(workspaceId)]);
+          const [scan, tree] = await Promise.all([api.onlineMigrateScan(dir), api.onlineTreeGet(workspaceId,owner)]);
           if (!isCurrent()) return;
           const roots = migrationWorkspacePaths(scan.files, tree.files);
           // 1. 去重项目目录清单（扫描产物 projectDir；根级文件不参与映射）→ 映射桥（≤200/批）
@@ -1380,7 +1552,7 @@ export function createOnlineStore(deps: {
           const projectIdByDir = new Map<string, string>();
           for (const batch of chunk([...dirs.values()], 200)) {
             const entries = batch.map((d) => ({ group: d.group, project: d.project, createIfMissing: true }));
-            const result = await api.onlineProjectMapping({ workspaceId, entries });
+            const result = await api.onlineProjectMapping({ workspaceId, entries, ...owner });
             if (!isCurrent()) return;
             // 行按**条目位置**关联（服务端 ProjectMappingService 按 entries 顺序逐行产出，任务 1
             // 已核实），映射表 key 取本地目录原名（entries 即 scan 产物）——不按服务端回显名回查：
@@ -1422,7 +1594,7 @@ export function createOnlineStore(deps: {
           let failed = failedLocals.length;
           let done = 0;
           for (const batch of chunk(plan.entries, 200)) {
-            const result = await api.onlineFilesBatch({ workspaceId, files: batch });
+            const result = await api.onlineFilesBatch({ workspaceId, files: batch, ...owner });
             if (!isCurrent()) return;
             for (const item of result.results) {
               const path = localByEntity.get(item.path) ?? item.path;

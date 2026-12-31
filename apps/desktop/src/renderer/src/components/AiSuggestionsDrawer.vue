@@ -11,6 +11,7 @@ import AiCaseImpact from './ai/AiCaseImpact.vue';
 import AiContractChoices from './ai/AiContractChoices.vue';
 import { computed } from 'vue';
 import { aiFactTitle } from '../ai/presentation.js';
+import { modelLabel } from '../ai/settings.js';
 import AiGenerationReview from "./ai/AiGenerationReview.vue";
 import { scriptKey } from '../ai/adoption.js';
 import '../styles/ai-presentation.css';
@@ -24,14 +25,25 @@ import '../styles/ai-presentation.css';
  * 组件零 i18n 内联中文。
  */
 const emit=defineEmits<{evidence:[id:string, index?:number]}>();
-const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void }>();
+type PolicyScope = "workspace" | "project" | "both";
+const props = defineProps<{ ai: ReturnType<typeof createAiStore>; openCaseSettings?: () => void; openAiPolicy?: (source?: PolicyScope) => void }>();
 const { t, te, locale } = useI18n();
 const missingCaseModel = computed(() => !!props.openCaseSettings && props.ai.businessError === "missing-model");
 function reviewScript(event: Event, key: string) {
   if ((event.target as HTMLDetailsElement).open && !props.ai.reviewedScripts.includes(key)) props.ai.reviewedScripts.push(key);
 }
+const restriction = computed(() => {
+  const match = /^ai-policy-(denied|quota)-(workspace|project|both)-(disabled|member|approval|purpose|body|target|multiple|quota)$/.exec(props.ai.businessError ?? "");
+  if (!match || (match[1] === "quota") !== (match[3] === "quota")) return;
+  return { scope: match[2] as PolicyScope, reason: match[3] };
+});
 const errorMessage = computed(() => {
   const code = props.ai.businessError;
+  if (restriction.value) {
+    const { scope, reason } = restriction.value;
+    const key = reason === "quota" && scope === "both" ? "sharedQuota" : reason;
+    return t(`aiLibrary.restriction.${key}`, { scope: t("aiLibrary.restriction." + scope) });
+  }
   if(code==="ai-generation-no-fields")return t("generation.invalid");
   return code ? te(`ai.errors.${code}`) ? t(`ai.errors.${code}`) : te(`aiSettings.errorCodes.${code}`) ? t(`aiSettings.errorCodes.${code}`) : t('ai.operationFailed') : '';
 });
@@ -60,6 +72,8 @@ function downloadAnalysis() {
   >
     <!-- 来源标注恒在（裁定④）：列表内容为 AI 生成，采用前必须可见 -->
     <template #extra>
+      <a-button v-if="openCaseSettings && !missingCaseModel && !ai.businessOperationId && !ai.suggestLoading && (ai.outboundPreview || ai.businessError)"
+        data-testid="ai-open-settings" @click="openCaseSettings()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
       <a-tag v-if="!missingCaseModel" color="purple" class="source-tag" data-testid="ai-source-tag">{{ t("ai.sourceTag") }}</a-tag>
     </template>
     <div class="ai-assistance">
@@ -68,8 +82,19 @@ function downloadAnalysis() {
       <a-button data-testid="ai-open-case-settings" @click="openCaseSettings?.()"><SettingOutlined />{{ t("requestAi.openSettings") }}</a-button>
     </div>
     <div v-else-if="errorMessage" class="ai-alert is-fail"><ExclamationCircleOutlined /><p role="alert">{{ errorMessage }}</p></div>
+    <div v-if="ai.businessError?.startsWith('ai-policy-')" class="ai-note is-warn">
+      {{ t(restriction ? "aiLibrary.policy" : "aiLibrary.unknownPolicy") }}
+      <a-button v-if="openAiPolicy" data-testid="ai-policy-link" @click="openAiPolicy(restriction?.scope)">{{ t("aiLibrary.policyLink") }}</a-button>
+    </div>
     <p v-if="ai.canSelectContentEvidence && ai.contentChoices && ai.outboundPreview && ai.contentEvidenceIds !== null && !ai.businessResult"
       class="ai-hint" data-testid="ai-preview-count">{{ t('ai.previewCount', { selected: ai.contentEvidenceIds.length, total: ai.contentChoices.evidence.total }) }}</p>
+    <label v-if="!currentTask && ai.contentChoices && ai.settings?.models.length && !ai.businessOperationId && !ai.businessResult" class="ai-invocation-picker">
+      {{ t('aiLibrary.invocation') }}
+      <select :value="ai.contentChoices.destination.modelProfileId" data-testid="ai-invocation-model" :disabled="ai.suggestLoading"
+        @change="ai.selectInvocationModel(($event.target as HTMLSelectElement).value)">
+        <option v-for="model in ai.settings.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings, model) }}</option>
+      </select>
+    </label>
     <details v-if="!currentTask && ai.contentChoices && !ai.businessOperationId && !ai.businessResult" class="ai-choices" data-testid="ai-content-choices" :open="!ai.outboundPreview">
       <summary>{{ t('ai.contentSelection') }}</summary>
       <p class="ai-hint">{{ t('ai.selectionNotice') }}</p>

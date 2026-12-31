@@ -89,7 +89,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   const debugSessions = new Map<string, string>();
   const runs = new Map<string, RunRecord>();
   const histories = new Map<string, RunRecord[]>();
-  const contexts = new Map<string, CachedContext>();
+  const checkingInterrupted = new WeakSet<RunRecord>();
+  const contexts = shallowReactive(new Map<string, CachedContext>());
   const projectViews = new Map<string, ProjectViewCache>();
   const assetSaves = shallowReactive(new Map<string, Map<string, SaveRecord>>());
   let checking: { token: number; promise: Promise<boolean> } | undefined;
@@ -584,6 +585,22 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
             change.deletes.some(row => row.caseId === item.caseId && row.scope === item.scope));
       });
     },
+    protectedProjects(baseUrl:string, ownerId?:string) {
+      const result = new Set<string>();
+      for (const entry of contexts.values()) {
+        const {serverId, ownerId:subject,scope} = entry.context;
+        if (serverId!==baseUrl.replace(/\/$/,"")+"/api/v1" || (ownerId && ownerId!==subject)) continue;
+        if (protectedContext(entry)) result.add(JSON.stringify([subject,scope.workspaceId,scope.projectId]));
+      }
+      return result;
+    },
+    releaseConnection(baseUrl:string, ownerId?:string) {
+      for (const [id,entry] of contexts) {
+        if (entry.context.serverId===baseUrl.replace(/\/$/,"")+"/api/v1" && (!ownerId || entry.context.ownerId===ownerId)
+          && !protectedContext(entry)) drop(id,entry);
+      }
+      prune();
+    },
     hasUnresolvedAssetWrite(owner: { workspaceId: string; projectId: string; baseUrl?: string; ownerId?: string }, path?: string) {
       if (!owner.baseUrl || !owner.ownerId) return false;
       // A newer notification may replace saveFeedback while an earlier receipt is still missing.
@@ -822,6 +839,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         const raw = await api.onlineExecution({ context, operation: 'materials', ...(withUsage ? { withUsage } : {}) });
         if (!current(token, context) || load !== materialRead) return;
         const metadata = OnlineMaterialsMetadataSchema.parse(raw);
+        if (metadata.capabilities && !metadata.capabilities.includes("history.read")) {
+          restrictHistory(context,undefined,undefined,false,true);
+        }
         if (!metadata.capabilities?.includes('material.read')) {
           store.materialMetadata = { capabilities: metadata.capabilities, credentials: [], attachments: [] };
           store.resetAttachmentPaths();
@@ -832,6 +852,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       } catch (error) {
         if (!current(token, context) || load !== materialRead) return;
         store.materialMetadata = null;
+        if (withUsage) restrictHistory(context,undefined,undefined,false,true);
         store.resetAttachmentPaths();
         throw error;
       }
@@ -1118,6 +1139,25 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         if (stopping?.pending && !stopping.localReport) stopping.stopRequested = false;
         throw error;
       }
+    },
+    interruptedSelection(): RunRecord | undefined {
+      const selected=store.resultSelection;
+      if (!selected || !("runId" in selected) || !selected.runId || !store.context || !store.hasHistoryContext(store.context)) return;
+      const run=store.submissions.find(item=>item.runId===selected.runId);
+      if (!run || run.pending || run.result || run.job || run.localReport ||
+        !/\bonline-(?:session-changed|not-signed-in)\b/.test(run.error) || key(run.context)!==key(store.context)) return;
+      return run;
+    },
+    async recheckInterrupted():Promise<void> {
+      const run=store.interruptedSelection();
+      if (!run || checkingInterrupted.has(run)) return;
+      checkingInterrupted.add(run);
+      try {
+        // Reuse only the read path. A missing report stays uncertain and cannot
+        // authorize another run or clear the previous submission guard.
+        await store.selectSubmission(run.runId);
+      } catch { /* The explicit task-record action can retry after reconnection. */ }
+      finally { checkingInterrupted.delete(run); }
     },
     async selectSubmission(runId: string) {
       const cached = store.context && contexts.get(key(store.context));
@@ -1463,7 +1503,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     if (selected?.kind === "local" && store.report?.output?.kind === "suite" && (!missing || selected.runId === missing))
       store.report = null;
   }
-  function restrictHistory(context: OnlineExecutionContext | null, ref?: JobRef, missing?: string, statusOnly = false) {
+  function restrictHistory(context: OnlineExecutionContext | null, ref?: JobRef, missing?: string, statusOnly = false, allOutputs = false) {
     const id = key(context), active = id === key(store.context), cached = contexts.get(id);
     const restriction = { job: ref && jobReference(ref), ...(missing ? {missing} : {}) };
     const affected = (job: JobRef) => !missing || job.jobId === missing;
@@ -1472,6 +1512,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     const selected = active ? store.resultSelection : null;
     if (active) {
       restrictVisibleHistory(restriction, statusOnly);
+      if (allOutputs) { store.report=null;store.localResult=null; }
       store.jobs = store.jobs.filter(job => !remove(job));
     } else if (cached && (!missing || !cached.pendingRestriction || cached.pendingRestriction.missing)) {
       // Notify report views when this context returns, without invalidating the open project's reads.
@@ -1482,7 +1523,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     const receipts = new Set([...history, ...(cached?.uncertain.values() ?? [])]);
     if (cached?.displaced) receipts.add(cached.displaced);
     for (const receipt of receipts) {
-      if (receipt.target.kind === "suite" && (!missing || receipt.runId === missing)) {
+      if ((allOutputs || receipt.target.kind === "suite") && (!missing || receipt.runId === missing)) {
         if (receipt.location.kind === "local") {
           restrictedRuns.add(receipt);
           receipt.result = undefined;
@@ -1520,7 +1561,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   }
   function retain(context: OnlineExecutionContext): CachedContext {
     const id = key(context); let entry = contexts.get(id);
-    if (!entry) { entry = { context: plain(context), visit: generation, lastUsed: now(), debugKeys: new Set(), pending: new Set(), uncertain: new Map(), jobs: new Map(), jobCursor: 0 }; contexts.set(id, entry); }
+    if (!entry) { entry = { context: plain(context), visit: generation, lastUsed: now(), debugKeys: new Set(), pending: shallowReactive(new Set<string>()), uncertain: shallowReactive(new Map()), jobs: shallowReactive(new Map()), jobCursor: 0 }; contexts.set(id, entry); }
     return entry;
   }
   function observeJob(context: OnlineExecutionContext, job: OnlineJob) {

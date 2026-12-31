@@ -1275,3 +1275,43 @@ describe("异步项目签关闭的身份定位（Task2 I-6）", () => {
     expect(tabs.tabs.map((tab) => tab.tabId)).toEqual(["tab-3"]);
   });
 });
+
+
+it("switches equal project IDs directly, retains each editor and restores only the foreground identity at startup", async () => {
+  const {createOnlineStore}=await import("../../../src/renderer/src/stores/online.js");
+  const {createMemoryApi}=await import("../../../src/renderer/src/api/memory.js");
+  const ctx=makeDeps();
+  const api=createMemoryApi();
+  const online=createOnlineStore({api,storage:ctx.deps.storage});
+  const tabs=createTabsStore({...ctx.deps,online});
+  const one="https://one.example.test", two="https://two.example.test";
+  for(const baseUrl of [one,two]){
+    online.addProfile(baseUrl,baseUrl);
+    await online.login("alice","password8");
+    await online.refreshWorkspaces();
+    const ws=online.workspaces[0]!;
+    await online.openWorkspace(ws);
+    const project=online.projects[0]!;
+    await tabs.openProjectTab({kind:"online",workspaceId:ws.id,name:ws.name},project);
+  }
+  expect(tabs.tabs).toHaveLength(2);
+  const [a,b]=tabs.tabs;
+  expect(a!.workspaceRef).toMatchObject({baseUrl:one,ownerId:online.user!.id});
+  expect(b!.workspaceRef).toMatchObject({baseUrl:two,ownerId:online.user!.id});
+  await tabs.activateTab(a!.tabId);
+  expect(online.activeBaseUrl).toBe(one);
+  expect(tabs.activeTabId).toBe(a!.tabId);
+  expect(online.activeWorkspace?.id).toBe("ws-online-1");
+  const resumes=vi.spyOn(api,"onlineResume");
+  const next=createOnlineStore({api,storage:ctx.deps.storage});
+  await next.init();
+  const fresh=createTabsStore({...ctx.deps,online:next});
+  await fresh.restore();
+  expect(fresh.activeTab?.workspaceRef).toMatchObject({baseUrl:one});
+  expect(resumes.mock.calls.map(row=>row[0].baseUrl)).toEqual([one]);
+  await fresh.activateTab(fresh.tabs[1]!.tabId);
+  expect(next.activeBaseUrl).toBe(two);
+  expect(fresh.activeTab?.workspaceRef).toMatchObject({baseUrl:two});
+  await fresh.closeTab(fresh.tabs[0]!.tabId);
+  expect(next.activeWorkspace?.id).toBe("ws-online-1");
+});

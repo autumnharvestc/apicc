@@ -71,6 +71,14 @@ function memStorage(): Storage {
 
 
 describe("AiConfigDialog safe settings contract (migrated existing coverage)", () => {
+  it.each(["assertion-suggestion", "report-analysis"] as const)("keeps the original %s entry when the drawer closes", async suggestionPurpose => {
+    const { ai, networkActions } = await mountSafeDialog({ forSuggestion: true, suggestionPurpose });
+    expect(ai.businessPurpose).toBe("case-suggestion");
+    expect(expectBody("ai-binding-" + suggestionPurpose).element.closest(".ai-binding")?.classList.contains("is-target")).toBe(true);
+    expect((expectBody("budget-purpose").element as HTMLSelectElement).value).toBe(suggestionPurpose);
+    expect(networkActions).toEqual([]);
+  });
+
   it("R7 starts the suggestions setup on existing case-suggestion purpose binding", async () => {
     const { ai, read, networkActions } = await mountSafeDialog({ open: false, forSuggestion: true });
     await ai.writeSettings({ operation: "preferences", expectedRevision: read().revision, bindings: [] });
@@ -254,7 +262,8 @@ describe("F7e T10 readable personal configuration", () => {
     expect(body.text()).toContain("连接");
     expect(body.text()).toContain("个人主连接");
     expect(body.text()).toContain("凭据可用");
-    expect(body.text()).toContain("模型与能力");
+    expect(body.text()).toContain("全部模型");
+    expect(body.text()).toContain("上下文窗口能力");
     expect(body.text()).toContain("manual-model-A");
     expect(body.text()).toContain("manual-model-B");
     expect(body.text()).toContain("使用预算");
@@ -270,6 +279,7 @@ async function mountSafeDialog(options: {
   backend?: "available" | "unavailable"; locale?: "zh-CN" | "en";
   open?: boolean;
   forSuggestion?: boolean;
+  suggestionPurpose?: "assertion-suggestion" | "report-analysis";
   catalog?: AiProviderTemplate[]; templateSource?: { id: string; revision: number };
   legacyAvailable?: boolean;
 } = {}) {
@@ -280,7 +290,7 @@ async function mountSafeDialog(options: {
   ai.configDialogOpen = options.open ?? true;
   const { i18n, setLocale } = createI18nInstance();
   setLocale(options.locale ?? "zh-CN");
-  mount(AiConfigDialog, { props: { ai, forSuggestion: options.forSuggestion }, global: { plugins: [i18n] } });
+  mount(AiConfigDialog, { props: { ai, forSuggestion: options.forSuggestion, suggestionPurpose: options.suggestionPurpose }, global: { plugins: [i18n] } });
   await flushPromises();
   return { ...fixture, ai };
 }
@@ -361,15 +371,18 @@ describe("personal AI setup journey", () => {
     expect(read().bindings[0]?.modelProfileId).toBe('model-a');
     expect(networkActions).toEqual([]);
   });
-  it("accepts discovered IDs as a draft without auto-saving, and clears the offer on change", async () => {
+  it("retains checked discovery results until cancellation without auto-saving", async () => {
     const {read, api} = await mountSafeDialog({catalog:[T10_PROVIDER], templateSource:{id:T10_PROVIDER.id, revision:1}});
     const before = read();
     api.aiDiscover = async () => ({status:'available',models:[{id:'discovered-2'}]});
     await click('ai-jump-models');
     await click('model-new');
     await click('model-discover');
-    await click('model-pick-0');
-    expect(input('model-id')).toBe('discovered-2');
+    await expectBody('model-pick-0').setValue(true);
+    expect(input('model-pick-0')).toBe('discovered-2');
+    expect(expectBody('model-save').text()).toContain('1');
+    expect(bodyHas('model-pick-0')).toBe(true);
+    await click('model-cancel');
     expect(read()).toEqual(before);
     expect(bodyHas('model-pick-0')).toBe(false);
   });
@@ -543,7 +556,9 @@ describe("personal AI setup journey", () => {
     await api.aiSettingsWrite({operation:"connection", expectedRevision: read().revision,
       connection:{...c,baseUrl:"https://updated.example.test/v1",protocols:["openai-chat-completions","openai-responses"]}});
     await click("ai-settings-reload");
-    await click("ai-jump-maintenance");
+    expect(bodyHas("ai-jump-maintenance")).toBe(false);
+    await click("ai-provider-models-personal-primary");
+    await click("provider-more");
     expect(read().connections[0]?.credentialState).toBe("missing");
     expect.soft(bodyHas("ai-remove-key-personal-primary")).toBe(true);
     await click("ai-jump-models");
@@ -557,7 +572,7 @@ describe("personal AI setup journey", () => {
 describe("F7e T10 batch2 connection writes", () => {
   it("A10 refreshes the connection and secure storage on every opening without showing stale controls", async () => {
     const { api, ai, read, networkActions } = await mountSafeDialog();
-    expect(expectBody("ai-maintenance").text()).toContain("凭据可用");
+    expect(expectBody("ai-provider-list").text()).toContain("凭据可用");
     await expectBody("ai-config-close").trigger("click");
     const next = read();
     next.backend = "unavailable";
@@ -574,7 +589,7 @@ describe("F7e T10 batch2 connection writes", () => {
     release();
     await flushPromises();
     expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("已在另一窗口更新");
-    expect(expectBody("ai-maintenance").text()).toContain("凭据不可用");
+    expect(expectBody("ai-provider-list").text()).toContain("凭据不可用");
     expect(expectBody("ai-config-body").text()).toContain("安全存储不可用");
     expect(expectBody("credential-mode").get('option[value="persistent"]').attributes("disabled")).toBeDefined();
     await expectBody("connection-name").setValue("未保存的改名");
@@ -593,7 +608,7 @@ describe("F7e T10 batch2 connection writes", () => {
     expect(bodyHas("connection-key")).toBe(false);
     await expectBody("ai-settings-reload").trigger("click");
     await flushPromises();
-    expect(expectBody("ai-maintenance").text()).toContain("凭据可用");
+    expect(expectBody("ai-provider-list").text()).toContain("凭据可用");
     expect(bodyHas("ai-save-error")).toBe(false);
   });
 
@@ -664,7 +679,10 @@ describe("F7e T10 batch3 capability and budget presentation", () => {
     await mountSafeDialog();
     const body = expectBody("ai-config-body");
     expect(body.text()).toContain("上下文窗口能力");
-    expect(body.text()).toContain("131072");
+    await expectBody("ai-jump-models").trigger("click");
+    expect(expectBody("model-context-model-b").attributes("title")).toContain("131,072 Token");
+    await expectBody("model-edit-model-b").trigger("click");
+    expect(expectBody("model-context-value").text()).toContain("131,072 Token");
     expect(body.text()).toContain("https://models.example.test/gateway/v1/chat/completions");
     expect(body.text()).toContain("https://models.example.test/gateway/v1/models");
   });
@@ -776,6 +794,7 @@ describe("F7e T10 batch5 explicit network actions", () => {
     await expectBody("model-probe").trigger("click"); await flushPromises();
     expect(expectBody("ai-config-body").text()).toContain("连接成功");
     expect(networkActions).toEqual(["test:model-a"]);
+    await expectBody("model-new").trigger("click");
     await expectBody("model-discover").trigger("click"); await flushPromises();
     expect(expectBody("ai-config-body").text()).toContain("不支持模型发现，可手工填写模型");
     expect(networkActions).toEqual(["test:model-a", "discover:personal-primary"]);

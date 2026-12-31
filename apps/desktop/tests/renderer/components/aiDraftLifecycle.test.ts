@@ -62,6 +62,8 @@ it('model switch can be cancelled and its save receipt preserves later edits', a
   const original = c.api.aiSettingsWrite; let release!: () => void;
   c.api.aiSettingsWrite = async input => { await new Promise<void>(resolve => { release = resolve; }); return original(input); };
   await w.get('[data-testid="model-save"]').trigger('click'); await flushPromises();
+  expect(c.read().models[0]?.modelId).toBe('manual-model-A');
+  await w.get('[data-testid="model-replace"]').trigger('click'); await flushPromises();
   await w.get('[data-testid="model-id"]').setValue('Later model edit');
   release(); await flushPromises();
   expect(value(w, 'model-id')).toBe('Later model edit');
@@ -131,6 +133,7 @@ it.each([
   const c = await setup(), w = mount(entry.component as typeof AiConnections, { props: { ai: c.ai }, global: c.global });
   c.api.aiSettingsWrite = async () => { throw Error('synthetic write failed'); };
   await w.get(`[data-testid="${entry.input}"]`).setValue(entry.edit); await w.get(`[data-testid="${entry.save}"]`).trigger('click'); await flushPromises();
+  if (entry.save === 'model-save') { await w.get('[data-testid="model-replace"]').trigger('click'); await flushPromises(); }
   expect(value(w, entry.input)).toBe(entry.edit); expect(c.ai.savingConfig).toBe(false);
   await w.get(`[data-testid="${entry.cancel}"]`).trigger('click'); expect(value(w, entry.input)).toBe(entry.original);
 });

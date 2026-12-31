@@ -21,7 +21,7 @@ const props=defineProps<{
   openApiDraft?: (id:string, baseline:ContractProject, candidate:ContractProject)=>Promise<void>;
   applyReceipt?:(scope:RevisionInput["scope"],result:import("../../../shared/revisions.js").RevisionResult)=>Promise<void>;
 }>();
-const emit=defineEmits<{close:[];denied:[];restored:[];sync:[id:string]}>();
+const emit=defineEmits<{scope:[library:boolean];close:[];denied:[];restored:[];sync:[id:string]}>();
 const {locale}=useI18n();
 const label=(zh:string,en:string)=>locale.value.startsWith("zh")?zh:en;
 const typeName=(name:string)=>({
@@ -328,6 +328,12 @@ function exit(){if(inspectKey.value){inspectKey.value="";return;}if(busy.value &
     <section v-else class="versions" data-testid="project-revisions" :aria-busy="busy">
       <aside>
         <fieldset :disabled="busy||mode!=='compare'" style="padding:0;border:none;min-width:0;margin:0">
+        <div v-if="scope.kind==='local'" class="filters">
+          <a-button size="small" data-testid="project-revisions-scope" :type="!library?'primary':'default'" :aria-pressed="!library"
+            @click="library && emit('scope',false)">{{label("当前项目","Project")}}</a-button>
+          <a-button size="small" data-testid="plan-revisions-entry" :type="library?'primary':'default'" :aria-pressed="!!library"
+            @click="!library && emit('scope',true)">{{label("本地计划库","Plan library")}}</a-button>
+        </div>
         <form class="filters" @submit.prevent="run(searchObjects)">
           <input v-model="query" type="search" :placeholder="label('对象名称、标识或检查点','Object, ID or checkpoint')" :aria-label="label('搜索历史','Search history')">
           <a-button html-type="submit" :disabled="busy">{{label("查找","Search")}}</a-button>

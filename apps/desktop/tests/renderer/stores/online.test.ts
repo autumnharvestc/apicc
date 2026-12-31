@@ -12,7 +12,7 @@ import type { OnlineResumeOutput } from "../../../src/shared/online/types.js";
 
 const USER = { id: "u-online-1", username: "alice", displayName: "示例用户" };
 const SERVER_A = "http://127.0.0.1:8080";
-const SERVER_B = "http://192.168.1.10:8080";
+const SERVER_B = "https://192.168.1.10:8080";
 
 /** 内存 Storage 替身：与 jsdom/localStorage 同形，实例间互不共享（工厂隔离断言用）。 */
 function memStorage(): Storage {
@@ -80,6 +80,13 @@ describe("服务器档案（裁定 C：localStorage 持久化，增删改）", (
     expect(store.profiles[0]!.name).toBe("改名");
   });
 
+  it("does not send credentials to untrusted http or addresses with embedded account data", () => {
+    const {store}=setup();
+    expect(store.addProfile("http://192.168.1.10:8080","unsafe")).toBe(false);
+    expect(store.addProfile("https://account@team.example.test","unsafe")).toBe(false);
+    expect(store.addProfile("https://team.example.test/?auth=code","unsafe")).toBe(false);
+    expect(store.profiles).toHaveLength(0);
+  });
   it("addProfile：非 http(s) 形态拒绝（store 侧护栏，组件已先行校验）", () => {
     const { store } = setup();
     expect(store.addProfile("ftp://x", "n")).toBe(false);
@@ -499,4 +506,68 @@ it.each(["unopened", "tab", "buffer", "refresh-failed", "unknown"] as const)("CO
   await store.selectNode("file","3/draft");
   expect(reads).toBe(1);
   expect(store.editorRaw).toBe("fresh");
+});
+
+describe("同编号项目切签中的认证边界", () => {
+  async function twoServers(){
+    const {api,store} = setup();
+    for(const baseUrl of [SERVER_A,SERVER_B]){
+      store.addProfile(baseUrl,baseUrl);
+      await store.login("alice","password8");
+      await store.refreshWorkspaces();
+      await store.openWorkspace(store.workspaces[0]!);
+    }
+    const workspaceId=store.activeWorkspaceId!, ownerId=store.user!.id;
+    const ref={baseUrl:SERVER_A,workspaceId,ownerId};
+    const retained=store.sessionFor(ref)!;
+    const projectId=retained.projects[0]!.id;
+    return {api,store,ref,projectId,retained};
+  }
+  it("后台 A 撤销不锁 B，恢复 A 的登录取消后 B 可继续，原稿仍归 A", async()=>{
+    const {store,ref,projectId,retained}=await twoServers();
+    const b=store.activeWorkspace!;
+    store.expireSession({baseUrl:SERVER_A,userId:ref.ownerId});
+    expect(store.sessionLocked || store.dialogOpen).toBe(false);
+    expect(store.activeWorkspace).toEqual(b);
+    expect(store.lockedOwners[SERVER_A]).toBe(ref.ownerId);
+    const task=store.prepareWorkspace(ref,projectId,()=>true,true);
+    for(let i=0;i<10&&!store.dialogOpen;i++)await Promise.resolve();
+    expect(store.dialogOpen).toBe(true);
+    store.dialogOpen=false;
+    expect(await task).toBe(false);
+    expect(store.activeBaseUrl).toBe(SERVER_B);
+    expect(store.activeWorkspace).toEqual(b);
+    expect(store.sessionFor(ref)?.buffers).toBe(retained.buffers);
+    const next=store.prepareWorkspace(ref,projectId,()=>true,true);
+    for(let i=0;i<10&&!store.dialogOpen;i++)await Promise.resolve();
+    expect(store.dialogOpen).toBe(true);
+    await store.login("alice","password8");
+    expect(await next).toBe(true);
+    expect(store.activeBaseUrl).toBe(SERVER_A);
+    expect(store.sessionFor(ref)?.buffers).toBe(retained.buffers);
+  });
+  it("切至不可用服务器，恢复原身份与工作区，不弹登录或重放写入", async()=>{
+    const {store,api,ref,projectId}=await twoServers();
+    const resume=api.onlineResume.bind(api);
+    api.onlineResume=input=>input.baseUrl===SERVER_A?Promise.resolve({outcome:"retry"}):resume(input);
+    expect(await store.prepareWorkspace(ref,projectId,()=>true,true)).toBe(false);
+    expect(store.activeBaseUrl).toBe(SERVER_B);
+    expect(store.activeWorkspaceId).toBe(ref.workspaceId);
+    expect(store.dialogOpen).toBe(false);
+    expect(store.loggedIn).toBe(true);
+  });
+});
+
+it("ignores a delayed activation rejection after a newer workspace has succeeded",async()=>{
+  const {store,api}=setup();
+  store.addProfile(SERVER_A,"A");
+  await store.login("alice","password8");
+  let rejectFirst!:(e:Error)=>void;
+  api.onlineWorkspaceActivate=async id=>{ if(id==="first") await new Promise<void>((_,reject)=>{ rejectFirst=reject; }); };
+  const pending=store.activateWorkspace("first");
+  await store.activateWorkspace("second");
+  rejectFirst(new Error("old failure"));
+  await pending;
+  expect(store.activeWorkspaceId).toBe("second");
+  expect(store.error).toBeNull();
 });

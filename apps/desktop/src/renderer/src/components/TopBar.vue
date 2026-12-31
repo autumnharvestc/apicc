@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { projectSessionKey } from "../stores/localIdentity.js";
 import { useI18n } from "vue-i18n";
-import { Button as AButton, Drawer as ADrawer } from "ant-design-vue";
+import { Drawer as ADrawer } from "ant-design-vue";
 import { ExclamationCircleOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons-vue";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
@@ -11,11 +11,8 @@ import type { createPluginsStore } from "../stores/plugins.js";
 import type { createTabsStore } from "../stores/tabs.js";
 import ThemeLanguageToggle from "./ThemeLanguageToggle.vue";
 import ProjectTabs from "./ProjectTabs.vue";
-import PluginsView from "./PluginsView.vue";
-import { useLocale } from "../i18n/bridge";
-import { savePreference, themePreference } from "../theme";
+import ApplicationSettings from "./ApplicationSettings.vue";
 import NetworkSettings from "./NetworkSettings.vue";
-import OnlineExecutionCacheSettings from "./OnlineExecutionCacheSettings.vue";
 import appIcon from "../../../../build/icon.png";
 
 const props = defineProps<{
@@ -25,17 +22,24 @@ const props = defineProps<{
   plugins: ReturnType<typeof createPluginsStore>;
   tabs: ReturnType<typeof createTabsStore>;
   reportError: (e: unknown) => void;
+  forSuggestion?: boolean;
+  suggestionPurpose?: import("../stores/ai.js").AiStore["businessPurpose"];
   ai?: import("../stores/ai.js").AiStore;
 }>();
 const emit = defineEmits<{ "open-palette": []; "network-state":[key:string,dirty:boolean,busy:boolean] }>();
 const { t } = useI18n();
 
-const settingsOpen = ref(false);
-const {locale,setLocale}=useLocale();
-const section=ref("general");
-const sections=["general","network","cache","plugins"];
-async function revealPluginHome(){
-  try{await props.api.openPluginsHome()}catch{props.reportError(new Error(t("quality.openIssue")))}
+const settings = ref<InstanceType<typeof ApplicationSettings>>();
+const networkOpen = ref(false);
+let networkIntent = 0;
+const networkTarget = ref<{ id: string; intent: number }>();
+let networkOrigin: HTMLElement | null = null;
+function restoreNetworkOrigin(open:boolean) {
+  if (!open) {
+    const target = networkOrigin?.isConnected ? networkOrigin : document.querySelector<HTMLElement>('[data-testid="project-tools"]');
+    target?.focus({preventScroll:true});
+    networkOrigin = null;
+  }
 }
 const problemsOpen = ref(false);
 const settingsTrigger = ref<HTMLButtonElement>();
@@ -49,16 +53,20 @@ const localTabIds = computed(() => (props.tabs.tabs ?? (activeLocalProjectTab.va
   .filter(tab => "projectLocator" in tab).map(tab => tab.tabId));
 const networkReset = ref<Record<string, number>>({});
 defineExpose({
-  openNetwork() {
+  openNetwork(id = "") {
     if (!activeLocalProjectTab.value) return false;
-    section.value = "network"; settingsOpen.value = true;
+    networkOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    networkTarget.value = {id, intent:++networkIntent};
+    networkOpen.value = true;
     return true;
   },
+  settingsDirty: () => !!settings.value?.dirty,
   discardNetwork() {
     const id = activeLocalProjectTab.value?.tabId;
     if (id) networkReset.value[id] = (networkReset.value[id] ?? 0) + 1;
   },
 });
+watch(() => activeLocalProjectTab.value?.tabId, () => { networkOpen.value = false; networkTarget.value = undefined; }, {flush:"sync"});
 const workspaceContext = ref<"local" | "online">(props.online.activeWorkspace ? "online" : "local");
 watch(() => props.workspace.root, () => { workspaceContext.value = "local"; }, { flush: "sync" });
 watch(() => props.online.activeWorkspace?.id, (id) => { workspaceContext.value = id ? "online" : "local"; }, { flush: "sync" });
@@ -68,35 +76,29 @@ watch(() => props.tabs.activeTab, (tab) => {
 const workspaceName = computed(() => {
   const active = props.tabs.activeTab;
   if (active && "projectLocator" in active) return activeLocalProjectTab.value ? props.workspace.name || active.workspaceRef.dir : active.workspaceRef.dir;
-  if (active) return props.online.activeWorkspace?.id === active.workspaceRef.workspaceId ? props.online.activeWorkspace.name : active.workspaceRef.name;
-  return (workspaceContext.value === "online" ? props.online.activeWorkspace?.name : props.workspace.name)
-    || props.workspace.name || props.online.activeWorkspace?.name || t("topbar.noWorkspace");
+  if (active) {
+    if (props.tabs.isProtected(active)) return t("tabs.protectedWorkspace");
+    const ref=active.workspaceRef;
+    return props.online.activeWorkspace?.id===ref.workspaceId && ref.baseUrl===props.online.activeBaseUrl &&
+      ref.ownerId===props.online.user?.id && !props.online.sessionLocked ? props.online.activeWorkspace.name : ref.name;
+  }
+  const onlineName=props.online.activeWorkspace && (props.online.sessionLocked || !props.online.loggedIn)
+    ? t("tabs.protectedWorkspace") : props.online.activeWorkspace?.name;
+  return (workspaceContext.value==="online" ? onlineName : props.workspace.name)
+    || props.workspace.name || onlineName || t("topbar.noWorkspace");
 });
 const showLocalProblems = computed(() => props.workspace.problems.length > 0
   && (activeLocalProjectTab.value !== null || (!props.tabs.activeTab && workspaceContext.value === "local")));
 const hasNativeMenu = typeof window.apicc?.showApplicationMenu === "function";
 const nativeOverlay = window.apicc?.windowsTitleBarOverlay === true;
 let lastEditor: HTMLElement | null = null;
-let settingsAiReturnFocus = false;
+
 
 function rememberEditor(event: FocusEvent) {
   if (event.target instanceof HTMLElement && event.target.matches("input:not([type=button]), textarea, [contenteditable=true]")) {
     lastEditor = event.target;
   }
 }
-
-function openAiSettings() {
-  if (!props.ai) return;
-  settingsAiReturnFocus = true;
-  settingsOpen.value = false;
-  props.ai.configDialogOpen = true;
-}
-
-watch(() => props.ai?.configDialogOpen, (open, previous) => {
-  if (open !== false || !previous || !settingsAiReturnFocus) return;
-  settingsAiReturnFocus = false;
-  void nextTick(() => settingsTrigger.value?.focus({ preventScroll: true }));
-});
 
 if (hasNativeMenu) {
   onMounted(() => document.addEventListener("focusin", rememberEditor));
@@ -151,7 +153,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
         <ExclamationCircleOutlined /> {{ workspace.problems.length }}
       </button>
       <ThemeLanguageToggle :show-application-menu="hasNativeMenu" @application-menu="openApplicationMenu" />
-      <button ref="settingsTrigger" type="button" class="topbar-button" data-testid="settings-toggle" :title="t('settings.title')" :aria-label="t('settings.title')" @click="settingsOpen = true">
+      <button ref="settingsTrigger" type="button" class="topbar-button" data-testid="settings-toggle" :title="t('settings.title')" :aria-label="t('settings.title')" @click="settings?.open()">
         <SettingOutlined />
       </button>
     </div>
@@ -163,46 +165,27 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
         </li>
       </ul>
     </a-drawer>
-    <a-drawer v-model:open="settingsOpen" :title="t('settings.title')" width="min(560px, 100vw)" data-testid="settings-drawer" @after-open-change="restoreDrawerFocus($event, settingsTrigger)">
-      <nav class="settings-tabs" :aria-label="t('settings.title')">
-        <button v-for="item in sections" :key="item" type="button" :data-testid="'settings-'+item" :aria-pressed="item===section" @click="section=item">{{t("quality.tabs."+item)}}</button>
-        <button v-if="ai" type="button" data-testid="settings-ai" @click="openAiSettings">{{ t("aiSettings.title") }} ↗</button>
-      </nav>
-      <section v-show="section==='general'" class="pref-fields">
-        <label>{{t("quality.language")}}<select :value="locale" @change="setLocale(($event.target as HTMLSelectElement).value as 'zh-CN'|'en')"><option value="zh-CN">中文</option><option value="en">English</option></select></label>
-        <label>{{t('app.theme')}}<select :value="themePreference" @change="savePreference(($event.target as HTMLSelectElement).value as 'system'|'light'|'dark')"><option value="system">{{t('app.themeAuto')}}</option><option value="light">{{t('app.themeLight')}}</option><option value="dark">{{t('app.themeDark')}}</option></select></label>
-      </section>
-      <section v-show="section==='plugins'">
-        <PluginsView :plugins="plugins" />
-        <a-button data-testid="plugin-folder" @click="revealPluginHome">{{t("quality.openPlugins")}}</a-button>
-        <details class="help"><summary>{{t("quality.pluginHelp")}}</summary>{{t("quality.pluginInstructions")}}</details>
-      </section>
-      <OnlineExecutionCacheSettings v-show="section==='cache'" v-if="online.execution" :execution="online.execution" :open="settingsOpen" />
-      <section v-show="section==='network'">
-        <h3 v-if="activeLocalProjectTab">{{ workspace.findProject?.(activeLocalProjectTab.projectLocator)?.label??activeLocalProjectTab.projectLocator.projectId }}</h3>
-        <p v-else role="status">{{t("quality.networkScope")}}</p>
-        <!-- Evict only the closed project's form. A reopened project starts a new tab lifetime. -->
-        <KeepAlive v-for="tabId in localTabIds" :key="tabId + ':' + (networkReset[tabId] ?? 0)"><NetworkSettings
-        v-if="activeLocalProjectTab && activeLocalProjectTab.tabId === tabId"
-        :key="tabId"
-        :project-key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
-        @network-state="(key,dirty,busy)=>emit('network-state',key,dirty,busy)"
-        :api="api"
-        :locator="activeLocalProjectTab.projectLocator"
-        :read-only="workspace.readOnly"
-        :open="settingsOpen"
-      /></KeepAlive></section>
+    <ApplicationSettings ref="settings" :api="api" :online="online" :plugins="plugins" :ai="ai" :for-suggestion="forSuggestion" :suggestion-purpose="suggestionPurpose"
+      :tab="tabs.activeTab" @closed="settingsTrigger?.focus({preventScroll:true})" />
+    <a-drawer v-model:open="networkOpen" :z-index="1250" width="min(840px, 100vw)" :mask-closable="false"
+      @after-open-change="restoreNetworkOrigin">
+      <template #title>
+        <span data-testid="project-network-title">{{t("workbench.projectNetwork")}} · {{activeLocalProjectTab?.projectName}}</span>
+        <small class="local-only">{{t("quality.device")}}</small>
+      </template>
+      <KeepAlive v-for="tabId in localTabIds" :key="tabId + ':' + (networkReset[tabId] ?? 0)">
+        <NetworkSettings v-if="activeLocalProjectTab && activeLocalProjectTab.tabId === tabId" :key="tabId"
+          :project-key="projectSessionKey(activeLocalProjectTab.workspaceRef.dir,activeLocalProjectTab.projectLocator)"
+          @network-state="(key,dirty,busy)=>emit('network-state',key,dirty,busy)"
+          :api="api" :locator="activeLocalProjectTab.projectLocator" :target="networkTarget"
+          :read-only="workspace.readOnly" :open="networkOpen" />
+      </KeepAlive>
     </a-drawer>
   </header>
 </template>
 
 <style scoped>
-.settings-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--border)}
-.settings-tabs button{padding:8px 10px;background:transparent;border:none;border-bottom:2px solid transparent;font:inherit;color:var(--text-muted);cursor:pointer}
-.settings-tabs button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
-.pref-fields label{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-.pref-fields select{width:180px;color:var(--text);background:var(--bg);border:1px solid var(--border);padding:6px;border-radius:6px}
-.help{margin-top:10px}.help summary{cursor:pointer}
+.local-only { color:var(--text-muted); margin-inline-start:10px; font-weight:400; }
 .topbar {
   display: flex;
   align-items: center;

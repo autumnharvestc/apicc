@@ -244,14 +244,14 @@ function confirmGrantChange() {
 </script>
 <template>
   <section class="collaboration-panel online-surface" @keydown.esc="escape">
-    <ConfirmDialog v-if="mockChange" open :danger="mockChange.enabled"
+    <ConfirmDialog :z-index="1250" v-if="mockChange" open :danger="mockChange.enabled"
       :title="t(mockChange.enabled ? 'collaboration.disableMock' : 'collaboration.enableMock')"
       :confirm-text="t(mockChange.enabled ? 'collaboration.disableMock' : 'collaboration.enableMock')"
       @cancel="mockTarget = null" @confirm="confirmMock">
       <p>{{ t(mockChange.enabled ? 'collaboration.monitor.disable' : 'collaboration.monitor.enable',
         { id:mockChange.id, version:mockChange.version, policy:mockChange.policyRevision }) }}</p>
     </ConfirmDialog>
-    <ConfirmDialog v-if="grantTarget && confirmedRow" open danger
+    <ConfirmDialog :z-index="1250" v-if="grantTarget && confirmedRow" open danger
       :title="t(grantTarget.command === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
       :confirm-text="t(grantTarget.command === 'rotate' ? 'collaboration.confirmRotate' : 'collaboration.confirmRevoke')"
       @cancel="cancelGrantChange" @confirm="confirmGrantChange">
@@ -265,7 +265,7 @@ function confirmGrantChange() {
         <h2>{{ t('collaboration.title') }}</h2>
         <div class="pill-row">
           <button v-if="collaboration.access?.capabilities.includes('audit.read')" data-testid="read-visits" @click="action(() => collaboration.readActivity())">{{ t('collaboration.monitor.visits') }}</button>
-          <span v-if="accessRole" class="pill" :class="canManage ? 'pill-accent' : 'pill-info'"><SafetyCertificateOutlined aria-hidden="true" />{{ t('collaboration.permission') }} · {{ accessRole }}</span>
+          <span v-if="accessRole" class="pill" :class="canManage ? 'pill-accent' : 'pill-info'"><SafetyCertificateOutlined aria-hidden="true" />{{ t('collaboration.permission') }} · {{ t("online.roles."+accessRole.toLowerCase()) }}</span>
         </div>
       </div>
       <button v-if="mayOpenPolicy" data-testid="open-sharing-policy" @click="action(() => collaboration.openPolicy())">{{ t('collaboration.policyRoute.open') }}</button>

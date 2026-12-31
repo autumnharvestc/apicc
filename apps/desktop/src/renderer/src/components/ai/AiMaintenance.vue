@@ -4,19 +4,18 @@ import { useI18n } from "vue-i18n";
 import type { AiStore } from "../../stores/ai.js";
 import type { AiSettingsWriteInput } from "../../../../shared/ai/contract.js";
 
-const props = defineProps<{ ai: AiStore; active?: boolean; canLeave: () => boolean }>();
-const emit = defineEmits<{ changed: []; back: []; manage: [] }>();
+const props = defineProps<{ ai: AiStore; active?: boolean; canLeave: () => boolean; projectKey?: string; projectName?: string }>();
+const emit = defineEmits<{ changed: []; back: []; manage: [id: string]; bindings: [id: string] }>();
 const { t } = useI18n();
 const settings = computed(() => props.ai.settings!);
 type Action = "unbound" | "model" | "credential" | "connection";
 const pending = ref<{ action: Action; id: string; label: string; revision: number } | null>(null);
 const destination = ref("");
-const purposes = computed(() => [...new Set([...settings.value.bindings, ...settings.value.projectOverrides].map(row => row.purpose))]);
 const linked = (id: string) => settings.value.models.filter(item => item.connectionId === id);
 const label = (id: string) => {
   const model = settings.value.models.find(item => item.id === id);
   const connection = settings.value.connections.find(item => item.id === model?.connectionId);
-  return [model?.modelId, model ? t("aiOptions.protocol." + model.protocol) : "", connection?.name, connection?.baseUrl].filter(Boolean).join(" · ");
+  return [model?.displayName, model?.modelId, model ? t("aiOptions.protocol." + model.protocol) : "", connection?.name, connection?.baseUrl].filter(Boolean).join(" · ");
 };
 const impact = computed(() => {
   const { bindings, projectOverrides } = settings.value, target = pending.value;
@@ -35,13 +34,13 @@ function request(action: Action, id: string, label: string) {
 const targetConnection = computed(() => settings.value.connections.find(c => c.id === pending.value?.id));
 const blocked = computed(() => pending.value?.action === 'connection' && (linked(pending.value.id).length > 0 ||
   !!targetConnection.value && targetConnection.value.credentialState !== 'missing'));
-function reviewProvider(id: string) {
+function review(action: Action, id: string) {
   const c = settings.value.connections.find(c => c.id === id);
-  if (c) request('connection', id, c.name + ' · ' + c.baseUrl);
+  request(action, id, c ? c.name + ' · ' + c.baseUrl : action === "unbound" ? t("aiSettings.purposes." + id) : label(id));
 }
-defineExpose({ reviewProvider });
+defineExpose({ review });
 watch(() => props.active, active => { if (!active) pending.value = null; });
-watch(() => settings.value?.revision, () => { pending.value = null; });
+watch(() => settings.value?.revision, () => { if (pending.value) { pending.value = null; emit("back"); } });
 async function confirm() {
   const target = pending.value, { revision, bindings, projectOverrides, models } = settings.value;
   if (blocked.value || !target || target.revision !== revision || !props.canLeave()) return;
@@ -64,37 +63,20 @@ async function confirm() {
 </script>
 <template>
   <section v-if="ai.settings" class="ai-section" aria-labelledby="ai-maintenance-title">
-    <h3 id="ai-maintenance-title" tabindex="-1">{{ t("aiSettings.maintenance") }}</h3>
-    <fieldset class="ai-card" :disabled="ai.savingConfig" data-testid="ai-maintenance">
-      <p v-if="!ai.settings.connections.length && !purposes.length" class="ai-muted">{{ t('aiSetup.nothingToMaintain') }}</p>
-      <div v-show="!pending" v-for="purpose in purposes" :key="purpose" class="ai-btn-row">
-        {{ t('aiSettings.purposes.' + purpose) }}
-        <button type="button" :data-testid="'ai-unbind-' + purpose" @click="request('unbound', purpose, t('aiSettings.purposes.' + purpose))">{{ t("aiMaintenance.unbound") }}</button>
-      </div>
-      <div v-show="!pending" v-for="c in ai.settings.connections" :key="c.id" class="item">
-        <strong>{{ c.name }} · {{ c.baseUrl }}</strong>
-        <div v-for="model in linked(c.id)" :key="model.id" class="ai-btn-row">
-          {{ model.modelId }} · {{ t("aiOptions.protocol." + model.protocol) }}
-          <span class="ai-head-spacer"></span>
-          <button type="button" :data-testid="'ai-manage-' + model.id" @click="request('model', model.id, label(model.id))">{{ t('aiMaintenance.model') }}</button>
-        </div>
-        <div class="ai-btn-row">
-          <span>{{ t(c.auth.kind === 'none' ? 'aiSettings.noAuthentication' : "aiSettings.credential." + c.credentialState) }}</span>
-          <span class="ai-head-spacer"></span>
-          <button v-if="c.auth.kind !== 'none'" type="button" :data-testid="'ai-remove-key-' + c.id" @click="request('credential', c.id, c.name)">{{ t('aiMaintenance.credential') }}</button>
-          <button type="button" :data-testid="'ai-remove-connection-' + c.id" @click="request('connection', c.id, c.name)">{{ t('aiMaintenance.connection') }}</button>
-        </div>
-      </div>
-      <div v-if="pending" class="item" aria-live="polite">
+    <h3 v-if="pending" id="ai-maintenance-title" tabindex="-1">{{ t("aiMaintenance." + pending.action) }}</h3>
+    <fieldset v-if="pending" class="ai-card" :disabled="ai.savingConfig" data-testid="ai-maintenance">
+      <div class="item" aria-live="polite">
         <strong>{{ t('aiMaintenance.impact') }} · {{ pending.label }}</strong>
         <ul>
           <li v-for="row in impact.bindings" :key="row.purpose">{{ t('aiSettings.purposes.' + row.purpose) }} · {{ pending.action === 'connection' ? ai.settings.models.find(m => m.id === row.modelProfileId)?.modelId : label(row.modelProfileId) }}</li>
-          <li v-for="row in impact.overrides" :key="row.projectKey + row.purpose">{{ row.projectKey }} · {{ t('aiSettings.purposes.' + row.purpose) }}</li>
+          <li v-for="row in impact.overrides" :key="row.projectKey + row.purpose">{{ row.projectKey === projectKey ? projectName : row.projectKey }} · {{ t('aiSettings.purposes.' + row.purpose) }}</li>
         </ul>
         <p v-if="!impact.bindings.length && !impact.overrides.length">{{ t('aiMaintenance.noLinks') }}</p>
+        <p v-if="pending.action === 'model'">{{ t('aiLibrary.modelBudgets') }}</p>
+        <button v-if="pending.action === 'model' && (impact.bindings.length || impact.overrides.length)" type="button" @click="emit('bindings', pending.id)">{{ t('aiSetup.manageBindings') }}</button>
         <p v-if="pending.action === 'credential'">{{ t('aiMaintenance.revoke') }}</p>
         <template v-else-if="pending.action === 'connection' && blocked">
-          <p v-if="linked(pending.id).length">{{ t('aiMaintenance.detach') }}</p>
+          <p v-if="linked(pending.id).length">{{ t('aiMaintenance.detach') }} · {{ linked(pending.id).length }}</p>
           <ul><li v-for="m in linked(pending.id)" :key="m.id">{{ m.modelId }}</li></ul>
           <p v-if="targetConnection?.credentialState !== 'missing'">{{ t('aiSettings.errorCodes.credential-attached') }}</p>
         </template>
@@ -109,7 +91,7 @@ async function confirm() {
         </template>
         <div class="ai-btn-row">
           <button type="button" data-testid="ai-maintenance-cancel" @click="pending = null; emit('back')">{{ t("common.cancel") }}</button>
-          <button v-if="blocked || ai.settingsIssue?.code === 'credential-attached'" type="button" class="ai-btn-accent" data-testid="ai-maintenance-manage" @click="pending = null; ai.settingsIssue = null; ai.error = null; emit('manage')">{{ t('aiSetup.manageLinks') }}</button>
+          <button v-if="blocked || ai.settingsIssue?.code === 'credential-attached'" type="button" class="ai-btn-accent" data-testid="ai-maintenance-manage" @click="ai.settingsIssue = null; ai.error = null; emit('manage', pending.id)">{{ t('aiSetup.manageLinks') }}</button>
           <button type="button" :data-testid="'ai-confirm-' + (pending.action === 'unbound' ? 'unbind' : 'delete-' + pending.action)"
             :disabled="blocked" @click="confirm">
             {{ t("aiMaintenance.confirm", { action: t("aiMaintenance." + pending.action) }) }}

@@ -6,6 +6,7 @@ export type HomePosition = { query: string; mode: HomeMode; top: number; focus: 
 export type HomeSource = { kind:"local" } | {kind:"group"; locator: GroupLocator} | {kind:"server";baseUrl:string} | {kind:"connections"};
 type Mark = { pins:string[]; recent:string[] };
 const preferenceKey = "apicc.home.projects.v1";
+const workspaceKey="apicc.home.workspace.v1";
 
 // Search, account context and scroll positions live only for this window.
 // Persist identifiers only. Always intersect lists with currently accessible projects.
@@ -24,6 +25,17 @@ function readMarks(): Map<string, Mark> {
 }
 export function createHomeNavigation(){
   const marks=reactive(readMarks());
+  const lastWorkspace=new Map<string,string>();
+  try{
+    const saved:unknown=JSON.parse(localStorage.getItem(workspaceKey)??"[]");
+    if(Array.isArray(saved))for(const row of saved)
+      if(Array.isArray(row) && typeof row[0]==="string" && typeof row[1]==="string")lastWorkspace.set(row[0],row[1]);
+  }catch{ /* The user can always choose a workspace again. */ }
+  function rememberWorkspace(owner:string,id?:string){
+    if(!owner)return;
+    if(id)lastWorkspace.set(owner,id);else lastWorkspace.delete(owner);
+    try{localStorage.setItem(workspaceKey,JSON.stringify([...lastWorkspace]));}catch{ /* Window-local fallback. */ }
+  }
   const positions=new Map<string,HomePosition>();
   const groups=new Map<string,GroupLocator>();
   const get=(source:string):Mark=>marks.get(source)??{pins:[],recent:[]};
@@ -37,6 +49,6 @@ export function createHomeNavigation(){
     });
     try{localStorage.setItem(preferenceKey,JSON.stringify([...marks]));}catch{ /* keep this session usable */ }
   }
-  return {groups,positions,get,update};
+  return {groups,positions,get,update,rememberWorkspace,lastWorkspace};
 }
 export type HomeNavigation=ReturnType<typeof createHomeNavigation>;

@@ -8,7 +8,8 @@ import { AiSettingsWriteSchema, type AiSettingsWriteInput, type AiSettingsView, 
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
 import { aiFactRows, aiFactTitle, aiProgramFacts, aiSourceSections } from '../ai/presentation.js';
 import { initI18n } from '../i18n/bridge.js';
-import { AiPurposeSchema, requestInputKey, type ApiTestCase, type ContractRow } from "@apitern/core/schema";
+import { validatePreferences } from "../../../shared/ai/modelChanges.js";
+import { requestInputKey, type ApiTestCase, type ContractRow } from "@apitern/core/schema";
 import { adoptionRow, adoptionRows, onlineScriptAccess, reviewedCase, type Adoption } from "../ai/adoption.js";
 import { mergeAssertions, reviewAssertion } from "../ai/assertionReview.js";
 import { withoutAuthentication } from "../ai/contractDifferences.js";
@@ -19,7 +20,7 @@ type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boo
 import {applyGeneration, previousGenerationValue, materialize, type GenerationRow, type GenerationTask} from "../../../shared/ai/generation.js";
 import type { DatasetAsset } from "@apitern/core";
 type GenerationEntry={task:GenerationTask;identity:{caseId:string;scope:string};getDataset:()=>DatasetAsset|undefined};
-export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string }
+export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string; displayName?: string }
 // Keep an explicit selection untouched. Only narrow a successfully inspected report.
 function initialReportSelection(preview: AiContextPreviewDto): string[] | undefined {
   const max = Math.min(preview.budgets?.evidenceCount ?? 200, 200);
@@ -40,6 +41,7 @@ function displayConnection(settings: AiSettingsView | null, preview: AiContextPr
   const model = settings?.models.find(item => item.id === preview.destination.modelProfileId);
   const connection = settings?.connections.find(item => item.id === model?.connectionId);
   return connection ? { id: connection.id, name: connection.name, revision: connection.revision,
+    ...(model?.displayName && model.modelId === preview.destination.modelId ? { displayName: model.displayName } : {}),
     ...(connection.templateSource ? { providerId: connection.templateSource.id } : {}) } : null;
 }
 
@@ -349,9 +351,13 @@ export function createAiStore(deps: {
           this.catalogPreview = null; this.catalogImportInput = null; this.savedNotice = true;
         } catch (error) { if (generation === this.catalogImportGeneration) this.settingsFailure(error); }
       },
-      resolveSettings(modelProfileId: string, purpose: AiPurpose): AiResolvedInvocation {
+      async personalProject(source: AiSourceRef): Promise<string | undefined> {
+        try { return (await api.aiSettingsRead(source)).projectKey; }
+        catch { return undefined; }
+      },
+      resolveSettings(modelProfileId: string, purpose: AiPurpose, projectKey?: string): AiResolvedInvocation {
         if (!this.settings) throw new Error("invalid-configuration");
-        return resolveAiInvocation({ document: aiPublicDocument(this.settings), modelProfileId, purpose });
+        return resolveAiInvocation({ document: aiPublicDocument(this.settings), modelProfileId, purpose, projectKey });
       },
       settingsFailure(error: unknown): void {
         const code = aiErrorCode(error);
@@ -382,20 +388,16 @@ export function createAiStore(deps: {
             return false;
           }
           if (input.operation === "credential" && input.mode === "persistent" && this.settings?.backend !== "available") throw new Error("secure-backend-unavailable");
-          if (input.operation === "preferences" && this.settings) {
-            const next = { ...aiPublicDocument(this.settings),
-              ...(input.application ? { application: input.application } : {}), ...(input.models ? { models: input.models } : {}),
-              ...(input.bindings ? { bindings: input.bindings } : {}), ...(input.projectOverrides ? { projectOverrides: input.projectOverrides } : {}) };
-            for (const model of next.models) {
-              // A binding's budgets belong to its selected model, not every profile being validated.
-              // Keep all references for Core document validation, but exclude unrelated budget layers.
-              const document = { ...next, bindings: next.bindings.map(binding => binding.modelProfileId === model.id ? binding : { ...binding, budgets: {} }) };
-              for (const purpose of AiPurposeSchema.options) resolveAiInvocation({ document, modelProfileId: model.id, purpose });
-            }
-          }
+          if (validated.data.operation === "preferences" && this.settings) validatePreferences(aiPublicDocument(this.settings), validated.data);
           const result = await api.aiSettingsWrite(validated.data);
           if ("scope" in result) { this.settings = result; this.savedNotice = true; }
           else { this.migrationStatus = result.status; this.settings = await api.aiSettingsRead(); }
+          // Even a RAM-only credential update invalidates the prepared destination.
+          this.outboundPreview = null;
+          this.contentChoices = null;
+          this.contentEvidenceIds = null;
+          this.outboundConnection = null;
+          preparedInput = choiceInput = null;
           return true;
         } catch (error) { this.settingsFailure(error); return false; }
         finally { this.savingConfig = false; }
@@ -662,6 +664,32 @@ export function createAiStore(deps: {
         if (this.businessOperationId || !this.outboundPreview || !choiceInput || !this.contentChoices) return;
         choiceInput = { ...choiceInput, excludeFields: [...fields] };
         await this.repreviewContent();
+      },
+      async selectInvocationModel(modelProfileId: string): Promise<void> {
+        const previous = this.contentChoices;
+        if (!previous || !choiceInput || this.businessOperationId || this.suggestLoading ||
+            !this.settings?.models.some(m => m.id === modelProfileId) || previous.destination.modelProfileId === modelProfileId) return;
+        const generation = ++suggestionGeneration;
+        const { bodySelection: _body, evidenceSelection: _evidence, choicesId: _id, ...base } = choiceInput;
+        const input = { ...base, modelProfileId };
+        this.outboundPreview = null;
+        this.outboundConnection = null;
+        this.contentChoices = null;
+        preparedInput = null;
+        this.error = this.businessError = null;
+        this.suggestLoading = true;
+        try {
+          if (!this.reviewCurrent(generation)) return;
+          let choices = await api.aiInspectChoices({ operation: "capture", input });
+          if (!this.reviewCurrent(generation)) return;
+          if (previous.bodySelection.length) {
+            choices = await api.aiInspectChoices({ operation: "bodies", choicesId: choices.choicesId, bodySelection: [...previous.bodySelection] });
+            if (!this.reviewCurrent(generation)) return;
+          }
+          this.contentChoices = choices;
+          choiceInput = { ...input, bodySelection: [...choices.bodySelection], choicesId: choices.choicesId };
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
+        finally { if (generation === suggestionGeneration) this.suggestLoading = false; }
       },
       async repreviewContent(): Promise<void> {
         const choices = this.contentChoices!, generation = ++suggestionGeneration;

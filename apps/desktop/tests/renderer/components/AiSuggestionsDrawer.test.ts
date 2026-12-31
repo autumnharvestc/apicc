@@ -110,6 +110,21 @@ async function mountDrawer({ suggestions = false, open = true }: { suggestions?:
 }
 
 describe("AiSuggestionsDrawer", () => {
+  it("shows the enforcing AI policy and the safe reason without inferring an unknown source", async () => {
+    const { ai } = await mountDrawer();
+    ai.businessError = "ai-policy-denied-project-disabled";
+    await flushPromises();
+    expect(document.body.textContent).toContain("项目策略禁止 AI 外发");
+    expect(bodyHas("ai-policy-link")).toBe(false);
+    ai.businessError = "ai-policy-quota-both-quota";
+    await flushPromises();
+    expect(document.body.textContent).toContain("工作区和项目的 AI 额度均不足");
+    ai.businessError = "ai-policy-denied";
+    await flushPromises();
+    expect(document.body.textContent).toContain("未提供具体限制来源");
+    expect(document.body.textContent).not.toContain("项目策略禁止");
+  });
+
   it('P3d identifies each candidate checkbox by its business name without adopting on selection', async () => {
     const { ai, editor, api } = await mountDrawer({suggestions:true});
     const original = JSON.stringify(editor.api), save = vi.spyOn(api,'apiSave');
@@ -243,6 +258,24 @@ describe("AiSuggestionsDrawer", () => {
     expect(starts).toBe(1);
     expect(ai.selectedIds).toEqual([]);
     expect(bodyFindAll('ai-suggest-item')).toHaveLength(2);
+  });
+  it("rebuilds a preview for a one-off model selection without sending or rewriting the default", async () => {
+    const { ai, api } = await mountDrawer();
+    const settings = await api.aiSettingsRead();
+    const models = settings.models.map(m => m.id === "model-b" ? { ...m, displayName: "Second profile" } : m);
+    expect(await ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, models })).toBe(true);
+    const start = vi.spyOn(api, "aiStart");
+    await ai.fetchSuggestions(); await flushPromises();
+    expect(expectBody("ai-outbound-scope").text()).toContain("manual-model-A");
+    await expectBody("ai-invocation-model").setValue("model-b"); await flushPromises();
+    expect(bodyHas("ai-confirm-send")).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    await expectBody("ai-repreview-content").trigger("click"); await flushPromises();
+    expect(expectBody("ai-outbound-scope").text()).toContain("Second profile · manual-model-B");
+    expect((await api.aiSettingsRead()).bindings[0]?.modelProfileId).toBe("model-a");
+    expect(start).not.toHaveBeenCalled();
+    await expectBody("ai-confirm-send").trigger("click"); await flushPromises();
+    expect(start).toHaveBeenCalledTimes(1);
   });
   // Catches omitting the explicit send decision and outbound inclusion/omission facts from a prepared preview.
   it('T11 shows the outbound inclusion omission and redaction review before an explicit send decision', async () => {

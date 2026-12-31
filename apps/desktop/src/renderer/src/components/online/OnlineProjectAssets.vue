@@ -540,6 +540,20 @@ watch([debugPathKey, moduleView], () => {
   historyListError.value = ""; historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = [];
   debugHistoryOpen.value = false;
 }, { flush: "sync" });
+watch(()=>execution.value.historyRestriction,restriction=>{
+  if (!restriction || restriction.job || restriction.missing) return;
+  // A project-wide denial must also invalidate pages held outside the run store.
+  const current=contextKey.value;
+  const belongs=(path:string)=>JSON.parse(path)[0]===current;
+  for (const path of historyPages.keys()) if (belongs(path)) historyPages.delete(path);
+  for (const path of debugHistorySelection.keys()) if (belongs(path)) debugHistorySelection.delete(path);
+  for (const key of historyRecords.keys()) if (belongs(JSON.parse(key)[0])) historyRecords.delete(key);
+  historyListIntent++; historyReadIntent++;
+  historyRepair.value=undefined;
+  historyListLoading.value=historyReadLoading.value=false;
+  historyReadDiagnostics.value=[];
+  debugHistoryOpen.value=false;
+},{flush:"sync"});
 watch(debugHistoryOpen, open => {
   historyRepair.value = undefined;
   if (open) { historyReadError.value = ""; historyRetryId.value = ""; historyReadDiagnostics.value = []; if (!restoringEntry) void loadDebugHistory(); }
@@ -624,9 +638,35 @@ function analysisRef(row: typeof debugHistory.value[number]): import("../../../.
   return null;
 }
 const guardReport = useReportGuard([debugPathKey, moduleView]);
+const historyPanel = ref<HTMLElement>();
+const analysisReturn = shallowRef<{ path:typeof debugPathKey.value; runId:string }>();
+watch([debugPathKey,moduleView,debugHistoryOpen],()=>{ analysisReturn.value=undefined; },{flush:"sync"});
+watch([()=>props.ai?.drawerOpen,()=>props.ai?.configDialogOpen,historyPanel],([drawer,settings,panel])=>{
+  if (!drawer && !settings && panel && analysisReturn.value) {
+    // A re-mounted, already open drawer has no enter transition to signal.
+    void nextTick(()=>restoreAnalysisButton(true));
+  }
+},{flush:"post"});
+function restoreAnalysisButton(open:boolean) {
+  const target=analysisReturn.value;
+  if (!open || !target || props.ai?.drawerOpen || props.ai?.configDialogOpen || !debugHistoryOpen.value) return;
+  if (target.path!==debugPathKey.value || !historyPanel.value?.isConnected) return;
+  analysisReturn.value=undefined;
+  const row=Array.from(historyPanel.value?.querySelectorAll<HTMLElement>("[data-analysis-id]") ?? [])
+    .find(button=>button.dataset.analysisId===target.runId);
+  const button=row ?? historyPanel.value?.querySelector<HTMLElement>('[data-testid="online-debug-history-refresh"]');
+  if (!button) return;
+  button.focus();
+  // Ant's initial autofocus may subsequently move focus to the drawer shell.
+  requestAnimationFrame(()=>{
+    if (button.isConnected && historyPanel.value && debugHistoryOpen.value && target.path===debugPathKey.value &&
+        (document.activeElement===document.body || document.activeElement===button.closest(".ant-drawer"))) button.focus();
+  });
+}
 function analyzeHistory(row: typeof debugHistory.value[number]) {
   const context = execution.value.context, report = analysisRef(row), path = debugPathKey.value;
   if (!props.ai || !context || !report) return;
+  analysisReturn.value={path,runId:row.runId};
   const selection = JSON.stringify(report);
   const selected = () => debugSelection.value === row.runId && !!debugOutput.value;
   let readingEvidence = false;
@@ -859,7 +899,13 @@ async function debugRequest() {
     responseOpen.value = true;
   }
   try { await pending; } catch (error) {
-    if (debugPathKey.value === address) responseError.value = issueText(error instanceof Error ? error.message : String(error));
+    if (debugPathKey.value !== address) return;
+    const message=error instanceof Error ? error.message : String(error);
+    // An admitted request owns its own error. Its authorized report can replace
+    // that error after sign-in, so do not retain a second translated copy.
+    if (selected && "runId" in selected && selected.runId===debugSubmission.value?.runId && onlineSessionErrorKey(message)) {
+      responseError.value="";
+    } else responseError.value=issueText(message);
   }
 }
 const caseVersions = reactive(new Map<string,{version:string;rowIndex?:number;fullVerdict?:string}>());
@@ -1293,8 +1339,8 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <p v-if="debugJob" class="job-state" role="status"><span class="dot" :data-state="debugJob.state" aria-hidden="true"></span><span>{{ t('onlineExecution.state') }} · {{ t('onlineExecution.states.' + debugJob.state) }}</span></p>
           </section>
           <!-- Keep the selected source live, while only one portalled drawer owns focus and pointer events. -->
-          <a-drawer v-if="!ai?.drawerOpen" :open="debugHistoryOpen" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
-            <div class="history">
+          <a-drawer v-if="!ai?.drawerOpen && !(analysisReturn && ai?.configDialogOpen)" :open="debugHistoryOpen" @after-open-change="restoreAnalysisButton" :title="t('debugLoop.historyTitle')" :width="480" @close="debugHistoryOpen = false">
+            <div ref="historyPanel" class="history">
               <div class="history-head">
                 <button v-if="!draft" class="ghost" data-testid="online-debug-history-refresh" :disabled="historyListLoading" @click="loadDebugHistory()">{{ t('debugLoop.refresh') }}</button>
               </div>
@@ -1321,7 +1367,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
                       <div v-if="record.submissionId">{{ t('onlineDebugHistory.submissionId') }} · {{ record.submissionId }}</div>
                       <div v-if="record.resultId">{{ t('onlineDebugHistory.resultId') }} · {{ record.resultId }}</div>
                     </details>
-                    <button v-if="ai && analysisRef(record)" type="button" class="ghost" data-testid="ai-analyze-history"
+                    <button v-if="ai && analysisRef(record)" type="button" class="ghost" data-testid="ai-analyze-history" :data-analysis-id="record.runId"
                       :disabled="ai.suggestLoading" @click="analyzeHistory(record)">{{ t('ai.analyzeReport') }}</button>
                     <span v-else-if="ai" class="state-note">{{ t("ai.errors.ai-online-report-unavailable") }}</span>
                     <button v-if="!readOnly && selectedEntry && (record.resultId || record.historyId) && historyRepair?.runId !== record.runId" type="button" class="ghost"

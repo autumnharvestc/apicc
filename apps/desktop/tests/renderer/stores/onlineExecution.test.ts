@@ -680,6 +680,28 @@ describe("online local suite history", () => {
     } finally { gate.resolve(); store.setVisible(false); }
   });
 
+  it("REC-3 rechecks independent history permission before uncovering completed local receipts",async()=>{
+    let history=true;
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      if(input.operation==="materials")return {capabilities:["task.execute",...(history?["history.read"]:[])],credentials:[],attachments:[]};
+      if(input.operation==="run")return input.target.kind==="suite"? receipt(input.runId):localResult(input.runId);
+      throw Error("unexpected");
+    }},{storage:null});
+    activateRun(store);
+    try{
+      await store.run(target);
+      await store.run({kind:"workflow",workflowId});
+      await store.reloadMaterials(true);
+      expect(store.submissions.every(item=>!!item.result)).toBe(true);
+      expect(store.localResult).toBeTruthy();
+      history=false;
+      await store.reloadMaterials(true);
+      expect(store.submissions.map(item=>item.result)).toEqual([undefined,undefined]);
+      expect(store.localResult).toBeNull();
+      expect(store.report).toBeNull();
+      expect(store.historyRestriction).toBeTruthy();
+    }finally{store.setVisible(false);}
+  });
   it.each(["export", "list", "status", "submit"])("drops all suite output on %s denial and recovers only the authorized receipt", async cause => {
     let denied = true;
     const reads: string[] = [];
@@ -1251,6 +1273,30 @@ describe("F8 inactive execution cache", () => {
     expect(store.submissions).toHaveLength(0);
     expect(store.resultSelection).toBeNull();
   });
+  it("REC-15 rechecks only the interrupted local run after session renewal, never submits twice", async () => {
+    const calls:string[]=[];
+    const reports:string[]=[];
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      if(input.operation==="run"){calls.push(input.runId);throw Error("online-session-changed");}
+      if(input.operation==="report"){reports.push(input.runId);return {executionId:input.runId,verdict:"passed",executionFact:"started"};}
+      throw Error("unexpected");
+    }});
+    try{
+      activateAt(store,at(1));
+      await expect(store.run({kind:"workflow",workflowId})).rejects.toThrow("online-session-changed");
+      expect(store.protectedProjects(at(1).serverId.replace(/\/api\/v1$/,"")).size).toBe(1);
+      store.activate(at(2));await store.recheckInterrupted();
+      expect(reports).toEqual([]);
+      activateAt(store,at(1));
+      await Promise.all([store.recheckInterrupted(),store.recheckInterrupted()]);
+      await store.recheckInterrupted();
+      expect(reports).toEqual(calls);
+      expect(calls).toHaveLength(1);
+      expect(store.report?.verdict).toBe("passed");
+      expect(store.protectedProjects(at(1).serverId.replace(/\/api\/v1$/,"")).size).toBe(0);
+    }finally{store.setVisible(false);}
+  });
+
   it("F8 retains an uncertain submitted RPC instead of treating its rejection as physical release", async () => {
     const calls: string[] = [], searches: string[] = [], confirmations: string[] = [];
     let confirmNew = false, recovered = false;

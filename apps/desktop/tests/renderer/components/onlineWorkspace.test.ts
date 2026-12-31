@@ -1788,8 +1788,8 @@ describe("SideTree 在线只读装饰（裁定 A/E）", () => {
   });
 });
 
-describe("OnlineLoginDialog 工作区列表（打开在线工作区入口）", () => {
-  it("已登录打开对话框 → 列出工作区；点「打开」→ 在线打开并收起对话框，本地工作区原样驻留（互斥退役）", async () => {
+describe("OnlineLoginDialog 账号与工作区分离", () => {
+  it("BROW-9 账号对话框不打开工作区；手动选择工作区后本地工作区原样驻留", async () => {
     const f = await fixture();
     await f.online.closeWorkspace(); // 退出在线（打开钮才可用——当前工作区打开中时禁用防重复）
     // 预置本地工作区（并存驻留：在线打开不得关闭本地）
@@ -1802,9 +1802,11 @@ describe("OnlineLoginDialog 工作区列表（打开在线工作区入口）", (
       global: { plugins: [i18n] },
     });
     await flushPromises();
-    const list = expectBody("online-ws-list");
-    expect(list.text()).toContain(f.online.workspaces[0]!.name);
-    await bodyFind("online-ws-open")!.trigger("click");
+    expect(bodyFind("online-ws-list")).toBeNull();
+    expect(bodyFind("online-ws-open")).toBeNull();
+    expect(f.online.activeWorkspace).toBeNull();
+    await expectBody("online-close").trigger("click");
+    await f.online.openWorkspace(f.online.workspaces[0]!);
     await flushPromises();
     expect(f.workspace.opened).toBe(true); // 本地原样驻留（不再先关本地）
     expect(f.online.activeWorkspace?.name).toBe(f.online.workspaces[0]!.name);

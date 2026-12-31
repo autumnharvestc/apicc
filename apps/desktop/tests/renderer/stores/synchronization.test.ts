@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { it, expect, vi } from 'vitest';
+import { computed } from 'vue';
 import { createSynchronizationStore } from '../../../src/renderer/src/stores/synchronization.js';
 import { candidateView, source, receipt, localScope, onlineScope, scheduleView, policyView, id, deferred } from '../components/sync/fixtures.js';
 import type { SynchronizationInput } from '../../../src/shared/synchronization.js';
@@ -10,6 +11,122 @@ function fixture(action: (input: SynchronizationInput) => Promise<unknown>, refr
   store.activate(localScope()); store.selectSource(source.id); return { store, applications };
 }
 const wrappedReadError = (code: string, channel = 'synchronization:handle') => `Error invoking remote method '${channel}': Error: ${code}`;
+const local = (projectId?: string) => localScope(projectId) as Extract<SynchronizationInput['scope'], { kind: 'local' }>;
+const sourceDraft = { revision: '1', alias: 'Unfinished', kind: 'url' as const, moduleId: source.moduleId,
+  url: 'https://unfinished.test/spec', repositoryUrl: '', ref: '', filePath: '', authRef: '',
+  networkProfileRef: '', privateKeyRef: '', knownHostsRef: '', passphraseRef: '' };
+const idleProject = { dirty: false, running: false, saving: false };
+it('TOOL-15/17 keeps unsaved sources by full local project and reveals only the active owner', () => {
+  const { store } = fixture(async () => null);
+  const { root, locator } = local();
+  const state = computed(() => store.localProjectState(root, locator));
+  expect(state.value).toEqual(idleProject);
+  store.sourceDrafts.set(source.id, sourceDraft);
+  store.activate(null);
+  expect(state.value).toEqual({ ...idleProject, dirty: true });
+  expect(store.sourceDrafts.size).toBe(0);
+  expect(store.revealLocalDraft(root, locator)).toBe(false);
+  expect(store.localProjectState(root + '-other', locator)).toEqual(idleProject);
+  for (const key of ['workspaceId', 'groupId', 'projectId']) {
+    expect(store.localProjectState(root, { ...locator, [key]: id(90) })).toEqual(idleProject);
+  }
+  store.activate(local(id(92)));
+  store.sourceDrafts.set(source.id, { ...sourceDraft, alias: 'Second project' });
+  expect(store.revealLocalDraft(root, locator)).toBe(false);
+  store.activate(onlineScope);
+  expect(store.sourceDrafts.size).toBe(0);
+  store.sourceDrafts.set(source.id, { ...sourceDraft, alias: 'Online' });
+  store.activate(null);
+  store.activate(onlineScope);
+  expect(store.sourceDrafts.size).toBe(0);
+  store.activate(local());
+  expect(store.revealLocalDraft(root, locator)).toBe(true);
+  expect(store.sourceId).toBe(source.id);
+  expect(store.sourceDrafts.get(source.id)).toEqual(sourceDraft);
+  store.activate(local(id(92)));
+  expect(store.discardLocalProjectDrafts(root, locator)).toBe(true);
+  expect(state.value).toEqual(idleProject);
+  expect(store.sourceDrafts.get(source.id)?.alias).toBe('Second project');
+  store.activate(local());
+  expect(store.revealLocalDraft(root, locator)).toBe(false);
+});
+it('TOOL-15/17 selects and discards individual drafts only when their IDs are still valid', () => {
+  const { store } = fixture(async () => null);
+  const { root, locator } = local();
+  const second = id(40), stale = id(41);
+  store.sourceDrafts.set('new', { ...sourceDraft, revision: '0' });
+  store.sourceDrafts.set(second, sourceDraft);
+  expect(store.revealLocalDraft(root, locator, stale)).toBe(false);
+  expect(store.discardLocalProjectDrafts(root, locator, stale)).toBe(false);
+  expect(store.sourceId).toBe(source.id);
+  expect(store.revealLocalDraft(root, locator, second)).toBe(true);
+  expect(store.sourceId).toBe(second);
+  expect(store.discardLocalProjectDrafts(root, locator, 'new')).toBe(true);
+  expect(store.discardLocalProjectDrafts(root, locator, 'new')).toBe(false);
+  expect([...store.sourceDrafts.keys()]).toEqual([second]);
+  expect(store.localProjectState(root, locator).dirty).toBe(true);
+  expect(store.discardLocalProjectDrafts(root, locator, second)).toBe(true);
+  expect(store.localProjectState(root, locator)).toEqual(idleProject);
+});
+it('TOOL-15/17 protects a background check until settlement and restores only its own cancellation target', async () => {
+  const gate = deferred<unknown>(), calls: SynchronizationInput[] = [];
+  const { store } = fixture(async input => {
+    calls.push(input);
+    return input.operation === 'check' ? gate.promise : null;
+  });
+  const { root, locator } = local();
+  const state = computed(() => store.localProjectState(root, locator));
+  const checking = store.check(), checkId = store.localCheckId;
+  expect(checkId).toBeTruthy();
+  store.setVisible(false);
+  store.activate(null);
+  expect(state.value).toEqual({ ...idleProject, running: true });
+  expect(store.discardLocalProjectDrafts(root, locator)).toBe(false);
+  store.activate(local(id(96))); store.selectSource(source.id); await store.cancel();
+  expect(store.localCheckId).toBe('');
+  expect(store.localProjectState(root, local(id(96)).locator)).toEqual(idleProject);
+  store.activate(local()); store.selectSource(id(44)); await store.cancel();
+  expect(store.localCheckId).toBe('');
+  store.selectSource(source.id);
+  expect(store.localCheckId).toBe(checkId);
+  await store.check();
+  await store.cancel();
+  expect(calls.filter(input => input.operation === 'check')).toHaveLength(1);
+  expect(calls.filter(input => input.operation === 'cancel')).toEqual([expect.objectContaining({ checkId, scope: local() })]);
+  expect(state.value.running).toBe(true);
+  gate.resolve(candidateView()); await checking;
+  expect(state.value).toEqual(idleProject);
+  expect(store.localCheckId).toBe('');
+  expect(store.candidate).toBeNull();
+});
+it.each(['accepted', 'failed', 'edited'] as const)('TOOL-15/17 scopes an inactive source save and its %s draft', async result => {
+  const gate = deferred<unknown>();
+  const { store } = fixture(async input => input.operation === 'saveSource' ? gate.promise : null);
+  const { root, locator } = local();
+  const state = computed(() => store.localProjectState(root, locator));
+  store.sourceDrafts.set('new', { ...sourceDraft, revision: '0' });
+  const saving = store.saveSource(source, '0');
+  store.activate(null);
+  expect(state.value).toEqual({ ...idleProject, dirty: true, saving: true });
+  expect(store.discardLocalProjectDrafts(root, locator)).toBe(false);
+  if (result === 'edited') {
+    store.activate(local());
+    store.sourceDrafts.set('new', { ...sourceDraft, revision: '0', alias: 'Revised' });
+  }
+  store.activate(local(id(45)));
+  store.sourceDrafts.set('new', { ...sourceDraft, revision: '0', alias: 'Other project' });
+  if (result === 'failed') {
+    gate.reject(new Error('failed'));
+    await expect(saving).rejects.toThrow('failed');
+  } else {
+    gate.resolve(source);
+    await saving;
+  }
+  expect(state.value).toEqual({ ...idleProject, dirty: result !== 'accepted' });
+  expect(store.sourceDrafts.get('new')?.alias).toBe('Other project');
+  store.activate(local());
+  expect(store.sourceDrafts.get('new')?.alias).toBe(result === 'failed' ? 'Unfinished' : result === 'edited' ? 'Revised' : undefined);
+});
 it.each(['apply', 'rollback', 'other source', 'other project', 'newer view', 'unaccepted candidate', 'wrong contract', 'unknown result'] as const)(
   'uses only an acknowledged same-source version for the next online inspection (%s)', async mode => {
     const pending = deferred<void>(), entered = deferred<void>();

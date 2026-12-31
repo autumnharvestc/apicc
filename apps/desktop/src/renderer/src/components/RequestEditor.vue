@@ -51,7 +51,7 @@ import { LocalWorkspaceError, type LocalWorkspaceFailure } from "../../../shared
 import { diskErrorMessage } from "../diskRefreshPresentation.js";
 import { isRefreshableFailure } from "../stores/diskDrafts.js";
 
-const emit = defineEmits<{ "new-free-request": []; "collaboration-history": [trigger: HTMLElement | undefined]; "clear-parameter-draft": [prefix: string] }>();
+const emit = defineEmits<{ "open-mock": [trigger:HTMLElement|undefined]; "new-free-request": []; "collaboration-history": [trigger: HTMLElement | undefined]; "clear-parameter-draft": [prefix: string] }>();
 
 const props = defineProps<{
   editor: ReturnType<typeof useEditorStore>;
@@ -283,6 +283,7 @@ const moreItems = computed(() => [
   ...(!isFreeRequest.value ? [{ key: "save-request", label: t("requestWorkbench.saveRequestOnly"),
     disabled: savingCurrent.value || invalidAddress.value || invalidRequest.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
   { key: "preview", label: t("requestPreview.title"), disabled: !props.api || !props.projectNode || !props.projectLocator || !!freeSession.value?.urlDraftInvalid, testId:"request-preview-open" },
+  ...(props.projectTools && props.projectLocator ? [{key: "mock", label: t("mockPanel.title"), testId: "debug-project-mock"}] : []),
   { key: "settings", label: t("debugLoop.settings"), disabled: !props.api, testId: "debug-settings-open" },
   { key: "history", label: t("collaboration.chooseDebugHistory"), testId: "collaboration-open-history" },
 ]);
@@ -318,6 +319,7 @@ function selectRequestAction(key: string) {
   } else if (key === "save-request") void saveRequest(true);
   else if (key === "preview") previewOpen.value = true;
   else if (key === "settings") settingsOpen.value = true;
+  else if (key === "mock") emit("open-mock", document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
   else if (key === "history") emit("collaboration-history", document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
 }
 

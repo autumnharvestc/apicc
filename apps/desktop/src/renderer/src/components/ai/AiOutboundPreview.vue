@@ -31,7 +31,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
     <p class="ai-note is-info"><InfoCircleOutlined />{{ t('ai.previewPrepared') }}</p>
     <dl class="ai-kv" data-testid="ai-outbound-scope">
       <dt>{{ t('ai.baseUrl') }}</dt><dd class="ai-mono ai-long">{{ preview.destination.baseUrl }}</dd>
-      <dt>{{ t('ai.model') }}</dt><dd>{{ preview.destination.modelId }} · {{ t('ai.dispatch.'+(preview.outbound?.mode??'personal')) }} {{ preview.outbound?.target }}</dd>
+      <dt>{{ t('ai.model') }}</dt><dd><template v-if="connection?.displayName">{{ connection.displayName }} · </template>{{ preview.destination.modelId }} · {{ t('ai.dispatch.'+(preview.outbound?.mode??'personal')) }} {{ preview.outbound?.target }}</dd>
       <dt>{{ t('ai.selectedSource') }}</dt>
       <dd>{{ preview.outbound?.resource?.project??preview.source.projectId }}
         <template v-if="preview.outbound?.resource?.api"> / {{ preview.outbound.resource.api }}</template>

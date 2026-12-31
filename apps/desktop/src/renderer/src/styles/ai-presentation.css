@@ -24,6 +24,8 @@
   gap: 12px;
   min-width: 0;
 }
+.ai-assistance .ai-invocation-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; }
+.ai-assistance .ai-invocation-picker select { min-width: 0; color: var(--text); background: var(--bg); padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .ai-settings h3,
 .ai-assistance h3 {
   margin: 0;

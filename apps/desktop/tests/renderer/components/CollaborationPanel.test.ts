@@ -270,6 +270,7 @@ it.each(['revoke', 'rotate'] as const)('C14 disables grant copy after a forbidde
   expect(store.availableGrantId).toBe('42');
   api.override(input => { if (input.operation === command + '-grant') throw new Error('forbidden'); });
   await view.get('[data-testid=' + command + '-grant]').trigger('click'); await flushPromises();
+  expect(Number(document.querySelector<HTMLElement>('[data-testid=dialog-confirm]')?.closest<HTMLElement>(".ant-modal-wrap")?.style.zIndex)).toBeGreaterThan(1050);
   document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises();
   expect(api.calls.at(-1)).toMatchObject({ operation: command + '-grant', input: { grantId: '42' } });
   expect(store.error).toBe('forbidden');
@@ -588,6 +589,7 @@ it('enables only an explicitly selected saved Mock using its current revision an
   api.override(input => input.operation === 'publications' ? { stage: 'publications', page: { items: [{ ...mock, policyRevision: 2 }], nextCursor: null } } : input.operation === 'set-mock' ? { stage: 'published', publication: { ...mock, enabled: true, revision: 4, plan: { sourceProjectRevision: 'c'.repeat(64), routes: [] }, planFingerprint: 'd'.repeat(64), activity: { state: 'active', activeRequests: 1, stateLabel: '正在处理请求' } } } : undefined);
   await store.loadPublications(); const view = mount(CollaborationPanel, { props: { collaboration: store }, global: { plugins: [i18n] } }); expect(view.text()).toContain('41'); expect(api.calls.some(call => call.operation === 'set-mock')).toBe(false);
   await view.get('[data-testid="mock-enable"]').trigger('click'); await flushPromises();
+  expect(Number(document.querySelector<HTMLElement>('[data-testid=dialog-confirm]')?.closest<HTMLElement>(".ant-modal-wrap")?.style.zIndex)).toBeGreaterThan(1050);
   expect(api.calls.some(call => call.operation === 'set-mock')).toBe(false);
   document.querySelector<HTMLButtonElement>('[data-testid=dialog-confirm]')!.click(); await flushPromises(); expect(api.calls.at(-1)).toEqual({ operation: 'set-mock', context, input: { publicationId: '41', enabled: true, expectedRevision: 3 } }); expect(view.text()).toContain('Already admitted requests'); expect(store.publications[0]).toMatchObject({ revision: 4, enabled: true });
   const count = api.calls.length; await store.close(); expect(api.calls.slice(count).map(call => call.operation)).toEqual(['cancel-preview']);

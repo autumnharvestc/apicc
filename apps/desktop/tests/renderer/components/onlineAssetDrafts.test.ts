@@ -26,6 +26,8 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 async function fixture(afterWrite?: () => Promise<void>) {
   const api = createMemoryApi(), online = createOnlineStore({ api, storage: sessionStorage });
+  online.loggedIn = true;
+  online.user = {id:A.ownerId,username:"editor",displayName:"Editor"};
   online.activeBaseUrl = "https://team.test"; online.activeWorkspaceId = "11";
   online.sessions["11"] = { workspace: { id: "11", name: "Workspace", myRole: "EDITOR" }, baseUrl: "https://team.test", ownerId: "7", projects: [{ id: "33", name: "A", myRole: "EDITOR" }, { id: "34", name: "B", myRole: "EDITOR" }], tree: null, buffers: {}, activeEditorPath: null };
   const projectA = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
@@ -208,6 +210,7 @@ describe("online project asset draft lifetime", () => {
       await input().setValue("保留的模型");
       const root = new DOMWrapper(document.body);
       await root.get('[data-testid="asset-tab-components"]').trigger("click");
+      expect(root.get('[data-testid="asset-component-add"]').attributes("disabled")).toBeUndefined();
       await root.get('[data-testid="asset-component-kind"]').setValue("example");
       await root.get('[data-testid="asset-component-add"]').trigger("click");
       await root.get('[data-testid="asset-component-name"]').setValue("未存的示例");
@@ -378,7 +381,7 @@ describe("online project asset draft lifetime", () => {
       onlineDirectoryHasDraft: tab => f.adapter.hasDrafts({ ...tab.workspaceRef, projectId: tab.projectId, ownerId: A.ownerId }),
       evictProjectSessions: tab => "projectId" in tab ? f.adapter.evictTab({ ...tab.workspaceRef, projectId: tab.projectId, ownerId: A.ownerId }) : undefined,
     });
-    tabs.tabs = [{ tabId: "online-assets", projectName: "A", projectId: "33", workspaceRef: { kind: "online", workspaceId: "11", name: "Workspace", baseUrl: "https://team.test" } }];
+    tabs.tabs = [{ tabId: "online-assets", projectName: "A", projectId: "33", workspaceRef: { kind: "online", workspaceId: "11", name: "Workspace", baseUrl: "https://team.test", ownerId: A.ownerId } }];
     tabs.selectedPage = { kind: "project", tabId: "online-assets" };
     const tabView = mount(ProjectTabs, { attachTo: document.body, props: { tabs }, global: { plugins: [f.i18n] } });
     try {

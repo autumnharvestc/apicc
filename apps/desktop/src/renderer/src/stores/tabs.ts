@@ -15,7 +15,7 @@ import { hasOnlineEditorDrafts } from './assetDrafts.js';
  * 工作区引用（计划 C 任务 3）：签归属的工作区身份——本地目录或在线工作区。
  * 持久化（不变量 5）只记签结构，本形状即落盘形状（草稿绝不落盘）。
  */
-export type OnlineWorkspaceRef = { kind: "online"; workspaceId: string; name: string; baseUrl?: string };
+export type OnlineWorkspaceRef = { kind: "online"; workspaceId: string; name: string; baseUrl?: string; ownerId?: string };
 export type WorkspaceRef = { kind: "local"; dir: string } | OnlineWorkspaceRef;
 
 /** 项目页签：顶栏页签栏的最小结构（渲染层 tabs store，计划 C 任务 3）。 */
@@ -57,7 +57,7 @@ export interface PersistedProjectTabs {
 export function sameWorkspaceRef(a: WorkspaceRef, b: WorkspaceRef): boolean {
   if (a.kind === "local" && b.kind === "local") return a.dir === b.dir;
   if (a.kind === "online" && b.kind === "online") {
-    return a.workspaceId === b.workspaceId && normalizeOnlineBaseUrl(a.baseUrl) === normalizeOnlineBaseUrl(b.baseUrl);
+    return a.workspaceId === b.workspaceId && a.ownerId === b.ownerId && normalizeOnlineBaseUrl(a.baseUrl) === normalizeOnlineBaseUrl(b.baseUrl);
   }
   return false;
 }
@@ -82,7 +82,8 @@ function parseWorkspaceRef(value: unknown): WorkspaceRef | null {
     if (typeof v.baseUrl !== "string") return null;
     const baseUrl = normalizeOnlineBaseUrl(v.baseUrl);
     if (!OnlineBaseUrlSchema.safeParse(baseUrl).success) return null;
-    return { kind: "online", workspaceId: v.workspaceId, name: v.name, baseUrl };
+    if (v.ownerId !== undefined && (typeof v.ownerId !== "string" || !v.ownerId.trim())) return null;
+    return { kind: "online", workspaceId: v.workspaceId, name: v.name, baseUrl, ...(v.ownerId ? {ownerId:v.ownerId} : {}) };
   }
   return null;
 }
@@ -148,7 +149,7 @@ export interface TabsStoreDeps {
   /** 本地项目选中传正式树 DTO，保留 workspace/group/project 全身份。 */
   tree: { select: (node: LocalProjectTreeNodeDTO) => void };
   /** 在线 store：会话表存在性（分歧防御）+ 显式激活 + 在线树项目选中 + 缓冲表（关签 dirty 判定）。 */
-  online: Pick<OnlineStore, "sessions" | "activeWorkspaceId" | "error" | "activateWorkspace" | "selectNode"> & Partial<Pick<OnlineStore, "activeBaseUrl" | "profiles">>;
+  online: Pick<OnlineStore, "sessions" | "activeWorkspaceId" | "error" | "activateWorkspace" | "selectNode"> & Partial<Pick<OnlineStore, "activeBaseUrl" | "profiles" | "sessionFor" | "activationIssue" | "lockedOwners" | "prepareWorkspace" | "loggedIn" | "sessionLocked" | "user">>;
   /**
    * 本地编辑器会话表（任务 5 关签 dirty 判定聚合源之一，审查重要 1 改元数据驱动）：按槽
    * 元数据 projectId 过滤后任一脏槽即需确认。App 组合根注入；未注入（store 单测省略）
@@ -226,6 +227,8 @@ export function createTabsStore(deps: TabsStoreDeps) {
     if (ref.baseUrl && (ref.baseUrl !== activeBaseUrl || (session && ref.baseUrl !== sessionBaseUrl))) {
       return "online-tab-server-mismatch";
     }
+    if (ref.ownerId && session && session.ownerId !== ref.ownerId) return "online-owner-mismatch";
+    if (ref.ownerId && (deps.online.sessionLocked || deps.online.loggedIn === false)) return "online-not-signed-in";
     if (!ref.baseUrl && (deps.online.profiles?.length ?? 0) > 1) return "online-tab-server-unknown";
     if (sessionBaseUrl && sessionBaseUrl !== activeBaseUrl) return "online-tab-server-mismatch";
     return session ? null : "online-workspace-session-missing";
@@ -277,7 +280,7 @@ export function createTabsStore(deps: TabsStoreDeps) {
 
       /** 显示主页并使在途项目激活失效；保留签、工作区、编辑器与请求草稿。 */
       activateHome(): void {
-        if (this.activeTab && hasOnlineProjectId(this.activeTab) && deps.confirmTestingDraft?.() === false) return;
+        if (this.activeTab && hasOnlineProjectId(this.activeTab) && !deps.online.sessionLocked && deps.confirmTestingDraft?.() === false) return;
         homeNavigation += 1;
         this.activationEpoch += 1;
         this.restoring = false;
@@ -317,6 +320,14 @@ export function createTabsStore(deps: TabsStoreDeps) {
       async ensureWorkspaceContext(tab: ProjectTab, isCurrent: () => boolean = () => true): Promise<boolean> {
         const ref = tab.workspaceRef;
         if (ref.kind === "online") {
+          if (hasOnlineProjectId(tab) && ref.baseUrl && ref.ownerId && deps.online.prepareWorkspace && onlineWorkspaceError(ref)) {
+            const ready = await deps.online.prepareWorkspace(ref,tab.projectId,isCurrent,!this.restoring);
+            if (!isCurrent()) return false;
+            if (!ready) {
+              this.markOffline(tab.tabId, deps.online.activationIssue ?? deps.online.error ?? "online-workspace-session-missing");
+              return false;
+            }
+          }
           const error = onlineWorkspaceError(ref);
           if (error) {
             this.markOffline(tab.tabId, error);
@@ -390,7 +401,9 @@ export function createTabsStore(deps: TabsStoreDeps) {
         } else {
           if (!("id" in project)) throw new Error("在线项目签必须提供在线 project id");
           const baseUrl = normalizeOnlineBaseUrl(ref.baseUrl ?? deps.online.sessions[ref.workspaceId]?.baseUrl);
-          identity = { workspaceRef: { ...ref, ...(baseUrl ? { baseUrl } : {}) }, projectId: project.id, projectName: project.name };
+          const live = deps.online.sessions[ref.workspaceId];
+          const ownerId = ref.ownerId ?? (baseUrl && baseUrl === normalizeOnlineBaseUrl(live?.baseUrl) ? live?.ownerId : undefined);
+          identity = { workspaceRef: { ...ref, ...(baseUrl ? { baseUrl } : {}), ...(ownerId ? {ownerId} : {}) }, projectId: project.id, projectName: project.name };
         }
         const existing = this.tabs.find((t) => sameTabIdentity(t, identity));
         if (existing) {
@@ -399,7 +412,8 @@ export function createTabsStore(deps: TabsStoreDeps) {
         }
         if (hasOnlineProjectId(identity) && identity.workspaceRef.baseUrl && !onlineWorkspaceError(identity.workspaceRef)) {
           const legacy = this.tabs.find((tab): tab is OnlineProjectTab => hasOnlineProjectId(tab)
-            && !tab.workspaceRef.baseUrl && tab.workspaceRef.workspaceId === identity.workspaceRef.workspaceId && tab.projectId === identity.projectId);
+            && !tab.workspaceRef.ownerId && (!tab.workspaceRef.baseUrl || tab.workspaceRef.baseUrl===identity.workspaceRef.baseUrl)
+            && tab.workspaceRef.workspaceId === identity.workspaceRef.workspaceId && tab.projectId === identity.projectId);
           if (legacy) {
             legacy.workspaceRef = identity.workspaceRef;
             legacy.projectName = identity.projectName;
@@ -438,16 +452,20 @@ export function createTabsStore(deps: TabsStoreDeps) {
         const epoch = ++this.activationEpoch;
         const isCurrent = () => this.activationEpoch === epoch && this.tabs.some((entry) => entry.tabId === tabId);
         if (hasOnlineProjectId(tab)) {
+          if (deps.online.prepareWorkspace && this.isTabOffline(tabId) && (!tab.workspaceRef.ownerId || !tab.workspaceRef.baseUrl)) {
+            this.markOffline(tabId, "online-tab-server-unknown");
+            return;
+          }
           const error = onlineWorkspaceError(tab.workspaceRef);
-          if (error) {
+          if (error && !(deps.online.prepareWorkspace && tab.workspaceRef.baseUrl && tab.workspaceRef.ownerId)) {
             this.markOffline(tabId, error);
             return;
           }
         }
         if (this.selectedPage.kind === "project" && this.selectedPage.tabId === tabId
-          && !deps.workspace.hasPendingOpen?.()) return;
+          && !deps.workspace.hasPendingOpen?.() && (!hasOnlineProjectId(tab) || !onlineWorkspaceError(tab.workspaceRef))) return;
         const retainedContextReady = this.contextTabId === tabId && (hasOnlineProjectId(tab)
-          ? deps.online.activeWorkspaceId === tab.workspaceRef.workspaceId
+          ? !onlineWorkspaceError(tab.workspaceRef) && deps.online.activeWorkspaceId === tab.workspaceRef.workspaceId
           : deps.workspace.opened && deps.workspace.root === tab.workspaceRef.dir && !deps.workspace.hasPendingOpen?.());
         const leaving = this.contextTabId === tabId ? null : this.contextTab;
         const endTransition = leaving ? deps.beginProjectTransition?.() : undefined;
@@ -477,6 +495,12 @@ export function createTabsStore(deps: TabsStoreDeps) {
             if (hasOnlineProjectId(tab) && !tab.workspaceRef.baseUrl) {
               const baseUrl = normalizeOnlineBaseUrl(deps.online.sessions[tab.workspaceRef.workspaceId]?.baseUrl);
               if (baseUrl) tab.workspaceRef.baseUrl = baseUrl;
+            }
+            if (hasOnlineProjectId(tab)) {
+              const session = deps.online.sessionFor ? deps.online.sessionFor(tab.workspaceRef) : deps.online.sessions[tab.workspaceRef.workspaceId];
+              if (session?.ownerId) tab.workspaceRef.ownerId=session.ownerId;
+              const name=session?.projects.find(row=>row.id===tab.projectId)?.name;
+              if (name) tab.projectName=name;
             }
             this.contextTabId = tabId;
             this.selectedPage = { kind: "project", tabId };
@@ -518,6 +542,15 @@ export function createTabsStore(deps: TabsStoreDeps) {
        *   树 workflows 摘要过滤——别的项目的草稿流不牵连本项目关签）。
        * editor/workflowDesign 依赖未注入时对应草稿源跳过（App 组合根必注入，store 单测可省）。
        */
+      isProtected(tab:ProjectTab):boolean {
+        if (!hasOnlineProjectId(tab) || !deps.online.sessionFor) return false;
+        const ref=tab.workspaceRef;
+        if (!ref.baseUrl || !ref.ownerId || deps.online.lockedOwners?.[ref.baseUrl]===ref.ownerId) return true;
+        if (deps.online.activeBaseUrl===ref.baseUrl && (!deps.online.loggedIn || deps.online.user?.id!==ref.ownerId)) return true;
+        const session=deps.online.sessionFor(ref);
+        return !session || !!session.workspaceUnverified || !!session.recovery?.some(row=>row.previous.id===tab.projectId)
+          || !session.projects.some(project=>project.id===tab.projectId && project.myRole!=="NONE");
+      },
       projectHasDrafts(tabId: string): boolean {
         const tab = this.tabs.find((t) => t.tabId === tabId);
         if (!tab) return false;
@@ -529,8 +562,9 @@ export function createTabsStore(deps: TabsStoreDeps) {
           && (!wf.root || wf.root === tab.workspaceRef.dir)
           && sameProjectLocator(tab.projectLocator, wf.locator)) return true;
         if (hasOnlineProjectId(tab)) {
+          if (deps.online.sessionFor && (!tab.workspaceRef.ownerId || !tab.workspaceRef.baseUrl)) return false;
           if (deps.onlineDirectoryHasDraft?.(tab)) return true;
-          const session = deps.online.sessions[tab.workspaceRef.workspaceId];
+          const session = deps.online.sessionFor ? deps.online.sessionFor(tab.workspaceRef) : deps.online.sessions[tab.workspaceRef.workspaceId];
           if (!session || tab.workspaceRef.baseUrl !== normalizeOnlineBaseUrl(session.baseUrl)) return false;
           const prefix = `${tab.projectId}/`;
           for (const path of Object.keys(session.buffers)) {
@@ -557,7 +591,8 @@ export function createTabsStore(deps: TabsStoreDeps) {
         const approved = affected.map(tab => ({ tab, ids: new Set(requests(tab)) }));
         for (const { tab, ids } of approved) {
           if (requests(tab).some(id => !ids.has(id))) return false;
-          await this.closeTab(tab.tabId);
+          if (ref.kind==="online" && this.isProtected(tab)) await this.closeTab(tab.tabId,ref);
+          else await this.closeTab(tab.tabId);
           if (this.tabs.some(item => item.tabId === tab.tabId)) return false;
         }
         if (this.tabs.some(tab => sameWorkspaceRef(tab.workspaceRef, ref))) return false;
@@ -574,9 +609,18 @@ export function createTabsStore(deps: TabsStoreDeps) {
        * 会话（deps.evictProjectSessions，任务 4 落地）→ 签出表；关的是活跃签 → 活跃切
        * 相邻签（右邻优先、尾签回左邻，相邻激活失败保持 null），无签则 null（回主页）。
        */
-      async closeTab(tabId: string): Promise<void> {
+      async closeTab(tabId: string, confirmedExit?:OnlineWorkspaceRef): Promise<void> {
         const index = this.tabs.findIndex((t) => t.tabId === tabId);
         if (index < 0 || closingTabs.has(tabId) || this.projectSaving(tabId)) return;
+        const candidate = this.tabs[index]!;
+        if (this.isProtected(candidate) && this.projectHasDrafts(tabId)) {
+          // Individual close never discards a locked draft. An explicit exit
+          // confirmation is scoped to one owner's exact server and workspace.
+          if (!confirmedExit?.baseUrl || !confirmedExit.ownerId || !sameWorkspaceRef(candidate.workspaceRef, confirmedExit)
+            || deps.online.activeBaseUrl!==confirmedExit.baseUrl
+            || (deps.online.user && deps.online.user.id!==confirmedExit.ownerId)
+            || (deps.online.lockedOwners?.[confirmedExit.baseUrl] && deps.online.lockedOwners[confirmedExit.baseUrl]!==confirmedExit.ownerId)) return;
+        }
         closingTabs.add(tabId);
         const tab = this.tabs[index]!;
         try {
@@ -692,6 +736,17 @@ export function createTabsStore(deps: TabsStoreDeps) {
               retained.push(tab);
               continue;
             }
+            if (hasOnlineProjectId(tab) && deps.online.prepareWorkspace) {
+              if (!tab.workspaceRef.ownerId || !tab.workspaceRef.baseUrl) {
+                this.markOffline(tab.tabId,"online-tab-server-unknown");
+                retained.push(tab);
+                continue;
+              }
+              if (tab.tabId !== activeId) {
+                retained.push(tab);
+                continue;
+              }
+            }
             await this.ensureWorkspaceContext(tab, isCurrent);
             if (!isCurrent()) return;
             if (hasOnlineProjectId(tab) && !tab.workspaceRef.baseUrl && !this.isTabOffline(tab.tabId)) {
@@ -726,7 +781,7 @@ export interface EvictProjectSessionsDeps {
   /** 本地编辑器 store：按槽元数据 projectId 驱逐该项目的编辑会话槽（任务 5 审查重要 1）。 */
   editor: Pick<ReturnType<typeof useEditorStore>, "evictProject">;
   /** 在线 store：按 `<projectId>/` 前缀驱逐驻留工作区缓冲槽。 */
-  online: Pick<OnlineStore, "evictProjectBuffers"> & Partial<Pick<OnlineStore, "sessions">>;
+  online: Pick<OnlineStore, "evictProjectBuffers"> & Partial<Pick<OnlineStore, "sessions" | "sessionFor">>;
   /** 本地工作流草稿：只卸载其 root 与项目均归属于被关闭签的会话。 */
   workflowDesign?: Pick<ReturnType<typeof useWorkflowDesignStore>, "root" | "locator" | "unload">;
   /** Request tab lifecycle is closed before the owning project sessions are evicted. */
@@ -762,9 +817,11 @@ export function createEvictProjectSessions(
     try {
       if (hasOnlineProjectId(tab)) {
         const baseUrl = tab.workspaceRef.baseUrl;
-        const session = deps.online.sessions?.[tab.workspaceRef.workspaceId];
+        if (deps.online.sessionFor && (!baseUrl || !tab.workspaceRef.ownerId)) return;
+        const session = deps.online.sessionFor ? deps.online.sessionFor(tab.workspaceRef) : deps.online.sessions?.[tab.workspaceRef.workspaceId];
         if (baseUrl !== normalizeOnlineBaseUrl(session?.baseUrl)) return;
-        deps.online.evictProjectBuffers(tab.workspaceRef.workspaceId, tab.projectId);
+        if (deps.online.sessionFor) deps.online.evictProjectBuffers(tab.workspaceRef.workspaceId,tab.projectId,tab.workspaceRef);
+        else deps.online.evictProjectBuffers(tab.workspaceRef.workspaceId, tab.projectId);
         return;
       }
       if (!hasProjectLocator(tab)) return;

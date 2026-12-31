@@ -17,6 +17,7 @@ import type { ProjectTab, TabsStore } from "../stores/tabs.js";
  * ConfirmDialog「未保存的修改将丢弃」，确认后才 closeTab；无草稿直关。
  */
 const props = defineProps<{ tabs: TabsStore }>();
+const projectMenu = inject<(tab: ProjectTab, event: MouseEvent | KeyboardEvent) => void>("localProjectMenu");
 const { t } = useI18n();
 
 // —— 溢出检测与滚动箭头（jsdom/无布局环境 scrollWidth=clientWidth=0 → 恒不溢出）——
@@ -112,13 +113,18 @@ function onTabKeydown(event: KeyboardEvent) {
   target.click();
 }
 
+function label(tab: ProjectTab):string {
+  return props.tabs.isProtected(tab) ? t("tabs.protected") : tab.projectName;
+}
 function projectTabTitle(tab: ProjectTab): string {
+  if (props.tabs.isProtected(tab) && tab.workspaceRef.kind==="online") return [label(tab),tab.workspaceRef.baseUrl].filter(Boolean).join(" · ");
   const context = "projectLocator" in tab ? `${tab.workspaceRef.dir} · ${tab.projectLocator.groupId}`
     : [tab.workspaceRef.name, tab.workspaceRef.baseUrl].filter(Boolean).join(" · ");
   return [tab.projectName, context, ...projectTabStatuses(tab)].join(" · ");
 }
 
 function projectTabStatuses(tab: ProjectTab): string[] {
+  if (props.tabs.isProtected(tab)) return [];
   return [
     ...(props.tabs.isTabOffline(tab.tabId) ? [t("tabs.offline")] : []),
     ...(props.tabs.projectHasDrafts(tab.tabId) ? [t("tabs.draft")] : []),
@@ -138,6 +144,11 @@ const closeOrigin = ref<HTMLElement | null>(null);
 
 function requestClose(tabId: string) {
   closeOrigin.value = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const target = props.tabs.tabs.find(row=>row.tabId===tabId);
+  if (target && props.tabs.isProtected(target) && props.tabs.projectHasDrafts(tabId)) {
+    void props.tabs.activateTab(tabId);
+    return;
+  }
   if (props.tabs.projectHasDrafts(tabId)) {
     if (reviewProject(tabId)) return;
     pendingCloseTabId.value = tabId;
@@ -211,23 +222,25 @@ function onCloseCancel() {
           :data-active="tabs.selectedPage.kind === 'project' && tab.tabId === tabs.selectedPage.tabId ? 'true' : 'false'"
           :data-offline="tabs.isTabOffline(tab.tabId) ? 'true' : 'false'"
           :aria-selected="tabs.selectedPage.kind === 'project' && tab.tabId === tabs.selectedPage.tabId ? 'true' : 'false'"
-          :aria-label="[tab.projectName, ...projectTabStatuses(tab)].join(' · ')"
+          :aria-label="[label(tab), ...projectTabStatuses(tab)].join(' · ')"
           :tabindex="tabs.selectedPage.kind === 'project' && tab.tabId === tabs.selectedPage.tabId ? 0 : -1"
           :data-testid="`project-tab-${index}`"
           :title="projectTabTitle(tab)"
+          @contextmenu="projectMenu?.(tab, $event)"
+          @keydown.shift.f10="projectMenu?.(tab, $event)"
           @click="onActivate(tab.tabId)"
           @keydown="onTabKeydown"
         >
-          <span class="tab-name">{{ tab.projectName }}</span>
+          <span class="tab-name">{{ label(tab) }}</span>
           <WarningOutlined v-if="tabs.isTabOffline(tab.tabId)" class="tab-offline" />
-          <EditOutlined v-if="tabs.projectHasDrafts(tab.tabId)" />
+          <EditOutlined v-if="!tabs.isProtected(tab) && tabs.projectHasDrafts(tab.tabId)" />
         </button>
         <button
           type="button"
           class="tab-close"
           :disabled="tabs.projectSaving(tab.tabId)"
           :title="tabs.projectSaving(tab.tabId) ? t('localStressDraft.saving') : undefined"
-          :aria-label="`${t('common.close')} ${tab.projectName}`"
+          :aria-label="`${t('common.close')} ${label(tab)}`"
           :data-testid="`tab-close-${index}`"
           @click="requestClose(tab.tabId)"
         >

@@ -54,14 +54,15 @@ function save() {
     hydrate(); saved.value = true;
   } catch (error) { failure.value = error instanceof Error ? error.message : String(error); }
 }
+defineExpose({ dirty, discard: hydrate, commit: () => { save(); return saved.value; } });
 </script>
 
 <template>
   <section class="execution-cache-settings" data-testid="execution-cache-settings" aria-labelledby="execution-cache-title">
     <header class="cache-head">
       <h3 id="execution-cache-title">{{ t('executionCacheSettings.title') }}</h3>
-      <div class="cache-lead" data-testid="cache-effective">{{t("quality.device")}} ·
-        <span v-for="field in fields" :key="field.key"> {{execution.cachePreferences[field.key]}} {{t("executionCacheSettings."+field.unit)}} </span>
+      <div class="cache-lead" data-testid="cache-effective">{{t("quality.device")}}
+        <span v-for="field in fields" :key="field.key"> · {{execution.cachePreferences[field.key]}} {{t("executionCacheSettings."+field.unit)}}</span>
       </div>
       <p class="cache-lead">{{ t('executionCacheSettings.localOnly') }}</p>
     </header>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { mount, enableAutoUnmount } from '@vue/test-utils';
-import { reactive } from 'vue';
+import { createOnlineStore } from '../../src/renderer/src/stores/online.js';
+import { createMemoryApi } from '../../src/renderer/src/api/memory.js';
 import { createI18nInstance } from '../../src/renderer/src/i18n/index.js';
 import CommandPalette from '../../src/renderer/src/components/CommandPalette.vue';
 import ConnectionPanel from '../../src/renderer/src/components/ConnectionPanel.vue';
@@ -25,22 +26,39 @@ it('composition Enter commits Chinese text without executing a palette command',
 });
 
 it('connection badge does not report a broken connection for a request validation error', async () => {
-  const online = reactive({
-    profiles: [{ baseUrl: 'https://synthetic.example.test', name: '合成连接' }],
-    activeBaseUrl: 'https://synthetic.example.test', execution: { connection: "connected" }, restoring: false, loggedIn: true,
-    user: { displayName: '合成用户' }, error: 'design-invalid-json',
-  });
-  const wrapper = mount(ConnectionPanel, { props: { online: online as never }, global: { plugins: plugins() } });
+  const online=createOnlineStore({api:createMemoryApi(),storage:sessionStorage});
+  const baseUrl='https://synthetic.example.test';
+  online.profiles=[{baseUrl,name:'合成连接'}];
+  online.activeBaseUrl=baseUrl;
+  online.loggedIn=true;
+  online.user={id:'7',username:'tester',displayName:'合成用户'};
+  online.execution.connection='connected';
+  online.error='design-invalid-json';
+  const wrapper = mount(ConnectionPanel, { props: { online }, global: { plugins: plugins() } });
   expect(wrapper.get('[data-testid="connection-logged-in"]').text()).toContain('合成用户');
   const badge = wrapper.get('.conn-status');
-  expect(badge.classes()).toContain('is-connected');
-  online.execution.connection = 'disconnected';
+  expect(badge.attributes('data-state')).toBe('connected');
+  expect(badge.text()).toBe('已连接');
+  online.execution.connection='disconnected';
   await wrapper.vm.$nextTick();
-  expect(badge.classes()).toContain('is-error');
-  online.loggedIn = false;
+  expect(badge.attributes('data-state')).toBe('unavailable');
+  expect(badge.text()).toBe('网络异常');
+  online.clearLoginState();
   await wrapper.vm.$nextTick();
-  expect(badge.classes()).toContain('is-disconnected');
-  online.restoring = true;
+  expect(badge.attributes('data-state')).toBe('signedOut');
+  expect(badge.text()).toBe('未登录');
+  expect(wrapper.find('[data-testid="connection-logged-in"]').exists()).toBe(false);
+  online.resumeRetry=true;
   await wrapper.vm.$nextTick();
-  expect(badge.classes()).toContain('is-connecting');
+  expect(badge.attributes('data-state')).toBe('unavailable');
+  online.resumeRetry=false;
+  online.restoring=true;
+  await wrapper.vm.$nextTick();
+  expect(badge.attributes('data-state')).toBe('checking');
+  expect(badge.text()).toBe('正在恢复');
+  online.restoring=false;
+  online.lockedOwners[baseUrl]='7';
+  await wrapper.vm.$nextTick();
+  expect(badge.attributes('data-state')).toBe('reconnect');
+  expect(badge.text()).toBe('需重新登录');
 });

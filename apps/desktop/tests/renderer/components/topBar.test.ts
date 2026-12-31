@@ -21,7 +21,6 @@ import type { EditorSession } from "../../../src/renderer/src/stores/editor.js";
 import { defineComponent, h } from "vue";
 import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
 import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
-import AiConfigDialog from "../../../src/renderer/src/components/AiConfigDialog.vue";
 import { createSafeAiSettingsFixture } from "../fixtures/aiSettings.js";
 
 beforeAll(() => {
@@ -121,7 +120,7 @@ function makeFixture() {
     // —— TopBar 模板面 ——
     activeWorkspace: { id: "ws-1", name: "在线一", myRole: "OWNER" as const },
     loggedIn: true,
-    user: { displayName: "示例用户" },
+    user: { id: "1", username: "tester", displayName: "示例用户" },
     activeName: "团队服务器",
     dialogOpen: false,
     migrateDialogOpen: false,
@@ -181,6 +180,27 @@ async function seedTabs(fixture: ReturnType<typeof makeFixture>) {
 }
 
 describe("TopBar network settings scope", () => {
+  it("retains cache edits across sections and requires a decision before dismissal", async () => {
+    const fixture = makeFixture();
+    const cachePreferences = { maxInactiveContexts: 20, inactiveTtlMinutes: 30, maxInactivePayloadMiB: 64 };
+    Object.assign(fixture.online, { execution: {cachePreferences,
+      cacheUsage:{currentContexts:0,protectedContexts:0,inactiveContexts:0,inactivePayloadBytes:0,overLimit:false},
+      setCachePreferences:vi.fn(),cachePreferenceDiagnostic:null} });
+    const wrapper = await mountTopBar(fixture);
+    const click = async (key:string) => { await expectBody(key).trigger("click"); await flushPromises(); };
+    await wrapper.get('[data-testid=settings-toggle]').trigger("click"); await flushPromises();
+    await click("settings-cache");
+    await expectBody("execution-cache-max-contexts").setValue("302");
+    await click("settings-general");
+    expect(expectBody("settings-cache").attributes("data-dirty")).toBe("true");
+    await click("settings-close"); await click("settings-keep");
+    await click("settings-close"); await click("settings-save");
+    expect((expectBody("execution-cache-max-contexts").element as HTMLInputElement).value).toBe("302");
+    expect(expectBody("settings-cache").attributes("aria-pressed")).toBe("true");
+    await click("settings-close"); await click("settings-discard");
+    expect(bodyFind("application-settings")).toBeNull();
+    expect(cachePreferences.maxInactiveContexts).toBe(20);
+  });
   it("opens execution cache settings from Home while signed out and shows the local cache limits", async () => {
     const fixture = makeFixture();
     Object.assign(fixture.online, { loggedIn: false, activeWorkspace: null, execution: {
@@ -191,9 +211,10 @@ describe("TopBar network settings scope", () => {
     fixture.workspace.opened = false; await fixture.tabs.activateHome();
     const wrapper = await mountTopBar(fixture);
     await wrapper.get('[data-testid="settings-toggle"]').trigger("click"); await flushPromises();
-    const drawer = new DOMWrapper(document.body).find('.ant-drawer-body');
+    const drawer = new DOMWrapper(document.body).find('[data-testid=application-settings]');
     expect(drawer.exists()).toBe(true);
     expect(drawer.text()).toContain("在线执行缓存");
+    await expectBody("settings-cache").trigger("click");
     const settings = expectBody("execution-cache-settings");
     expect(settings.text()).toContain("非活动上下文上限");
     expect(settings.text()).toContain("空闲保留期");
@@ -226,6 +247,10 @@ describe("TopBar network settings scope", () => {
     const wrapper = await mountTopBar(fixture);
     expect(wrapper.get('[data-testid="workspace-name"]').attributes("title")).toBe("本地工作区");
     await wrapper.find('[data-testid="settings-toggle"]').trigger("click");
+    await flushPromises();
+    expect(bodyFind("settings-network")).toBeNull();
+    expect(bodyFind("network-settings")).toBeNull();
+    expect((wrapper.vm as unknown as {openNetwork:()=>boolean}).openNetwork()).toBe(true);
     await flushPromises();
     expect(bodyFind("network-settings")).not.toBeNull();
 
@@ -267,16 +292,16 @@ describe("F7e T10 application AI settings", () => {
         workspace: fixture.workspace as unknown as ReturnType<typeof useWorkspaceStore>,
           api, online: fixture.topbarOnline, plugins, tabs: fixture.tabs, reportError: vi.fn(), ai,
       }),
-      h(AiConfigDialog, { ai }),
+
     ] });
     const wrapper = mount(harness, { global: { plugins: [i18n] } });
     await flushPromises();
     expect(ai.configDialogOpen).toBe(false);
     await wrapper.get('[data-testid="settings-toggle"]').trigger("click");
     await flushPromises();
-    const drawer = new DOMWrapper(document.body).find(".ant-drawer-body");
-    expect(drawer.exists(), "application settings drawer must be mounted before checking its actions").toBe(true);
-    expect(drawer.text()).toContain("AI 与模型");
+    const drawer = new DOMWrapper(document.body).find("[data-testid=application-settings]");
+    expect(drawer.exists(), "application settings panel must be mounted before checking its actions").toBe(true);
+    expect(drawer.findAll(".settings-tabs button").map(el => el.text())).toEqual(["通用","AI 与模型","在线执行缓存","插件"]);
     const entry = drawer.findAll("button").find((button) => button.text().includes("AI 与模型"));
     expect(entry, "settings must offer a visible AI management action").toBeDefined();
     await entry!.trigger("click");
@@ -284,7 +309,10 @@ describe("F7e T10 application AI settings", () => {
     expect(ai.configDialogOpen).toBe(true);
     expect(document.body.querySelectorAll('[data-testid="ai-config-body"]')).toHaveLength(1);
     expect(expectBody("ai-config-body").text()).toContain("个人主连接");
-    await expectBody("ai-config-close").trigger("click");
+    expect(expectBody("application-settings").find("[data-testid=ai-config-body]").exists()).toBe(true);
+    await expectBody("settings-general").trigger("click");
+    expect(ai.configDialogOpen).toBe(true);
+    await expectBody("settings-close").trigger("click");
     await flushPromises();
     expect(ai.configDialogOpen).toBe(false);
     expect(bodyFind("ai-config-body")).toBeNull();

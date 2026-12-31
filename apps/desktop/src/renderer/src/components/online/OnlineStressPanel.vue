@@ -208,7 +208,29 @@ const stopTarget = computed(() => {
   return job ? { kind: 'agent' as const, job } : null;
 });
 const canStop = computed(() => !!stopTarget.value);
-async function action(operation: () => Promise<unknown> | void) { const context = contextVersion, selection = selectionVersion; try { await operation(); } catch (cause) { if (context === contextVersion && selection === selectionVersion) error.value = cause instanceof Error ? cause.message : String(cause); } }
+// An authentication failure describes a missing receipt, not the verdict.
+// Clear it only when that same run has an authoritative result.
+const interrupted = ref<{id:string; message:string}>();
+watch([receipt,error,interrupted,()=>receipt.value?.result,()=>receipt.value?.job,()=>receipt.value?.localReport],()=>{
+  const pending = interrupted.value, current = receipt.value;
+  if (!pending || pending.message!==error.value || !current || current.runId!==pending.id || current.error) return;
+  if (current.result || current.job || (current.localReport && current.localReport.executionFact!=="uncertain")) {
+    error.value="";
+    interrupted.value=undefined;
+  }
+});
+async function action(operation: () => Promise<unknown> | void) {
+  const context = contextVersion, selection = selectionVersion;
+  const previous=receipt.value?.runId;
+  try { await operation(); }
+  catch (cause) {
+    if (context!==contextVersion || selection!==selectionVersion) return;
+    error.value=cause instanceof Error ? cause.message : String(cause);
+    const id=receipt.value?.runId;
+    interrupted.value=operation===run && id && previous!==id && /\bonline-(session-changed|not-signed-in)\b/.test(error.value)
+      ? {id,message:error.value}:undefined;
+  }
+}
 async function save(mode: 'save' | 'copy' | 'run' = 'save') {
   if (!saveReady.value || !plan.value || (mode !== 'copy' && conflict.value)) return;
   const duplicate = mode === 'copy';

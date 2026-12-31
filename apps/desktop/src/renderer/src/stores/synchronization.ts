@@ -3,6 +3,8 @@ import { SyncCandidateViewSchema, SyncFixedDetailSchema, SyncDecisionsSchema, Sy
 import { SyncCheckAcceptedSchema, SyncCheckStatusSchema, SyncCheckLookupSchema, SchedulePreviewSchema, syncErrorCodeValues, type SyncCheckStatus, type SyncCheckLookup } from '@apitern/execution/contract';
 import { ProjectCollaborationAccessSchema } from '@apitern/execution/client/collaboration';
 import { IpcChannel } from '../../../shared/channels.js';
+import type { ProjectLocator } from '../../../shared/locations.js';
+import { projectSessionKey as localKey } from './localIdentity.js';
 import { SyncBindingImpactSchema, type BindingAction, type SyncBindingImpact, SyncRollbackPreviewSchema, SyncIntentOutcomeSchema, type SyncRollbackPreview, SyncHostSettingsSchema, SyncScheduleViewSchema, SyncPolicyViewSchema, SyncMaterialStatusSchema, type SynchronizationInput, type SynchronizationPort, type SyncScope, type SyncHostSettings, type SyncScheduleView, type SyncPolicyView, type SyncMaterialStatus } from '../../../shared/synchronization.js';
 import type { z } from 'zod';
 const key = (scope: SyncScope | null) => JSON.stringify(scope);
@@ -20,6 +22,12 @@ export type SyncSourceDraft = {
   revision: string; alias: string; kind: SyncSource['kind']; moduleId: string; url: string; repositoryUrl: string; ref: string; filePath: string;
   authRef: string; networkProfileRef: string; privateKeyRef: string; knownHostsRef: string; passphraseRef: string;
 };
+type LocalScope = Extract<SyncScope, { kind: 'local' }>;
+const newDrafts = () => shallowReactive(new Map<string, SyncSourceDraft>());
+const newLocalProject = () => shallowReactive({
+  drafts: newDrafts(), checks: shallowReactive(new Map<string, string>()), writes: 0,
+});
+const projectWrites = new Set<SynchronizationInput['operation']>(['saveSource', 'changeBinding', 'apply', 'rollback', 'saveSettings']);
 type PreviewOwner = {
   token: number; preview: number; sourceId: string; candidateId: string | null;
   inspection?: { kind: SyncReceipt['kind']; inspected: string; version: string; projectId: string };
@@ -34,6 +42,33 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
   let ruleGeneration = 0;
   let previewCheck: string | null | undefined;
   const intents = new Map<string, Intent>();
+  // The active preview can disappear before a local request settles. Track the
+  // owner's outstanding work independently, and never cache an online editor.
+  const localProjects = shallowReactive(new Map<string, ReturnType<typeof newLocalProject>>());
+  function localProject({ root, locator }: LocalScope) {
+    const id = localKey(root, locator);
+    let project = localProjects.get(id);
+    if (!project) {
+      project = newLocalProject();
+      localProjects.set(id, project);
+    }
+    return project;
+  }
+  function activeLocal(id: string): boolean {
+    return store.scope?.kind === 'local' && localKey(store.scope.root, store.scope.locator) === id;
+  }
+  function releaseIdle(id: string) {
+    const project = localProjects.get(id);
+    if (project && !project.drafts.size && !project.checks.size && !project.writes && !activeLocal(id)) localProjects.delete(id);
+  }
+  function beginLocalWrite(scope: LocalScope) {
+    const project = localProject(scope);
+    project.writes++;
+    return () => {
+      project.writes--;
+      releaseIdle(localKey(scope.root, scope.locator));
+    };
+  }
   const persistenceKey = 'apicc.sync.pending-intents.v1';
   try {
     const pending = JSON.parse(storage?.getItem(persistenceKey) ?? '[]');
@@ -52,8 +87,11 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
   const previewCurrent = (token: number, preview: number, scope: SyncScope, sourceId: string) => current(token, scope) && preview === previewGeneration && sourceId === store.sourceId;
   const ownsPreview = (intent: Intent) => !!intent.owner && previewCurrent(intent.owner.token, intent.owner.preview, intent.scope, intent.owner.sourceId) && (store.candidate?.candidate.id ?? null) === intent.owner.candidateId;
   const request = async (input: SynchronizationInput) => {
-    await activation;
-    try { return await api.synchronization(copy({ ...input, locale: store.locale })); }
+    const finish = input.scope.kind === 'local' && projectWrites.has(input.operation) ? beginLocalWrite(input.scope) : undefined;
+    try {
+      await activation;
+      return await api.synchronization(copy({ ...input, locale: store.locale }));
+    }
     catch (error) {
       if (inspectionOperations.has(input.operation) && error instanceof Error && error.message.startsWith(synchronizationErrorPrefix)) {
         const wrapped = error.message.slice(synchronizationErrorPrefix.length);
@@ -62,10 +100,9 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
         if (code && (detailErrorCodes.has(code) || (input.operation === 'check' && code === 'SYNC_CANDIDATE_STALE'))) throw new Error(code);
       }
       throw error;
-    }
+    } finally { finish?.(); }
   };
   const savedChoices = new Map<string, { view: SyncCandidateView; entries: SyncDecisions['entries'] }>();
-  const sourceDrafts = shallowReactive(new Map<string, SyncSourceDraft>());
   const ruleDrafts = new Map<string, { generation: string; until?: string; rule: SyncSource['schedule']['rule'] }>();
   function rememberChoices() {
     if (!store.candidate || store.candidate.candidate.sourceId !== store.sourceId) return;
@@ -96,7 +133,6 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
   const clearPreview = () => {
     rememberChoices();
     store.confirmationEpoch++;
-    store.localCheckId = '';
     store.localCheckOutcome = '';
     previewGeneration++; detailGeneration++; previewCheck = undefined; stop(); store.candidate = null; store.replacementCandidateId = ''; store.decisions = []; store.keepConfirmed = false; store.error = ''; store.busy = false; store.checkStatus = null; store.lookup = null; store.schedule = null; store.preview = null; store.scheduleError = ''; store.scheduleBusy = false; store.fixedDetails = {}; store.detailErrors = {}; store.detailChangeId = '';
   };
@@ -190,7 +226,33 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     await publish(intent);
   }
   const store = shallowReactive({
-    archivedSources: [] as SyncSource[], bindingBusy: false, sourceDrafts, ruleDrafts, confirmationEpoch: 0, sessionEpoch: 0,
+    archivedSources: [] as SyncSource[], bindingBusy: false, sourceDrafts: newDrafts(), ruleDrafts, confirmationEpoch: 0, sessionEpoch: 0,
+    localDraftReveal: null as { id: string } | null,
+    beginLocalWrite,
+    localProjectState(root: string, locator: ProjectLocator) {
+      const project = localProjects.get(localKey(root, locator));
+      return { dirty: !!project?.drafts.size, running: !!project?.checks.size, saving: !!project?.writes };
+    },
+    discardLocalProjectDrafts(root: string, locator: ProjectLocator, draftId?: string): boolean {
+      const id = localKey(root, locator), project = localProjects.get(id);
+      if (!project) return draftId === undefined;
+      if (project.checks.size || project.writes) return false;
+      if (draftId === undefined) project.drafts.clear();
+      else if (!project.drafts.delete(draftId)) return false;
+      if (activeLocal(id) && (draftId === undefined || store.localDraftReveal?.id === draftId)) {
+        store.localDraftReveal = null;
+      }
+      releaseIdle(id);
+      return true;
+    },
+    revealLocalDraft(root: string, locator: ProjectLocator, draftId?: string): boolean {
+      if (!activeLocal(localKey(root, locator))) return false;
+      const id = draftId ?? store.sourceDrafts.keys().next().value;
+      if (!id || !store.sourceDrafts.has(id)) return false;
+      if (id !== 'new') store.selectSource(id);
+      store.localDraftReveal = { id };
+      return true;
+    },
     invalidateSessionConfirmations() {
       if (store.scope?.kind !== 'online') return;
       // Retain decisions only as candidates for comparison with the server's latest success.
@@ -231,11 +293,19 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       return '';
     },
     activate(scope: SyncScope | null) {
-      if (key(scope) === key(store.scope)) return; const previousScope = store.scope; generation++; acknowledged = undefined; clearPreview(); savedChoices.clear(); sourceDrafts.clear(); ruleDrafts.clear(); store.scope = scope ? copy(scope) : null;
+      if (key(scope) === key(store.scope)) return;
+      const previousScope = store.scope;
+      generation++; acknowledged = undefined; clearPreview(); savedChoices.clear(); ruleDrafts.clear();
+      store.localDraftReveal = null;
+      if (previousScope?.kind === 'online') store.sourceDrafts.clear();
+      store.sourceDrafts = scope?.kind === 'local' ? localProject(scope).drafts : newDrafts();
       store.sources = []; store.archivedSources = []; store.bindingBusy = false; store.history = []; store.materials = []; store.policy = null; store.settings = null; store.capabilities = null; store.sourceId = ''; store.receipt = null; store.refreshError = ''; store.applying = false; store.intentId = ''; store.intentSourceId = ''; store.scheduleBusy = false;
       const intent = intents.get(key(scope)); if (intent) { store.receipt = intent.receipt; store.applying = intent.pending; store.intentId = intent.intentId; store.intentSourceId = intent.sourceId; }
       activation = scope ? api.synchronization({ scope: copy(scope), operation: 'activate' }).catch(error => { if (key(scope) === key(store.scope)) store.error = message(error); throw error; }) : previousScope ? api.synchronization({ scope: copy(previousScope), operation: 'deactivate' }).catch(() => undefined) : Promise.resolve();
       void activation.catch(() => undefined);
+      // The panel watches scope synchronously and starts its reads immediately.
+      store.scope = scope ? copy(scope) : null;
+      if (previousScope?.kind === 'local') releaseIdle(localKey(previousScope.root, previousScope.locator));
     },
     selectSource(id: string) { if (id === store.sourceId) return; acknowledged = undefined; clearPreview(); store.sourceId = id; if (store.visible) void store.loadSource(); },
     setVisible(visible: boolean) { store.visible = visible; if (!visible) { stop(); store.confirmationEpoch++; store.keepConfirmed = false; } else if (store.checkStatus) schedulePoll(); },
@@ -254,7 +324,14 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
     },
     async load() {
       if (!store.scope) return; const scope = copy(store.scope), token = generation; store.busy = true;
-      try { const sources = SyncSourceSchema.array().parse(await request({ scope, operation: 'sources' })); if (!current(token, scope)) return; store.sources = sources; if (!sources.some(s => s.id === store.sourceId)) store.selectSource(sources[0]?.id ?? '');
+      try {
+        const sources = SyncSourceSchema.array().parse(await request({ scope, operation: 'sources' }));
+        if (!current(token, scope)) return;
+        store.sources = sources;
+        if (!sources.some(s => s.id === store.sourceId) && !(scope.kind === 'local' && store.sourceDrafts.has(store.sourceId))) {
+          const checks = scope.kind === 'local' ? localProject(scope).checks : undefined;
+          store.selectSource(sources.find(source => checks?.has(source.id))?.id ?? sources[0]?.id ?? '');
+        }
         if (scope.kind === 'online') { store.capabilities=null; store.materials=[]; }
         const reads = [store.loadHistory(), scope.kind === 'local' && store.loadMaterials(),
           scope.kind === 'local' ? (async () => { const value = SyncHostSettingsSchema.parse(await request({ scope, operation: 'settings' })); if (current(token, scope)) store.settings = value; })() : (async () => {
@@ -339,12 +416,15 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       } catch (error) { if (owns()) store.error = message(error); }
     },
     async check() {
-      if (!store.scope || !store.sourceId) return; const scope = copy(store.scope), sourceId = store.sourceId, token = generation;
+      if (!store.scope || !store.sourceId || store.localCheckId) return;
+      const scope = copy(store.scope), sourceId = store.sourceId, token = generation;
       const schedule = scope.kind === 'online' && store.schedule?.sourceId === sourceId ? store.schedule : null;
       const previous=scope.kind==='online'&&store.candidate ? {candidate:store.candidate,decisions:store.decisions,fixedDetails:store.fixedDetails,
         replacementCandidateId:store.replacementCandidateId,detailChangeId:store.detailChangeId} : undefined;
       clearPreview(); previewCheck = null; store.schedule = schedule; const preview = previewGeneration; store.busy = true;
-      const intentId = crypto.randomUUID(); store.localCheckId = scope.kind === 'local' ? intentId : '';
+      const intentId = crypto.randomUUID();
+      const checks = scope.kind === 'local' ? localProject(scope).checks : undefined;
+      checks?.set(sourceId, intentId);
       try { const result = await request({ scope, operation: 'check', sourceId, expectedSourceRevision: store.selectedSource?.revision ?? '0', expectedAssetVersion: inspectionVersion(), intentId }); if (!previewCurrent(token, preview, scope, sourceId)) return;
         if (scope.kind === 'local') {
           showCandidate(SyncCandidateViewSchema.parse(result));
@@ -359,9 +439,18 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
         }
         if (scope.kind === 'local') store.localCheckOutcome = store.error === 'SYNC_CANCELLED' ? 'cancelled' : 'failed';
       }
-      finally { if (previewCurrent(token, preview, scope, sourceId)) { store.busy = false; store.localCheckId = ''; } }
+      finally {
+        if (scope.kind === 'local' && checks?.get(sourceId) === intentId) {
+          checks.delete(sourceId);
+          releaseIdle(localKey(scope.root, scope.locator));
+        }
+        if (previewCurrent(token, preview, scope, sourceId)) store.busy = false;
+      }
     },
-    localCheckId: '',
+    get localCheckId(): string {
+      const scope = store.scope;
+      return scope?.kind === 'local' ? localProjects.get(localKey(scope.root, scope.locator))?.checks.get(store.sourceId) ?? '' : '';
+    },
     localCheckOutcome: '' as '' | 'succeeded' | 'failed' | 'cancelled',
     async readCheck(checkId = store.checkStatus?.checkId) {
       if (!checkId || store.scope?.kind !== 'online') return; const scope = copy(store.scope), token = generation, preview = previewGeneration, sourceId = store.sourceId;
@@ -461,7 +550,23 @@ export function createSynchronizationStore(api: SynchronizationPort, refresh: ()
       await publish(intent);
     },
     async reconcile() { const intent = intents.get(key(store.scope)); if (intent) await reconcile(intent); },
-    async saveSource(source: SyncSource, expectedRevision: string) { if (!store.scope) return; const scope = copy(store.scope), token = generation, sourceId = store.sourceId; clearPreview(); const preview = previewGeneration; const saved = SyncSourceSchema.parse(await request({ scope, operation: 'saveSource', source, expectedRevision, expectedAssetVersion: inspectionVersion(), intentId: crypto.randomUUID() })); if (current(token, scope)) { sourceDrafts.delete(expectedRevision === '0' ? 'new' : saved.id); store.sources = [...store.sources.filter(s => s.id !== saved.id), saved]; if (previewCurrent(token, preview, scope, sourceId)) { if (sourceId === saved.id) await store.loadSource(); else store.selectSource(saved.id); } } },
+    async saveSource(source: SyncSource, expectedRevision: string) {
+      if (!store.scope) return;
+      const scope = copy(store.scope), token = generation, sourceId = store.sourceId;
+      const drafts = store.sourceDrafts, draftId = expectedRevision === '0' ? 'new' : source.id;
+      const submitted = drafts.get(draftId);
+      clearPreview();
+      const preview = previewGeneration;
+      const saved = SyncSourceSchema.parse(await request({ scope, operation: 'saveSource', source, expectedRevision, expectedAssetVersion: inspectionVersion(), intentId: crypto.randomUUID() }));
+      if (saved.id === source.id && drafts.get(draftId) === submitted) drafts.delete(draftId);
+      if (scope.kind === 'local') releaseIdle(localKey(scope.root, scope.locator));
+      if (!current(token, scope)) return;
+      store.sources = [...store.sources.filter(s => s.id !== saved.id), saved];
+      if (previewCurrent(token, preview, scope, sourceId)) {
+        if (sourceId === saved.id) await store.loadSource();
+        else store.selectSource(saved.id);
+      }
+    },
     async saveSettings(value: Pick<SyncHostSettings, 'maxRedirects' | 'policy'>) { if (store.scope?.kind !== 'local') return; const scope = copy(store.scope), token = generation; const settings = SyncHostSettingsSchema.parse(await request({ scope, operation: 'saveSettings', ...value })); if (current(token, scope)) { store.settings = settings; clearPreview(); } },
     async configureTool(tool: 'git' | 'ssh') { if (store.scope?.kind !== 'local') return; const scope = copy(store.scope), token = generation; const settings = SyncHostSettingsSchema.parse(await request({ scope, operation: 'configureTools', tool })); if (current(token, scope)) store.settings = settings; },
     invalidateSchedulePreview() { ruleGeneration++; store.preview = null; },

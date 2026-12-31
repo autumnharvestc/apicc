@@ -149,7 +149,30 @@ watch([rule, until], () => {
 }, { flush: 'sync' });
 watch(locale, value => { props.store.locale = value === 'en' ? 'en' : 'zh-CN'; }, { immediate: true });
 watch(() => props.store.scope, () => { sourceSaveOwner = null; savingSource.value = false; actionEpoch++; editing.value = ''; savingMaterial.value = false; changedMaterial.value = false; revisionIntent.value = ''; allHistory.value = false; conflictsOnly.value = false; diffSearch.value = ''; historySearch.value = ''; search.value = ''; if (props.store.visible) void props.store.load(); }, { flush: 'sync' });
-watch(() => props.store.sourceId, () => { actionEpoch++; editing.value = ''; changedMaterial.value = false; });
+watch(() => props.store.sourceId, (_, previous) => {
+  // Loading the first saved source must not displace a restored new editor.
+  if (!previous && editing.value === 'new' && props.store.scope?.kind === 'local') return;
+  actionEpoch++; editing.value = ''; changedMaterial.value = false;
+});
+watch([draftId, () => props.store.sourceDrafts.get(draftId.value)], ([id, draft], [previousId, previous]) => {
+  if (id === previousId && previous && !draft && !savingSource.value) editing.value = '';
+});
+watch([() => props.store.localDraftReveal, () => props.store.selectedSource?.id], ([target, selectedId]) => {
+  const store = props.store;
+  if (!target || store.scope?.kind !== 'local') return;
+  if (target.id !== 'new' && target.id !== selectedId) return;
+  store.localDraftReveal = null;
+  if (!store.sourceDrafts.has(target.id)) return;
+  search.value = '';
+  sourceTrigger = null;
+  editing.value = target.id === 'new' ? 'new' : 'edit';
+  void nextTick(() => {
+    const form = scrollArea.value?.querySelector<HTMLElement>('.sync-source-form');
+    const alias = form?.querySelector<HTMLInputElement>('[data-testid="sync-alias"]');
+    if (alias && !alias.matches(':disabled')) alias.focus();
+    else form?.querySelector<HTMLButtonElement>('[data-testid="sync-source-cancel"]')?.focus();
+  });
+}, { immediate: true, flush: 'post' });
 watch(editing, () => { actionEpoch++; });
 onMounted(() => { window.addEventListener('apicc:sync-history', locateRevision); props.store.setVisible(true); if (props.store.scope) void props.store.load(); });
 onBeforeUnmount(() => { window.removeEventListener('apicc:sync-history', locateRevision); actionEpoch++; props.store.setVisible(false); });
@@ -288,7 +311,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <dl class="sync-key-values"><dt>{{ t('sync.sourceId') }}</dt><dd class="sync-mono">{{ store.selectedSource.id }}</dd><dt>{{ t('sync.module') }}</dt><dd>{{ moduleName(store.selectedSource.moduleId) }}</dd></dl>
             <div class="sync-card-actions">
               <button type="button" data-testid="sync-edit-source" :disabled="hiddenSource || savingMaterial || !can('sync.manage') || savingSource" @click="openSourceEditor('edit', $event)">{{ t('sync.editSource') }}</button>
-              <button type="button" class="is-primary" data-testid="sync-check" :disabled="store.selectedSource.paused || store.bindingBusy || hiddenSource || store.applying || store.busy || !can('sync.check') || store.policy?.status === 'invalid'" @click="requestCheck">{{ t('sync.check') }}</button>
+              <button type="button" class="is-primary" data-testid="sync-check" :disabled="store.selectedSource.paused || store.bindingBusy || hiddenSource || store.applying || store.busy || !!store.localCheckId || !can('sync.check') || store.policy?.status === 'invalid'" @click="requestCheck">{{ t('sync.check') }}</button>
               <button v-if="store.localCheckId || store.checkStatus && ['queued','running','waiting','cancelling'].includes(store.checkStatus.state)" type="button" class="is-danger" :disabled="!can('sync.check')" @click="action(() => store.cancel())">{{ t('sync.cancel') }}</button>
             </div>
             <SyncBindingActions v-if="can('sync.manage')" ref="bindings" :store="store" :modules="modules ?? []" :epoch="epoch" :source-label="sourceLabel(store.sourceId)"
@@ -305,7 +328,7 @@ const checkLabel = computed(() => checkState.value ? t('sync.' + checkState.valu
             <p v-if="!can('sync.check')" class="sync-note">{{ t('sync.noAccess') }}</p>
           </div>
         </template>
-        <SyncSourceForm v-if="editing && store.scope" :draft="store.sourceDrafts.get(draftId)" :session-epoch="store.sessionEpoch" @draft="value => store.sourceDrafts.set(draftId, value)" @busy="value => savingMaterial = value" :key="editing + store.sourceId" :saving-source="savingSource" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage') || editing === 'edit' && hiddenSource" :can-read-materials="can('material.read')" :can-manage-materials="can('material.read') && can('credential.manage') && !hiddenSource" @cancel="discardEditor" @save="saveSource" @material-saved="refreshMaterials" />
+        <SyncSourceForm v-if="editing && store.scope" :draft="store.sourceDrafts.get(draftId)" :session-epoch="store.sessionEpoch" @draft="value => store.sourceDrafts.set(draftId, value)" @busy="value => savingMaterial = value" :key="draftId" :saving-source="savingSource" :source="editing === 'new' ? null : store.selectedSource" :modules="modules ?? []" :scope="store.scope" :begin-local-write="store.beginLocalWrite" :materials="store.materials" :api="api" :contract-project-id="contractProjectId" :disabled="!can('sync.manage') || editing === 'edit' && hiddenSource" :can-read-materials="can('material.read')" :can-manage-materials="can('material.read') && can('credential.manage') && !hiddenSource" @cancel="discardEditor" @save="saveSource" @material-saved="refreshMaterials" />
         <section v-if="store.checkStatus" class="sync-check-status">
           <div class="sync-card-head"><h4>{{ t('sync.checkState') }}</h4><span class="sync-pill" :class="checkTone">{{ t('sync.' + store.checkStatus.state) }}</span>
             <div class="sync-card-actions"><button type="button" @click="store.readCheck()">{{ t('sync.refresh') }}</button></div></div>

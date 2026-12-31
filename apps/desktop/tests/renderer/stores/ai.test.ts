@@ -507,7 +507,8 @@ describe("F7e T10 fix1 bound-model validation", () => {
       { purpose: "case-suggestion", modelProfileId: "model-b", budgets: { maxOutputTokens: 32768, totalOutputTokens: 98304 } },
     ] } as const;
     const saved = await ai.writeSettings({ ...input, bindings: [...input.bindings] });
-    expect(received, JSON.stringify(ai.settingsIssue)).toEqual([{ ...input, projectOverrides: [] }]);
+    // An omitted project patch must leave this user's other projects intact.
+    expect(received, JSON.stringify(ai.settingsIssue)).toEqual([input]);
     expect(saved).toBe(true);
     expect(read().bindings).toEqual(input.bindings);
     expect(read().models.map(model => model.budgets.maxOutputTokens)).toEqual([8192, 32768]);
