@@ -653,6 +653,34 @@ test('CI141: read GitHub Actions txt job logs from an extracted archive', t => {
   assert.deepEqual(observed.failures, ['server/src/test/java/com/autumnharvestc/server/execution/StressScenarioAdmissionTest.java']);
 });
 
+test('CI173: replay only failing Node TAP locations, including escaped Windows paths in Actions logs', t => {
+  const dir = sandbox(t);
+  const member = 'scripts/tests/member-links.test.mjs';
+  const other = 'scripts/tests/affected.test.mjs';
+  const lines = [
+    'ok 1 - passed', '  ---', "  location: '/home/repo/scripts/tests/pre-push-ci.test.mjs:4:2'", '  ...',
+    'not ok 2 - Windows member links', '  ---', '  duration_ms: 4691', "  type: 'test'",
+    "  location: 'D:\\\\a\\\\repo\\\\repo\\\\scripts\\\\tests\\\\member-links.test.mjs:19:1'",
+    '  error: |-', "    location: '/home/repo/scripts/tests/pre-push-ci.test.mjs:3:1'",
+    '    not ok 1 - copied output', '      ---', "      location: 'scripts/tests/pre-push-ci.test.mjs:3:1'",
+    '      ...', '    FAIL scripts/tests/release-inventory.test.mjs', '  ...',
+    'not ok 3 - no source', '  ---', '  ...', "  location: 'scripts/tests/pre-push-ci.test.mjs:3:1'",
+    'not ok 4 - planned # TODO', '  ---', "  location: 'scripts/tests/pre-push-ci.test.mjs:3:1'", '  ...',
+    'not ok 5 - no diagnostics', "  location: 'scripts/tests/pre-push-ci.test.mjs:3:1'",
+    'not ok 6 - unrelated', '  ---', '  error: |-', "    location: 'scripts/tests/pre-push-ci.test.mjs:3:1'", '  ...',
+  ];
+  writeFileSync(join(dir, 'windows.txt'), lines.map(line => '2026-12-31T02:35:58.8781292Z ' + line).join('\r\n'));
+  assert.deepEqual(evidence(dir, files).failures, [member]);
+  writeFileSync(join(dir, 'linux.log'), [
+    'not ok 1 - Linux', '  ---', "  location: 'file:///home/ci/work space/" + other + ":20:2'", '  ...',
+    'not ok 2 - copied job', '  ---', "  location: 'scripts/tests/member-links.test.mjs:19:1'", '  ...',
+    'not ok 3 - missing', '  ---', "  location: '/home/repo/scripts/tests/missing.test.mjs:5:1'", '  ...',
+  ].join('\n'));
+  const observed = evidence(dir, files);
+  assert.deepEqual(observed.failures.sort(), [other, member]);
+  assert.deepEqual(observed.unresolved, ['scripts/tests/missing.test.mjs']);
+});
+
 test('CI153: production renderer isolation runs for changes to shared Core and desktop entry points', () => {
   const bundle = desktop + '/tests/renderer/api/bundle-isolation.test.ts';
   const crowd = files.filter(f => f.startsWith(desktop + '/tests/main/') && isTest(f)).slice(0, 42);

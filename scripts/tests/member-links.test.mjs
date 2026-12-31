@@ -21,7 +21,9 @@ test('Windows member links inspect both schemes, refuse conflicts and roll back 
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const bundle=join(root,'windows-x64'), desktop=join(bundle,'desktop');
   mkdirSync(desktop,{recursive:true});
-  const script=join(bundle,'member-links.ps1'), exe=join(desktop,'ApiTern-Desktop.exe');
+  const script=join(bundle,'member-links.ps1');
+  // Exercise drive casing and a relative segment even on volumes without 8.3 aliases.
+  const exe=desktop.replace(/^[A-Z]:/,drive=>drive.toLowerCase())+'\\.\\ApiTern-Desktop.exe';
   // Never run the production adapter, even for -Status. Compile its declarations separately.
   assert.ok(start>0 && end>start);
   const native=source.slice(start,end).match(/Add-Type -TypeDefinition @'\n[\s\S]+?\n'@/);
@@ -104,9 +106,13 @@ foreach ($global:fail in @('apicc\shell','commit')) {
 $global:fail=''
 & $script -Register | Out-Null
 Assert-Condition ($global:links.Count -eq 8)
+# Match PowerShell's drive spelling and 8.3 expansion on the independent fixture only.
+$expectedExe=[IO.Path]::GetFullPath((Convert-Path -LiteralPath $exe))
+$expectedCommand='"'+$expectedExe+'" -- "%1"'
 foreach ($scheme in 'apitern','apicc') {
   Assert-Condition ($global:links[$scheme]['URL Protocol'] -ceq '')
-  Assert-Condition ($global:links["$scheme\shell\open\command"][''] -ceq ('"'+$exe+'" -- "%1"'))
+  $command=$global:links["$scheme\shell\open\command"]['']
+  Assert-Condition ([string]::Equals($command,$expectedCommand,[StringComparison]::Ordinal))
 }
 $global:writes=0
 & $script -Register | Out-Null

@@ -147,6 +147,7 @@ pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportI
 pwsh -NoProfile -File scripts/test-affected.ps1 -Feedback local/ci-logs -ReportId $reportId -LinkSource packages/core/tests/helpers/stressReport.ts
 ```
 
+- Node 脚本测试按 TAP 的 `not ok` 记录和同层诊断字段 `location` 识别 `scripts/tests/*.test.mjs`。支持带时间戳的 Windows 转义路径和 Linux 路径。成功、跳过、TODO 和诊断中的子进程输出不作失败依据。缺少定位行时请核对原日志，不根据标题猜测文件。见 [CI173 复验](archives/releases/0.1.1-alpha/brand/renaming/ci173/evidence.md)。
 - 反馈导入按提交核对。提交前的报告要求当前干净工作区已经是该 CI 提交，且相对原基线的内容摘要一致。PR 合并提交与分支 SHA 不同，不能混用。缺报告时可导入覆盖，但不推断漏选。
 - 允许对照仅因 `-Quick` 上限而 `incomplete` 的报告。候选数量和未执行清单须符合选测上限，所选命令、参数与逐步结果须完整匹配且全部成功。预览、执行中断、检测到文件变化、其他覆盖缺口和阻断均不能用于归因。反馈命令返回 0 只表示证据处理成功，原报告仍不完整，不能推进基线。
 - 从 CI139 修复版起，快速核查也比较执行前后的工作区快照。旧版快速核查缺少结束快照，对照历史报告可核查当时的选择和执行记录，无法追溯证明执行期间文件没有变化。

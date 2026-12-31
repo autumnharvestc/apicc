@@ -20,10 +20,33 @@ export function evidence(path, files) {
     else unresolved.add(name);
   };
   function readLog(text) {
-    let pkg = '';
+    let pkg = '', tap = null;
     const plain = text.replace(/\x1b\[[0-9;]*m/g, '');
     for (const m of plain.matchAll(/git log -1 --format=%H\s*\n(?:\S+Z )?([0-9a-f]{40})\b/g)) heads.add(m[1]);
     for (const line of plain.split(/\r?\n/)) {
+      // Keep embedded process output in Node TAP diagnostics out of all failure parsers.
+      const body = line.replace(/^\S+Z /, '');
+      if (tap && !tap.open && body === tap.indent + '---') {
+        tap.open = true;
+        continue;
+      }
+      if (tap?.open && body.startsWith(tap.indent)) {
+        const field = body.slice(tap.indent.length);
+        if (field === '...') tap = null;
+        else if (tap.failed && field.startsWith('location:')) {
+          const location = field.replace(/\\+/g, '/')
+            .match(/^location:\s*['"]?(?:[^'"]*\/)?(scripts\/tests\/[^/:'"]+\.test\.mjs):\d+:\d+['"]?\s*$/);
+          if (location) addFailure(location[1]);
+          tap.failed = false;
+        }
+        continue;
+      }
+      tap = null;
+      const result = body.match(/^( *)(not )?ok \d+\b/);
+      if (result) {
+        tap = {indent:result[1] + '  ', open:false, failed:!!result[2] && !/ # (?:TODO|SKIP)\b/i.test(body)};
+        continue;
+      }
       const scope = line.match(/:\s+test\s+((?:apps|packages)\/[\w-]+)/);
       if (scope) pkg = scope[1];
       const fail = line.match(/\bFAIL\s+([^\s:]+\.test\.(?:ts|mjs))\b/);
