@@ -266,6 +266,7 @@ describe("F7e T10 readable personal configuration", () => {
 });
 
 async function mountSafeDialog(options: {
+  empty?: boolean;
   backend?: "available" | "unavailable"; locale?: "zh-CN" | "en";
   open?: boolean;
   forSuggestion?: boolean;
@@ -283,6 +284,275 @@ async function mountSafeDialog(options: {
   await flushPromises();
   return { ...fixture, ai };
 }
+
+describe("personal AI setup journey", () => {
+  const input = (id: string) => (expectBody(id).element as HTMLInputElement).value;
+  const click = async (id: string) => { await expectBody(id).trigger("click"); await flushPromises(); };
+  it("starts empty on just the connection form, then saves a usable model with the selected purposes offline", async () => {
+    const { ai, read, networkActions } = await mountSafeDialog({ empty: true });
+    expect(expectBody('connection-name').isVisible()).toBe(true);
+    expect(bodyHas('model-id')).toBe(false);
+    expect(expectBody('budget-maxRequests').isVisible()).toBe(false);
+    await click('ai-preset-deepseek');
+    expect(input('connection-url')).toBe('https://api.deepseek.com');
+    await expectBody('connection-key').setValue('synthetic-only');
+    await click('connection-save');
+    expect(read().connections).toMatchObject([{ name: 'DeepSeek', credentialState: 'available' }]);
+    expect(input('connection-key')).toBe('');
+    expect(JSON.stringify(ai.$state)).not.toContain('synthetic-only');
+    expect(expectBody('model-id').isVisible()).toBe(true);
+    expect(input('model-id')).toBe('deepseek-flash');
+    expect(input('model-protocol')).toBe('openai-chat-completions');
+    await expectBody('model-use-report-analysis').setValue(false);
+    await click('model-save');
+    expect(read().models).toMatchObject([{ connectionId: read().connections[0]!.id, modelId: 'deepseek-flash', structuredOutput: 'json-object', chatCompletionTokenParameter: 'max_tokens', capabilities: { status: 'unconfirmed' } }]);
+    const modelId = read().models[0]!.id;
+    expect(read().bindings.map(b => [b.purpose, b.modelProfileId])).toEqual([['case-suggestion',modelId],['assertion-suggestion',modelId]]);
+    expect(networkActions).toEqual([]);
+    await click('model-probe');
+    expect(networkActions).toEqual(['test:' + modelId]);
+    await click('ai-jump-bindings');
+    expect(input('ai-binding-assertion-suggestion')).toBe(modelId);
+    await click('ai-budget-assertion-suggestion');
+    expect(input('budget-layer')).toBe('binding');
+    expect(input('budget-purpose')).toBe('assertion-suggestion');
+    expect(input('budget-model')).toBe(modelId);
+    expect(expectBody('protection-hostQueueSize').isVisible()).toBe(false);
+    await click('ai-jump-protection');
+    expect(expectBody('protection-hostQueueSize').isVisible()).toBe(true);
+  });
+  it("retries a failed key on the saved connection without adding a duplicate or starting the next step", async () => {
+    const { api, ai, read, networkActions } = await mountSafeDialog({ empty: true });
+    const write = api.aiSettingsWrite;
+    api.aiSettingsWrite = async input => {
+      if (input.operation === 'credential') throw new Error('AI personal configuration: invalid-credential');
+      return write(input);
+    };
+    await click('ai-preset-deepseek');
+    await expectBody('connection-key').setValue('synthetic-bad');
+    await click('connection-save');
+    expect(read().connections).toHaveLength(1);
+    expect(read().models).toEqual([]);
+    expect(expectBody('credential-save').isVisible()).toBe(true);
+    expect(expectBody('ai-save-error').text()).toContain('凭据无效');
+    expect(JSON.stringify(ai.$state)).not.toContain('synthetic-bad');
+    api.aiSettingsWrite = write;
+    await expectBody('connection-key').setValue('synthetic-good');
+    await click('credential-save');
+    expect(read().connections).toMatchObject([{credentialState:'available'}]);
+    expect(input('model-connection')).toBe(read().connections[0]!.id);
+    expect(expectBody('model-id').isVisible()).toBe(true);
+    expect(networkActions).toEqual([]);
+  });
+  it("keeps a second provider and its supported format in context without overwriting any assigned purpose", async () => {
+    const vendor: AiProviderTemplate = { ...T10_PROVIDER, defaultProtocol: 'anthropic-messages', protocols: ['anthropic-messages'] };
+    const { read, networkActions } = await mountSafeDialog({catalog:[vendor]});
+    await click('ai-jump-connections');
+    await click('connection-new');
+    await click('ai-preset-' + vendor.id);
+    await expectBody('connection-key').setValue('synthetic-only');
+    await click('connection-save');
+    expect(input('model-connection')).toBe(read().connections[1]!.id);
+    expect(input('model-protocol')).toBe('anthropic-messages');
+    expect(expectBody('model-format').find('option[value="json-object"]').exists()).toBe(false);
+    expect(bodyHas('model-use-case-suggestion')).toBe(false);
+    await expectBody('model-id').setValue('team-2');
+    await click('model-save');
+    expect(read().bindings[0]?.modelProfileId).toBe('model-a');
+    expect(networkActions).toEqual([]);
+  });
+  it("accepts discovered IDs as a draft without auto-saving, and clears the offer on change", async () => {
+    const {read, api} = await mountSafeDialog({catalog:[T10_PROVIDER], templateSource:{id:T10_PROVIDER.id, revision:1}});
+    const before = read();
+    api.aiDiscover = async () => ({status:'available',models:[{id:'discovered-2'}]});
+    await click('ai-jump-models');
+    await click('model-new');
+    await click('model-discover');
+    await click('model-pick-0');
+    expect(input('model-id')).toBe('discovered-2');
+    expect(read()).toEqual(before);
+    expect(bodyHas('model-pick-0')).toBe(false);
+  });
+  it("separates configured providers from presets, protects edit navigation and scopes linked models", async () => {
+    const {read, networkActions} = await mountSafeDialog({catalog:[T10_PROVIDER]});
+    const initial = read();
+    await click("ai-jump-connections");
+    expect(expectBody("ai-provider-list").isVisible()).toBe(true);
+    expect(expectBody("ai-provider-list").text()).toContain("models.example.test");
+    expect(expectBody("ai-provider-list").text()).not.toContain(T10_PROVIDER.name);
+    expect(expectBody("connection-name").isVisible()).toBe(false);
+    await expectBody("ai-provider-filter").setValue("absent");
+    expect(bodyHas("connection-edit-personal-primary")).toBe(false);
+    await click("ai-provider-clear");
+    await click("connection-edit-personal-primary");
+    expect(document.getElementById("ai-connections-title")?.textContent).toBe("编辑供应商");
+    await expectBody("connection-name").setValue("draft");
+    const discard = vi.spyOn(window,"confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      await click("ai-providers-back");
+      expect(input("connection-name")).toBe("draft");
+      await click("ai-providers-back");
+      expect(expectBody("ai-provider-list").isVisible()).toBe(true);
+    } finally { discard.mockRestore(); }
+    await click("connection-new");
+    expect(document.getElementById("ai-connections-title")?.textContent).toBe("新增供应商");
+    expect(input("connection-name")).toBe("");
+    await click("connection-cancel");
+    await click("ai-provider-templates");
+    expect(expectBody("connection-template").isVisible()).toBe(true);
+    await click("ai-templates-back");
+    await click("ai-provider-models-personal-primary");
+    expect(input("model-connection")).toBe("personal-primary");
+    expect(input("model-id")).toBe("manual-model-A");
+    await click("ai-jump-connections");
+    await click("ai-provider-remove-personal-primary");
+    expect(expectBody("ai-confirm-delete-connection").attributes("disabled")).toBeDefined();
+    expect(expectBody("ai-maintenance").text()).toContain("manual-model-A");
+    await click("ai-maintenance-cancel");
+    expect(expectBody("ai-provider-list").isVisible()).toBe(true);
+    expect(read()).toEqual(initial);
+    expect(networkActions).toEqual([]);
+  });
+  it("refuses to attach a key to a changed destination in the connection write receipt", async () => {
+    const {api, read,networkActions} = await mountSafeDialog({empty:true});
+    const write = api.aiSettingsWrite;
+    const operations: string[] = [];
+    api.aiSettingsWrite = async input => {
+      operations.push(input.operation);
+      const result = await write(input);
+      if (input.operation === 'connection' && 'scope' in result) result.connections[0]!.baseUrl = 'https://changed.example.test';
+      return result;
+    };
+    await click("ai-preset-deepseek");
+    await expectBody("connection-key").setValue("synthetic-only");
+    await click("connection-save");
+    expect(operations).toEqual(["connection"]);
+    expect(read().models).toEqual([]);
+    expect(input("connection-key")).toBe("");
+    expect(expectBody("ai-save-error").isVisible()).toBe(true);
+    expect(networkActions).toEqual([]);
+  });
+  it("does not carry a failed probe or confirmed capacity to a different target", async () => {
+    const { api, read } = await mountSafeDialog();
+    const before = read();
+    api.aiConnectionTest = async () => { throw new Error("network"); };
+    await click("ai-jump-models");
+    await click("model-probe");
+    expect(bodyHas("ai-save-error")).toBe(true);
+    await click("model-edit-model-b");
+    expect(bodyHas("ai-save-error")).toBe(false);
+    await expectBody("model-id").setValue("new-target");
+    expect(input("capability-status")).toBe("unconfirmed");
+    await click("model-cancel");
+    expect(input("capability-status")).toBe("confirmed");
+    expect(read()).toEqual(before);
+  });
+  it("retains the session-only choice on reopening a provider and clears a key before replacing its template", async () => {
+    const vendor = { ...T10_PROVIDER, revision: 2, baseUrl: "https://new.example.test" };
+    const { read,networkActions } = await mountSafeDialog({catalog:[vendor],templateSource:{ id: vendor.id, revision: 1 }});
+    await click("ai-jump-connections");
+    await click("connection-edit-personal-primary");
+    await expectBody("credential-mode").setValue("session-only");
+    await expectBody("connection-key").setValue("synthetic-only");
+    await click("credential-save");
+    expect(read().connections[0]?.credentialState).toBe("session-only");
+    await click("ai-settings-reload");
+    await click("ai-jump-connections");
+    await click("connection-edit-personal-primary");
+    expect.soft(input("credential-mode")).toBe("session-only");
+    await expectBody("connection-key").setValue("do-not-transfer");
+    const discard = vi.spyOn(window,"confirm").mockReturnValue(true);
+    try { await click("connection-template-update"); } finally { discard.mockRestore(); }
+    expect(input("connection-key")).toBe("");
+    expect(input("connection-url")).toBe(vendor.baseUrl);
+    expect(networkActions).toEqual([]);
+  });
+  it("does not move a purpose back when saving an older budget draft after reassignment", async () => {
+    const { read } = await mountSafeDialog();
+    await click("ai-jump-bindings");
+    await click("ai-budget-case-suggestion");
+    await expectBody("budget-maxRequests").setValue("4");
+    await click("ai-jump-bindings");
+    await expectBody("ai-binding-case-suggestion").setValue("model-b");
+    await click("ai-bind-case-suggestion");
+    await click("ai-jump-budgets");
+    await click("budget-save");
+    expect(read().bindings[0]?.modelProfileId).toBe("model-b");
+    expect(input("budget-maxRequests")).toBe("4");
+    await click("budget-cancel");
+    expect(input("budget-model")).toBe("model-b");
+  });
+  it("starts a suggestion with only the requested purpose selected and allows manual models", async () => {
+    const { ai,read,networkActions } = await mountSafeDialog({empty:true,open:false,forSuggestion:true});
+    ai.businessPurpose = "assertion-suggestion";
+    ai.configDialogOpen = true;
+    await flushPromises();
+    await expectBody("connection-name").setValue("internal");
+    await expectBody("connection-url").setValue("https://internal.example.test/v1");
+    await expectBody("connection-key").setValue("synthetic-only");
+    await click("connection-save");
+    expect(bodyHas("model-discover")).toBe(false);
+    expect(input("model-id")).toBe("");
+    await expectBody("model-id").setValue("internal-model");
+    await click("model-save");
+    expect(read().bindings.map(b => b.purpose)).toEqual(["assertion-suggestion"]);
+    expect(networkActions).toEqual([]);
+  });
+  it("does not accidentally submit other unsaved fields when restoring an override", async () => {
+    const {read} = await mountSafeDialog();
+    await click('ai-jump-budgets');
+    await expectBody('budget-maxRequests').setValue('8');
+    await click('inherit-maxOutputTokens');
+    expect(input('budget-maxRequests')).toBe('8');
+    expect(read().models[0]?.budgets.maxRequests).toBeUndefined();
+    expect(read().models[0]?.budgets.maxOutputTokens).toBeUndefined();
+  });
+  it("recomputes an untouched model suggestion after changing a saved provider address", async () => {
+    const {read,networkActions} = await mountSafeDialog({empty:true});
+    await click("ai-preset-deepseek");
+    await click("connection-save");
+    expect(input("model-id")).toBe("deepseek-flash");
+    await expectBody("connection-url").setValue("https://custom.example.test/v1");
+    await click("connection-save");
+    await expectBody("connection-key").setValue("synthetic-only");
+    await click("credential-save");
+    expect(read().models).toEqual([]);
+    expect(expectBody("model-id").isVisible()).toBe(true);
+    expect(input("model-id")).toBe("");
+    expect(input("model-format")).toBe("prompt-json");
+    expect(bodyHas("model-discover")).toBe(false);
+    expect(networkActions).toEqual([]);
+  });
+  it("clears a preview on close and refresh before another import can be applied", async () => {
+    const {ai} = await previewTemplateUpdate();
+    expect(ai.catalogImportInput).toBeTruthy();
+    await click("ai-config-close");
+    expect(ai.catalogImportInput).toBeNull();
+    ai.configDialogOpen = true;
+    await flushPromises();
+    expect(bodyHas("catalog-import-apply")).toBe(false);
+    await ai.previewCatalog({ file: "second.json", document: {formatVersion: 1, providers: [T10_PROVIDER]} }, ai.beginCatalogImport());
+    expect(ai.catalogImportInput).toBeTruthy();
+    await click("ai-settings-reload");
+    expect(ai.catalogImportInput).toBeNull();
+    expect(bodyHas("catalog-import-apply")).toBe(false);
+  });
+  it("keeps a missing credential reference removable and resets confirmed limits on protocol change", async () => {
+    const {api,read} = await mountSafeDialog();
+    const {credentialState: _, ...c} = read().connections[0]!;
+    await api.aiSettingsWrite({operation:"connection", expectedRevision: read().revision,
+      connection:{...c,baseUrl:"https://updated.example.test/v1",protocols:["openai-chat-completions","openai-responses"]}});
+    await click("ai-settings-reload");
+    await click("ai-jump-maintenance");
+    expect(read().connections[0]?.credentialState).toBe("missing");
+    expect.soft(bodyHas("ai-remove-key-personal-primary")).toBe(true);
+    await click("ai-jump-models");
+    expect(input("capability-status")).toBe("confirmed");
+    await expectBody("model-protocol").setValue("openai-responses");
+    expect(input("capability-status")).toBe("unconfirmed");
+    expect(input("capability-maxOutputTokens")).toBe("");
+  });
+});
 
 describe("F7e T10 batch2 connection writes", () => {
   it("A10 refreshes the connection and secure storage on every opening without showing stale controls", async () => {
@@ -501,7 +771,7 @@ describe("F7e T10 batch4 independent model budgets", () => {
 describe("F7e T10 batch5 explicit network actions", () => {
   // Catches implicit probing during open/save and broken probe/discovery buttons.
   it("only probes and discovers on explicit separate actions, while manual models remain usable after unsupported discovery", async () => {
-    const { read, networkActions } = await mountSafeDialog();
+    const { read, networkActions } = await mountSafeDialog({catalog:[T10_PROVIDER], templateSource:{id:T10_PROVIDER.id, revision:1}});
     expect(networkActions).toEqual([]);
     await expectBody("model-probe").trigger("click"); await flushPromises();
     expect(expectBody("ai-config-body").text()).toContain("连接成功");
@@ -578,7 +848,7 @@ describe("F7e T10 batch6 catalog and connection controls", () => {
   // Catches requiring a template or discovery even when the user explicitly knows a custom endpoint.
   it("creates a manual connection without a template or automatic network operation", async () => {
     const { read, networkActions } = await mountSafeDialog();
-    expect(expectBody("ai-config-body").text()).toContain("新建连接");
+    expect(expectBody("ai-config-body").text()).toContain("新增供应商");
     await expectBody("connection-new").trigger("click"); await flushPromises();
     expect((expectBody("connection-url").element as HTMLInputElement).value).toBe("");
     await expectBody("connection-name").setValue("手工代理连接");
@@ -778,10 +1048,18 @@ describe("F7e T10 batch8 final settings lifecycle safeguards", () => {
     const { api, read } = await mountSafeDialog({ locale: "en" });
     const { credentialState: _state, ...connection } = read().connections[0]!;
     await api.aiSettingsWrite({ operation: "connection", expectedRevision: 1, connection: { ...connection, name: "Externally renamed" } });
+    await expectBody("ai-jump-connections").trigger("click");
+    await expectBody("connection-name").setValue("Conflicting local edit");
     await expectBody("connection-save").trigger("click"); await flushPromises();
     expect(expectBody("ai-save-error").text()).toContain("Settings changed; reload and retry");
     expect(expectBody("ai-config-body").text()).toContain("Refresh settings");
-    await expectBody("ai-settings-reload").trigger("click"); await flushPromises();
+    const discard = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+      await expectBody("ai-settings-reload").trigger("click"); await flushPromises();
+      expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("Conflicting local edit");
+      await expectBody("ai-settings-reload").trigger("click"); await flushPromises();
+      expect(discard).toHaveBeenCalledTimes(2);
+    } finally { discard.mockRestore(); }
     expect((expectBody("connection-name").element as HTMLInputElement).value).toBe("Externally renamed");
     expect(bodyHas("ai-save-error")).toBe(false);
   });

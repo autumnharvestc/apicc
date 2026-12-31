@@ -1,0 +1,150 @@
+/* Keep the navigation and form actions in view. The editor owns scrolling. */
+.ai-settings-dialog .ant-modal-content { padding: 0; overflow: hidden; }
+.ai-settings-dialog .ant-modal-header { padding: 16px 22px; margin: 0; border-bottom: 1px solid var(--border); }
+.ai-settings-dialog .ant-modal-content .ant-modal-header { margin-bottom: 0; }
+.ai-settings-dialog .ai-dialog-footer { margin: 0; padding: 12px 20px; border-top: 1px solid var(--border); }
+.ai-dialog-footer { display: flex; align-items: center; gap: 8px; }
+.ai-dialog-footer .ai-head-spacer, .ai-settings .ai-head-spacer { flex: 1; }
+.ai-settings-dialog .ai-settings {
+  display: flex;
+  height: min(554px, calc(100dvh - 158px));
+  max-height: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.ai-settings .ai-section-nav {
+  flex: 0 0 182px;
+  flex-flow: column nowrap;
+  gap: 5px;
+  padding: 10px;
+  border-right: 1px solid var(--border);
+  background: var(--subtle);
+  overflow: auto;
+}
+.ai-settings .ai-nav-caption, .ai-settings .ai-owner {
+  margin: 8px 10px 3px;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.ai-settings .ai-nav-caption:not(:first-child) { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ai-settings-dialog .ai-settings .ai-section-nav button:not(.ant-btn) {
+  justify-content: flex-start;
+  min-height: 36px;
+  gap: 9px;
+  font-size: var(--font-size-md);
+  color: var(--text);
+  border-radius: var(--radius-md);
+}
+.ai-settings .ai-section-nav button .anticon { font-size: 16px; }
+.ai-settings .ai-section-nav button small, .ai-settings .ai-nav-dirty { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ai-settings .ai-nav-dirty { color: var(--warn); font-size: 10px; }
+.ai-settings-dialog .ai-settings .ai-section-nav button:not(.ant-btn)[aria-current="page"],
+.ai-settings .ai-choices button:not(.ant-btn)[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-weak);
+  border-color: var(--accent-border);
+  font-weight: 600;
+  box-shadow: none;
+}
+.ai-settings .ai-main-panel { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+.ai-settings .ai-status-stack { display: grid; gap: 6px; margin: 0; max-height: 32%; overflow: auto; }
+.ai-settings .ai-status-stack:not(:empty) { padding: 10px 20px 0; }
+.ai-settings .ai-config-sections, .ai-settings .ai-budget-pages { min-height: 0; height: 100%; min-width: 0; margin: 0; }
+.ai-settings .ai-config-sections { flex: 1; overflow: hidden; }
+.ai-settings .ai-section { height: 100%; min-height: 0; box-sizing: border-box; padding: 18px 20px; overflow: auto; overscroll-behavior: contain; }
+.ai-settings .ai-section > * { flex-shrink: 0; }
+.ai-settings .ai-section-head { min-height: 30px; }
+.ai-settings .ai-section h3:focus { outline: none; }
+.ai-settings .ai-card { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+.ai-settings .ai-card-head, .ai-settings .ai-check-row { margin: 0; }
+.ai-settings .ai-card.ai-editor { gap: 10px; padding-block: 12px; }
+.ai-settings .ai-editor .ai-preview { display: grid; gap: 3px; }
+.ai-settings .ai-editor .ai-hint { margin: 0; }
+.ai-settings .ai-provider-list { display: grid; gap: 14px; container-type: inline-size; }
+.ai-settings .ai-provider-list .ai-table-wrap { max-height: none; }
+.ai-settings .ai-provider-list table { min-width: 0; width: 100%; }
+.ai-settings .ai-provider-list td:first-child { overflow-wrap: anywhere; width: 41%; min-width: 135px; }
+.ai-settings .ai-provider-list td:not(:first-child) { white-space: nowrap; }
+.ai-settings .ai-provider-list td { padding-block: 12px; }
+.ai-settings .ai-provider-list .ai-sub { display: block; max-width: 340px; white-space: normal; }
+.ai-settings .ai-provider-list button.ai-provider-name { display: block; background: none; box-shadow: none; border: none; min-height: 22px; padding: 0; font-weight: 600; text-align: left; }
+.ai-settings .ai-provider-list button.ai-provider-name:hover { color: var(--accent); }
+.ai-settings .ai-provider-editor .ai-presets .ai-choices { max-height: 84px; }
+.ai-settings .ai-templates .ai-catalog { display: grid; gap: 10px; }
+.ai-settings .ai-templates .ai-catalog-diff { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; overflow-wrap: anywhere; }
+.ai-settings .ai-templates .ai-catalog-diff dl { margin: 0; padding: 10px; background: var(--subtle); border-radius: var(--radius-md); }
+.ai-settings .ai-templates .ai-catalog-diff dt { font-weight: 600; }
+.ai-settings .ai-templates .ai-catalog-diff dd { margin: 4px 0 0; }
+.ai-settings .ai-templates .ai-catalog-diff ul { margin: 0; padding-inline-start: 16px; }
+.ai-settings .ai-section-head, .ai-settings .ai-card-head, .ai-settings .ai-btn-row { overflow-wrap: anywhere; }
+.ai-settings .ai-card-head h4 { min-width: 0; flex-shrink: 1; }
+.ai-settings .ai-blank { margin: auto; display: grid; justify-items: center; gap: 14px; color: var(--text-muted); }
+.ai-settings button.ai-btn-primary:not(.ant-btn) { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.ai-settings button.ai-btn-primary:not(.ant-btn):hover:enabled { color: var(--on-accent); background: var(--accent-hover); }
+.ai-settings button.ai-btn-ghost:not(.ant-btn) { color: var(--accent); background: transparent; border-color: transparent; box-shadow: none; padding-inline: 6px; }
+.ai-settings button.ai-btn-danger:not(.ant-btn) { color: var(--fail); }
+.ai-settings button.ai-btn-accent:not(.ant-btn) { color: var(--accent); border-color: var(--accent-border); }
+.ai-settings button.ai-row-action { opacity: 1; pointer-events: auto; }
+.ai-settings button.ai-row-action:disabled { opacity: .4; }
+.ai-settings .ai-inline { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.ai-settings .ai-inline > button { flex-shrink: 0; }
+.ai-settings .ai-grid { align-items: end; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.ai-settings .ai-connection-grid, .ai-settings .ai-model-select { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.ai-settings .ai-key-grid { grid-template-columns: minmax(0, 1fr) minmax(150px, 32%) auto; }
+.ai-settings .ai-key-grid:not(:has(> button)) { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.ai-settings .ai-field-error, .ai-settings [aria-invalid="true"] { color: var(--fail); border-color: var(--fail); }
+.ai-settings .ai-choices { display: flex; align-items: center; flex-wrap: wrap; max-height: 108px; overflow: auto; gap: 8px; }
+.ai-settings .ai-choices button:not(.ant-btn) { min-height: 34px; flex-wrap: wrap; }
+.ai-settings .ai-choices button small { color: var(--text-muted); }
+.ai-settings .ai-presets, .ai-settings .ai-purposes { display: grid; gap: 10px; }
+.ai-settings .ai-presets { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.ai-settings .ai-purposes .ai-check-row { gap: 18px; }
+.ai-settings .ai-extra { padding: 10px 14px; background: var(--subtle); border-radius: var(--radius-md); border: 1px solid var(--border); }
+.ai-settings .ai-extra > summary { color: var(--text); font-size: var(--font-size-md); padding: 0; }
+.ai-settings .ai-extra > summary small { color: var(--text-muted); font-weight: 400; margin-inline-start: 10px; }
+.ai-settings .ai-extra > :not(summary), .ai-settings .ai-extra .ai-check-row { margin-top: 12px; }
+.ai-settings .ai-extra .ai-fieldset { min-width: 0; }
+.ai-settings .ai-preview { font-size: var(--font-size-sm); color: var(--text-muted); }
+.ai-settings .ai-submit { position: sticky; bottom: -18px; z-index: 2; background: var(--bg); padding: 12px 0 4px; border-top: 1px solid var(--border); }
+.ai-settings .ai-binding { gap: 9px; padding: 12px 16px; }
+.ai-settings .is-target { border-color: var(--accent-border); box-shadow: inset 3px 0 var(--accent); }
+.ai-settings .ai-section .ai-budget-card { flex: 1; min-height: 0; gap: 10px; padding: 0; box-shadow: none; border: none; }
+.ai-settings .ai-filters, .ai-settings .ai-protection .ai-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.ai-settings .ai-budget-card .ai-table-wrap { flex: 1; min-height: 110px; max-height: none; }
+.ai-settings .ai-budget-card td { padding: 6px 8px; }
+.ai-settings .ai-budget-card td:nth-child(2) { width: 22%; min-width: 112px; }
+.ai-settings .ai-budget-card .ai-range { display: block; margin-top: 1px; font-size: 11px; color: var(--text-muted); }
+.ai-settings .ai-budget-card th { white-space: nowrap; }
+.ai-settings .ai-protection .ai-card { gap: 8px; padding: 10px 14px; }
+.ai-settings .ai-protection .ai-submit { margin-top: auto; }
+@container (max-width: 608px) {
+  .ai-settings .ai-provider-list table, .ai-settings .ai-provider-list tbody { display: block; }
+  .ai-settings .ai-provider-list thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .ai-settings .ai-provider-list tr { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 8px 12px; }
+  .ai-settings .ai-provider-list tr + tr { border-top: 1px solid var(--border); }
+  .ai-settings .ai-provider-list td { width: auto; min-width: 0; border: 0; padding: 3px 0; }
+  .ai-settings .ai-provider-list td.ai-col-action { display: flex; justify-content: flex-end; gap: 6px; }
+  .ai-settings .ai-provider-list td:first-child { min-width: 0; width: auto; }
+  .ai-settings .ai-provider-list td:nth-child(even) { text-align: right; }
+}
+@media (max-width: 860px) {
+  .ai-settings .ai-section-nav { flex-basis: 156px; }
+  .ai-settings .ai-section { padding-inline: 12px; }
+  .ai-settings .ai-card { padding-inline: 12px; }
+  .ai-settings .ai-protection .ai-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 720px) {
+  .ai-settings-dialog .ai-settings { flex-direction: column; }
+  .ai-settings .ai-section-nav { flex: none; padding: 6px; flex-direction: row; overflow-x: auto; border: 0; border-bottom: 1px solid var(--border); }
+  .ai-settings .ai-section-nav > button { flex: none; white-space: nowrap; }
+  .ai-settings .ai-nav-caption, .ai-settings .ai-owner, .ai-settings .ai-section-nav .ai-head-spacer { display: none; }
+  .ai-settings .ai-key-grid { grid-template-columns: 1fr 1fr; }
+  .ai-settings .ai-key-grid > button { justify-self: start; }
+}
+@media (max-width: 520px) {
+  .ai-settings .ai-grid, .ai-settings .ai-key-grid:not(:has(> button)) { grid-template-columns: minmax(0,1fr); }
+  .ai-settings .ai-submit { position: static; }
+  .ai-settings .ai-section .ai-budget-card { min-height: 430px; }
+}

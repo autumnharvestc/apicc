@@ -5,6 +5,7 @@ import { createAiConfigRepository, createAiPersonalConfigHost, builtinAiProvider
 import { aiEncryptionAvailable, createAiKeyStore, type AiSafeStorageLike, type AiKeyStore } from "./config.js";
 import { AiPublicConnectionSchema } from "../../shared/ai/contract.js";
 import type { AiSettingsView, AiSettingsWriteInput, AiMigrationResultDto, AiCatalogDto, AiCatalogImportInput } from "../../shared/ai/contract.js";
+import { deepSeekPreset } from "../../shared/ai/desktop-provider.js";
 
 export interface ConfirmedLegacyAi {
   configuration: { baseUrl: string; model: string };
@@ -86,7 +87,8 @@ export function createDesktopAiSecretBackend(options: Pick<DesktopAiPersonalOpti
 export function createDesktopAiPersonal(options: DesktopAiPersonalOptions): DesktopAiPersonal {
   const repository = createAiConfigRepository({ privateRoot: options.privateRoot });
   const backend = createDesktopAiSecretBackend(options);
-  const host = createAiPersonalConfigHost({ repository, secretBackend: backend, catalog: loadAiProviderCatalog(builtinAiProviderCatalog, []).catalog });
+  const catalog = [deepSeekPreset, ...loadAiProviderCatalog(builtinAiProviderCatalog, []).catalog];
+  const host = createAiPersonalConfigHost({ repository, secretBackend: backend, catalog });
   async function read(): Promise<AiSettingsView> {
     const { document, credentials } = await host.snapshot();
     return { scope: "desktop-device-personal", revision: document.revision, application: structuredClone(document.application),

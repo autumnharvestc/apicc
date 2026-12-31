@@ -6,7 +6,8 @@ import { AiBudgetOverridesSchema, AiApplicationProtectionSchema, AiPurposeSchema
 import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
 import type { AiPurpose, AiBudgetOverrides, AiApplicationProtection } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
-const props = defineProps<{ ai: AiStore; caseBinding?: boolean }>();
+import { modelLabel } from "../../ai/settings.js";
+const props = defineProps<{ ai: AiStore; caseBinding?: boolean; protectionOnly?: boolean }>();
 const { t } = useI18n();
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
 const modelId = ref(props.ai.settings?.models[0]?.id ?? "");
@@ -18,6 +19,15 @@ const baseline = ref<unknown>({}), protectionBaseline = ref<AiApplicationProtect
 const budgetSaving = ref(false), protectionSaving = ref(false);
 const fields = Object.keys(AiBudgetOverridesSchema.shape) as (keyof AiBudgetOverrides)[];
 const protectionFields = Object.keys(AiApplicationProtectionSchema.shape) as (keyof AiApplicationProtection)[];
+const protections = [
+  { title: "queue", keys: protectionFields.filter(k => k.startsWith("host")) },
+  { title: "timeouts", keys: protectionFields.filter(k => k.endsWith("Ms")) },
+  { title: "limits", keys: protectionFields.filter(k => !k.startsWith("host") && !k.endsWith("Ms")) },
+];
+const updatesBinding = computed(() => layer.value === 'binding' && modelId.value !== props.ai.settings?.bindings.find(b => b.purpose === purpose.value)?.modelProfileId);
+const assignedId = computed(() => props.ai.settings?.bindings.find(b => b.purpose === purpose.value)?.modelProfileId);
+const editingAssignment = ref<string>();
+const staleAssignment = computed(() => layer.value === "binding" && assignedId.value !== editingAssignment.value);
 const currentBudget = () => ({ budgets: draft.value, ...(layer.value === 'binding' ? { modelId: modelId.value } : {}) });
 const budgetDirty = computed(() => !sameProjectSaveValue(currentBudget(), baseline.value));
 const protectionDirty = computed(() => !sameProjectSaveValue(protection.value, protectionBaseline.value));
@@ -28,11 +38,26 @@ function savedBudget() {
   const budgets = layer.value === "application" ? settings.application.purposeDefaults[purpose.value] : layer.value === "model" ? model?.budgets : layer.value === "modelPurpose" ? model?.purposeBudgets[purpose.value] : binding?.budgets;
   return { budgets: clone(budgets ?? {}), ...(layer.value === 'binding' ? { modelId: binding?.modelProfileId ?? modelId.value } : {}) };
 }
-function loadBudget() { const value = savedBudget(); baseline.value = clone(value); draft.value = clone(value.budgets); }
+function loadBudget() {
+  const value = savedBudget();
+  editingAssignment.value = assignedId.value;
+  baseline.value = clone(value);
+  draft.value = clone(value.budgets);
+}
 function discardBudget() { if (props.ai.savingConfig) return; if (layer.value === 'binding') modelId.value = props.ai.settings?.bindings.find(b => b.purpose === purpose.value)?.modelProfileId ?? modelId.value; loadBudget(); }
 function discardProtection() { if (props.ai.savingConfig) return; protection.value = clone(props.ai.settings!.application.protection); protectionBaseline.value = clone(protection.value); }
 function discard() { discardBudget(); discardProtection(); }
-defineExpose({ hasDraft, discard });
+function open(id: string, targetPurpose?: AiPurpose) {
+  const target = targetPurpose ? 'binding' : 'model';
+  if (layer.value === target && modelId.value === id && (!targetPurpose || purpose.value === targetPurpose)) return true;
+  if (props.ai.savingConfig || budgetDirty.value && !window.confirm(t("aiDraft.confirmDiscard"))) return false;
+  layer.value = target;
+  if (targetPurpose) purpose.value = targetPurpose;
+  modelId.value = id;
+  loadBudget();
+  return true;
+}
+defineExpose({ hasDraft, discard, open, budgetDirty, protectionDirty });
 function choose(field: 'model' | 'purpose' | 'layer', event: Event) {
   const input = event.target as HTMLSelectElement, previous = field === 'model' ? modelId.value : field === 'purpose' ? purpose.value : layer.value;
   if (props.ai.savingConfig || budgetDirty.value && !window.confirm(t('aiDraft.confirmDiscard'))) { input.value = previous; return; }
@@ -65,9 +90,16 @@ const sourceLabel = (key: keyof AiBudgetOverrides) => resolved.value?.sources[ke
 const isLimited = (key: keyof AiBudgetOverrides) => Boolean(resolved.value?.sources[key]?.limitedBy);
 const isOverridden = (key: keyof AiBudgetOverrides) => draft.value[key] !== undefined;
 function change(event: Event, key: keyof AiBudgetOverrides) { const raw = (event.target as HTMLInputElement).value; if (raw === "") delete draft.value[key]; else draft.value[key] = Number(raw); }
-async function save() {
+async function save(restoreKey?: keyof AiBudgetOverrides) {
+  if (staleAssignment.value) return;
   const settings = props.ai.settings; if (!settings || props.ai.savingConfig || layer.value !== "application" && !settings.models.some(m => m.id === modelId.value)) return;
-  const submitted = clone(currentBudget()), budgets = submitted.budgets;
+  const original = clone(currentBudget());
+  const submitted = restoreKey ? savedBudget() : clone(original);
+  const budgets = submitted.budgets;
+  if (restoreKey) {
+    if (updatesBinding.value) return;
+    delete budgets[restoreKey];
+  }
   budgetSaving.value = true;
   try {
     let success = false;
@@ -80,10 +112,26 @@ async function save() {
       const models = settings.models.map(m => m.id !== modelId.value ? m : layer.value === "model" ? { ...m, budgets } : { ...m, purposeBudgets: { ...m.purposeBudgets, [purpose.value]: budgets } });
       success = await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, models });
     }
-    if (success) { const saved = savedBudget(); baseline.value = clone(saved); if (sameProjectSaveValue(currentBudget(), submitted)) draft.value = clone(saved.budgets); }
+    if (success) {
+      const saved = savedBudget();
+      editingAssignment.value = assignedId.value;
+      baseline.value = clone(saved);
+      if (restoreKey) {
+        if (draft.value[restoreKey] === original.budgets[restoreKey]) delete draft.value[restoreKey];
+      } else if (sameProjectSaveValue(currentBudget(), submitted)) draft.value = clone(saved.budgets);
+    }
   } finally { budgetSaving.value = false; }
 }
-async function restore(key: keyof AiBudgetOverrides) { if (props.ai.savingConfig) return; delete draft.value[key]; await save(); }
+const range = (key: keyof AiBudgetOverrides) => {
+  const field = AiBudgetOverridesSchema.shape[key].unwrap();
+  return field.maxValue === Number.MAX_SAFE_INTEGER || field.maxValue == null
+    ? "≥ " + field.minValue : field.minValue + " – " + field.maxValue;
+};
+function restore(key: keyof AiBudgetOverrides) {
+  if (props.ai.savingConfig || updatesBinding.value || staleAssignment.value) return;
+  if (savedBudget().budgets[key] === undefined) delete draft.value[key];
+  else void save(key);
+}
 async function saveProtection() {
   const settings = props.ai.settings; if (!settings || props.ai.savingConfig) return;
   const submitted = clone(protection.value); protectionSaving.value = true;
@@ -96,56 +144,68 @@ async function saveProtection() {
 }
 </script>
 <template>
-  <section class="ai-section" aria-labelledby="ai-budgets-title">
+  <div class="ai-budget-pages">
+  <section v-show="!protectionOnly" class="ai-section ai-budget-section" aria-labelledby="ai-budgets-title">
     <div class="ai-section-head">
       <h3 id="ai-budgets-title" tabindex="-1">{{ t('aiSettings.budgets') }}</h3>
       <span class="ai-head-spacer"></span>
-      <span v-if="budgetDirty || protectionDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
+      <span v-if="budgetDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
     </div>
-    <div class="ai-card">
-      <div class="ai-grid">
-        <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ model.modelId }}</option></select></label>
+    <div class="ai-card ai-budget-card">
+      <div class="ai-grid ai-filters">
+        <label>{{ t('ai.model') }}<select :value="modelId" data-testid="budget-model" @change="choose('model', $event)"><option v-for="model in ai.settings?.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings!, model) }}</option></select></label>
         <label>{{ t('aiSettings.purpose') }}<select :value="purpose" data-testid="budget-purpose" @change="choose('purpose', $event)"><option v-for="value in AiPurposeSchema.options" :key="value" :value="value">{{ t(`aiSettings.purposes.${value}`) }}</option></select></label>
         <label>{{ t('aiSettings.layer') }}<select :value="layer" data-testid="budget-layer" @change="choose('layer', $event)"><option v-for="value in ['model', 'modelPurpose', 'application', 'binding']" :key="value" :value="value">{{ t(`aiSettings.${value}`) }}</option></select></label>
       </div>
+      <p v-if="staleAssignment" class="ai-note is-warn" role="alert">{{ t('aiSetup.staleAssignment') }}</p>
+      <p v-else-if="updatesBinding && modelId" class="ai-note is-warn">{{ t("aiSetup.reassign", { purpose: t("aiSettings.purposes." + purpose) }) }}</p>
       <div class="ai-table-wrap">
         <table>
-          <thead><tr><th>{{ t('aiSettings.name') }}</th><th>{{ t('aiSettings.layer') }}</th><th>{{ t('aiSettings.effective') }}</th><th>{{ t('aiSettings.source') }}</th><th class="ai-col-action">{{ t('aiSettings.action') }}</th></tr></thead>
+          <thead><tr><th>{{ t('aiSettings.name') }}</th><th>{{ t('aiSetup.override') }}</th><th>{{ t('aiSettings.effective') }}</th><th>{{ t('aiSettings.source') }}</th><th class="ai-col-action">{{ t('aiSettings.action') }}</th></tr></thead>
           <tbody>
             <tr v-for="key in fields" :key="key" :class="{ 'is-overridden': isOverridden(key) }">
               <td>
                 <span class="ai-strong">{{ t(`aiSettings.fields.${key}`) }}</span>
                 <span class="ai-sub"> ({{ unit(key) }})</span>
               </td>
-              <td><input :value="draft[key]" type="number" :min="AiBudgetOverridesSchema.shape[key].unwrap().minValue ?? undefined" :max="AiBudgetOverridesSchema.shape[key].unwrap().maxValue ?? undefined" :placeholder="t('aiSettings.inherit')" :aria-label="t(`aiSettings.fields.${key}`)" :data-testid="`budget-${key}`" @input="change($event, key)"></td>
+              <td><input :value="draft[key]" type="number" :min="AiBudgetOverridesSchema.shape[key].unwrap().minValue ?? undefined" :max="AiBudgetOverridesSchema.shape[key].unwrap().maxValue ?? undefined" :title="range(key) + ' ' + unit(key)" :placeholder="t('aiSettings.inherit')" :aria-label="t(`aiSettings.fields.${key}`)" :data-testid="`budget-${key}`" @input="change($event, key)"><small class="ai-range">{{ range(key) }}</small></td>
               <td class="ai-col-num ai-mono" :data-testid="`effective-${key}`">{{ resolved?.budgets[key] ?? t('aiSettings.unknown') }} {{ unit(key) }}</td>
               <td>
                 <span class="ai-capsule" :class="isLimited(key) ? 'is-warn' : 'is-muted'">{{ sourceLabel(key) }}</span>
                 <span v-if="isLimited(key)" class="ai-capsule is-warn">{{ t('aiSettings.limited') }}</span>
               </td>
-              <td class="ai-col-action"><button type="button" class="ai-btn-ghost ai-row-action" :data-testid="`inherit-${key}`" :disabled="ai.savingConfig" @click="restore(key)"><UndoOutlined />{{ t('aiSettings.restore') }}</button></td>
+              <td class="ai-col-action"><button type="button" class="ai-btn-ghost ai-row-action" :data-testid="`inherit-${key}`" :disabled="ai.savingConfig || updatesBinding || (!isOverridden(key) && savedBudget().budgets[key] === undefined)" @click="restore(key)"><UndoOutlined />{{ t('aiSettings.restore') }}</button></td>
             </tr>
           </tbody>
         </table>
       </div>
       <p v-for="warning in resolved?.warnings" :key="warning" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.requestCostWarning') }}</p>
-      <div class="ai-btn-row">
+      <div class="ai-btn-row ai-submit">
         <p v-if="!modelId && layer !== 'application'" role="alert">{{ t('aiReview.selectModel') }}</p>
-        <button type="button" class="ai-btn-primary" data-testid="budget-save" :disabled="ai.savingConfig || (!modelId && layer !== 'application')" @click="save">{{ t('aiSettings.saveBudgets') }}</button>
-        <button type="button" data-testid="budget-cancel" :disabled="ai.savingConfig" @click="discardBudget">{{ t('common.cancel') }}</button>
-      </div>
-    </div>
-    <div class="ai-card">
-      <div class="ai-card-head">
-        <h4>{{ t('aiSettings.protection') }}</h4>
         <span class="ai-head-spacer"></span>
-        <span v-if="protectionDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
-      </div>
-      <div class="ai-grid"><label v-for="key in protectionFields" :key="key">{{ t(`aiSettings.fields.${key}`) }} ({{ unit(key) }})<input v-model.number="protection[key]" type="number" :min="AiApplicationProtectionSchema.shape[key].minValue ?? undefined" :max="AiApplicationProtectionSchema.shape[key].maxValue ?? undefined" :data-testid="`protection-${key}`"></label></div>
-      <div class="ai-btn-row">
-        <button type="button" data-testid="protection-save" :disabled="ai.savingConfig" @click="saveProtection">{{ t('aiSettings.saveProtection') }}</button>
-        <button type="button" data-testid="protection-cancel" :disabled="ai.savingConfig" @click="discardProtection">{{ t('common.cancel') }}</button>
+        <button type="button" data-testid="budget-cancel" :disabled="ai.savingConfig" @click="discardBudget">{{ t('common.cancel') }}</button>
+        <button type="button" class="ai-btn-primary" data-testid="budget-save" :disabled="staleAssignment || ai.savingConfig || (!modelId && layer !== 'application')" @click="save()">{{ t('aiSettings.saveBudgets') }}</button>
       </div>
     </div>
   </section>
+  <section v-show="protectionOnly" class="ai-section ai-protection" aria-labelledby="ai-protection-title">
+    <div class="ai-section-head">
+      <h3 id="ai-protection-title" tabindex="-1">{{ t('aiSettings.protection') }}</h3>
+      <span v-if="protectionDirty" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
+    </div>
+    <div v-for="group in protections" :key="group.title" class="ai-card">
+      <h4>{{ t('aiSetup.' + group.title) }}</h4>
+      <div class="ai-grid">
+        <label v-for="key in group.keys" :key="key">{{ t('aiSettings.fields.' + key) }} ({{ unit(key) }})
+          <input v-model.number="protection[key]" type="number" :min="AiApplicationProtectionSchema.shape[key].minValue ?? undefined" :max="AiApplicationProtectionSchema.shape[key].maxValue ?? undefined" :data-testid="'protection-' + key">
+        </label>
+      </div>
+    </div>
+    <div class="ai-btn-row ai-submit">
+      <span class="ai-head-spacer"></span>
+      <button type="button" data-testid="protection-cancel" :disabled="ai.savingConfig" @click="discardProtection">{{ t('common.cancel') }}</button>
+      <button type="button" class="ai-btn-primary" data-testid="protection-save" :disabled="ai.savingConfig" @click="saveProtection">{{ t('aiSettings.saveProtection') }}</button>
+    </div>
+  </section>
+  </div>
 </template>

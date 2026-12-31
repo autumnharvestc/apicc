@@ -11,6 +11,15 @@ export const storage = { isEncryptionAvailable: () => true, encryptString: (valu
 export const connection = { id: "c", revision: 1, name: "Personal", owner: { kind: "personal" as const }, baseUrl: "https://ai.example/v1", auth: { kind: "bearer" as const }, protocols: ["openai-chat-completions" as const], headers: {} };
 
 describe("desktop personal AI host", () => {
+  it("loads the desktop presets without provisioning personal connections or credentials", async () => {
+    const host = createDesktopAiPersonal({ privateRoot: root(), storage, platform: "win32" });
+    const { catalog, errors } = await host.catalog();
+    expect(errors).toEqual([]);
+    expect(catalog.map(t => t.id)).toEqual(expect.arrayContaining(["openai", "anthropic", "deepseek"]));
+    expect(catalog.find(t => t.id === "deepseek")).toMatchObject({ baseUrl: "https://api.deepseek.com",
+      modelDiscovery: true, defaultProtocol: "openai-chat-completions", auth: { kind: "bearer" } });
+    expect((await host.repository.read()).connections).toEqual([]);
+  });
   it("A10 refuses deleting a linked connection and removes a local secret separately, with revision checks", async () => {
     const privateRoot = root();
     const host = createDesktopAiPersonal({ privateRoot, storage, platform: "win32" });

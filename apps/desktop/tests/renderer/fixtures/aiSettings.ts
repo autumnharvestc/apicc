@@ -3,9 +3,11 @@ import { AiConfigDocumentSchema } from "@apitern/core/schema";
 import { AiCatalogImportSchema, AiSettingsWriteSchema, type AiCredentialState, type AiSettingsView } from "../../../src/shared/ai/contract.js";
 import type { ApiccApi } from "../../../src/shared/types.js";
 import { createMemoryApi } from "../../../src/renderer/src/api/memory.js";
+import { deepSeekPreset } from "../../../src/shared/ai/desktop-provider.js";
 
 /** Test-only trusted-host boundary: immutable public DTOs, CAS, no secret readback. */
 export function createSafeAiSettingsFixture(options: {
+  empty?: boolean;
   backend?: "available" | "unavailable";
   catalog?: AiProviderTemplate[];
   templateSource?: { id: string; revision: number };
@@ -39,6 +41,7 @@ export function createSafeAiSettingsFixture(options: {
     ],
     bindings: [{ purpose: "case-suggestion", modelProfileId: "model-a", budgets: {} }],
   });
+  if (options.empty) document = createDefaultAiConfigDocument();
   const credentialStates = new Map<string, AiCredentialState>([["personal-primary", "available"]]);
   const read = (): AiSettingsView => structuredClone({
     scope: "desktop-device-personal", revision: document.revision, application: document.application,
@@ -51,7 +54,7 @@ export function createSafeAiSettingsFixture(options: {
   });
   const networkActions: string[] = [];
   const providerFiles = new Map<string, unknown>();
-  const builtinCatalog = { formatVersion: 1, providers: options.catalog ?? [] };
+  const builtinCatalog = { formatVersion: 1, providers: options.catalog ?? (options.empty ? [deepSeekPreset] : []) };
   let lastCatalog = loadAiProviderCatalog(builtinCatalog, []).catalog;
   const catalogActions: { operation: "reload" | "import"; apply?: boolean; confirmConflicts?: boolean }[] = [];
   const safeMethods = {
