@@ -1,5 +1,7 @@
 # CI163 后的协作、登录、版本、规范同步与项目资料
 
+2026-12-31 后续决定见[多服务器与保持登录](../settings-and-sessions/sessions.md)和[新增验收条件](../settings-and-sessions/requirements.md#iso)。下文的 30 天绝对期限和 60 分钟闲置是前轮保留的基线行为。新分端策略待实施，A01–A05 已有归属、草稿和诊断保护仍需回归。
+
 2026-12-22 · feature/improve-261213 · 基线 2b341a2275211153745db6c830e973c34282571e · 2026-12-24 已实施并核对 295 条路径。增量、实机和未执行的门禁分别见[实施记录](progress.md)
 
 [审查问题与基线证据](review.md) · [协作入口与用户路径](collaboration.md) · [验收及会话诊断](acceptance.md) · [逐项需求](requirements.md) · [分模式进度](evidence.md) · [实施记录](progress.md) · [后续评估](../../../backlog.md#ci163-collaboration-low)
