@@ -2,9 +2,9 @@
 
 2026-12-31 · 基线 e740cefd · [验收清单](requirements.md) · [基线观察与验证边界](review.md) · [索引](README.md)
 
-归档时 292 条路径均未关闭。现象复现、同版试排、模拟时钟、回环服务和旧版本验收均不作为新方案交付证据。部分实现表示已有前置能力，待验表示需保持的现有行为，待实施表示本轮改变的目标尚未实现。列中的版本和实测须由后续实施按实际情况填写。
+2027-01-01 更新。原始范围与摘要不变。实现从 `7c969144` 后分批接入，各条的路径按这轮实现标识。版本对照和增量结果见[实施记录](rollout.md)，各组单独核对的操作与限制在下表。桌面观察分阶段完成，版本和方式见[桌面核验](client-implementation.md)、[模型核验](model-implementation.md)、[服务与管理台](service-implementation.md)。
 
-每条记录改为已验前，写入基线及实现版本、定向用例、实机观察、限制和脱敏证据。实测列先写入口原文及边界，四证项另写选择、收件、定义、历史。保持不同模式独立，见[追踪规则](../../../requirements-tracking.md)。
+按[追踪规则](../../../requirements-tracking.md)，每行记录一个入口及模式的功能验收。四证按同一次隔离场景的选择、收件、定义、历史列出。各行的「已验」限定于所述实测、命令和限制。服务时钟、故障注入、内存 IPC 及供应商替身分别标注。没有执行完整本地门禁或新一轮远端 CI。
 
 [SET](#set) · [NET](#net) · [SUP](#sup) · [MOD](#mod) · [LIM](#lim) · [NAV](#nav) · [TOOL](#tool) · [CON](#con) · [BROW](#brow) · [ISO](#iso) · [AUTH](#auth) · [TTL](#ttl) · [REC](#rec) · [DEV](#dev)
 
@@ -16,30 +16,30 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SET-1 | 工具 | 待实施 | — | — | — | 现为抽屉及独立 AI 窗口 |
-| SET-2 | 本地 | 待实施 | — | — | — | 仍随当前项目挂载网络页 |
-| SET-3 | 在线 | 待实施 | — | — | — | 现有网络页只给本地提示 |
-| SET-4 | 工具 | 部分实现 | — | — | — | 需核新窗口双向同步 |
-| SET-5 | 工具 | 部分实现 | — | — | — | 需复核新窗口主题及焦点 |
-| SET-6 | 工具 | 待实施 | — | — | — | 现有分区退出语义各异 |
-| SET-7 | 工具 | 待实施 | — | — | — | 缺统一的关闭处理 |
-| SET-8 | 工具 | 待实施 | — | — | — | 基线离开 AI 后抽屉未恢复 |
-| SET-9 | 本地 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
-| SET-9 | 在线 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
-| SET-10 | 工具 | 部分实现 | — | — | — | 原分类名执行与缓存范围过宽 |
-| SET-11 | 工具 | 待验 | — | — | — | 旧版只抽查了保留期 |
-| SET-12 | 在线 | 待验 | — | — | — | 需按新会话键核对 |
-| SET-13 | 工具 | 待验 | — | — | — | 保留已有能力并复核新布局 |
-| SET-14 | 工具 | 待验 | — | — | — | 需复核旧目录和返回焦点 |
-| SET-15 | 在线 | 待实施 | — | — | — | 缺统一的来源和返回口径 |
-| SET-15 | 管理端 | 待实施 | — | — | — | 缺统一的来源和返回口径 |
-| SET-16 | 工具 | 待验 | — | — | — | 旧版截图不能验收新窗口 |
-| SET-17 | 工具 | 部分实现 | — | — | — | 需核新窗口双向同步 |
-| SET-18 | 工具 | 部分实现 | — | — | — | 需复核新窗口主题及焦点 |
-| SET-19 | 本地 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
-| SET-19 | 在线 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
-| SET-20 | 本地 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
-| SET-20 | 在线 | 部分实现 | — | — | — | 旧建议入口需在新壳复验 |
+| SET-1 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=主页右上齿轮；边界=包括未登录和未打开工作区的空态；无工作区且未登录，打开设置可见通用、AI 与模型、在线执行缓存、插件四项。网络不占应用入口 | 无 |
+| SET-2 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TopBar.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=本地项目右上齿轮；边界=窗口与主页同构；项目签进入和主页四项一致，关闭仍在原项目及当前请求。网络只从项目工具可达 | 无 |
+| SET-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TopBar.vue | 在线桌面及策略入口复核，另见 SET-15 | 入口=在线项目右上齿轮；边界=已登录、离线或等待重连；切到在线项目核对相同四项，可从当前用途进入个人模型设置。团队受限来源另走有权策略入口 | 无 |
+| SET-4 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=通用中的语言；边界=一份设备偏好，立即生效；缓存仍有草稿时改用英语，四项文字更新，原值保持。同一独立用户目录重启仍为 en，顶栏切回后通用页为 zh-CN | 无 |
+| SET-5 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=通用中的主题；边界=自动、亮色、暗色，立即生效；从通用切至深色，再启动仍选 dark，顶栏切 light 后通用页回读 light，设置没有打开新项目 | 无 |
+| SET-6 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=应用设置内切换分区；边界=显式保存项与立即生效项分开；上限改为 0、1440、512 后切到通用、AI 和插件，返回仍在。另改为 30 后取消回到 0，原主题语言不回退 | 无 |
+| SET-7 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=应用设置的关闭与 Esc；边界=有草稿、无草稿、保存中及保存失败；201 超出上限，关窗选保存仍留下可改输入。Esc 后继续保留，改合法值保存并返回 settings-toggle。再次改 25 后放弃，重开仍 0 | 无 |
+| SET-8 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 真实设置分区和 AI 三类返回用例 | 入口=设置内进入或离开 AI 与模型；边界=保留应用设置的层级和原选择；同一壳内进入模型，退出供应商详情仍能切回插件和缓存，返回原来源时焦点归还 | 无 |
+| SET-9 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=用例建议进入 AI 设置；边界=当前接口、未保存用例与建议用途；选择=本地，订单请求草稿和未保存用例，返回后路径及未保存用例仍在。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 case-suggestion / model-once，业务0；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=调试历史0→0，未自动采用 | 模型为环回替身 |
+| SET-9 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=用例建议进入 AI 设置；边界=当前接口、未保存用例与建议用途；选择=本机及代理，订单请求草稿和未保存用例，返回后路径及未保存用例仍在。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 case-suggestion / model-once，业务0；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0、c7fe39831e3566e6不变；历史=调试历史0→0，未自动采用 | 代理为隔离 Windows runner-agent 实进程 |
+| SET-10 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/OnlineExecutionCacheSettings.vue | 桌面冷启动、在线双项目，见 SET-12 与 ISO-9 | 入口=在线执行缓存分类；边界=全客户端共用策略，只影响本机的在线执行缓存；在未登录的主页可进入，标题与分类一致。上限只存于设备，无项目级重录。双项目切换能观察到共同上限且保留各自内容 | 无 |
+| SET-11 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/OnlineExecutionCacheSettings.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=缓存上限及保存取消；边界=非活动数量、保留分钟、结果载荷 MiB；数量 201 禁止保存，改 0、保留 1440 分钟、容量 512 MiB 落盘，同档冷启一致。分区取消和关窗放弃均未覆盖已存值 | 无 |
+| SET-12 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/OnlineExecutionCacheSettings.vue + stores/onlineExecution.ts | 隔离 HTTPS 登录、双项目切换、挂起业务回环响应及清理实测 | 入口=缓存当前占用与清理；边界=账号、服务器和项目内容隔离；选择=首条完成与次条尚在途时均切至 B，非活动上限 20 调至 0，复核后还原；收件=显式发送 nav-global-null-3 和 rail-hold-3 各一次，清理无收件；定义=版本 1、110 份文件摘要 e489f268bae17b60 未变；历史=首条 2ccb9598 保留，释放后新增 94f41217。非活动 1→0，受保护 1→1，登录仍有效 | 首场驱动退出异常，已独立重跑通过，见桌面核验 |
+| SET-13 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 插件列表刷新和失败反馈实测 | 入口=插件列表与刷新；边界=当前用户本机清单与进程加载结果；在英文窄窗刷新当前进程插件列表，空态仍可再刷新或打开目录。目录出错后仍能切换及退出 | 本批未加载外部第三方插件 |
+| SET-14 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 隔离 Electron 目录存在性及打开失败分支 | 入口=插件打开配置目录；边界=本机用户目录及旧版兼容；点击后主进程建立兼容目录 .apicc，传给系统的目标确为该目录。第二次模拟系统拒绝，出现本地化错误并能回到齿轮。重启说明留在插件帮助 | 用测试桩代替最后一步打开资源管理器，未操作用户桌面 |
+| SET-15 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/ai/AiPolicyController.java + packages/execution/src/client/aiPolicy.ts + apps/desktop/src/renderer/src/components/AiSuggestionsDrawer.vue | AiPolicyApiTest 6、execution ai-policy 10、建议抽屉及 ipc-ai 57 项通过 | 入口=受团队策略限制的业务操作；边界=客户端只解释生效来源，管理台按权限编辑；选择=受限项目订单，界面分开指出项目禁用、两级禁正文、项目不准新目标及两级额度不足。普通编辑者无管理链接，调用也被拒；收件=拒绝和切换均0增量，仅明确确认获准目标一次，服务计1次1分；定义=在线版本1摘要5f2125f1ea8d9fa1不变；历史=代理原历史a6294a50保持1条 | 旧服务缺少来源时明确提示未知 |
+| SET-15 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/ai/AiPolicyController.java + packages/execution/src/client/aiPolicy.ts + apps/desktop/src/renderer/src/components/AiSuggestionsDrawer.vue | AiPolicyApiTest 6、execution ai-policy 10、建议抽屉及 ipc-ai 57 项通过 | 入口=受团队策略限制的业务操作；边界=客户端只解释生效来源，管理台按权限编辑；工作区上限禁止正文，项目禁用。所有者从业务入口另行登录抵达原工作区1项目1的 AI 策略页，看到上限、当前规则与返回说明，回桌面后显式重新预览。编辑者越权 PUT 403。 | 系统外跳由隔离 Chromium 加载实际管理页，不携带桌面凭据 |
+| SET-16 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ApplicationSettings.vue | 窄窗布局实测及长名模型列表检查 | 入口=应用设置小窗口与无障碍；边界=中英文、浅深主题及键盘；英文暗色 814 × 630 视口，设置内容外框和滚动宽度均 734、高度均 578，分区内滚动，Esc 和键盘返回无丢焦 | 无 |
+| SET-17 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TopBar.vue | 桌面双向切换与导航提示实测 | 入口=顶栏语言快捷入口；边界=沿用应用级语言；顶栏 en 切回 zh-CN 后重开显示通用、AI 与模型等四个中文入口。中英文五栏和工具悬停与焦点跟随语言 | 无 |
+| SET-18 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TopBar.vue | 隔离 Electron 设置实测和 TopBar、App 定向复核 | 入口=顶栏主题快捷入口；边界=沿用自动、亮色与暗色；已存深色改浅色后，通用页回读 light。反向在设置内改主题时缓存编辑仍保留 0、1440、512 | 无 |
+| SET-19 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=断言建议进入 AI 设置；边界=当前断言、编辑位置与建议用途；选择=本地，原用例未保存用例-5和状态断言418均保留。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 assertion-suggestion / model-once，业务0；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=调试历史0→0，未自动采用 | 模型为环回替身 |
+| SET-19 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=断言建议进入 AI 设置；边界=当前断言、编辑位置与建议用途；选择=本机及代理，原用例未保存用例-5和状态断言418均保留。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 assertion-suggestion / model-once，业务0；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0、c7fe39831e3566e6不变；历史=调试历史0→0，未自动采用 | 代理为隔离 Windows runner-agent 实进程 |
+| SET-20 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=报告分析进入 AI 设置；边界=保留所属项目、报告身份与用途；选择=本地，原订单调试历史，返回原报告行。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 report-analysis / model-once，只在此前调试时收到 POST /echo/draft-3?pageSize=2 各1次，标记2、37字节，分析不重跑；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=本地运行5c19b9b2历史e8d77712保持1条 | 模型为环回替身 |
+| SET-20 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ApplicationSettings.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=报告分析进入 AI 设置；边界=保留所属项目、报告身份与用途；选择=本机及代理，原订单调试历史，返回原报告行。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 report-analysis / model-once，只在此前调试时收到 POST /echo/draft-3?pageSize=2、POST /echo/agent-draft-3?pageSize=2 各1次，标记2、37字节，分析不重跑；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0、c7fe39831e3566e6不变；历史=本机运行5dade7ed历史e90aad9e保持1条，代理运行22ec3514历史a161fec9保持1条，任务1执行2已归档 | 代理为隔离 Windows runner-agent 实进程 |
 
 <a id="net"></a>
 
@@ -49,33 +49,33 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| NET-1 | 本地 | 待实施 | — | — | — | 基线从齿轮进入 |
-| NET-2 | 本地 | 待实施 | — | — | — | 迁移后需改定位目标 |
-| NET-3 | 本地 | 待实施 | — | — | — | 需接通来源与网络的返回 |
-| NET-4 | 本地 | 部分实现 | — | — | — | 原表单与引用信息混排 |
-| NET-5 | 本地 | 部分实现 | — | — | — | 现为长表单和两阶段草稿 |
-| NET-6 | 本地 | 部分实现 | — | — | — | 需分离编辑和新建 |
-| NET-7 | 本地 | 部分实现 | — | — | — | 需核迁移后引用保护 |
-| NET-8 | 本地 | 部分实现 | — | — | — | 需实测执行和存储隔离 |
-| NET-9 | 本地 | 部分实现 | — | — | — | 需对照生效值和实际收件 |
-| NET-10 | 本地 | 部分实现 | — | — | — | 需核对字段分层和提示 |
-| NET-11 | 本地 | 部分实现 | — | — | — | 即时写入与整页保存混在一起 |
-| NET-12 | 本地 | 部分实现 | — | — | — | 需复验独立保存与错误 |
-| NET-13 | 本地 | 部分实现 | — | — | — | 原添加到草稿与保存难区分 |
-| NET-14 | 本地 | 待验 | — | — | — | 新入口需重新验证只读边界 |
-| NET-15 | 在线 | 待验 | — | — | — | 需回归两个网络入口分离 |
-| NET-16 | 本地 | 待实施 | — | — | — | 原全局配置容易误认应用级 |
-| NET-16 | 在线 | 待实施 | — | — | — | 原全局配置容易误认应用级 |
-| NET-17 | 本地 | 待验 | — | — | — | 需按新布局回归 |
-| NET-17 | 在线 | 待验 | — | — | — | 需按新布局回归 |
-| NET-18 | 本地 | 待验 | — | — | — | 需复核底栏状态 |
-| NET-18 | 在线 | 待验 | — | — | — | 需复核底栏状态 |
-| NET-19 | 本机 | 待验 | — | — | — | 需两条实际执行链路 |
-| NET-19 | 代理 | 待验 | — | — | — | 需两条实际执行链路 |
-| NET-20 | 本地 | 待验 | — | — | — | 需按新布局回归 |
-| NET-20 | 在线 | 待验 | — | — | — | 需按新布局回归 |
-| NET-21 | 本地 | 待验 | — | — | — | 需按新布局回归 |
-| NET-21 | 在线 | 待验 | — | — | — | 需按新布局回归 |
+| NET-1 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 双项目实窗往返与 TopBar 入口用例 | 入口=项目工具中的项目网络；边界=仅有当前本地项目时可用；项目工具显示项目名和仅本机。A 配置独立网络，B 初始没有 A 的配置，填写 B 的编辑稿后往返仍在。主页无网络栏 | 无 |
+| NET-2 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 桌面草稿跳转、组件复开与放弃用例 | 入口=从未保存项定位网络；边界=绑定原工作区、项目及项目签生命周期；切回 B 打开未保存项，点击网络准确回到 B-未保存，A 仍有原配置。另测单项取消、整页放弃和重新进入后无旧选择 | 无 |
+| NET-3 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 实窗来源与网络双向跳转，补测重开同一来源 | 入口=本地规范同步来源的网络引用；边界=同一项目的本机网络配置；来源引用已存 ID 后定位独立网络，取消回来源。改为 missing 显示找不到配置及修复入口，改回原 ID。来源输入仍在，业务收件和调试历史均 0，定义 950c8e1c2dab2729 未变 | 无 |
+| NET-4 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 本地代理实测及真实保存来源的主进程用例 | 入口=网络配置列表；边界=按配置显示直连或代理、引用位置；初始只列摘要。切换项目默认、环境覆盖和继承可见实际选择，另存同步来源为唯一依赖时列表显示模块名，阻止删配置 | 无 |
+| NET-5 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 实窗表单及只读切换反例 | 入口=新建网络配置；边界=同项目内的直连与代理；点创建才展开。CA 相对路径错误定位于 CA，保留名称。取消未写入，另一次建成 Loop A 并存入本机 | 无 |
+| NET-6 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 表单、复制及高级改址定向反例先红后绿 | 入口=编辑网络配置；边界=已有配置、代理地址和证书变更；按 ID 编辑原名称，不回填密码。复制后移除用户名、密码和私钥引用、客户证书并恢复校验。改变代理或目标地址仍携带旧引用时，高级编辑、校验和保存均拦截 | 无 |
+| NET-7 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 真实来源写入、组件和实窗解除引用 | 入口=移除网络配置；边界=项目默认、环境及同步来源引用；项目或环境仍有引用时禁删。仅保存同步来源引用时列表显示来源，直接提交移除亦被主进程拒绝，版本不动。无引用副本先取消保留两项，再确认删除一项 | 无 |
+| NET-8 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 隔离桌面及回环代理，挂起响应后改选并切换项目 | 入口=项目默认连接；边界=本机当前工作区真实路径和项目身份；选择=本机验证，草稿 /echo/net-draft-{orderId}，项目默认 Loop A 代理。在途时环境改直连，切同名项目 B 新增同名直连配置，再回 A 恢复继承；收件=共 3 次 POST /echo/net-draft-3?pageSize=2，代理累计 1、1、2，在途仍按原路径；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 1e08d4c6d233f65c 未变，网络私有保存；历史=该接口从 0 增至 1、2、3，切签无新增 | 无 |
+| NET-9 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 项目、环境、恢复继承与独立代理计数 | 入口=环境连接选择；边界=继承、直连、指定配置三态；选择=本机验证，接口草稿 /echo/net-draft-{orderId}。先继承项目代理，改为直连再恢复继承；收件=仅三次主动 POST /echo/net-draft-3?pageSize=2，代理只收到首末两次；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 dca6177b06146a10 未变；历史=该接口 0→1→2→3，修改选择不新增历史 | 无 |
+| NET-10 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 错误分类的 IPC 反例与实窗对照 | 入口=网络配置校验；边界=直连、HTTP 与 HTTPS 代理、TLS 与本机证书；实窗缺失 CA 文件显示配置名及目标证书错误，不回传文件路径。主进程区分 HTTPS 代理证书、目标证书、代理密码和直连。校验不发送请求，版本不变。实际连通另见 NET-8、9 | 没有向公网证书或代理发送请求 |
+| NET-11 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 表单双口令、失焦和只读回归 | 入口=代理密码与证书私钥口令；边界=立即写入本机的独立凭据操作；写入前须确认，本机独立写入后状态可用，表单清空口令。隐藏编辑器会取消旧确认，密码字段为空，非敏感名称保留。取消编辑不删除已写凭据 | 合成口令，凭据接口为隔离存储 |
+| NET-12 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | NetworkSettings 和 execution-credentials，隔离文件和凭据仓库 | 入口=私钥导入及引用；边界=本机引用、缺失或不可读取状态；分别取消、确认导入，配置反馈独立。保存后状态刷新失败提示已保存且可再次检查。真实 IPC 仅交付引用与状态，文件内容未进入返回值 | 文件选择器由固定测试文件代替 |
+| NET-13 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 重新打开、过期版本、刷新错误及放弃反例 | 入口=网络保存及放弃；边界=单项编辑与整页修改分清；保存配置后刷新失败仍按新修订再存。版本冲突与普通异常不输出路径，不清原草稿。取消单项后仍可编辑其他范围，放弃整页先确认再恢复继承 | 无 |
+| NET-14 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 只读区间与状态变化定向验证 | 入口=只读项目网络；边界=只读与外部变更；打开编辑中转只读，校验摘要仍可查，写入、导入与保存禁用，旧确认取消且无持久变化。恢复可写后沿用非敏感名称成功保存 | 无 |
+| NET-15 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/sync/SyncSourceForm.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及服务回读，拥有者与只读成员 | 入口=在线规范同步的网络材料；边界=在线项目权限与来源材料；选择=在线本机，创建订单 POST /orders，无环境。拥有者看到凭据和网络材料由在线服务按项目权限管理，可选直连、代理及证书，界面无本机项目代理入口。只读成员不能编辑、检查或应用，关闭仍回原接口；收件=业务 0→0；定义=服务版本 1 不变，清单摘要 10b26ace…4ab5c5af 不变；历史=执行 0→0，无执行编号 | 未写入凭据或外发同步请求 |
+| NET-16 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/EnvPanel.vue | 实窗项目与环境切换 | 入口=环境中的项目全局；边界=当前项目的变量、参数，个人值另标；两个本地项目均显示项目全局下的变量和参数。B 为空，已保存配置和本机凭据分列；A 环境和值仍在 | 无 |
+| NET-16 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/EnvPanel.vue + App.vue | 隔离桌面双项目切换，核对全局变量、参数和合并来源 | 入口=环境中的项目全局；边界=当前项目的变量、参数，个人值另标；项目全局下变量和参数分列，页面标明本机私有值与已保存配置。首项目变量含 railMode，对照项目只有 mappedOrigin，返回恢复首项目4项，生效值区分项目默认 global-null 与环境 env-selected。 | 无 |
+| NET-17 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ContainerSettingsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=模块属性入口；边界=模块设置及继承；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。模块总超时 23001 ms，继承值 30000 ms。改为 26001 ms，关闭先取消仍保留输入，再次关闭确认放弃，原值不变；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| NET-17 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ContainerSettingsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=模块属性入口；边界=模块设置及继承；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。模块总超时 23001 ms，继承值 30000 ms。改为 26001 ms，关闭先取消仍保留输入，再次关闭确认放弃，原值不变；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| NET-18 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/NetworkSettings.vue | 底栏选择本机验证，环境区对照，切 B 无环境再回 A | 入口=底栏环境选择；边界=当前项目执行上下文；选择=本机验证，草稿 /echo/net-draft-{orderId}，项目默认 Loop A 代理。在途时环境改直连，切同名项目 B 新增同名直连配置，再回 A 恢复继承；收件=共 3 次 POST /echo/net-draft-3?pageSize=2，代理累计 1、1、2，在途仍按原路径；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 1e08d4c6d233f65c 未变，网络私有保存；历史=该接口从 0 增至 1、2、3，切签无新增 | 无 |
+| NET-18 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/EnvPanel.vue | 隔离桌面在线本机，底栏选环境、跨项目往返、显式发送和历史重读 | 入口=底栏环境选择；边界=当前项目执行上下文；选择=发布验收项目订单默认参数3、用例覆盖4及草稿 /echo/nav-{{railMode}}-{orderId}，选本机验证，环境页显示 env-selected，对照项目无环境，返回仍为原选择；收件=选择和切签0，明确发送后仅 POST /echo/nav-env-selected-3?pageSize=2 一次，标记2、37字节；定义=在线版本1，110份文件摘要a200d93a8ca5226e不变；历史=0→1，运行13e2c2e5、历史a73cc321通过，打开工具后仍1条 | 只核对在线本机执行，在线代理调用由交付集成记录单列 |
+| NET-19 | 本机 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程 | 入口=底栏执行位置；边界=在线项目本机与授权代理；选择=本机，A 首发、B 最后一次。A、B 在底栏交换执行位置再切回，保留各自当前位置，无环境；收件=该位置在两台各 1 次，含正确认证和附件标记；定义=两端版本均 1，各 110 文件摘要 9cd81009514ddab6 不变，默认 3、用例 4；历史=该位置每端各加 1，两种执行合计每端 2 | 本机由桌面发出 |
+| NET-19 | 代理 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程 | 入口=底栏执行位置；边界=在线项目本机与授权代理；选择=代理，B 首发、A 第二次。A、B 在底栏交换执行位置再切回，保留各自当前位置，无环境；收件=该位置在两台各 1 次，含正确认证和附件标记；定义=两端版本均 1，各 110 文件摘要 9cd81009514ddab6 不变，默认 3、用例 4；历史=该位置每端各加 1，两种执行合计每端 2 | 代理为独立 Windows runner-agent 进程 |
+| NET-20 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ContainerSettingsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=文件夹属性入口；边界=文件夹覆盖模块；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。文件夹总超时 23002 ms，继承模块 23001 ms。响应体闲置 2202 ms，连接继承 2101 ms。改为 26002 ms，取消后再放弃，焦点回原目录更多按钮；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| NET-20 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ContainerSettingsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=文件夹属性入口；边界=文件夹覆盖模块；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。文件夹总超时 23002 ms，继承模块 23001 ms。响应体闲置 2202 ms，连接继承 2101 ms。改为 26002 ms，取消后再放弃，焦点回原目录更多按钮；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| NET-21 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/DebugSettings.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读，调试设置 3/3 | 入口=接口设置入口；边界=仅当前接口的默认请求；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。连接 2101 ms 来自模块，响应体闲置 2202 ms 来自目录，当前总超时 23003 ms，暂改 23009 ms 清空后回继承值 23002 ms。鼠标点开调试设置后焦点在弹窗，跟随重定向由关改开，Esc 和取消均不生效，应用后该接口开、相邻接口关。恢复默认后取消仍开，恢复并应用才关闭；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 调试覆盖仅当前会话，未清 Cookie |
+| NET-21 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/DebugSettings.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读，调试设置 3/3 | 入口=接口设置入口；边界=仅当前接口的默认请求；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。连接 2101 ms 来自模块，响应体闲置 2202 ms 来自目录，当前总超时 23003 ms，暂改 23009 ms 清空后回继承值 23002 ms。鼠标点开调试设置后焦点在弹窗，跟随重定向由关改开，Esc 和取消均不生效，应用后该接口开、相邻接口关。恢复默认后取消仍开，恢复并应用才关闭；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 调试覆盖仅当前会话，未清 Cookie |
 
 <a id="sup"></a>
 
@@ -85,17 +85,17 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| SUP-1 | 工具 | 部分实现 | — | — | — | 已有首次引导，取消后的落点不稳定 |
-| SUP-2 | 工具 | 待实施 | — | — | — | 当前提示按钮去向不唯一 |
-| SUP-3 | 工具 | 部分实现 | — | — | — | 已有清单，需对照详情样板 |
-| SUP-4 | 工具 | 部分实现 | — | — | — | 现有首配需接新页面 |
-| SUP-5 | 工具 | 部分实现 | — | — | — | 需衔接批量添加 |
-| SUP-6 | 工具 | 部分实现 | — | — | — | 原有范围未与列表充分联动 |
-| SUP-7 | 工具 | 部分实现 | — | — | — | 需核对编辑层与列表同步 |
-| SUP-8 | 工具 | 待实施 | — | — | — | 仍依赖独立维护页 |
-| SUP-9 | 工具 | 部分实现 | — | — | — | 需验证移除维护分类后入口不丢 |
-| SUP-10 | 工具 | 待实施 | — | — | — | 样板有重复分类 |
-| SUP-11 | 工具 | 待验 | — | — | — | 需验证新位置及收件 |
+| SUP-1 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=AI 与模型首次进入；边界=设备无供应商；实机首次直接进入新增供应商，取消回空列表，再次新增和取消均为0连接、0请求。 | 无 |
+| SUP-2 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=全部模型的空配置入口；边界=无供应商时；定向从全部模型空态跳到供应商表单，取消后回原空态，第二次可进入。 | 无 |
+| SUP-3 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商清单；边界=只列已配置连接，模板分离；定向在已配置服务中查找并清空筛选，模板与连接分列。实机重开时回到供应商列表。 | 无 |
+| SUP-4 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=新增供应商；边界=常用模板与自定义服务；实机采用导入的环回模板，地址预填正确。定向检查自定义服务、鉴权、协议和取消零请求。 | 无 |
+| SUP-5 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=保存并添加模型；边界=新供应商、独立凭据写入；实机分开保存连接及本次会话凭据，直接进入空模型行。定向模拟密钥失败后在原连接重试，没有重复新增。 | 无 |
+| SUP-6 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商详情；边界=一个供应商及其模型；实机同一服务由 3 条模型增至 5 条，详情显示所属服务，返回全部列表仍为 5 条。 | 无 |
+| SUP-7 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=编辑供应商；边界=原记录、地址或鉴权切换；定向检查地址变化清除密钥输入、回执目标不符拒绝绑定、改名保留凭据。 | 无 |
+| SUP-8 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiMaintenance.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，personal 与 ipc-personal 定向通过 | 入口=供应商内移除；边界=原配置维护中的移除动作归回对象；实机删除已绑定密钥与模型的供应商时确认不可用，取消后服务保留。新建无依赖的备用服务，从详情进入移除并确认，重读只剩原供应商。 | 无 |
+| SUP-9 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiConnections.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商模板管理；边界=模板与已配置连接分开；实机预览导入并采用模板。定向检查冲突确认、更换文件使原确认失效以及仅更新所选连接。 | 无 |
+| SUP-10 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiMaintenance.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，personal 与 ipc-personal 定向通过 | 入口=配置维护分类收并；边界=移除、依赖检查和迁移保留；定向检查维护操作从供应商、模型及用途触发。独立的重复维护列表已收并，旧配置迁移入口保留。 | 无 |
+| SUP-11 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商详情测试连接；边界=已保存地址、协议及凭据；实机首配和批量保存无探测请求，显式测试收到失败，再试后取消。定向检查成功重试及目标切换后清除旧结果。 | 环回替身，不使用真实收费模型 |
 
 <a id="mod"></a>
 
@@ -105,34 +105,34 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| MOD-1 | 工具 | 待实施 | — | — | — | 旧模型按钮堆在编辑页上方 |
-| MOD-2 | 工具 | 待实施 | — | — | — | 现有隐性供应商过滤残留 |
-| MOD-3 | 工具 | 待实施 | — | — | — | 待补检索 |
-| MOD-4 | 工具 | 待实施 | — | — | — | 待补跨供应商搜索 |
-| MOD-5 | 工具 | 待实施 | — | — | — | 需对照批量入口 |
-| MOD-6 | 工具 | 待实施 | — | — | — | 待补跨供应商入口 |
-| MOD-7 | 工具 | 待实施 | — | — | — | 缺列表上下文 |
-| MOD-8 | 工具 | 部分实现 | — | — | — | 基线三项用了三次请求 |
-| MOD-9 | 工具 | 待实施 | — | — | — | 需多选及去重 |
-| MOD-10 | 工具 | 待实施 | — | — | — | 需限定复用与失效 |
-| MOD-11 | 工具 | 部分实现 | — | — | — | 需复核新添加层 |
-| MOD-12 | 工具 | 待实施 | — | — | — | 单项仍需重新简化 |
-| MOD-13 | 工具 | 待实施 | — | — | — | 需多行录入 |
-| MOD-14 | 工具 | 待实施 | — | — | — | 样板单列粘贴标签已被替代 |
-| MOD-15 | 工具 | 待实施 | — | — | — | 需共用校验 |
-| MOD-16 | 工具 | 待实施 | — | — | — | 当前需逐项保存 |
-| MOD-17 | 工具 | 待实施 | — | — | — | 需实测并发和失败 |
-| MOD-18 | 工具 | 待实施 | — | — | — | 现可直接保存同目标 |
-| MOD-19 | 工具 | 待实施 | — | — | — | 缺独立显示名 |
-| MOD-20 | 工具 | 待实施 | — | — | — | 需显式复制路径 |
-| MOD-21 | 工具 | 部分实现 | — | — | — | 需区分新增与编辑 |
-| MOD-22 | 工具 | 待实施 | — | — | — | 实测原三项用途可一起静默换目标 |
-| MOD-23 | 工具 | 待实施 | — | — | — | 缺单独出口 |
-| MOD-24 | 工具 | 待实施 | — | — | — | 需要明确替换语义 |
-| MOD-25 | 工具 | 部分实现 | — | — | — | 旧维护动作要迁入详情 |
-| MOD-26 | 工具 | 待实施 | — | — | — | 待补列表菜单 |
-| MOD-27 | 工具 | 待实施 | — | — | — | 待补列表菜单 |
-| MOD-28 | 工具 | 待实施 | — | — | — | 样板单列粘贴标签已被替代 |
+| MOD-1 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商详情的模型列表；边界=固定所属供应商；实机在供应商详情核对名称、ID、上下文、用途与 5 条记录。 | 无 |
+| MOD-2 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=全部模型；边界=与供应商详情复用同一份记录；实机全部模型与详情共用记录，定向区分两个供应商及清除筛选。 | 无 |
+| MOD-3 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商内搜索模型；边界=当前供应商；定向在单服务中按名称和模型 ID 过滤，清空后恢复。 | 无 |
+| MOD-4 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=全部模型检索；边界=供应商过滤与名称、ID 组合；定向在全部模型组合服务筛选与关键字，编辑名称后保留过滤范围。 | 无 |
+| MOD-5 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=供应商详情添加模型；边界=固定当前供应商；实机在选中服务添加三条发现结果与两条手填记录，归属一致。 | 无 |
+| MOD-6 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=全部模型添加；边界=允许选择目标供应商；定向在两个服务间变更目标，旧草稿和旧候选不能在第二个服务提交。 | 无 |
+| MOD-7 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=模型编辑或新增后返回；边界=来源列表、筛选、滚动、焦点；定向核对编辑返回原筛选，实机回到列表且未重发发现。实机加至 32 条，检索后滚动至 1039 像素，取消和保存均保留筛选、滚动值并把焦点还给原行编辑按钮。 | 无 |
+| MOD-8 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=发现模型；边界=仅对支持且由用户主动选择的连接；实机一次 GET `/v1/models` 返回六个候选，勾选三个并一次保存，列表回读为 3。 | 隔离环回服务 |
+| MOD-9 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=发现结果筛选；边界=同供应商同版本候选；定向核对筛选后保留多选、已添加项不可再提交与计数。 | 无 |
+| MOD-10 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=刷新发现结果；边界=供应商、地址、账号、鉴权、协议、模板与版本；定向核对修订变化阻止使用旧发现结果，必须重新核对。 | 无 |
+| MOD-11 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=无发现能力的供应商；边界=手工输入可独立完成；定向在无发现支持时手填保存，不产生模型调用。 | 无 |
+| MOD-12 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=手动添加的首行；边界=单个模型最少输入；定向只填请求 ID 保存，显示名选填，参数默认值可回读。 | 无 |
+| MOD-13 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=手动添加多行；边界=同一供应商的多条 ID 与可选名称；定向新增多行、修改和删除，逐行校验。 | 无 |
+| MOD-14 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=手动添加中的多行粘贴；边界=每行一个 ID，复用手工行表；实机在手填表格直接粘贴五行，原地显示可编辑结果。 | 无 |
+| MOD-15 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=批量添加预览；边界=发现和手填共用校验；实机五行中可添加 2、已存在 1、批内重复 1、无效 1。定向核对零有效项禁止提交。 | 无 |
+| MOD-16 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=批量添加确认；边界=本次明确选择的有效新模型；实机确认后从 3 条增至 5 条，供应商收件仍只有一次发现。 | 无 |
+| MOD-17 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=批量保存失败或冲突；边界=原供应商与当前配置修订；定向模拟写失败与配置冲突，保留选择等待重试，旧候选不能跨修订写入。 | 无 |
+| MOD-18 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，主进程 ipc-ai 校验通过 | 入口=单条及批量判重；边界=供应商、协议、远端模型 ID 组合；主进程定向检查连接、协议和远端 ID 组合判重，明确复制须可区分。 | 无 |
+| MOD-19 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=显示名称编辑及旧配置读取；边界=本地显示名与远端 ID 独立；实机把 `team-vision` 显示名改为“团队视觉”，重开后请求 ID 未变。定向核对旧数据回退。 | 无 |
+| MOD-20 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，主进程 ipc-ai 校验通过 | 入口=复制模型；边界=同目标不同参数或预算；定向同目标仅在明确复制和命名后创建独立记录，原绑定保留。 | 无 |
+| MOD-21 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=编辑模型；边界=当前记录，继承供应商默认协议；定向覆盖协议、结构化返回和流式设置，切换目标后旧确认失效。 | 无 |
+| MOD-22 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，主进程 ipc-ai 校验通过 | 入口=变更模型目标；边界=修改 ID、协议或归属供应商；定向核对替换前所列用途和个人项目覆盖，Core 分别核对 ID、协议、连接变更失效。新增草稿改 ID、无修改编辑器跨服务修订、手填与发现批次不会继承前一个目标的能力和上限。 | 无 |
+| MOD-23 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，主进程 ipc-ai 校验通过 | 入口=另存为新模型；边界=编辑中改变实际目标；定向在复核中改为另存，原模型和引用保留，新模型独立保存。 | 无 |
+| MOD-24 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModels.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，主进程 ipc-ai 校验通过 | 入口=确认替换模型；边界=已核对影响及当前修订；实机把模型目标改为另一 ID 并取消，重开仍为 `team-chat-lite`。定向核对确认替换及过期确认拒绝。 | 无 |
+| MOD-25 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiMaintenance.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=模型行删除与迁移；边界=模型、用途、项目覆盖、关联预算；实机先取消删除，再将所选模型用途迁移到另一模型，重读由 5 条变为 4 条，供应商保留。 | 无 |
+| MOD-26 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=模型行测试连接；边界=仅当前行和所选服务；实机所选模型行最小探测收到 `team-chat-lite`，仅显式操作产生请求。定向核对旧结果不串行。 | 隔离环回服务 |
+| MOD-27 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBindings.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=模型行的用途分配；边界=当前模型与实际受影响用途；实机从行菜单将用例建议分配给该模型，回列表并重开后绑定一致。 | 无 |
+| MOD-28 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelBatch.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=手工录入的批量结果核对；边界=与发现共用校验，同一批可混有无效行；定向混合粘贴与手填，预览可逐行纠正，错误和重复项不写入。 | 无 |
 
 <a id="lim"></a>
 
@@ -142,24 +142,24 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| LIM-1 | 工具 | 待实施 | — | — | — | 缺列表快选 |
-| LIM-2 | 工具 | 部分实现 | — | — | — | 单填数字不等于有效限制 |
-| LIM-3 | 工具 | 待实施 | — | — | — | 样板高级字段不足以说明有效预算 |
-| LIM-4 | 工具 | 部分实现 | — | — | — | 基线仅在部分确认组合下拦截 |
-| LIM-5 | 工具 | 部分实现 | — | — | — | 需与容量联动 |
-| LIM-6 | 工具 | 待验 | — | — | — | 新导航回归 |
-| LIM-7 | 工具 | 部分实现 | — | — | — | 需验证名称和批量模型联动 |
-| LIM-8 | 本地 | 待实施 | — | — | — | 底层有覆盖解析，尚缺完整配置入口 |
-| LIM-8 | 在线 | 待实施 | — | — | — | 底层有覆盖解析，尚缺完整配置入口 |
-| LIM-9 | 在线 | 待验 | — | — | — | 新选择器与治理联验 |
-| LIM-9 | 管理端 | 待验 | — | — | — | 新选择器与治理联验 |
-| LIM-10 | 本地 | 部分实现 | — | — | — | 需定向收件及回读 |
-| LIM-10 | 在线 | 部分实现 | — | — | — | 需定向收件及回读 |
-| LIM-11 | 本地 | 部分实现 | — | — | — | 需定向收件及回读 |
-| LIM-11 | 在线 | 部分实现 | — | — | — | 需定向收件及回读 |
-| LIM-12 | 本地 | 部分实现 | — | — | — | 需按报告来源复核 |
-| LIM-12 | 本机 | 部分实现 | — | — | — | 需按报告来源复核 |
-| LIM-12 | 代理 | 部分实现 | — | — | — | 需按报告来源复核 |
+| LIM-1 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelList.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=模型行上下文快捷选择；边界=单项继承或覆盖；实机选择 128K，编辑器显示 131072 Token。实机另逐项选 32K、64K、128K、256K、自动和自定义 97000，核对仅改一行。 | 无 |
+| LIM-2 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelLimits.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，Core 配置/预算/个人宿主160项通过 | 入口=编辑模型的上下文；边界=上限、来源和确认状态；定向区分用户输入、未确认和已确认值，改目标后清除失效结论。 | 无 |
+| LIM-3 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelLimits.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，Core 配置/预算/个人宿主160项通过 | 入口=模型单次输出上限；边界=显式输入或继承，独立于上下文；实机选择 4096 Token 后显示默认累计 49152 超限并阻止保存，改为 12288 后允许。另输入单次输出 5000 Token，恢复继承后可回读，未将其用作已确认能力。 | 无 |
+| LIM-4 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiModelLimits.vue + packages/core/src/ai/budgets.ts | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，Core 配置/预算/个人宿主160项通过 | 入口=上下文与输出联合校验；边界=区分共享窗口、独立输入上限及未知能力；Core 定向检查共享 8192 被输出占满时拒绝，独立输入容量单独验证，估算不显示精确余量。 | 无 |
+| LIM-5 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBudgets.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过，Core 配置/预算/个人宿主160项通过 | 入口=使用预算；边界=用途、模型、模型用途、项目个人覆盖和本次调用；定向覆盖用途默认、模型通用、模型用途和个人项目层级。实机业务预览另核本次选择。 | 无 |
+| LIM-6 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBudgets.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=应用保护；边界=当前设备独立限制；定向修改并保存应用保护，切换分区保留草稿。 | 无 |
+| LIM-7 | 工具 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBindings.vue | AiConfigDialog、AiLibrary、aiDraftLifecycle 共112项通过 | 入口=用途分配；边界=用例建议、断言建议、报告分析三项独立；实机从行菜单分配用例建议。定向另核三项用途分配、预算定位和取消。 | 无 |
+| LIM-8 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBindings.vue + apps/desktop/src/main/ai/sources.ts | AiLibrary 个人覆盖、ipc-ai 受信身份及双项目切换实测通过 | 入口=个人项目模型覆盖；边界=同设备按项目身份和用途，默认继承；选择=发布验收项目用例建议设 specific，对照项目原为继承，另设 once，切回首项目恢复默认；收件=模型0、业务0；定义=磁盘摘要86e1ef42e5ab13c6前后一致，个人配置仅剩对照项目 once，会话凭据仍有效；历史=0→0 | 无 |
+| LIM-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ai/AiBindings.vue + apps/desktop/src/main/ai/sources.ts | AiLibrary 个人覆盖、ipc-ai 受信身份及双项目切换实测通过 | 入口=个人项目模型覆盖；边界=同设备按项目身份和用途，默认继承；选择=发布验收项目用例建议设 specific，对照项目原为继承，另设 once，切回首项目恢复默认；收件=模型0、业务0；定义=在线版本1摘要6f571c415bf796d7前后一致，个人配置仅剩对照项目 once，会话凭据仍有效；历史=0→0 | 无 |
+| LIM-9 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/ai/AiPolicyController.java + packages/execution/src/client/aiPolicy.ts + apps/desktop/src/renderer/src/components/AiSuggestionsDrawer.vue | AiPolicyApiTest 6、execution ai-policy 10、建议抽屉及 ipc-ai 57 项通过 | 入口=在线项目 AI 限制；边界=工作区与项目策略叠加；选择=受限项目订单，界面分开指出项目禁用、两级禁正文、项目不准新目标及两级额度不足。普通编辑者无管理链接，调用也被拒；收件=拒绝和切换均0增量，仅明确确认获准目标一次，服务计1次1分；定义=在线版本1摘要5f2125f1ea8d9fa1不变；历史=代理原历史a6294a50保持1条 | 旧服务缺少来源时明确提示未知 |
+| LIM-9 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/ai/AiPolicyController.java + packages/execution/src/client/aiPolicy.ts + apps/desktop/src/renderer/src/components/AiSuggestionsDrawer.vue | AiPolicyApiTest 6、execution ai-policy 10、建议抽屉及 ipc-ai 57 项通过 | 入口=在线项目 AI 限制；边界=工作区与项目策略叠加；工作区上限禁止正文，项目禁用。所有者从业务入口另行登录抵达原工作区1项目1的 AI 策略页，看到上限、当前规则与返回说明，回桌面后显式重新预览。编辑者越权 PUT 403。 | 系统外跳由隔离 Chromium 加载实际管理页，不携带桌面凭据 |
+| LIM-10 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=用例建议选择模型；边界=当前项目和用途；选择=本地，订单请求草稿和未保存用例，返回后路径及未保存用例仍在。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 case-suggestion / model-once，业务0；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=调试历史0→0，未自动采用 | 模型为环回替身 |
+| LIM-10 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=用例建议选择模型；边界=当前项目和用途；选择=本机及代理，订单请求草稿和未保存用例，返回后路径及未保存用例仍在。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 case-suggestion / model-once，业务0；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0、c7fe39831e3566e6不变；历史=调试历史0→0，未自动采用 | 代理为隔离 Windows runner-agent 实进程 |
+| LIM-11 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=断言建议选择模型；边界=当前接口、用例及用途；选择=本地，原用例未保存用例-5和状态断言418均保留。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 assertion-suggestion / model-once，业务0；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=调试历史0→0，未自动采用 | 模型为环回替身 |
+| LIM-11 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=断言建议选择模型；边界=当前接口、用例及用途；选择=本机及代理，原用例未保存用例-5和状态断言418均保留。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 assertion-suggestion / model-once，业务0；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0、c7fe39831e3566e6不变；历史=调试历史0→0，未自动采用 | 代理为隔离 Windows runner-agent 实进程 |
+| LIM-12 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=报告分析选择模型；边界=历史所属项目及执行位置；选择=本地，原订单调试历史，返回原报告行。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 report-analysis / model-once，只在此前调试时收到 POST /echo/draft-3?pageSize=2 各1次，标记2、37字节，分析不重跑；定义=磁盘各110份文件摘要8bce1ccbd39e7f30不变；历史=本地运行5c19b9b2历史e8d77712保持1条 | 模型为环回替身 |
+| LIM-12 | 本机 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=报告分析选择模型；边界=历史所属项目及执行位置；选择=本机，原订单调试历史，返回原报告行。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 report-analysis / model-once，只在此前调试时收到 POST /echo/draft-3?pageSize=2 各1次，标记2、37字节，分析不重跑；定义=在线版本1各110份文件摘要ebe189ee0a56b9b0不变；历史=本机运行5dade7ed历史e90aad9e保持1条 | 模型为环回替身 |
+| LIM-12 | 代理 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/ai.ts + components/AiSuggestionsDrawer.vue | 用途快照两项、抽屉与 ipc-ai 57 项通过，实机按用途单独重验 | 入口=报告分析选择模型；边界=历史所属项目及执行位置；选择=代理，原订单调试历史，返回原报告行。项目模型 specific 改为单次核验，旧确认失效；收件=保存、取消、返回、重做预览均0增量，仅主动确认后每模式环回供应商收到1次 report-analysis / model-once，只在此前调试时收到 POST /echo/agent-draft-3?pageSize=2 各1次，标记2、37字节，分析不重跑；定义=在线版本1各110份文件摘要c7fe39831e3566e6不变；历史=代理运行22ec3514历史a161fec9保持1条，任务1执行2已归档 | 代理为隔离 Windows runner-agent 实进程 |
 
 <a id="nav"></a>
 
@@ -169,36 +169,36 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| NAV-1 | 本地 | 待实施 | — | — | — | 现有图标保留，需核对无文字布局 |
-| NAV-1 | 在线 | 待实施 | — | — | — | 现有图标保留，需核对无文字布局 |
-| NAV-2 | 本地 | 待实施 | — | — | — | 需核对纯图标 |
-| NAV-2 | 在线 | 待实施 | — | — | — | 需核对纯图标 |
-| NAV-3 | 本地 | 待实施 | — | — | — | 需替换原层级图 |
-| NAV-3 | 在线 | 待实施 | — | — | — | 需替换原层级图 |
-| NAV-4 | 本地 | 待实施 | — | — | — | 需核对纯图标 |
-| NAV-4 | 在线 | 待实施 | — | — | — | 需核对纯图标 |
-| NAV-5 | 本地 | 待实施 | — | — | — | 需替换原图 |
-| NAV-5 | 在线 | 待实施 | — | — | — | 需替换原图 |
-| NAV-6 | 本地 | 待实施 | — | — | — | 目前位置和图标会变 |
-| NAV-6 | 在线 | 待实施 | — | — | — | 目前位置和图标会变 |
-| NAV-7 | 本地 | 待实施 | — | — | — | 旧偏移量按 68 或 60 px |
-| NAV-7 | 在线 | 待实施 | — | — | — | 旧偏移量按 68 或 60 px |
-| NAV-8 | 本地 | 待实施 | — | — | — | 预览未接产品实现 |
-| NAV-8 | 在线 | 待实施 | — | — | — | 预览未接产品实现 |
-| NAV-9 | 本地 | 待实施 | — | — | — | 需验证提示与焦点 |
-| NAV-9 | 在线 | 待实施 | — | — | — | 需验证提示与焦点 |
-| NAV-10 | 本地 | 待实施 | — | — | — | 正常宽度还在目录底部 |
-| NAV-10 | 在线 | 待实施 | — | — | — | 正常宽度还在目录底部 |
-| NAV-11 | 本地 | 待实施 | — | — | — | 入口仍是省略号 |
-| NAV-11 | 在线 | 待实施 | — | — | — | 入口仍是省略号 |
-| NAV-12 | 本地 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-12 | 在线 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-13 | 本地 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-13 | 在线 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-14 | 本地 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-14 | 在线 | 待实施 | — | — | — | 需复验来源返回 |
-| NAV-15 | 本地 | 部分实现 | — | — | — | 原保护需适配固定入口 |
-| NAV-15 | 在线 | 部分实现 | — | — | — | 原保护需适配固定入口 |
+| NAV-1 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=接口侧栏项；边界=沿用原版 ApiOutlined；选择=发布验收项目内 06 JSON 嵌套订单，默认参数3、用例覆盖4、未保存路径 /echo/nav-{{railMode}}-{orderId}，切栏和开合工具回原接口；收件=操作全程业务0；定义=本地110份文件摘要54dc36cb5b3813f4不变；历史=调试0→0，无新增运行。20 px ApiOutlined 插接头，悬停和聚焦均为接口，Enter 切回原草稿。 | 无 |
+| NAV-1 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=接口侧栏项；边界=沿用原版 ApiOutlined；选择=发布验收项目内 06 JSON 嵌套订单，默认参数3、用例覆盖4、未保存路径 /echo/nav-{{railMode}}-{orderId}，切栏和开合工具回原接口；收件=操作全程业务0；定义=在线版本1，110份文件摘要a200d93a8ca5226e不变；历史=调试0→0，无新增运行。20 px ApiOutlined 插接头，悬停和聚焦均为接口，Enter 切回原草稿。 | 无 |
+| NAV-2 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=运行侧栏项；边界=第一版圆形播放；圆形播放图标19 px，Enter 选中运行页，蓝色竖线及底色出现。只显示候选目标，未发起任务。 | 无 |
+| NAV-2 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=运行侧栏项；边界=第一版圆形播放；圆形播放图标19 px，Enter 选中运行页，蓝色竖线及底色出现。只显示候选目标，未发起任务。 | 无 |
+| NAV-3 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=工作流侧栏项；边界=第一版水平分支；左一右二节点图标和工作流名称匹配。画布缩放至0.907519，切换到接口再回原画布，位移64.1817、49.0148 px 和节点草稿均保留。 | 无 |
+| NAV-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=工作流侧栏项；边界=第一版水平分支；左一右二节点图标和工作流名称匹配。画布缩放至0.907519，切换到接口再回原画布，位移64.1817、49.0148 px 和节点草稿均保留。 | 无 |
+| NAV-4 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=测试侧栏项；边界=第一版锥形瓶；锥形瓶图标选中测试页，切环境再返回仍是单接口用例，检索词“嵌套”和名称“导航草稿-用例A”保留，零业务收件。 | 无 |
+| NAV-4 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=测试侧栏项；边界=第一版锥形瓶；锥形瓶图标选中测试页，切环境再返回仍是单接口用例，检索词“嵌套”和名称“导航草稿-用例A”保留，零业务收件。 | 无 |
+| NAV-5 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=环境侧栏项；边界=第一版多层叠加；三层叠放图标，进入环境查看本机验证，底栏仍为无环境。只有主动在底栏选择才改变当前环境。 | 无 |
+| NAV-5 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=环境侧栏项；边界=第一版多层叠加；三层叠放图标，进入环境查看本机验证，底栏仍为无环境。只有主动在底栏选择才改变当前环境。 | 无 |
+| NAV-6 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=项目工具触发器；边界=第一版工具箱，固定在最左侧底部；工具箱独立在最左栏底部，焦点与悬停均显示项目工具。菜单向右上展开，左缘52 px，814×570 时上缘323 px，未出屏。 | 无 |
+| NAV-6 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=项目工具触发器；边界=第一版工具箱，固定在最左侧底部；工具箱独立在最左栏底部，焦点与悬停均显示项目工具。菜单向右上展开，左缘52 px，814×570 时上缘319 px，未出屏。 | 无 |
+| NAV-7 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=窄窗的目录开关；边界=仅接口目录覆盖模式；814×570 打开和收起名称切换，目录左缘48 px、宽264 px，Esc 收起且焦点归还目录按钮。打开工具未受阻，运行栏无目录开关。 | 无 |
+| NAV-7 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=窄窗的目录开关；边界=仅接口目录覆盖模式；814×570 打开和收起名称切换，目录左缘48 px、宽264 px，Esc 收起且焦点归还目录按钮。打开工具未受阻，运行栏无目录开关。 | 无 |
+| NAV-8 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=侧栏尺寸及状态；边界=含普通、选中、悬停、键盘、禁用；1350×865 和 814×570 下栏宽48 px，按钮38×38 px，接口图标20 px、其余19 px。普通、悬停与聚焦可区分，选中蓝线 RGB(75,85,230)，键盘有实线焦点环。 | 禁用状态由无工作区、在线项目不可用组件用例核对 |
+| NAV-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=侧栏尺寸及状态；边界=含普通、选中、悬停、键盘、禁用；1350×865 和 814×570 下栏宽48 px，按钮38×38 px，接口图标20 px、其余19 px。普通、悬停与聚焦可区分，选中蓝线 RGB(75,85,230)，键盘有实线焦点环。 | 禁用状态由无工作区、在线项目不可用组件用例核对 |
+| NAV-9 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=侧栏名称提示；边界=鼠标与键盘独立可用；中英文逐项核对六个可访问名称、悬停和键盘提示，无文字溢出。五栏首次提示节点约300 ms 出现，离开或失焦后均消失，工具箱 Tab 聚焦和 Esc 还焦复验。 | 计时按提示节点首次出现，隐藏窗口绘制延迟单独核对 |
+| NAV-9 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ModuleRail.vue + components/RailIcon.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=侧栏名称提示；边界=鼠标与键盘独立可用；中英文逐项核对六个可访问名称、悬停和键盘提示，无文字溢出。五栏首次提示节点约300 ms 出现，离开或失焦后均消失，工具箱 Tab 聚焦和 Esc 还焦复验。 | 计时按提示节点首次出现，隐藏窗口绘制延迟单独核对 |
+| NAV-10 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=接口内打开项目工具；边界=目录展开、收起或覆盖；选择=发布验收项目内 06 JSON 嵌套订单，默认参数3、用例覆盖4、未保存路径 /echo/nav-{{railMode}}-{orderId}，切栏和开合工具回原接口；收件=操作全程业务0；定义=本地110份文件摘要54dc36cb5b3813f4不变；历史=调试0→0，无新增运行。常规目录和窄窗覆盖开、关均只有一个工具按钮，方向键打开，Esc 返回该按钮，收起或展开不发送。 | 无 |
+| NAV-10 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=接口内打开项目工具；边界=目录展开、收起或覆盖；选择=发布验收项目内 06 JSON 嵌套订单，默认参数3、用例覆盖4、未保存路径 /echo/nav-{{railMode}}-{orderId}，切栏和开合工具回原接口；收件=操作全程业务0；定义=在线版本1，110份文件摘要a200d93a8ca5226e不变；历史=调试0→0，无新增运行。常规目录和窄窗覆盖开、关均只有一个工具按钮，方向键打开，Esc 返回该按钮，收起或展开不发送。 | 无 |
+| NAV-11 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=运行内打开项目工具；边界=当前栏目及运行对象；选中契约练习模块，工具菜单向右上展开，关闭后仍是运行页且同一目标勾选，未启动任务。 | 无 |
+| NAV-11 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=运行内打开项目工具；边界=当前栏目及运行对象；选中创建订单的正常响应用例，工具菜单向右上展开，关闭后仍是运行页且同一目标勾选，未启动任务。 | 无 |
+| NAV-12 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=工作流内打开项目工具；边界=当前工作流、画布及草稿；选择“01 创建订单后查询”，修改节点名为“导航草稿-节点A”。工具关闭后节点、工作流和视口矩阵一致，切栏回来仍保留，未自动运行。 | 无 |
+| NAV-12 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=工作流内打开项目工具；边界=当前工作流、画布及草稿；选择“01 创建订单后查询”，修改节点名为“导航草稿-节点A”。工具关闭后节点、工作流和视口矩阵一致，切栏回来仍保留，未自动运行。 | 无 |
+| NAV-13 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=测试内打开项目工具；边界=当前测试对象；单接口用例页搜索“嵌套”，原用例名改为“导航草稿-用例A”。Esc 关闭工具后子页、搜索和草稿不变，切栏返回仍一致。 | 无 |
+| NAV-13 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=测试内打开项目工具；边界=当前测试对象；单接口用例页搜索“嵌套”，原用例名改为“导航草稿-用例A”。Esc 关闭工具后子页、搜索和草稿不变，切栏返回仍一致。 | 无 |
+| NAV-14 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=环境内打开项目工具；边界=当前环境编辑；本机验证的环境变量编辑为 nav-unsaved，工具关闭后原环境草稿仍在，底栏选择保持无环境，未保存到项目。 | 无 |
+| NAV-14 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=环境内打开项目工具；边界=当前环境编辑；本机验证的环境变量编辑为 nav-unsaved，工具关闭后原环境草稿仍在，底栏选择保持无环境，未保存到项目。 | 无 |
+| NAV-15 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 本地键盘和布局核对 | 入口=项目工具展开期间切签或失权；边界=仅当前项目且按模式裁剪；切换对照项目打开菜单时转回首项目，旧菜单立即关闭，焦点落首项目签，未执行原命令。两种模式共有的模型与组件、外部规范同步、版本历史和自动化提案同序。本地另有项目 Mock 与项目网络。 | 无 |
+| NAV-15 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue + components/ModuleRail.vue + components/ActionMenu.vue | moduleRail.test.ts 12/12，隔离 Electron 在线键盘和布局核对 | 入口=项目工具展开期间切签或失权；边界=仅当前项目且按模式裁剪；切换对照项目打开菜单时转回首项目，旧菜单立即关闭，焦点落首项目签，未执行原命令。两种模式共有的模型与组件、外部规范同步、版本历史和自动化提案同序。在线另有项目材料与协作分享。 | 无 |
 
 <a id="tool"></a>
 
@@ -208,33 +208,33 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| TOOL-1 | 本地 | 待实施 | — | — | — | 当前仅有项目工具入口 |
-| TOOL-1 | 在线 | 待实施 | — | — | — | 当前仅有项目工具入口 |
-| TOOL-2 | 本地 | 待实施 | — | — | — | 目前名为项目资产 |
-| TOOL-2 | 在线 | 待实施 | — | — | — | 目前名为项目资产 |
-| TOOL-3 | 本地 | 待验 | — | — | — | 需按新命名及双入口复验 |
-| TOOL-3 | 在线 | 待验 | — | — | — | 需按新命名及双入口复验 |
-| TOOL-4 | 在线 | 待验 | — | — | — | 需核对新分组 |
-| TOOL-5 | 本地 | 待验 | — | — | — | 需联验状态栏 |
-| TOOL-6 | 本地 | 待实施 | — | — | — | 需补快捷路径 |
-| TOOL-7 | 本地 | 待实施 | — | — | — | 尚无活动状态直达 |
-| TOOL-8 | 本地 | 待验 | — | — | — | 需回归菜单迁移 |
-| TOOL-8 | 在线 | 待验 | — | — | — | 需回归菜单迁移 |
-| TOOL-9 | 本地 | 部分实现 | — | — | — | 需容纳本地计划库历史 |
-| TOOL-9 | 在线 | 部分实现 | — | — | — | 需容纳本地计划库历史 |
-| TOOL-10 | 本地 | 待实施 | — | — | — | 目前单列一级 |
-| TOOL-11 | 本地 | 待验 | — | — | — | 需回归新分组 |
-| TOOL-11 | 在线 | 待验 | — | — | — | 需回归新分组 |
-| TOOL-12 | 在线 | 待验 | — | — | — | 需回归新分组 |
-| TOOL-13 | 本地 | 待实施 | — | — | — | 目录顶部尚有项目级菜单 |
-| TOOL-14 | 本地 | 待验 | — | — | — | 入口保留待回归 |
-| TOOL-15 | 本地 | 待验 | — | — | — | 入口保留待回归 |
-| TOOL-16 | 本地 | 待实施 | — | — | — | 需补标签入口 |
-| TOOL-17 | 本地 | 待实施 | — | — | — | 需补标签入口 |
-| TOOL-18 | 本地 | 待验 | — | — | — | 需按新命名及双入口复验 |
-| TOOL-18 | 在线 | 待验 | — | — | — | 需按新命名及双入口复验 |
-| TOOL-19 | 本地 | 待验 | — | — | — | 需按新命名及双入口复验 |
-| TOOL-19 | 在线 | 待验 | — | — | — | 需按新命名及双入口复验 |
+| TOOL-1 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=接口目录底部的模型与组件；边界=目录底部整行入口；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。点击距左侧 283 px 的行右侧空白，打开模型与组件浏览器。原目录没有铺开模型树，Esc 后焦点回原行，接口草稿仍在；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-1 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=接口目录底部的模型与组件；边界=目录底部整行入口；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。点击距左侧 283 px 的行右侧空白，打开模型与组件浏览器。原目录没有铺开模型树，Esc 后焦点回原行，接口草稿仍在；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-2 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=项目工具中的模型与组件；边界=两入口共享项目资源及草稿；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。目录入口给订单草案填入未保存说明，项目工具打开仍可见。模型 3 项、组件 2 项，使用位置指向契约练习下当前接口请求体。另从运行进入再关闭，当前栏目仍为运行；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-2 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=项目工具中的模型与组件；边界=两入口共享项目资源及草稿；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。目录入口给订单草案填入未保存说明，项目工具打开仍可见。模型 3 项、组件 2 项，使用位置指向契约练习下当前接口请求体。另从运行进入再关闭，当前栏目仍为运行；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-3 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=接口请求中的模型引用；边界=请求体结构中的引用；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。点请求体结构的查看定义，订单草案的资源编号尾号 0001 被选中。关闭后焦点回原查看按钮，接口和路径草稿未变；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=接口请求中的模型引用；边界=请求体结构中的引用；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。点请求体结构的查看定义，订单草案的资源编号尾号 0001 被选中。关闭后焦点回原查看按钮，接口和路径草稿未变；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-4 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/online/OnlineMaterials.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及服务回读，拥有者与只读成员 | 入口=项目工具中的项目材料；边界=项目材料和资源分列；选择=在线本机，创建订单 POST /orders，无环境。拥有者看到项目凭据、附件和路径绑定，未挂主密钥时给出说明。只读成员仅见无权提示，关闭回原接口。本地菜单不显示此项；收件=业务 0→0；定义=服务版本 1 不变，清单摘要 e98f7b55…7a7c5 和 10b26ace…4ab5c5af 各自不变；历史=执行 0→0，无执行编号 | 仅验证展示和访问边界 |
+| TOOL-5 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/MockPanel.vue | 本地项目工具真实启动、离开与停止 | 入口=项目工具中的项目 Mock；边界=本地项目服务；选择=发布验收项目、本机验证，保留 /echo/net-draft-{orderId}，复查 Mock 实际监听 55900；收件=业务服务收件 3→3，代理 2→2；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 dca6177b06146a10 未变；历史=原调试 3→3，未新增。关面板仍有运行入口，主动停止后消失 | 无 |
+| TOOL-6 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | 调试更多操作、Esc 和焦点回收 | 入口=接口调试使用 Mock；边界=当前项目快捷操作；选择=无环境，发布验收项目 /echo/net-draft-{orderId} 未保存；收件=操作 Mock 和切回请求均 0；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 950c8e1c2dab2729 不变；历史=0→0，无新执行。进入当前项目 Mock，Esc 退出回到 request-more | 无 |
+| TOOL-7 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | 实际监听、底栏状态与按项目显示 | 入口=底栏运行中的 Mock；边界=仅当前项目运行时常驻，端口取实际值；选择=发布验收项目、本机验证，保留 /echo/net-draft-{orderId}，复查 Mock 实际监听 55900；收件=业务服务收件 3→3，代理 2→2；定义=默认 /echo/lab-json/{orderId} 取 3、用例取 4，110 份项目文件摘要 dca6177b06146a10 未变；历史=原调试 3→3，未新增。关闭后从底栏重进同一项目停止，未把服务状态挂在全局设置 | 无 |
+| TOOL-8 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/sync/SyncPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=项目工具中的外部规范同步；边界=当前项目的外部规范来源；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。从接口、运行、工作流、测试、环境分别打开，选中入口核查来源后关闭，五次均返回原栏目。来源版本 1 尚未采集，应用按钮禁用，未写入规范；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 夹具先创建来源，按来源就绪后基线核验，未实际应用变更 |
+| TOOL-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/sync/SyncPanel.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及服务回读，拥有者与只读成员 | 入口=项目工具中的外部规范同步；边界=五个项目栏目及来源权限；选择=在线本机，创建订单 POST /orders，无环境。接口栏选择来源并取消，运行、工作流、测试、环境各进入后原路返回，均回原栏。来源 GET 共 5 次，零采集和应用。只读成员不能检查或应用；收件=业务 0→0，来源只读 5 次；定义=服务版本 1 不变，清单摘要 e98f7b55…7a7c5 和 10b26ace…4ab5c5af 各自不变；历史=执行 0→0，无执行编号 | 未确认应用变更，检查导航无自动写入 |
+| TOOL-9 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectRevisions.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=项目工具中的版本历史；边界=只读本地版本比较；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。当前项目显示第 2 版编辑与第 1 版首次观察，差异 9 处，待保存草稿阻止回退，关闭后回到原接口；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 只看历史，不触发回退 |
+| TOOL-9 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectRevisions.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及版本回读 | 入口=项目工具中的版本历史；边界=当前项目导入记录；选择=在线本机，创建订单 POST /orders，无环境。窗口显示当前项目第 1 版导入、保存人、时间和修订快照。项目、模块、接口和用例可辨，关闭后仍是创建订单，没创建检查点或回退；收件=业务 0→0；定义=服务版本 1 不变，清单摘要 10b26ace…4ab5c5af 不变；历史=执行 0→0，无执行编号 | 仅查看历史 |
+| TOOL-10 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectRevisions.vue | 实机版本历史切换及 App 范围切换断言 | 入口=版本历史内的本地计划库历史；边界=只有本地项目；旧工具菜单不再单列，版本历史内进入计划库独立范围，切回项目后选中态同步。检查目标前后 110 份文件摘要 dca6177b06146a10 不变 | 无 |
+| TOOL-11 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/AutomationProposals.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=项目工具中的自动化提案；边界=当前项目的本机提案；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。列表进入待审的模块「订单接口」改名，原值和本地审查草稿可读。接口有改动时不能采纳，关闭后仍为草稿；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 提案由隔离项目的正式提案存储预置 |
+| TOOL-11 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/AutomationProposals.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及服务回读，拥有者与只读成员 | 入口=项目工具中的自动化提案；边界=各主体仅可见自己的待审提案；选择=在线本机，创建订单 POST /orders，无环境。拥有者打开模块「订单接口」改名，点采用进入最终确认后取消。只读成员仅能看到自己的另一提案，采用禁用。两份提案仍为草稿；收件=业务 0→0；定义=服务版本 1 不变，清单摘要 10b26ace…4ab5c5af 不变；历史=执行 0→0，无执行编号 | 两主体经各自正式存储预置提案 |
+| TOOL-12 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/online/CollaborationPanel.vue + apps/desktop/src/renderer/src/App.vue | 隔离 HTTPS 实窗及服务回读，拥有者与只读成员 | 入口=项目工具中的协作与分享；边界=仅当前项目的预览及成员授权；选择=在线本机，创建订单 POST /orders，无环境。选创建订单含已存草稿，预览为修订 1。取消删除预览。另在成员授权点撤回，修复遮挡后按钮中心可点，第一次取消仍有效，第二次确认后已撤销。低权无管理和预览权限；收件=业务 0→0，创建预览 201、删除预览 204、明确撤回授权 204；定义=服务版本 1 不变，清单摘要 e98f7b55…7a7c5 和 10b26ace…4ab5c5af 各自不变；历史=执行 0→0，无执行编号 | 撤销对象为回环夹具建立的成员授权，未分发外链或对外发布 |
+| TOOL-13 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/SideTree.vue | 实窗标题区逐个点击，检查原接口回执和文件 | 入口=接口目录标题区；边界=移除项目级重命名及删除菜单；选择=本地无环境，POST /echo/local-unsaved-{orderId}。GraphQL 过滤中两项，取消新模块和导入，升降序后选两个同级模块，恢复自定义排序，原节点菜单可达，标题无项目菜单；收件=0→0；定义=默认 /echo/default-{orderId} 用 3、用例 4，磁盘摘要 d7ca7596fe654144 未变；历史=0→0，无运行编号 | 无 |
+| TOOL-14 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | 卡片实机改名和 HomeProjectActions 反例 | 入口=主页项目卡片重命名；边界=可写的本地项目；取消时未改；确认后卡片、签名、创建标题和磁盘均为「目录复核·项目 B」，接口草稿与环境保留，只有项目名称变动。修订、名称或打开状态过期均 0 写入，写成功后刷新失败不会重复提交 | 成功路径在目录版本验证，最后的并发保护另用定向组件验证 |
+| TOOL-15 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | 重建桌面，实点主页删除与取消，主进程及只读分支 | 入口=主页项目卡片删除；边界=可写项目和未保存项；新来源的引用填 new-link，回主页删除，列出工作区、组、项目、外部规范同步及接口草稿，确认不可用。取消后从未保存项找回原值。摘要 ff9b55fa71714e97、收件和历史均不变。只读时无删除权 | 无 |
+| TOOL-16 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TabProjectActions.vue | 非当前标签真实右击和原目标校验 | 入口=顶部项目标签右键重命名；边界=右击目标签，沿用项目权限；保持 A 选中，右击 B 改为对照项目 B2，标签和卡片同步，A 草稿仍在。右击菜单仅限本地，操作前核验定位、修订与可写状态 | 无 |
+| TOOL-17 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/TabProjectActions.vue | 非当前签删除、组名核对、来源与材料写入 155 例和主进程检查互斥 | 入口=顶部项目标签右键删除；边界=与关闭标签明确区分；从 B 右击 A 的删除确认不可用，取消后 A 草稿仍在。另核工作区和分组显示；同步检查期间直接删除项目及所在组均在主进程拒绝，未调用删除。按单个来源放弃和定位互不干扰 | 无 |
+| TOOL-18 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=响应契约中的模型引用；边界=多响应与多媒体类型下的引用；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。选第二个响应，尾号 0005，200 和 application/json，填写响应草稿后查看，命中订单回执 0002。关闭仍为同一响应、媒体和草稿，焦点回原按钮，切回调试路径不丢；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-18 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=响应契约中的模型引用；边界=多响应与多媒体类型下的引用；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。选第二个响应，尾号 0005，200 和 application/json，填写响应草稿后查看，命中订单回执 0002。关闭仍为同一响应、媒体和草稿，焦点回原按钮，切回调试路径不丢；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-19 | 本地 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 本地磁盘与桌面实窗分步回读 | 入口=Schema 中的组件引用；边界=组件、引用、使用位置和失效恢复；选择=本地，入口验收接口 POST /echo/local-unsaved-{orderId}，无环境。跟踪参数 0003 跳追踪号 0004，从使用位置回原参数并保留说明草稿。公共回执 0008 定位第 3 个响应及订单回执。临时指向不存在的 0880 提示引用失效，修回后可再进入追踪号；收件=回环业务 0→0；定义=磁盘摘要 3ea9b78d32f6a936 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
+| TOOL-19 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ProjectAssetsPanel.vue + apps/desktop/src/renderer/src/App.vue | 在线本机 HTTPS 服务与桌面实窗分步回读 | 入口=Schema 中的组件引用；边界=组件、引用、使用位置和失效恢复；选择=在线本机，入口验收接口 POST /echo/online-unsaved-{orderId}，无环境。跟踪参数 0003 跳追踪号 0004，从使用位置回原参数并保留说明草稿。公共回执 0008 定位第 3 个响应及订单回执。临时指向不存在的 0880 提示引用失效，修回后可再进入追踪号；收件=回环业务 0→0；定义=服务版本 1 摘要 30abb747b68ce8e7 不变，/echo/default-{orderId} 默认 3、用例 4；历史=调试 0→0，无执行编号 | 导航不执行请求 |
 
 <a id="con"></a>
 
@@ -244,24 +244,24 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| CON-1 | 在线 | 待实施 | — | — | — | 标题计数另占一行且操作隐藏 |
-| CON-2 | 在线 | 待实施 | — | — | — | 基线点正文无响应 |
-| CON-3 | 在线 | 待实施 | — | — | — | 未统一主操作 |
-| CON-4 | 在线 | 待实施 | — | — | — | 需核拖选与快捷键 |
-| CON-5 | 在线 | 待实施 | — | — | — | 现登录后留在账号窗口 |
-| CON-6 | 在线 | 待实施 | — | — | — | 现为独立连接与账户按钮 |
-| CON-7 | 在线 | 待实施 | — | — | — | 基线随悬停隐藏 |
-| CON-8 | 在线 | 待实施 | — | — | — | 原删除按钮随悬停隐藏 |
-| CON-9 | 在线 | 待实施 | — | — | — | 对当前连接影响提示不足 |
-| CON-10 | 在线 | 待实施 | — | — | — | 当前为列表上方表单 |
-| CON-11 | 在线 | 待实施 | — | — | — | 需同一独立表单 |
-| CON-12 | 在线 | 待实施 | — | — | — | 现与新增共用易被覆盖的表单 |
-| CON-13 | 在线 | 待实施 | — | — | — | 编辑后点新增已复现清空 |
-| CON-14 | 在线 | 待实施 | — | — | — | 相同地址可直接改名 |
-| CON-15 | 在线 | 部分实现 | — | — | — | 变更会切换活动目标 |
-| CON-16 | 在线 | 待实施 | — | — | — | 待增加无凭据探测 |
-| CON-17 | 在线 | 待实施 | — | — | — | 待增加编辑态探测 |
-| CON-18 | 在线 | 待实施 | — | — | — | 原状态依据单一活动地址 |
+| CON-1 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24 | 入口=主页管理连接列表；边界=连接管理两行档案与同排计数；中文浅色 1280×800 和英文暗色 814×650、520×560 均无横向越界。真机列表 2 条分别显示服务器、地址及当前登录状态，移除最后一条时标题与侧栏同步为 0 | 隔离连接，未使用真实账号 |
+| CON-2 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=已登录的连接卡片；边界=已登录档案的卡片主体与空白处；焦点位于卡片主体后按 Enter，另次点空白区，均只读一次工作区并展开。账号、编辑及移除均未进入浏览 | 隔离连接，未使用真实账号 |
+| CON-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/renderer/src/components/HomeView.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=连接卡片的未登录状态；边界=登录前和存档待验证分开处理；首次连接先尝试恢复，再打开对应的登录窗。登录成功一次进入该台工作区，取消仍在原列表。非活动服务未被当作退出 | 隔离连接，未使用真实账号 |
+| CON-4 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24 | 入口=连接地址选择与复制；边界=独立地址与复制按钮；复制替身实收完整地址，未触发浏览或账号激活。地址支持选择及完整标题，悬停可辨长地址 | 实窗查看布局，未写系统剪贴板 |
+| CON-5 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/renderer/src/components/HomeView.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=卡片登录按钮；边界=仅未登录时显示登录动作；空档新建并登录真实回环服务，响应后一次读取工作区，直接展出项目。组件回归覆盖取消原地返回及失败重试 | 隔离连接，未使用真实账号 |
+| CON-6 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/renderer/src/components/HomeView.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=卡片用户名；边界=已登录账号按钮与整卡导航分离；点击只读测试员只打开其账号和安全，实见用户名与对应服务名，关闭仍在连接管理。没有重复读取清单 | 隔离连接，未使用真实账号 |
+| CON-7 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=卡片编辑按钮；边界=常驻编辑按钮；实窗鼠标离开仍显示。点击回填对应档案，放弃编辑后焦点回到 connection-edit，未启动浏览 | 隔离连接，未使用真实账号 |
+| CON-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=卡片移除按钮；边界=本机档案的移除操作；常态中性文字，悬停危险色。实窗确认说明清除本机登录信息、服务器项目仍保留，取消后仍能编辑该档案 | 隔离连接，未使用真实账号 |
+| CON-9 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/renderer/src/App.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=移除确认；边界=当前及非当前服务器，有草稿和无草稿两组；有接口草稿的服务在当前和切到后备路径后均列出准确原项目及未保存项，确认禁用。取消后原路径草稿完整。无未保存项时确认仅一次 release 204、关闭目标签并保留远端版本 1 | 有在途操作时由 App 连接确认回归覆盖 |
+| CON-10 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=新增连接按钮；边界=新增独立弹窗；实点填写名称和地址、测试、保存，档案可直接登录。组件测非法地址留下错误和原表单，不写列表 | 隔离连接，未使用真实账号 |
+| CON-11 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=空列表添加连接；边界=本机无档案的入口；首次空态新增可用。组件验证取消仍为空，保存后新增一条。真机移除最后一条后两处计数均为 0 且保留直接新增 | 隔离连接，未使用真实账号 |
+| CON-12 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=编辑连接弹窗；边界=预填目标名称和地址；实窗回填正确，关闭二次确认时保留更改，放弃后焦点回原编辑按钮。改名测试保持原会话和列表顺序 | 隔离连接，未使用真实账号 |
+| CON-13 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=编辑中触发新增、换行或关闭；边界=编辑变更与重复提交保护；更改未保存时提出放弃，先点取消保留新值，重新确认放弃后回原行。测试中迟到结果不覆盖当前输入，保存期间用忙碌状态隔离二次提交 | 隔离连接，未使用真实账号 |
+| CON-14 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=新增时地址重复；边界=等价地址去重；在现有回环地址后加三个斜杠再次新增，提示已存在；定位编辑仍为已有名称，未覆盖原凭据或创建第二项 | 隔离连接，未使用真实账号 |
+| CON-15 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/renderer/src/App.vue | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=编辑已连接服务器地址；边界=更址前先查重，再按旧地址核对身份和影响；重复地址未进入清理。非当前服务有草稿时阻止更址，取消后保留输入，回原项目草稿未丢。主进程验证移除后迟到的授权不能恢复原服务，旧档不会转给新地址 | 隔离连接，未使用真实账号 |
+| CON-16 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/main/online/session.ts | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=新增连接的测试连接；边界=新增测试不授予身份；真实未登录连接只访问公开配置，正式保存及登录另由按钮触发。主进程验证测试无 Authorization 或工作区材料 | 隔离连接，未使用真实账号 |
+| CON-17 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/main/online/session.ts | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=编辑连接的测试连接；边界=只验证编辑窗的当前地址；已登录档案实测只 GET auth/config 200。修改路径立即清空旧结果，取消仍保留原连接。组件模拟晚到结果不回填 | 隔离连接，未使用真实账号 |
+| CON-18 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionPanel.vue + apps/desktop/src/main/online/session.ts | ConnectionPanel 与 HomeServerBrowser 24/24，回环实窗 | 入口=连接状态展示；边界=按服务器分别展示状态；两条档案同屏可见已登录与未登录。恢复中、待验证、网络异常与需重新登录分开；非当前档案收到锁定标记后不再展示旧用户名。另测登录中断网、退出后和恢复失败，退出不再沿用执行断网标记 | 隔离连接，未使用真实账号 |
 
 <a id="brow"></a>
 
@@ -271,22 +271,22 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| BROW-1 | 在线 | 待实施 | — | — | — | 当前只改主页选择 |
-| BROW-2 | 在线 | 待实施 | — | — | — | 原浏览实收两次清单 |
-| BROW-3 | 在线 | 待实施 | — | — | — | 需补首个落点 |
-| BROW-4 | 在线 | 待实施 | — | — | — | 未按服务器记忆 |
-| BROW-5 | 在线 | 待实施 | — | — | — | 现有弹窗打开不切主页 |
-| BROW-6 | 在线 | 部分实现 | — | — | — | 需核对行操作不冒泡 |
-| BROW-7 | 在线 | 部分实现 | — | — | — | 现有团队空间和工作区两种称谓 |
-| BROW-8 | 在线 | 待实施 | — | — | — | 当前打开在线模式混合窗口 |
-| BROW-9 | 在线 | 待实施 | — | — | — | 当前账号窗口兼做工作区选择 |
-| BROW-10 | 在线 | 部分实现 | — | — | — | 现复用混合窗口 |
-| BROW-11 | 在线 | 待验 | — | — | — | 需回归新入口 |
-| BROW-12 | 在线 | 待验 | — | — | — | 需回归新入口 |
-| BROW-13 | 在线 | 部分实现 | — | — | — | 现有退出涉及在线标签，需缩小到目标 |
-| BROW-14 | 在线 | 待验 | — | — | — | 需回归特殊关闭路径 |
-| BROW-15 | 在线 | 部分实现 | — | — | — | 现复用混合窗口 |
-| BROW-16 | 在线 | 部分实现 | — | — | — | 现复用混合窗口 |
+| BROW-1 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | HomeServerBrowser 8/8 | 入口=主页左侧服务器名称；边界=侧边服务器和整卡同一进入路径；两入口分别验证，一次获取清单、一次展开、零自动开项目。主动切换后先前恢复的迟到结果不再弹窗 | 以测试工作区为范围 |
+| BROW-2 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | HomeServerBrowser 8/8 | 入口=进入服务器后的工作区请求；边界=卡片、侧栏及登录成功三路合流；各入口每次进入只读一次工作区，重复点当前服务器不多读，手动刷新才增加一次。实窗同一账号窗口退出并换只读用户，修复后一次 login 和一次 GET workspaces，无旧身份结果 | 以测试工作区为范围 |
+| BROW-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | HomeServerBrowser 8/8 | 入口=仅有一个可访问工作区；边界=唯一可访问的工作区；实窗只读成员成功后默认工作区直接展开，可见项目卡片，未自动打开项目签。组件计数为清单一次、展开一次、打开项目零次 | 以测试工作区为范围 |
+| BROW-4 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue + apps/desktop/src/renderer/src/stores/homeNavigation.ts | HomeServerBrowser 8/8 | 入口=多个工作区恢复上次选择；边界=按服务器和用户记忆有权选择；多工作区首次不自动选择，返回记住原选择。换账号不展开前一用户选择；再换回原用户并摘除原工作区，该行和项目搜索消失 | 多工作区及摘权用内存 IPC 组件回归 |
+| BROW-5 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | HomeServerBrowser 8/8 | 入口=工作区整行选择；边界=工作区整行与独立菜单；实窗显示默认工作区、只读成员与已展开；整行折叠再展开，检索字样保留，角色切英文为 Owner | 以测试工作区为范围 |
+| BROW-6 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue + apps/desktop/src/renderer/src/App.vue | App 工作区相关 11/11 | 入口=工作区操作菜单；边界=工作区迁移和退出按完整身份绑定；R7 真实渲染回归旧格式账号、迁移、断线和退出。取消不关原签，确认传 baseUrl、userId、workspaceId 并保留其他工作区 | 迁移与退出目标以 App 回归为据，不执行线上数据迁移 |
+| BROW-7 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue + apps/desktop/src/renderer/src/stores/homeNavigation.ts | HomeServerBrowser 8/8 | 入口=服务器项目列表；边界=工作区项目按服务器、用户及工作区过滤；搜索未命中有空提示。甲固定并打开后刷新仍见，切同服同号乙看得到同一项目，固定与最近各零张，同账号另一个工作区同号也为零。回甲两栏恢复，移出最近保留固定，取消固定不删除。撤权和空项目各有说明，刷新失败不露旧卡，可回连接管理 | 切换同号及权限状态用内存 IPC 组件，单工作区开项目另有实窗 |
+| BROW-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | HomeServerBrowser 8/8 | 入口=服务器页账号入口；边界=服务器页仅进入当前账号；实窗点击账号后核对地址、服务和用户名，取消退出并关窗后同一工作区仍展开，已打开标记仍在。Esc 后焦点回账号入口 | 以测试工作区为范围 |
+| BROW-9 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue | 登录与工作区定向 47 项及实窗 | 入口=账号与安全弹窗；边界=身份与设备操作独立于浏览页；实窗账号页准确展示当前服务器、HTTPS 地址和用户名，内容没有工作区区块，保留右上关闭，Esc 后焦点回 home-server-account。组件确认账号页不拉工作区 | 以测试工作区为范围 |
+| BROW-10 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/renderer/src/stores/online.ts | OnlineLoginDialog、onlineWorkspace 选测 47 例通过，含换服后迟到结果、组织登录和无档案 | 入口=独立登录窗口；边界=私有 HTTPS 目标的登录窗只显示当前连接名、地址与认证操作；在连接管理测试公开配置后点登录，首次保持未选。登录成功进入已选服务的工作区。注册和激活操作均可返回，验因子时能取消再开。账号窗独立显示设备和改密，关闭后项目仍在 | 组织登录以企业身份源隔离用例核查 |
+| BROW-11 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/session.ts | 组件改密与离开保护，AuthPasswordLifecycleTest 及隔离客户端改密复测 | 入口=账号与安全中的修改密码；边界=当前账号为本地密码来源，取消回到同一账号；取消未发改密请求。注册的 new-recovery 使用错误旧密码返回 401，留窗改正后一次 204 转登录，旧密码再登 401，改后 200，界面显示同一账号。旧授权不能续回 | 合成账户。企业账号按认证来源和设备登录方式控制入口 |
+| BROW-12 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/renderer/src/components/FactorPanel.vue、server/src/main/java/com/autumnharvestc/server/auth/LocalFactors.java | 真实启用和停用因子的两场 Electron 窗口，服务既有因子挑战用例通过 | 入口=账号与安全中的身份验证；边界=无部署密钥时提示服务未启用，启用后本地密码设备可绑定，操作会影响全部设备；开始 200，取消 204 后查待绑定 200，提示已核实无待绑定。重启流程提交合成动态码 204，回到登录。勾选保持仍先得 403 挑战，取消后重开密码和动态码均空，重新挑战并正确提交后 200，工作区恢复 | 仅本场生成的验证器和部署密钥，企业约束另见 AUTH-9 |
+| BROW-13 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/renderer/src/components/ConnectionImpact.vue、apps/desktop/src/renderer/src/App.vue | OnlineLoginDialog 离开保护用例、双服务主进程隔离用例、真实取消和确认 | 入口=账号与安全中的退出登录；边界=确认列明当前账号、服务器与受影响项目，离开前由项目保护检查；打开项目后点退出再取消，退出请求 0，关闭账号窗仍显示已打开项目，草稿可继续。再次确认合成账号退出仅一次 release 204，回登录。锁定草稿未勾放弃时确认不可用。另一服务的驻留会话保留 | 保存中由上层离开保护拦截，锁定放弃实测见 BROW-14 |
+| BROW-14 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/renderer/src/components/ConnectionImpact.vue、apps/desktop/src/renderer/src/App.vue | device-sessions 锁定所有者定向用例与两次真实设备撤销 | 入口=会话锁定重登窗口；边界=锁定仅遮挡原身份，返回主页与退出登录各有出口，放弃前不能退出；调试回显的 /echo/BROW-14-protected 未保存。取消退出后回主页，仅见受保护的项目和工作区。重新选原签并重登，草稿、收件、定义和历史均未变。再锁后勾放弃才可确认，旧签消失，主页可登录，业务写入 0 | 合成项目和临时档案 |
+| BROW-15 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue | OnlineLoginDialog 注册许可、迟到响应、校验和注册成功用例通过，真实注册 201 | 入口=注册入口；边界=注册页取决于当前服务器的公开配置与登录窗口状态；允许注册时可切换至注册再退回登录。提交 new-recovery 201，回登录页并显示该用户名，密码为空且未自动登录。配置为 false 的组件无注册页，换服后旧结果不改变新窗口 | 关闭注册使用组件配置分支 |
+| BROW-16 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/session.ts | 组件清空密码、换服、企业能力与激活入口用例，隔离服务无效激活码反例 | 入口=忘记密码或恢复入口；边界=激活或找回密码依当前目标和能力选择，返回登录时清除敏感输入；回环服务提交合成无效激活码一次 400，明确提示无效或过期及申请新码。取消回登录不留旧值，随后能在当前服务器注册并登录新账号。跨页和换服测试未残留密码或验证码 | 回环场未配置外发邮件，未向外部地址发信 |
 
 <a id="iso"></a>
 
@@ -296,22 +296,22 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| ISO-1 | 在线 | 待实施 | — | — | — | 基线 B 被同号保护拦截 |
-| ISO-2 | 在线 | 部分实现 | — | — | — | 需要按主体隔离而非去掉检查 |
-| ISO-3 | 在线 | 待实施 | — | — | — | 地址不匹配时现标离线 |
-| ISO-4 | 在线 | 待验 | — | — | — | 需回归同服普通路径 |
-| ISO-5 | 在线 | 部分实现 | — | — | — | 现仅主动恢复上次活动地址 |
-| ISO-6 | 在线 | 待实施 | — | — | — | 需要跨会话并发验证 |
-| ISO-7 | 在线 | 待验 | — | — | — | 需验证实际权限和回读 |
-| ISO-8 | 在线 | 部分实现 | — | — | — | 旧会话键不足以同时驻留 |
-| ISO-9 | 本机 | 待验 | — | — | — | 现有执行键需与新会话键一起回归 |
-| ISO-9 | 代理 | 待验 | — | — | — | 现有执行键需与新会话键一起回归 |
-| ISO-10 | 本机 | 待验 | — | — | — | 需核对主进程和代理传递 |
-| ISO-10 | 代理 | 待验 | — | — | — | 需核对主进程和代理传递 |
-| ISO-11 | 本机 | 待验 | — | — | — | 需真实任务与回执 |
-| ISO-11 | 代理 | 待验 | — | — | — | 需真实任务与回执 |
-| ISO-12 | 在线 | 部分实现 | — | — | — | 仅模拟确认 B 的凭据仍有效 |
-| ISO-13 | 在线 | 部分实现 | — | — | — | 需消除全局活动身份依赖 |
+| ISO-1 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/online.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程 | 入口=打开同编号工作区；边界=服务器 A、B 的用户、工作区、项目均可同号；服务地址不同，用户、工作区、组、项目编号各为 1，两个项目签同时驻留。A、B 往返直接可编辑，目录与执行位置分别恢复。独立 Electron 冷启动还能按服务恢复 | 无 |
+| ISO-2 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/online.ts | HomeServerBrowser 双账号 8 项，身份锁和会话定向用例 | 入口=同一服务变更账号；边界=同地址用户甲、乙；相同地址、项目及工作区，甲固定、打开后刷新可见，乙同号的固定与最近均为空。切回甲可找回；其他身份的签和私有编辑区受保护，不接受替换主体，原主体恢复后才可重开 | 固定和最近使用真实组件、内存 IPC。凭据与跨进程恢复另见 AUTH-6、10 |
+| ISO-3 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/tabs.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程和不可达分支 | 入口=跨服务器项目标签激活；边界=直接从 A 项目签切到 B 再回来；已登录 A 和 B 直接点项目签，往返两轮均无主页中转或登录框。目标服务不可用时回到原身份和工作区，不发旧写入 | 无 |
+| ISO-4 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/tabs.ts | 同服务不同项目、工作区及筛选实测 | 入口=同服务器项目切换；边界=同账号多个工作区或项目；同连接打开在线发布验收项目和切换对照项目，首项目的环境、请求草稿、执行记录和当前栏目恢复，对照项目无环境，往返没有出现重复登录 | 无 |
+| ISO-5 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | App 同号启动、旧签绑定与 Electron 三进程 | 入口=启动恢复连接和项目签；边界=同一客户端档案，上次激活与其他服务器；复开只调用当前 A 的恢复，切 B 才按 B 验活。旧签缺主体时在主页明确绑定，不能按当前账号认领。三次同时恢复同服务只产生一次换发 | 无 |
+| ISO-6 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/online.ts | 旧激活拒绝、旧认证迟到反例及主进程并发恢复 | 入口=快速切换连接；边界=A 到 B 再到 A，旧返回乱序；在新工作区成功后释放旧激活失败，不切回旧工作区、不登出；迟到的认证不覆盖新用户或错误。三次同目标恢复只换发一次 | 无 |
+| ISO-7 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/HomeView.vue | 主页浏览、同号固定与最近、撤权及焦点反例 | 入口=切换后工作区列表与项目检索；边界=同名同号资源、账号权限不同；按服务器和主体隔离浏览状态，同名同号不会合并列表。无权、刷新失败及空态都有返回，旧卡片及时撤下。切回原浏览目标后保留其检索和展开位置 | 无 |
+| ISO-8 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/App.vue | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程及未保存项归属测试 | 入口=跨服务器未保存项；边界=项目和对象身份包含服务器与原主体；选择=A、B 各改为 /echo/server-A-{orderId}、/echo/server-B-{orderId}。切签后路径和各自未保存缓冲仍在；收件=仅主动调试四次，A、B、A、B 各一次，往返不自动发；定义=两端版本均 1，各 110 文件摘要 9cd81009514ddab6 不变，默认 3、用例 4；历史=每端 0→1→2，后续往返各仍 2 | 无 |
+| ISO-9 | 本机 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/onlineExecution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程与缓存保护反例 | 入口=在线执行缓存及执行选择；边界=服务器、账号、工作区、分组和项目相同编号；本机负责A 首发、B 最后一次。A 最终选代理，B 最终选本机，往返读取对应路径与历史各 2 条。挂起时预算调至 0 仍保留受保护项，环境与位置各自复原 | 本机由桌面发出。清理预算界面另见 SET-12 |
+| ISO-9 | 代理 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/onlineExecution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程与缓存保护反例 | 入口=在线执行缓存及执行选择；边界=服务器、账号、工作区、分组和项目相同编号；代理负责B 首发、A 第二次。A 最终选代理，B 最终选本机，往返读取对应路径与历史各 2 条。挂起时预算调至 0 仍保留受保护项，环境与位置各自复原 | 代理为独立 Windows runner-agent 进程。清理预算界面另见 SET-12 |
+| ISO-10 | 本机 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/main/online/execution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程 | 入口=跨服务器附件和材料；边界=同名引用与相同路径；选择=本机，两台均引用 same-key 和 files/same.txt，实际内容有各自主体标记；收件=同名附件及认证标记全部对应。移除 A 引用后，该位置尝试被阻止，总收件 4→4，B 仍可发到 5；定义=两端版本均 1，各 110 文件摘要 1e0122f11104fbef 不变，默认 3、用例 4；历史=A 被拒时 3→3，B 主动发送 1→2 | 本机由桌面发出 |
+| ISO-10 | 代理 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/main/online/execution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程 | 入口=跨服务器附件和材料；边界=同名引用与相同路径；选择=代理，两台均引用 same-key 和 files/same.txt，实际内容有各自主体标记；收件=同名附件及认证标记全部对应。移除 A 引用后，该位置尝试被阻止，总收件 4→4，B 仍可发到 5；定义=两端版本均 1，各 110 文件摘要 1e0122f11104fbef 不变，默认 3、用例 4；历史=A 被拒时 3→3，B 主动发送 1→2 | 代理为独立 Windows runner-agent 进程 |
+| ISO-11 | 本机 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/onlineExecution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程及指定运行号查询和取消反例 | 入口=跨服务器在途任务与历史；边界=同编号任务、报告、调试记录；选择=A 的本机请求在途，切 B 再释放 A，位置及草稿保持。查询、取消依原任务身份，另见 REC-14、15；收件=只增加一次 /echo/late-server-A-local-3?pageSize=2，认证和附件归 A，不重发；定义=两端版本均 1，各 110 文件摘要 1e0122f11104fbef 不变，默认 3、用例 4；历史=B 保持 1 条，A 回到原签为 1→2，无串报 | 本机由桌面发出。延迟收件和取消用不同任务核验 |
+| ISO-11 | 代理 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/onlineExecution.ts | 隔离 Electron、两台 HTTPS 服务、独立存储与真实执行进程及指定运行号查询和取消反例 | 入口=跨服务器在途任务与历史；边界=同编号任务、报告、调试记录；选择=A 的代理请求在途，切 B 再释放 A，位置及草稿保持。查询、取消依原任务身份，另见 REC-14、15；收件=只增加一次 /echo/late-server-A-agent-3?pageSize=2，认证和附件归 A，不重发；定义=两端版本均 1，各 110 文件摘要 1e0122f11104fbef 不变，默认 3、用例 4；历史=B 保持 1 条，A 回到原签为 2→3，无串报 | 代理为独立 Windows runner-agent 进程。延迟收件和取消用不同任务核验 |
+| ISO-12 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/stores/online.ts | 后台撤销、取消恢复、重新判权与真实撤销重登 | 入口=服务器 A 过期或撤销；边界=B 有效且有未保存项目；A 过期只锁 A，取消重登仍能使用 B，原稿受保护；原身份恢复并重新判权才显示。重登后即便角色名称没变，撤掉历史权也不再显示原报告 | 双服务交错用状态层控制次序，同设备撤销另见 REC |
+| ISO-13 | 在线 | 已验 | e740cefd → 7c969144 后 apps/desktop/src/renderer/src/components/ConnectionImpact.vue | 影响确认和退出定向用例，冷启动与双服务退出 | 入口=服务器地址修改、移除和退出；边界=原连接与其他服务器可并存；按地址列出受影响的签、草稿和在途记录，锁定时隐藏内容，取消不改。移除 B 返回 204，A 仍可恢复。取消 A 的保持后新进程两者零认证请求，A 保留账号提示，B 已清 | 无 |
 
 <a id="auth"></a>
 
@@ -321,16 +321,16 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| AUTH-1 | 在线 | 待实施 | — | — | — | 每次开关表单重置 |
-| AUTH-2 | 在线 | 待实施 | — | — | — | 目前没有独立选择 |
-| AUTH-3 | 在线 | 待实施 | — | — | — | 现有保存缺临时模式 |
-| AUTH-4 | 在线 | 待验 | — | — | — | 新记忆入口需核对 |
-| AUTH-5 | 在线 | 部分实现 | — | — | — | 原按地址保存单令牌 |
-| AUTH-6 | 在线 | 待验 | — | — | — | 只完成隔离存储试验，未覆盖新续期链路 |
-| AUTH-7 | 在线 | 待实施 | — | — | — | 发现明文回退分支 |
-| AUTH-8 | 在线 | 部分实现 | — | — | — | 迁移需兼顾旧标识和安全 |
-| AUTH-9 | 在线 | 部分实现 | — | — | — | 需联验新设备策略 |
-| AUTH-10 | 在线 | 待验 | — | — | — | 需区分验收资源生命周期 |
+| AUTH-1 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/tokenStore.ts | 组件预填、编辑和换服，以及三进程提示检查 | 入口=登录表单的账号预填；边界=上次用户名和登录方式按服务地址分别保存，成功前不会改写另一个服务的提示；组件预填 last-account 和密码登录，改为 edited 后只有手动提交发出。真实 MFA 取消再开显示 admin，密码空白，本次只有公开配置读取。另场第三进程 A 仍有提示，已删 B 无提示 | 只保存非敏感提示，删除连接同时清除该项 |
+| AUTH-2 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/deviceGrant.ts | 组件选择和禁选分支，SessionRenewalTest 服务关闭保持分支，私有档案真实登录 | 入口=登录表单的在此设备保持登录；边界=首次默认关，按服务策略和系统保护能力决定开关状态；初始未勾选登录参数为 false，选中为 true。两回环服务勾选后均显示保持，闲置 43200 分钟，最长 90 天。服务停用后配置 false，仍请求保持返回 403 remember_disabled，窗内说明临时登录及禁用原因 | 真服务正常流程与策略分支分别验证 |
+| AUTH-3 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/session.ts、apps/desktop/src/main/online/deviceGrant.ts、apps/desktop/src/main/online/tokenStore.ts | device-sessions 旧授权替换、进程内切换、重启反例，三进程实测 | 入口=不勾选保持登录；边界=临时会话归当前进程和目标服务，清除同址原长期设备授权；同址显式临时登录后切换其他连接再回可继续，重建会话管理器不能直接恢复。双服实机 A 取消保持后 /me 200，第三进程同址无自动登录、无过期弹出、无网络，B 删除不影响 A 当前会话 | 显式不勾选替换旧档为主进程用例，实机取消保持另见 DEV-4 |
+| AUTH-4 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/renderer/src/components/FactorPanel.vue、apps/desktop/src/main/online/tokenStore.ts | 组件和主进程清理用例，MFA 隔离登录与实际专用档案核对 | 入口=密码及多因素输入；边界=换服、换页、取消、关闭与挑战返回均不复填密码或验证码，账号提示只留非敏感项；真实动态码挑战输入后取消，重开密码和验证码为空。浏览器两种存储、7 个可读配置与日志类文件及桌面日志均未命中合成口令或因子密钥，保护档不含明文续期值。服务拒绝日志未记录凭据 | 限定合成测试档内配置、会话、日志和内存状态断言，未读取用户目录或全系统诊断 |
+| AUTH-5 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/tokenStore.ts、apps/desktop/src/main/online/deviceGrant.ts | tokenStore、device-sessions、preload 契约 55 例通过，真实 Windows 专档 | 入口=桌面端保存设备凭据；边界=仅可信服务的可续期设备授权经系统保护落地，主进程按服务和主体核对，渲染层仅收提示与状态；双服同账号编号 1 仍驻留两份，各自 /me 和工作区认证正确。Windows 安全存储可用，文件无明文凭据。跨地址挪用密文无法加载，非回环 HTTP 在联网前被拒 | 系统保护实机限 Windows，弱后端见 AUTH-7 |
+| AUTH-6 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/tokenStore.ts、apps/desktop/src/main/online/deviceGrant.ts | Electron 44.1.0 内置 Node 24.19.0，Windows 实际系统保护三进程 | 入口=Windows 正常保存和同用户重启；边界=同一用户同一专用档案正常退出重开，按需读取和轮换凭据；首进程 A、B 分别登录并退出。次进程 A 三次并发验活合并为一次无 Bearer 的 refresh 200，B 也可独立恢复。设备清单和身份仍正确，保存、读取和轮换全程无 PIN、Hello 或管理员交互 | 同一系统用户，未跨用户复制档案 |
+| AUTH-7 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/tokenStore.ts、apps/desktop/src/main/online/deviceGrant.ts、apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue | 主进程不可用、弱后端和登录时写失败反例，组件禁选提示 | 入口=系统保护不可用；边界=保护弱或不可用时禁止明文回退，已提出长期申请后写入失败也不能误报已记住；主进程测试确认不可用时只申请临时登录，写入过程中故障改用服务器实际临时期限，文件无明文。窗口区分系统保护和服务禁用，临时时不可选。后端恢复后重新探测可选择保持 | 故障与弱后端在可控存储替身重现，Windows 正常路径见 AUTH-6 |
+| AUTH-8 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/tokenStore.ts、apps/desktop/src/main/online/session.ts | tokenStore 和 device-sessions 旧格式、异址密文、旧名、旧地址与坏档定向 55 例所在组通过 | 入口=旧档升级及解密失败；边界=旧保护记录沿用原服务期限，明文清理，解密失败隔离到目标地址；原址旧密文能取回，按旧协议验活仍无续期资格。明文和非法形状不恢复，坏密文或校验失败时另一服务可读。移除不可用旧 HTTP 地址仅清同名本地记录，不触网、不解密、不迁移，另报远端撤销未完成 | 旧档样本由测试构造，未操作任何现有用户档案 |
+| AUTH-9 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/session.ts、apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、server/src/main/java/com/autumnharvestc/server/auth/LocalFactors.java | EnterpriseIdentityTest、AuthPasswordLifecycleTest、企业登录入口选测与真实 MFA 挑战 | 入口=企业登录及强制验证；边界=设备记忆不跳过身份源、已绑定因子或敏感操作的验证要求；隔离 OIDC 一次性交换后目录撤权不能轮换，应急管理员长期申请被拒。实机因子绑定触发登出，勾选保持后密码登录 403，取消可返回，重开填有效动态码才 200。更换因子前需确认影响 | 企业身份源用隔离实现，本地 MFA 使用本场生成的动态码 |
+| AUTH-10 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/session.ts、apps/desktop/src/main/online/deviceGrant.ts、apps/desktop/src/main/online/tokenStore.ts | 同档三进程及新建隔离场对照 | 入口=验证环境重启与重新开场；边界=同址同档按原设备验活，新场或另一地址独立认证，缺凭据不会冒充过期；A、B 都是用户 1 和工作区 1。首进程分别取公开配置后登录，次进程分别 refresh 200。移除 B 和取消 A 保持后第三进程均签出，认证请求 0、过期事件 0。新场新档仍需显式登录 | 服务、数据库和系统目录限合成样本 |
 
 <a id="ttl"></a>
 
@@ -340,35 +340,35 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| TTL-1 | 在线 | 待实施 | — | — | — | 现默认闲置 60 分钟、最长 30 天 |
-| TTL-2 | 在线 | 待实施 | — | — | — | 未单独区分 |
-| TTL-3 | 管理端 | 待实施 | — | — | — | 现用共同期限 |
-| TTL-4 | 在线 | 待实施 | — | — | — | 现有验活无法换发 |
-| TTL-4 | 管理端 | 待实施 | — | — | — | 现有验活无法换发 |
-| TTL-5 | 在线 | 待实施 | — | — | — | 尚无新凭据轮换 |
-| TTL-5 | 管理端 | 待实施 | — | — | — | 尚无新凭据轮换 |
-| TTL-6 | 在线 | 待实施 | — | — | — | 需测并发和迟到结果 |
-| TTL-6 | 管理端 | 待实施 | — | — | — | 需测并发和迟到结果 |
-| TTL-7 | 在线 | 待实施 | — | — | — | 旧活动跟踪需接设备授权 |
-| TTL-8 | 在线 | 待实施 | — | — | — | 实测提醒后普通输入不续期 |
-| TTL-9 | 在线 | 部分实现 | — | — | — | 需保留已有特殊路径 |
-| TTL-9 | 管理端 | 部分实现 | — | — | — | 需保留已有特殊路径 |
-| TTL-10 | 在线 | 部分实现 | — | — | — | 现跟踪只装在活动在线项目 |
-| TTL-11 | 在线 | 待验 | — | — | — | 需核实新机制无后台误续 |
-| TTL-11 | 管理端 | 待验 | — | — | — | 需核实新机制无后台误续 |
-| TTL-12 | 在线 | 待实施 | — | — | — | 原 60 分钟闲置后需重登 |
-| TTL-13 | 在线 | 待实施 | — | — | — | 需可控时钟验证 |
-| TTL-14 | 在线 | 待实施 | — | — | — | 需新闲置策略 |
-| TTL-15 | 在线 | 待实施 | — | — | — | 需分端校验 |
-| TTL-15 | 管理端 | 待实施 | — | — | — | 需分端校验 |
-| TTL-16 | 在线 | 待验 | — | — | — | 现有异常分类需复验 |
-| TTL-16 | 管理端 | 待验 | — | — | — | 现有异常分类需复验 |
-| TTL-17 | 在线 | 部分实现 | — | — | — | 需适配续期前后错误 |
-| TTL-17 | 管理端 | 部分实现 | — | — | — | 需适配续期前后错误 |
-| TTL-18 | 在线 | 待验 | — | — | — | 需核接入新阶段后的归因 |
-| TTL-18 | 管理端 | 待验 | — | — | — | 需核接入新阶段后的归因 |
-| TTL-19 | 管理端 | 待验 | — | — | — | 需核两端分开配置后的管理台行为 |
-| TTL-20 | 在线 | 部分实现 | — | — | — | 现跟踪只装在活动在线项目 |
+| TTL-1 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=设备保持登录的服务策略；边界=桌面设备保持登录；签发时短访问 60 分钟、闲置 43200 分钟、硬上限 129600 分钟。真实桌面读回 43200。缩时策略保存后登录窗读为闲置 1 分钟、最长 31 分钟，换发仍受原硬限约束 | 隔离服务及受控账号 |
+| TTL-2 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=临时桌面会话的服务策略；边界=临时桌面授权；初始访问及闲置各 60 分钟，硬上限 720 分钟。第 55 分钟被动换发不保活，第 60 分钟拒绝；有活动的另一设备可换，至第 720 分钟仍拒绝。临时档重启无恢复 | 隔离服务及受控账号 |
+| TTL-3 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=Web 管理台会话的服务策略；边界=仅 Web 浏览器 Cookie；即使传入保持登录也签发 Web 的 60 分钟短访问、60 分钟闲置和 12 小时最长时限。第 56 分钟活动，第 60 分钟可换，第 116 分钟闲置拒绝 | Web 会话独立，实窗为回环服务 |
+| TTL-4 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=短期访问凭据续期；边界=短访问与设备授权独立；真实 A 档重启先用设备授权恢复，账号页超过一分钟后操作先 refresh 后 activity 各一次，均 200。撤销后不能恢复 | 隔离服务及受控账号 |
+| TTL-4 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=短期访问凭据续期；边界=短访问与浏览器授权独立；真服务 Web 短访问改为 1 分钟，等 62 秒再查设备，先核 web/session，再一次 web/refresh 200，仍在安全页。没有桌面令牌 | Web 会话独立，实窗为回环服务 |
+| TTL-5 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=续期时轮换；边界=按代轮换且硬上限固定；短访问和续期值同时更新，旧访问及原续期再用均 401，新访问 200，稳定设备编号不变。第 90 天精确边界仍拒绝 | 隔离服务及受控账号 |
+| TTL-5 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=续期时轮换；边界=浏览器轮换与 CSRF 绑定；安全请求中 HttpOnly 续期 Cookie 换新，旧代重放 401，缺 CSRF 403。浏览器续期值不能从桌面换发。响应体不回传任一可用凭据 | Web 会话独立，实窗为回环服务 |
+| TTL-6 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=多个请求同时到期；边界=同一服务、主体和代次；桌面真机并发三次恢复只一次换发。服务端双请求竞争同一代恰一份 200 和一份 401。迟到的旧代失败不清当前身份 | 隔离服务及受控账号 |
+| TTL-6 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=多个请求同时到期；边界=同代请求和跨标签；两读一写只换一次、业务写只发一次。旧代失败不影响新账号。密码登录与刷新共用 Web Locks，普通重开错误会话编号被拒 | 无 Web Locks 时依赖服务端单次消费和身份核对，OIDC 浏览器回调不在前端锁内 |
+| TTL-7 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=前台持续编辑或搜索；边界=持续前台输入且没有业务写入；闲置 1 分钟的定时回归，连续 70 秒输入最多 5 次请求，活动至少 2 次，无提醒。服务临时设备每 55 分钟主动换发可跨越 60 分钟限制 | 采纳缩时、服务时钟和真实前台按键三组证据，无真实连续 60 分钟编辑 |
+| TTL-8 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=出现闲置提醒后恢复编辑；边界=闲置提醒后继续编辑；默认策略第 55 分钟只提醒一次，第 56 分钟两次输入合并一次活动，至第 60 分钟提醒清除。真实分钟场服务器页出现提醒后三次可信按键仍只一次活动 200 | 隔离服务及受控账号 |
+| TTL-9 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=提醒中的继续使用；边界=桌面继续使用、硬期限和异常；真实提醒按钮继续后可正常查看协作。服务时间偏差测试手动两次合并成一次活动，绝对期限提醒后不再上报，异常时仅复核 | 隔离服务及受控账号 |
+| TTL-9 | 管理端 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/admin-web/src/App.vue | sessionActivity 5/5，管理台定向观察 | 入口=提醒中的继续使用；边界=Web 继续使用、硬期限和异常；浏览器实窗闲置提醒显示继续使用，输入后提醒消失。双端共用计时逻辑中手动继续只发一次，硬截止不续，重试不越过服务时间 | Web 手动按钮路径以共享逻辑和真实按钮呈现交叉核验 |
+| TTL-10 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=服务器浏览页的前台活动；边界=仅正在浏览的服务器工作区页；实窗搜索框所在页出现闲置提醒后，三个可信按键只一次 POST activity 200。主页离开时向 App 清除目标，非目标的侧边点击不能代续 | 隔离服务及受控账号 |
+| TTL-11 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=后台轮询、锁屏及最小化；边界=桌面失焦及被动查询；模拟失焦 70 秒没有上报，重新前台先只读。真实服务被动读取、状态 POST 和被动换发均不延长闲置。到期实窗要求原账号重登 | 未真实操作系统锁屏 |
+| TTL-11 | 管理端 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/admin-web/src/App.vue | sessionActivity 5/5，管理台定向观察 | 入口=后台轮询、锁屏及最小化；边界=失焦浏览器持续查询；专用失焦窗口六次查询的 lastUsedAt 相同，闲置超过一分钟第七次 401。该区间只有 GET，没有活动写入 | 未实机锁屏，失焦窗口与其他标签共用会话 |
+| TTL-12 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=午休、隔夜及周末返回；边界=保持登录的短时与隔夜返回；受控时钟推进至签发后第 120、1440、4320 分钟，每次旧访问 401、授权换发 200、新访问 200，主体及设备不变。真实同档重启可读原账号 | 时钟各值为相对签发时刻，非真人休眠 |
+| TTL-13 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=两周未使用后返回；边界=超过两周仍在有效期内；第 20160 分钟可换发，同设备再连续闲置 16 天至第 43200 分钟仍可换。桌面并发恢复仅触及当前服务，未激活其他连接 | 采用受控服务时钟和独立真实客户端恢复，不作长期挂钟推断 |
+| TTL-14 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=单个连接长时间未使用；边界=单独闲置的长期授权；一份保持授权 30 天无人使用后换发 401；同账号另一份有活动的授权同刻仍可换。跨服测试移除一端后另一端仍 200 | 30 天为受控时钟 |
+| TTL-15 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=达到最长重新认证周期；边界=临时与持久设备硬边界；最长时刻前 1 分钟仍可换，长会话到第 129600 分钟访问及续期均拒绝，临时第 720 分钟拒绝。绝对期限提醒不延长，重认证现场见 REC | 采用服务时间推进 |
+| TTL-15 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=达到最长重新认证周期；边界=Web 独立硬上限；受控登录的硬截止始终为签发后 12 小时。管理员收紧后真实 Web 读回最长 12 分钟，提示计时器到达硬边界不允许续期，旧授权受设备行硬截止校验 | 未真实挂钟 12 小时，具体业务回到原现场按 REC 分列 |
+| TTL-16 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=断网、代理异常、超时与服务故障；边界=桌面网络和代理异常；模拟代理错误时并发恢复共用失败结果，保留原凭据可重试。主页显示网络异常和重试，移开后迟到回复不重开登录 | 隔离服务及受控账号 |
+| TTL-16 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=断网、代理异常、超时与服务故障；边界=管理台网络异常与会话拒绝分离；换发断网后保留标记，原业务写 0 次；重试后业务明确拒绝才退，写共 1 次。代理非结构化拒绝不抹除身份，恢复中不展示未核实页面 | Web 会话独立，实窗为回环服务 |
+| TTL-17 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=身份失效与授权不足；边界=桌面认证和业务权限分离；真实只读成员不能访问材料、编辑同步或管理授权，仍可浏览原接口。明确失效时只对目标身份提示，不重放业务写。服务撤单个设备不影响另一账号 | 隔离服务及受控账号 |
+| TTL-17 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=身份失效与授权不足；边界=浏览器页面权限和认证错误分离；只读用户不显示策略表单，直接读取 403 后仍可 200 读取本人设备。过期后真实 401 返回登录，旧标签失败不能误清新身份 | Web 会话独立，实窗为回环服务 |
+| TTL-18 | 在线 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/desktop/src/main/online/session.ts | SessionRenewalTest 等服务 78/78，设备会话 21/21 | 入口=恢复期间的脱敏诊断；边界=服务端受控日志及桌面诊断；模拟闲置、硬截止、撤销、改密、停用及身份源变化，日志记录类别、阶段、客户端、关联和时间，响应不回原因，日志不含令牌、账号或口令。网络异常另记 | 精确终止类别仅服务端可判别 |
+| TTL-18 | 管理端 | 已验 | e740cefd → 7c969144 后 server/src/main/java/com/autumnharvestc/server/auth/TokenService.java + apps/admin-web/src/api/client.ts | SessionRenewalTest 等服务 78/78，管理台 38/38 | 入口=恢复期间的脱敏诊断；边界=Web 仅记录受控连接诊断；前端请求失败时记录阶段、Web 端、连接失败和随机关联，不带业务正文及可用凭据。服务端同一日志机制区分六类终止，响应仅给未认证 | 详细原因在服务侧，日志保密断言来自共用服务模块 |
+| TTL-19 | 管理端 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/admin-web/src/App.vue | sessionActivity 5/5，管理台定向观察 | 入口=Web 管理台前台活动；边界=管理台前台交互和后台读取；登录 45 秒后出现缩时闲置提醒，连续三次可信按键只发一次 POST activity 200，提示清除。另一失焦窗口连续读取不续，到期 401 | Web 会话独立，实窗为回环服务 |
+| TTL-20 | 在线 | 已验 | e740cefd → 7c969144 后 packages/execution/src/client/sessionActivity.ts + apps/desktop/src/renderer/src/App.vue | sessionActivity 5/5，桌面定向观察 | 入口=账号与安全页的前台活动；边界=桌面账号页当前身份；已打开账号窗口后再输入，访问到期先一次 refresh，再一次 activity，均 200，窗口仍是原账号。仅查看设备走 GET，不上报活动 | 隔离服务及受控账号 |
 
 <a id="rec"></a>
 
@@ -378,32 +378,32 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| REC-1 | 在线 | 部分实现 | — | — | — | 需在多服务器和长期登录联验 |
-| REC-2 | 在线 | 待验 | — | — | — | 需核对新账号弹窗 |
-| REC-3 | 在线 | 待验 | — | — | — | 需覆盖同名及同号 |
-| REC-4 | 在线 | 待验 | — | — | — | 需整体验证 |
-| REC-5 | 在线 | 待验 | — | — | — | 需分别核对恢复和显式操作 |
-| REC-6 | 在线 | 待验 | — | — | — | 需与项目全局改名联验 |
-| REC-7 | 在线 | 待验 | — | — | — | 需按新连接键复验 |
-| REC-8 | 在线 | 待验 | — | — | — | 需按新连接键复验 |
-| REC-9 | 在线 | 待验 | — | — | — | 需复验恢复未决操作 |
-| REC-10 | 在线 | 待验 | — | — | — | 需复验跨服务器来源 |
-| REC-11 | 在线 | 待验 | — | — | — | 需验证续期与提交竞态 |
-| REC-12 | 在线 | 待验 | — | — | — | 需核对多入口与权限变化 |
-| REC-12 | 管理端 | 待验 | — | — | — | 需核对多入口与权限变化 |
-| REC-13 | 本机 | 待验 | — | — | — | 需两执行位置服务收件 |
-| REC-13 | 代理 | 待验 | — | — | — | 需两执行位置服务收件 |
-| REC-14 | 本机 | 待验 | — | — | — | 需核实单次执行 |
-| REC-14 | 代理 | 待验 | — | — | — | 需核实单次执行 |
-| REC-15 | 本机 | 待验 | — | — | — | 需实际任务对照 |
-| REC-15 | 代理 | 待验 | — | — | — | 需实际任务对照 |
-| REC-16 | 在线 | 待验 | — | — | — | 需按新连接键复验 |
-| REC-17 | 在线 | 待验 | — | — | — | 需按新连接键复验 |
-| REC-18 | 在线 | 待验 | — | — | — | 需按新连接键复验 |
-| REC-19 | 在线 | 待验 | — | — | — | 需核对多入口与权限变化 |
-| REC-19 | 管理端 | 待验 | — | — | — | 需核对多入口与权限变化 |
-| REC-20 | 在线 | 待验 | — | — | — | 需核对多入口与权限变化 |
-| REC-20 | 管理端 | 待验 | — | — | — | 需核对多入口与权限变化 |
+| REC-1 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/App.vue、apps/desktop/src/renderer/src/stores/online.ts | 同项目真实撤销、失效和重登，焦点与文本区间两次采样 | 入口=重新登录回到原项目；边界=同服务同账号重登先验项目权限，原项目签、接口和输入区保持；隔离恢复验收项目的调试回显，位置本机，无环境，输入 /echo/REC-5-local-draft。重登前后均为当前焦点、选区 6 至 10、滚动 0，仍可定位未保存项。定义 v1、业务收件 2、调试历史 0 均不变 | 重登实测同进程，跨进程设备恢复见 AUTH-6 |
+| REC-2 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/App.vue、apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue | 锁定遮挡修正后，用真实设备撤销复验环境编辑和调试草稿 | 入口=取消重新登录；边界=只有重新通过原身份判权才恢复目标内容，取消可回主页；锁定时应用根节点 inert、display none、布局矩形 0、标题 ApiTern，个人值和编辑器不可见。取消返回主页仅显示受保护的工作区与项目，再选原签登录，环境草稿 REC-2-retain 和另场调试草稿均恢复，写请求 0 | 首轮 visibility 遮挡不完整，采用修正后的独立复验 |
+| REC-3 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/stores/online.ts、apps/desktop/src/renderer/src/App.vue、apps/desktop/src/main/online/session.ts | 真实异账号尝试、EDITOR 降为 VIEWER，旧代冲突及载荷定向反例 | 入口=重新登录时账号变更或权限下降；边界=旧主体和失权项目的草稿、请求、响应与历史不可供新身份读取或保存；second-reader 登录后提示不匹配，新设备释放 204，原编辑区不可见。原账号重认恢复 /echo/REC-3-owner。再次锁定时降权，重登只见受保护标题、权限下降说明和返回项目列表，编辑器、响应和私有内容均不可见。定义 v3 不变，业务收件仍 4、原任务 1、写入 0 | 使用同服务器不同账号及真实成员角色变更 |
+| REC-4 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/stores/onlineProjectUpdates.ts、apps/desktop/src/renderer/src/components/online/OnlineProjectUpdates.vue | 锁定期间另一主体实际更新资产，查看远端改动并点稍后处理 | 入口=恢复后远端版本变化；边界=按原基线比较当前草稿和远端版本，恢复不代替用户决策；本机保留 /echo/REC-4-local，另一会话将 v2 改为 v3 的 /echo/REMOTE-4。重登提示调试回显接口已修改，点稍后处理后草稿仍在。回读 v3、用例 /echo/CASE-ONLY、业务收件 4、调试和任务各 1，恢复端写入 0 | 并发变更来自隔离同项目的另一授权会话 |
+| REC-5 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineApiEditor.vue、apps/desktop/src/renderer/src/App.vue | 两处执行位置分别锁定重登，服务回读解码接口与覆盖，核对调试和任务列表 | 入口=接口定义与调试草稿；边界=本机与代理都保留调试页当前草稿，默认定义和用例覆盖单独核对；选择=隔离恢复验收的调试回显，POST，无环境，本机 /echo/REC-5-local-draft，代理 1 /echo/REC-5-agent-draft，重登前后一致；收件=本机 2→2，代理 3→3，两份草稿路径均 0 次，业务写入 0；定义=v1 摘要 465e34f17472，默认 /echo/{{item}}，ci138-distinct 仍覆盖 /echo/CASE-ONLY 并断言 201；历史=两场均调试 0→0，代理任务 0→0，无新执行标识 | 计数含各场之前的收件，按本次操作核对零增量 |
+| REC-6 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/EnvPanel.vue、apps/desktop/src/renderer/src/App.vue | 环境私有值、公开草稿、锁定可见性、存储和资产读回实测 | 入口=环境编辑重登；边界=回原环境编辑同一对象，非敏感输入保留，个人输入仅在本次编辑内存；经真实撤销与重新认证后 REC-6-value 一致，个人输入仍可编辑，锁定不可见，两种浏览器存储不含合成秘密。重新读取资产为 v1、摘要 599d25187af4，业务收件、资产写入和任务历史均 0 | 仅在本场核对版本，不触发用户未请求的保存。版本已变见 REC-4 |
+| REC-7 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/stores/workflowDesign.ts、apps/desktop/src/renderer/src/App.vue | 工作流画布编辑中经另一设备撤销，重登前后比较节点字段和执行记录 | 入口=工作流编辑重登；边界=原画布、原选中节点与编辑输入在原账号下保留；重登仍处原节点，标签 REC-7-node 前后一致。资产保持 v1、摘要 08f1c9f59b38，非认证写入、业务收件及任务记录各 0，没有重跑工作流 | 同账号节点实测，异账号遮挡另见 REC-3 |
+| REC-8 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/CasePanel.vue、apps/desktop/src/renderer/src/App.vue | 两处执行位置分别在测试页重登，逐项核对页面、收件、解码的资产与两种历史 | 入口=单接口用例编辑中重登；边界=原接口用例的编辑与相邻调试草稿分别保留，不触发测试和保存；选择=调试回显无环境，本机与代理 1 的 REC-8-local-draft、REC-8-agent-draft 分别填 /echo/REC-8-local-override、/echo/REC-8-agent-override，断言 201，均显示两项未保存；收件=两场都 4→4，两个覆盖路径各 0，保存请求 0；定义=v1、摘要 465e34f17472，默认 POST /echo/{{item}}，ci138-distinct 的 /echo/CASE-ONLY 和断言 201 不变；历史=两场调试均 1→1，任务均 1→1，未新建执行 | 原调试页另有 /echo/REC-13-agent-slow 草稿 |
+| REC-9 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/OnlineSchedulesPanel.vue、apps/desktop/src/renderer/src/stores/onlineSchedules.ts | 真实规则草稿与时效预览重登实测 | 入口=定时规则编辑重登；边界=保留规则输入，重新认证后原预览不再授权创建或启用计划；原规则名称 REC-9-schedule 两次相同，锁前可见预览，重登后预览清除。服务写入 0，业务收件和执行历史均 0，资产 v1、摘要 08f1c9f59b38 不变 | 仅操作合成规则，未启动计划 |
+| REC-10 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/sync/SyncPanel.vue、apps/desktop/src/renderer/src/App.vue | 实际回环 OpenAPI 取源、选中候选、确认失效、手工应用与回滚预览复核 | 入口=外部规范同步重登；边界=来源草稿不丢，候选受来源和项目版本限制，应用及回滚要重新确认；保留 REC-10-source 别名、URL、模拟引用与 UTC。回环规范 GET 一次，候选 2 项均选中，重登后确认清除，未重取或应用。手动确认后一次 200，v1→v2。回滚预览再次重登后勾选清除，v2 摘要 b1eed6769900 不变，旧候选提示项目资产已变须重新检查 | 取源仅允许合成回环，应用和回滚分别观察 |
+| REC-11 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/OnlineProjectUpdates.vue、apps/desktop/src/renderer/src/stores/onlineExecution.ts、apps/desktop/src/main/online/session.ts | 主进程拒写不重放用例，真实服务明确拒绝和提交后丢回应两条路径 | 入口=保存中响应丢失；边界=拒绝时保留草稿，结果未知时先按原操作标识核对，重登不重新提交；选择=本机无环境，调试回显先填 /echo/REC-11-denial，再填 /echo/REC-11-lost；收件=前者预查 401、PUT 0，后者原 PUT 200 一次后模拟丢回应，意图 76cf18c5-a80f-4ef7-ae18-2d514f5f0579 显示待核对，点击核对仅 verifyOnly 返回 saved，业务 4→4；定义=拒绝时 v1 默认 /echo/{{item}} 不变，丢回应后仅 v2、摘要 289da6ceb5ea、默认 /echo/REC-11-lost，用例 /echo/CASE-ONLY 断言 201 不变；历史=两次调试 1→1、任务 1→1，无新执行 | 在真实服务完成写入后由隔离客户端刻意丢弃该次响应 |
+| REC-12 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/CollaborationPanel.vue、apps/desktop/src/main/online/session.ts | 真实桌面发布确认前撤销，核对原副本与再次手工预览 | 入口=发布中重登；边界=单接口发布受项目、目标和当前预览约束，重登不复用旧确认；项目 1 预览 GET /slow 单接口 REC-12-preview。撤销后提交原发布一次 401，重登发布确认关闭，回读副本 0、授权 0。重新预览并手动确认才一次 201，副本 1、修订 1。业务收件、定义和任务无增量 | 先拒绝、后主动发布，分开核对两次动作 |
+| REC-12 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/CollaborationView.vue、apps/admin-web/src/stores/session.ts | 同服务桌面发布与真实管理台项目页重登，逐次比对副本清单 | 入口=发布中重登；边界=管理台负责已发布副本的项目目录和范围校验，发布操作在桌面发起；管理台当前项目会话撤销期间，桌面主动发布 GET /slow 一次 201。管理台重读目录一次 401，重新登录回原工作区项目并重新查权限与目录。实读仅副本 1、修订 1、授权 0、确认关闭、无一次性结果，管理端没有重发发布、分享或授权 | 管理台无独立创建发布入口，覆盖其真实接收和复核路径 |
+| REC-13 | 本机 | 已验 | e740cefd 至 7c969144 后 + packages/execution/src/client/member.ts、apps/desktop/src/renderer/src/stores/onlineExecution.ts、apps/desktop/src/renderer/src/components/OnlineApiEditor.vue | member 选测 10 例含会话换代与拒权。修复后再用 index-BHmMeDFW.js 实机复验 | 入口=接口请求发送时失效；边界=发送后撤销，旧调用不可交付，新登录经原项目历史权限核对后只查原回执；选择=调试回显无环境、本机，POST 草稿 /echo/REC-13-local-v8-slow；收件=业务该路径 1 次，累计 1→2，摘要 d3e7290670d57488，原 run b0aa7840-cdf4-47cd-a10c-e833e041ed2e 仅启动一次，重登后只查报告；定义=v1、摘要 6870101fff16，POST /echo/{{item}}，ci138-distinct 仍覆盖 /echo/CASE-ONLY，断言 201；历史=调试 1→2，原号回查 200 一次交换，调试 dde0ee44 对应历史 21f93aff，任务 0→0，旧告警消失 | 旧版误将换代报为失败已复现并修复。首条收件为独立先行请求，当前路径单独计数 |
+| REC-13 | 代理 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/stores/onlineExecution.ts、apps/desktop/src/renderer/src/components/OnlineApiEditor.vue、packages/execution/src/client/member.ts | 真实独立 runner，index-BHmMeDFW.js 在途撤销重登与按任务号独立回读 | 入口=接口请求发送时失效；边界=只追踪原代理、任务和执行，不改发本机或重新提交；选择=调试回显无环境、代理 1，POST 草稿 /echo/REC-13-agent-v8-slow；收件=该路径 1 次，累计 2→3，摘要 d3e7290670d57488，意图 77178f91-2ee6-410f-91fa-c4c9ca5d8b24 一次提交 201；定义=v1、摘要 6870101fff16，默认 POST /echo/{{item}}，ci138-distinct 的 /echo/CASE-ONLY 与断言 201 不变；历史=任务 0→1，原任务 1、执行 2 在原代理轮询至已归档，调试 2→3，报告 200 一次交换，调试 3aba370b 对应历史 907bd41d，旧告警消失 | 独立进程运行的回环测试代理，业务收件按本场路径计数 |
+| REC-14 | 本机 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/execution.ts、apps/desktop/src/renderer/src/components/online/OnlineStressPanel.vue | 主进程压测恢复与取消选测 7 例，真实点击预览和运行中另两次撤销 | 入口=压测启动或运行中失效；边界=确认对应原目标、环境、执行位置与负载，重登不自动再启动；本机慢用例 /slow，2 轮、并发 1。预览后失效，重登同目标与环境，确认已清，不能直接运行。另场手动启动 run 56ef9258-59e4-434b-818b-35d6f7ed664e，首个收件时撤销，仅一次快照提交、两次 GET，代理任务 0 | 报告结果和旧提示修复另见 REC-15 本机 |
+| REC-14 | 代理 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/OnlineStressPanel.vue、apps/desktop/src/renderer/src/stores/onlineExecution.ts | 实际代理预览及在途撤销，控制端与业务端联合计数 | 入口=压测启动或运行中失效；边界=重登保留代理 1 和原目标，不复用过期确认、不扩压或改发；慢用例 /slow，2 轮、并发 1，预览失效后确认关闭、运行不可用。独立手动申请 ce8f50b1-7bc3-4341-89d6-52e9b1aa1afb 只一次提交 201，重登仍是代理 1、任务 1、执行 2。业务收件 2→4，原计划执行两次，无重启 | 早期测试负载的收尾时间不足，最终场为 12 秒收尾窗口，单次响应约 4.8 秒 |
+| REC-15 | 本机 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/execution.ts、packages/execution/src/client/member.ts、apps/desktop/src/renderer/src/stores/onlineExecution.ts | 主进程原失败反例由红转绿，原运行号回查、换发后权限丢失及授权版本变化用例通过，真实重登复核 | 入口=查询在途任务或报告；边界=原进程保留真实完成回执，跨代取回先复核服务器、账号、项目和历史权限；本机 run 46d030ca-bcb2-4770-b83e-6ba3ad6a9970 执行 /slow 两次，旧调用被拒后重登按同号只查 report，显示已结束、已接收、通过，2 次请求约 9.64 秒。仅一条任务记录，代理任务 0，旧告警消失，定义仍 v1 | 初版会话变化被误作执行失败，以修复后的独立回执为准 |
+| REC-15 | 代理 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/stores/onlineExecution.ts、apps/desktop/src/renderer/src/components/online/OnlineStressPanel.vue | 真实 runner 在途轮询、恢复后按原任务取报与服务归档核对 | 入口=查询在途任务或报告；边界=轮询只用原项目、原代理和原任务，认证中断不改变执行结论；代理 1 的任务 1、执行 2 在第一轮收件时撤销设备，重登读取仍在执行，后以原号查到 ended、archived 和通过。历史仅任务 1，新增业务收件 2 次，提交仍一次，资产 v1 摘要 21e681666751 不变 | 真实控制服务和隔离代理，负载同 REC-14 代理 |
+| REC-16 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/SuitePanel.vue、apps/desktop/src/renderer/src/App.vue | 真实套件编辑中断重登，校验场景字段、资产、历史与非认证写入 | 入口=测试套件编辑中重登；边界=恢复原项目内套件编辑，继续使用前核对原主体权限；在原选中套件编辑名称 REC-16-suite，撤销后原账号重登仍为该套件与输入。资产 v1 摘要 08f1c9f59b38 不变，草稿无保存，业务收件、任务和执行写入均 0。跨主体或降权时原编辑区被保护 | 套件实机核对同一账号，项目失权反例见 REC-3 |
+| REC-17 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/DatasetPanel.vue、apps/desktop/src/renderer/src/App.vue | 真实数据集编辑中断重登，比较选中对象与行内容 | 入口=数据集编辑中重登；边界=恢复当前项目的表格草稿，身份不同不能沿用旧行；数据集名 REC-17-data 与所编辑单元格 REC-17-row 在重登两侧逐项相同。资产 v1、摘要 08f1c9f59b38 不变，业务收件、非认证写入、任务记录均 0。原主体受保护时不向其他项目提交旧草稿 | 同项目表格实测，主体变更保护见 REC-3 |
+| REC-18 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/OnlineStressPanel.vue、apps/desktop/src/renderer/src/App.vue | 计划编辑重登及原目标预览失效实测 | 入口=压测计划编辑中重登；边界=计划、场景、环境和负载保留，执行许可需重新确认；原计划 REC-18-plan，目标为编号尾 0032 的慢用例，环境尾 0004，4 轮、并发 1 均保留。资产 v1 摘要 08f1c9f59b38 不变，业务收件、任务和非认证写入各 0。另测目标预览重登后本机和代理均需重新确认 | 预览确认与编辑草稿分场，详见 REC-14 |
+| REC-19 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/CollaborationPanel.vue、apps/desktop/src/main/online/session.ts | 真实桌面在授权确认后撤销设备，回读副本及授权清单 | 入口=授权中重登；边界=原项目的外部范围、有效期与确认必须重新核对；项目 1 的副本 1 勾选外部访问 1 天，确认前撤销后仅一次 POST grants 401。重登查得原副本修订 1、授权 0，旧确认关闭，再开默认为成员。重新选择并手工确认才新建一项授权 1、修订 1。定义、业务收件和任务不变 | 合成副本，未向外发送任何访问材料 |
+| REC-19 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/CollaborationView.vue、apps/admin-web/src/api/client.ts | 真实管理台勾选外部授权后撤销浏览器设备，登录恢复后读回 | 入口=授权中重登；边界=恢复到原工作区项目，先读发布副本和实际授权范围，再允许新确认；原副本 1 修订 1、外部 1 天已勾选。POST grants 一次 401，重登重查项目和授权为 0，范围显示成员，确认关闭，无一次性凭据。另行人工确认才创建 1 项，无重放 | 同源隔离管理窗，授权内容留在专用环境 |
+| REC-20 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/online/CollaborationPanel.vue、apps/desktop/src/main/online/session.ts | 已发布副本的外部分享轮换确认中撤销设备，重认后复核 | 入口=分享中重登；边界=按原副本和范围复查，旧确认与一次性分享操作不能重用；外部分享 1 修订 1，轮换请求仅一次 401。重登后重查副本、修订和授权，仍一项外部授权，编号 1、修订 1 不变，确认关闭，不能复制旧值。业务收件、定义和历史无增量 | 不导出一次性材料 |
+| REC-20 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/CollaborationView.vue、apps/admin-web/src/api/client.ts | 真实管理台打开轮换确认后撤销浏览器会话，重登回查 | 入口=分享中重登；边界=仅在当前授权范围内重新查看原副本，失效确认不得重发；项目 1 的外部分享轮换窗口开启，提交一次 401。重登仍在原项目，重查仅副本 1、授权 1、修订 1，范围仍为外部，旧轮换框和确认均关闭，没有一次性结果、再次 POST 或第二份授权 | 独立浏览器会话，未记录分享密钥 |
 
 <a id="dev"></a>
 
@@ -413,15 +413,15 @@
 
 | 编号 | 模式 | 状态 | 实现与版本 | 定向验证 | 实机或命令证据 | 限制或未完成原因 |
 | --- | --- | --- | --- | --- | --- | --- |
-| DEV-1 | 在线 | 部分实现 | — | — | — | 原界面已有部分设备信息，需区分访问和授权期限 |
-| DEV-1 | 管理端 | 部分实现 | — | — | — | 原界面已有部分设备信息，需区分访问和授权期限 |
-| DEV-2 | 在线 | 部分实现 | — | — | — | 原撤销需覆盖新凭据 |
-| DEV-2 | 管理端 | 部分实现 | — | — | — | 原撤销需覆盖新凭据 |
-| DEV-3 | 在线 | 部分实现 | — | — | — | 需核对旧全设备退出与新动作区别 |
-| DEV-3 | 管理端 | 部分实现 | — | — | — | 需核对旧全设备退出与新动作区别 |
-| DEV-4 | 在线 | 待实施 | — | — | — | 缺独立取消入口 |
-| DEV-5 | 在线 | 待验 | — | — | — | 需验证到期前即时撤销 |
-| DEV-5 | 管理端 | 待验 | — | — | — | 需验证到期前即时撤销 |
-| DEV-6 | 管理端 | 待实施 | — | — | — | 缺独立设备策略 |
-| DEV-7 | 管理端 | 待实施 | — | — | — | 缺独立临时策略 |
-| DEV-8 | 管理端 | 待实施 | — | — | — | 缺独立 Web 策略 |
+| DEV-1 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/session.ts | 设备列表组件时区、失败、重试与 401 回登录选测，真实账号窗核对 | 入口=查看登录设备；边界=按当前服务和账号分组，当前设备优先，区分登录方式、临时或保持及失效状态；回环账号窗显示当前桌面密码登录、其他桌面和浏览器记录，列出设备短编号、最近活动、闲置上限、短访问、当前与最长授权到期，时间标明 GMT+8。保持 30 天，取消后临时 1 小时。空态与错误可刷新或关闭，401 回登录 | 设备展示限近期记录，合成账号 |
+| DEV-1 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/SecurityView.vue、server/src/main/java/com/autumnharvestc/server/auth/AuthService.java | SessionRenewalTest 与管理台中英文、窄屏及低权账号实窗 | 入口=查看登录设备；边界=普通成员可核对自己当前浏览器与同账号其他端，不能管理他人账号；同一成员可区分本浏览器和已失效桌面，含登录方式、最近活动、闲置上限、短访问、实际授权和最长到期、本地时区。设备轮换编号稳定，无凭据内容。空态和失败分支保留刷新与页面导航 | 观察宽度 1424 和 420 像素，设备列表仅近期记录 |
+| DEV-2 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/session.ts | 实际设备界面取消和指定撤销，双 HTTPS 服务三进程验证 | 入口=撤销指定设备；边界=撤销仅针对当前账号选中的另一设备，取消或撤销均不影响无关连接；取消后请求 0。确认后一次 revoke 204，刷新 200，可操作其他设备从 2 减到 1。双服另场目标设备 /me 与 refresh 各 401，原设备仍可查会话，B 仍可独立续期 200 | 跨账号撤销服务反例返回 404 |
+| DEV-2 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/SecurityView.vue、server/src/main/java/com/autumnharvestc/server/auth/AuthService.java | 管理台实窗撤销配对设备，SessionRenewalTest 复核令牌对与跨账号拒绝 | 入口=撤销指定设备；边界=只撤销同账号所选设备，不以服务管理员身份扩大范围；浏览器确认撤销一台桌面设备后该对访问和续期均失效，另一设备在取消批量退出后仍可用，当前浏览器留在安全页。第三账号尝试撤销返回 404 | 浏览器和桌面使用独立授权 |
+| DEV-3 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/session.ts | 主进程退出其他设备及服务多设备测试，实际窗口取消和真实会话请求 | 入口=退出其他设备；边界=同账号保留当前设备，与全设备退出及取消本机保持分别确认；账号窗取消退出其他设备时没有退出写入。双服务真实 A 发 logout-others 一次 204，随后当前 A 可取消保持并读取 /me 200，B 仍可换发。服务另验其他设备访问与续期各 401，无关账号可继续 | 界面取消和主进程确认分别取证 |
+| DEV-3 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/views/SecurityView.vue、server/src/main/java/com/autumnharvestc/server/auth/AuthService.java | 真实浏览器退出其他设备和服务端不同账号反例 | 入口=退出其他设备；边界=只影响相同服务相同账号的其余设备，当前 Web 认证保留；先取消后旧设备仍可使用，再确认一次 204，剩余同账号配对设备失效，浏览器仍能读取安全页。服务验证被退出端访问及刷新均 401，另一个账号仍能访问 | 实测同源管理台与私有设备 |
+| DEV-4 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、apps/desktop/src/main/online/deviceGrant.ts、server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java | 主进程降级与重启，SessionRenewalTest 临时硬期限，实窗与三进程核对 | 入口=取消当前设备保持登录；边界=当前授权从保持改为临时，沿用最初认证时刻，其他身份独立；实窗 forget 一次 200，临时闲置 1 小时、最长按原登录起 12 小时。原访问与续期均失效，当前新授权 /me 200。正常退出重启后恢复请求 0。受控时钟第 721 分钟才取消的设备直接失效 | 临时期限已过时须重新登录，不能保证总能继续 |
+| DEV-5 | 在线 | 已验 | e740cefd 至 7c969144 后 + apps/desktop/src/main/online/deviceGrant.ts、apps/desktop/src/renderer/src/components/OnlineLoginDialog.vue、server/src/main/java/com/autumnharvestc/server/auth/AuthService.java | SessionRenewalTest、EnterpriseIdentityTest、AuthPasswordLifecycleTest，真实桌面改密后登录 | 入口=改密、禁用、身份源撤权；边界=原设备受服务撤销和身份源约束，不可借长期授权复活；改密后旧密码 401、新密码 200，原持久和临时授权均不可换。停用后再启用、OIDC 目录撤权再恢复均拒绝旧授权。桌面受保护项目不再显现旧内容，无关连接独立可用 | 停用和目录撤权使用隔离服务用例，项目遮挡见 REC-3 |
+| DEV-5 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/stores/session.ts、server/src/main/java/com/autumnharvestc/server/auth/AuthService.java | Web 认证转移选测，SessionRenewalTest、EnterpriseIdentityTest 及日志专项 | 入口=改密、禁用、身份源撤权；边界=管理端的设备撤销和身份源变化以服务判定为准，旧会话不能重新取得权限；服务验证改密、停用、目录权限变化后旧授权拒绝，恢复策略也不恢复旧凭据，错误不透露原因。实窗浏览器在另一端撤销后访问原项目 401，必须重新认证再查权限，旧授权确认关闭。其他账号继续可用 | 管理端真实设备撤销与服务端改密、停用、企业目录反例分开取证 |
+| DEV-6 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/components/SessionPolicyForm.vue、server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java | 真实管理表单取消、保存、重载及低权检查，SessionRenewalTest 授权和修订冲突 | 入口=管理台配置桌面保持登录；边界=只允许受权管理员修改桌面保持资格及访问、闲置和最长时限；取消停用后服务原策略不变。表单保存修订 0→1，保持的三项分钟数 60、43200、129600 改为 1、1、31，公开配置与重载表单一致。停用后新保持请求 403，恢复配置也不复活旧授权。普通成员无表单且读写 403，非法值 400、旧版 409 | 实际策略缩短测试，撤销边界使用服务受控时钟 |
+| DEV-7 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/components/SessionPolicyForm.vue、server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java | 管理台真实三组策略取消与保存回读，服务单独收紧临时策略 | 入口=管理台配置桌面临时登录；边界=桌面临时登录的短访问、闲置和最长时限可独立收紧，不误改保持与 Web；实窗取消不生效，再保存临时三值 10、15、360 分钟，公开配置与页面重载一致。服务另单改 5、20、360 分钟，已登录设备第 5 分钟旧访问失效，换发到第 10 分钟，硬期限收紧至第 360 分钟，其他策略不变 | 实窗九值联调和服务单类型反例分开验证 |
+| DEV-8 | 管理端 | 已验 | e740cefd 至 7c969144 后 + apps/admin-web/src/components/SessionPolicyForm.vue、server/src/main/java/com/autumnharvestc/server/auth/SessionPolicies.java | 管理台实际表单和 Web 短访问换发，服务跨端登录及企业约束用例 | 入口=管理台配置 Web 登录；边界=浏览器策略独立，桌面保持选项不能放宽 Web 或企业约束；管理台取消时不改变原策略，保存后 Web 三值 1、1、12 分钟在配置和重载表单一致。另场单改 Web 短访问 1 分钟，两种桌面策略不变，62 秒后 Web 换发一次 200，设备查询 200。Web 附带保持参数仍执行自身策略 | 两场分别核对短期限和九值整体回读 |

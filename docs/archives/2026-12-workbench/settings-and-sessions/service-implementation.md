@@ -1,6 +1,6 @@
 # 登录策略、设备与管理台验证
 
-2026-12-31 · 开发基线 `7c969144` · 服务及管理台工作树定向复核，等待整合 · [设计](sessions.md) · [需求清单](requirements.md#ttl)
+2026-12-31 · 开发基线 `7c969144` · 服务及管理台定向复核，整合结果见[实施记录](rollout.md) · [设计](sessions.md) · [需求清单](requirements.md#ttl)
 
 ## 服务约定
 
@@ -20,7 +20,7 @@
 | --- | --- |
 | TTL-1、TTL-2、TTL-4、TTL-5、TTL-6、TTL-11 至 TTL-15 | 可控时钟覆盖 55、56、60 分钟，签发后 2 小时、1 天、3 天和 14 天，以及再连续闲置 16 天、另一设备连续闲置 30 天、临时 12 小时及持久 90 天。两次同时换发一份凭据只成功一次。被动读取及换发不延长闲置 |
 | AUTH-9、DEV-2 至 DEV-5 | 隔离 OIDC 签发、交换、目录撤权及恢复后旧授权仍失效。改密、停用再启用、跨账号撤销、退出其他设备、取消保持与重放均按预期 |
-| TTL-3 至 TTL-6、TTL-16 至 TTL-19、REC-12、REC-19、REC-20 | 浏览器过期后按同一代合并换发，失效访问可用同一对 Cookie 和 CSRF 登出。代理错误页或网络错误保留重试入口，写请求拒绝后不重放。复核范围是传输层及登录路径，各发布、授权、分享业务现场仍需分别验收 |
+| TTL-3 至 TTL-6、TTL-16 至 TTL-19、REC-12、REC-19、REC-20 | 浏览器过期后按同一代合并换发，失效访问可用同一对 Cookie 和 CSRF 登出。代理错误页或网络错误保留重试入口，写请求拒绝后不重放。本组复核传输层及登录路径，发布、授权和分享的实际操作另见[REC-12、REC-19、REC-20](evidence.md#rec) |
 | DEV-1 至 DEV-3、DEV-6 至 DEV-8、SET-15 | 隔离 Chromium 与真服务联测登录、设备、撤销、退出其他及取消。管理台访问期限改为 1 分钟后回读，桌面两端未变。等待 62 秒再查询，恰好一次换发，仍可读取本账号设备。工作区 AI 策略深链可达。中文宽屏及英文宽窄屏检查时区、时长、输入和操作可读，无横向溢出 |
 
 Java 21.0.12 下 `SessionRenewalTest`、`IdentityUpgradeTest`、`IdentitySessionTest`、`AuthApiContractTest`、`EnterpriseIdentityTest`、`AuthPasswordLifecycleTest`、`TokenRepoTest` 共 78 例。管理台 `browser-session.test.ts`、`LoginView.test.ts` 共 38 例。上述定向用例、管理台类型检查和隔离 Vite 构建通过。首轮实机采用 Windows、Electron 44.1.0 中的 Chromium、回环 HTTP 和内存 H2 合成账号。后续 HTTPS 复验见下文。未使用真实企业目录或公网服务，未验证系统锁屏、跨多日挂钟运行或整套本地门禁及远端 CI。独立审核、整合增量与桌面其余实测另记。

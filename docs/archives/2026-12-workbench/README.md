@@ -4,7 +4,7 @@
 
 | 专题 | 可追溯的变更 | 状态 |
 | --- | --- | --- |
-| [应用设置、项目导航、连接与登录](settings-and-sessions/README.md) · [样板](settings-and-sessions/samples/README.md) · [需求](settings-and-sessions/requirements.md) · [进度](settings-and-sessions/evidence.md) | 2026-12-31，基线 `e740cefd` | 设计归档。含个人模型管理补项、项目网络、图标定稿、连接入口、长期登录及多服务器隔离。231 个编号、292 条路径均待闭项 |
+| [应用设置、项目导航、连接与登录](settings-and-sessions/README.md) · [样板](settings-and-sessions/samples/README.md) · [需求](settings-and-sessions/requirements.md) · [进度](settings-and-sessions/evidence.md) | 2026-12-31，基线 `e740cefd` | [实施和验收](settings-and-sessions/rollout.md) · [实机对照](settings-and-sessions/client-implementation.md)。个人模型管理、项目网络、图标及工具、连接、登录与设备恢复。2027-01-01 核对完毕，231 项、292 条路径，代码至 `3b148df1` |
 | [个人 AI 设置与供应商管理](ai-settings-175/README.md) · [范围](ai-settings-175/requirements.md) · [验收](ai-settings-175/evidence.md) | 2026-12-31，基线 `75cdd119` | 首轮 21 项已完成本地核验。后续新样板与补项另列上行 |
 | [CI164 后的 SDK、CLI 与 MCP](ci164-automation/README.md) · [覆盖反查](ci164-automation/coverage.md) · [项目隔离和命令示例](ci164-automation/project-scope.md) · [需求](ci164-automation/requirements.md) · [进度](ci164-automation/evidence.md) | 2026-12-25，基线 `0863db7d` | 七批实施和逐项验收完成。47 组、413 个编号、659 条路径，未关闭 0 条。[验收范围与限制](ci164-automation/progress.md#交付复核) |
 | [CI163 后五批计划](ci163-collaboration/README.md) · [协作分工](ci163-collaboration/collaboration.md) · [需求](ci163-collaboration/requirements.md) · [进度](ci163-collaboration/evidence.md) | 2026-12-22，基线 `2b341a22` | 2026-12-24 已分批实现并复核 39 组，191 项、295 条路径。[实施与验证](ci163-collaboration/progress.md)。另有[四组后续评估](../../backlog.md#ci163-collaboration-low) |
