@@ -105,6 +105,42 @@ async function suggest(f: ReturnType<typeof setup>, target = locator) {
   const selection = select(target), prepared = await f.deps.handle("ai:prepare-assistance", f.event, { selection, bodySelection: [] });
   return f.deps.handle("ai:start", f.event, { selection, previewId: prepared.previewId, operationId: randomUUID() });
 }
+it("uses the host project key and real remote ID for a personal override, without sending the display name or writing the API", async () => {
+  const f = setup();
+  await configure(f);
+  await persistWorkspace(f.workspaceRoot, makeWorkspace());
+  await f.deps.handle("ws:open", {}, f.workspaceRoot);
+  const selection = select(), before = structuredClone(f.session.locateApi(locator)!.api);
+  const view = await f.deps.handle("ai:settings-read", f.event, selection.source);
+  expect(view.projectKey).toMatch(/^ai-project:v1:[a-f0-9]{64}$/);
+  if (!view.projectKey) throw new Error("Missing host project identity");
+  const personal = { ...view.models[0]!, id: "personal", modelId: "remote-personal", displayName: "Private label", limits: { maxOutputTokens: 8192 } };
+  await f.deps.handle("ai:settings-write", f.event, { operation: "preferences", expectedRevision: view.revision,
+    models: [...view.models, personal], projectOverrides: [{ projectKey: view.projectKey, purpose: "case-suggestion", modelProfileId: "personal", budgets: {} }] });
+  const prepared = await f.deps.handle("ai:prepare-assistance", f.event, { selection, bodySelection: [] });
+  expect(prepared.preview.destination).toMatchObject({ modelProfileId: "personal", modelId: "remote-personal" });
+  expect(prepared.preview.budgets.maxOutputTokens).toBe(8192);
+  expect(f.calls).toHaveLength(0);
+  await f.deps.handle("ai:start", f.event, { selection, previewId: prepared.previewId, operationId: randomUUID() });
+  expect(f.calls).toHaveLength(1);
+  expect(JSON.parse(String(f.calls[0]!.init.body))).toMatchObject({ model: "remote-personal", max_completion_tokens: 8192 });
+  expect(f.calls[0]!.init.body).not.toContain("Private label");
+  expect(f.session.locateApi(locator)!.api).toEqual(before);
+  expect((await f.personal.read()).bindings[0]?.modelProfileId).toBe("m");
+});
+it("prevents unreviewed replacement and duplicate model targets on the native write path", async () => {
+  const f = setup();
+  await configure(f);
+  const { models, revision } = await f.personal.read(), model = models[0]!;
+  const write = (patch: object) => f.deps.handle("ai:settings-write", f.event, { operation: "preferences", expectedRevision: revision, ...patch });
+  await expect(write({ models: [{ ...model, modelId: "replacement" }] })).rejects.toThrow(/target-review-required/);
+  await expect(write({ models: [model, { ...model, id: "duplicate" }] })).rejects.toThrow(/duplicate-model/);
+  expect((await f.personal.read()).revision).toBe(revision);
+  const copied = await write({ models: [model, { ...model, id: "different", displayName: "Fast" }], copyOf: model.id });
+  if (!("scope" in copied)) throw new Error("Missing saved settings");
+  expect(copied.models).toMatchObject([{ id: "m", revision: 1 }, { id: "different", displayName: "Fast" }]);
+  expect(copied.bindings[0].modelProfileId).toBe("m");
+});
 // Normal event delivery is the first wiring RED; owner/destroyed assertions remain blocked until it passes.
 it('T11 sends actual runtime progress only to its live owner and skips a destroyed owner', async () => {
   const f = setup(); await configure(f); await persistWorkspace(f.workspaceRoot, makeWorkspace()); await f.deps.handle('ws:open', {}, f.workspaceRoot);

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { validatePreferences } from "../../shared/ai/modelChanges.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createAiConfigRepository, createAiPersonalConfigHost, builtinAiProviderCatalog, loadAiProviderCatalog, migrateLegacyAiConfig, type AiConfigRepository, type AiPersonalConfigHost, type AiSecretBackend } from "@apitern/core";
@@ -106,10 +108,13 @@ export function createDesktopAiPersonal(options: DesktopAiPersonalOptions): Desk
       else if (input.operation === "credential") await host.setCredential(input.connectionId, input.value, input.mode, input.expectedRevision);
       else if (input.operation === "preferences") {
         const document = await repository.read();
-        await repository.write({ ...document,
-          ...(input.application ? { application: input.application } : {}), ...(input.models ? { models: input.models.map(model => ({ ...model, revision: (document.models.find(old => old.id === model.id)?.revision ?? 0) + 1 })) } : {}),
-          ...(input.bindings ? { bindings: input.bindings } : {}), ...(input.projectOverrides ? { projectOverrides: input.projectOverrides } : {}),
-        }, input.expectedRevision);
+        if (document.revision !== input.expectedRevision) throw new Error("revision-conflict");
+        const next = validatePreferences(document, input);
+        next.models = next.models.map(model => {
+          const previous = document.models.find(old => old.id === model.id);
+          return previous && isDeepStrictEqual(previous, model) ? previous : { ...model, revision: (previous?.revision ?? 0) + 1 };
+        });
+        await repository.write(next, input.expectedRevision);
       } else {
         const document = await repository.read();
         const existing = document.connections.some(c => c.id === "legacy:desktop-v1:connection") && document.models.some(m => m.id === "legacy:desktop-v1:model");

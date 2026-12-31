@@ -2,6 +2,7 @@ import { PrivateKeysSchema } from "../shared/privateVariables.js";
 import { SynchronizationInputSchema, parseSynchronizationResult } from '../shared/synchronization.js';
 import { contextBridge, ipcRenderer } from "electron";
 import { OnlineExecutionResultSchema } from "../shared/online/execution.js";
+import { OnlineConnectionStatusSchema } from "../shared/online/identity.js";
 import { CollaborationInputSchema, CollaborationResultSchema } from '../shared/online/collaboration.js';
 import { OnlineSchedulingInputSchema, parseOnlineSchedulingResult } from '../shared/online/scheduling.js';
 import { IpcChannel, IpcEvent } from "../shared/channels.js";
@@ -169,7 +170,8 @@ const api: ApiccBridge = {
   onlineRegister: (input) => invoke(IpcChannel.OnlineRegister, input),
   onlineLogin: (input) => invoke(IpcChannel.OnlineLogin, input),
   onlineIdentity: input => invoke(IpcChannel.OnlineIdentity,input),
-  onlineLogout: () => invoke(IpcChannel.OnlineLogout),
+  onlineConnection: async input => OnlineConnectionStatusSchema.parse(await invoke(IpcChannel.OnlineConnection,input)),
+  onlineLogout: owner => owner ? invoke(IpcChannel.OnlineLogout,owner) : invoke(IpcChannel.OnlineLogout),
   onMemberTarget(listener) {
     const receive=(_event:unknown,url:string)=>{if(typeof url==="string"&&url.length<=1024)listener(url);};
     ipcRenderer.on(IpcEvent.MemberTarget,receive);
@@ -184,26 +186,26 @@ const api: ApiccBridge = {
   },
   onlineResume: (input) => invoke(IpcChannel.OnlineResume, input),
   onlineMe: () => invoke(IpcChannel.OnlineMe),
-  onlineWorkspaceList: () => invoke(IpcChannel.OnlineWorkspaceList),
+  onlineWorkspaceList: owner => owner ? invoke(IpcChannel.OnlineWorkspaceList,owner) : invoke(IpcChannel.OnlineWorkspaceList),
   onlineWorkspaceCreate: (input) => invoke(IpcChannel.OnlineWorkspaceCreate, input),
-  onlineTreeGet: (workspaceId) => invoke(IpcChannel.OnlineTreeGet, { workspaceId }),
+  onlineTreeGet: (workspaceId,owner) => invoke(IpcChannel.OnlineTreeGet, { ...owner,workspaceId }),
   onlineFilesGet: (input) => invoke(IpcChannel.OnlineFilesGet, input),
   onlineFilePut: (input) => invoke(IpcChannel.OnlineFilePut, input),
   onlineFilesBatch: (input) => invoke(IpcChannel.OnlineFilesBatch, input),
   onlineFileDelete: (input) => invoke(IpcChannel.OnlineFileDelete, input),
   onlineWorkspaceOpen: (input) => invoke(IpcChannel.OnlineWorkspaceOpen, input),
-  onlineWorkspaceActivate: (workspaceId) => invoke(IpcChannel.OnlineWorkspaceActivate, { workspaceId }),
+  onlineWorkspaceActivate: (workspaceId,owner) => invoke(IpcChannel.OnlineWorkspaceActivate, { ...owner,workspaceId }),
   onlineWorkspaceClose: (input) => invoke(IpcChannel.OnlineWorkspaceClose, input),
-  onlineTreeView: (workspaceId,fresh) => invoke(IpcChannel.OnlineTreeView, { workspaceId, ...(fresh?{fresh:true}:{}) }),
+  onlineTreeView: (workspaceId,fresh,owner) => invoke(IpcChannel.OnlineTreeView, { ...owner,workspaceId, ...(fresh?{fresh:true}:{}) }),
   onlineMigrateScan: (dir) => invoke(IpcChannel.OnlineMigrateScan, { dir }),
   onlineMigrateWrite: (input) => invoke(IpcChannel.OnlineMigrateWrite, input),
   onlineProjectMapping: (input) => invoke(IpcChannel.OnlineProjectMapping, input),
-  onlineGroupsList: (workspaceId) => invoke(IpcChannel.OnlineGroupsList, { workspaceId }),
+  onlineGroupsList: (workspaceId,owner) => invoke(IpcChannel.OnlineGroupsList, { ...owner,workspaceId }),
   aiSaveConfig: (input) => invoke(IpcChannel.AiSaveConfig, input),
   aiGetConfig: () => invoke(IpcChannel.AiGetConfig),
   aiSuggest: (input) => invoke(IpcChannel.AiSuggest, input),
   aiTestConfig: (input) => invoke(IpcChannel.AiTestConfig, input),
-  aiSettingsRead: () => invoke(IpcChannel.AiSettingsRead),
+  aiSettingsRead: source => source ? invoke(IpcChannel.AiSettingsRead, source) : invoke(IpcChannel.AiSettingsRead),
   aiSettingsWrite: (input) => invoke(IpcChannel.AiSettingsWrite, input),
   aiCatalogImport: (input) => invoke(IpcChannel.AiCatalogImport, input),
   aiCatalogReload: () => invoke(IpcChannel.AiCatalogReload),

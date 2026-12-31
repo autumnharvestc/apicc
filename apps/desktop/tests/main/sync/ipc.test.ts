@@ -21,12 +21,38 @@ describe('fix1 A real composition and awaited provider boundaries', () => {
         await deps.handle(IpcChannel.Synchronization, b, { scope, operation: 'activate' });
         const input = { scope, operation: 'check' as const, sourceId: f.source.id, expectedSourceRevision: '1', expectedAssetVersion: '0', intentId: f.newIntent() };
         const first = deps.handle(IpcChannel.Synchronization, a, input); await asked.promise;
+        const deleting=vi.spyOn(f.session,'deleteNode').mockRejectedValue(new Error("unexpected deletion"));
+        try {
+          for (const node of [
+            {kind:'project' as const,locator:scope.locator},
+            {kind:'group' as const,locator:{workspaceId:scope.locator.workspaceId,groupId:scope.locator.groupId}},
+          ]) await expect(deps.handle(IpcChannel.NodeDelete,b,node)).rejects.toThrow("同步");
+          expect(deleting).not.toHaveBeenCalled();
+        } catch (error) { gate.resolve(); await first.catch(()=>{}); throw error; } finally { deleting.mockRestore(); }
         await deps.handle(IpcChannel.Synchronization, b, { scope, operation: 'deactivate' }); gate.resolve(); expect(await first).toMatchObject({ applicable: true });
         gate = deferred(); asked = deferred();
         const second = deps.handle(IpcChannel.Synchronization, a, { ...input, intentId: f.newIntent() }); await asked.promise;
         await deps.handle(IpcChannel.Synchronization, a, { scope, operation: 'deactivate' }); await deps.handle(IpcChannel.Synchronization, a, { scope, operation: 'activate' }); gate.resolve();
         await expect(second).rejects.toThrow(/SYNC_CANCELLED|SYNC_CONTEXT_CHANGED/);
       } finally { gate.resolve(); await deps.stopSynchronization(); }
+    });
+  });
+  it('rejects deleting a profile while a saved sync source alone references it', async () => {
+    await withLocalSync(async f => {
+      const deps=createIpcDeps({session:f.session,pickDirectory:async()=>'',saveFile:async()=>'',
+        credentials:{secretStore:f.secrets.store,networkPrivateRoot:f.privateRoot+'/network'}});
+      const locator={workspaceId:id(825),...f.location};
+      const initial=await deps.handle(IpcChannel.NetworkProfilesGet,{},locator);
+      const saved=await deps.handle(IpcChannel.NetworkProfilesSave,{},{
+        locator, revision:initial.revision,configuration:{...initial.configuration,
+          profiles:[{id:"sync-only",name:"Sync only",kind:"direct",targetTlsBindings:[]}]}});
+      await f.client.saveSource(f.location,{...f.source,revision:"2",networkProfileRef:"sync-only"},'1');
+      const loaded=await deps.handle(IpcChannel.NetworkProfilesGet,{},locator);
+      expect(loaded.syncReferences).toEqual([{profileId:"sync-only",name:f.readProject().collections[0]!.name}]);
+      await expect(deps.handle(IpcChannel.NetworkProfilesSave,{},{
+        locator, revision:saved.revision, configuration:initial.configuration,
+      })).rejects.toThrow("sync source");
+      expect((await deps.handle(IpcChannel.NetworkProfilesGet,{},locator)).revision).toBe(saved.revision);
     });
   });
   it.each(['cancel', 'project'])('I2 stops after a real pending SSH material version boundary on %s', async kind => {

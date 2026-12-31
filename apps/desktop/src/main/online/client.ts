@@ -37,6 +37,7 @@ import {
   OnlineWorkspaceSummarySchema,
   type OnlineAclEntry,
   type OnlineAclRole,
+  type OnlineAuthConfig,
   type OnlineBatchInput,
   type OnlineBatchResult,
   type OnlineFilesResult,
@@ -140,9 +141,9 @@ export interface OnlineClient {
   readonly token: string | undefined;
   setToken(token: string): void;
   clearToken(): void;
-  authConfig(): Promise<{ allowRegistration: boolean }>;
+  authConfig(): Promise<OnlineAuthConfig>;
   register(input: OnlineRegisterInput): Promise<OnlineUser>;
-  login(credentials: { username: string; password: string; otp?:string }): Promise<OnlineLoginResult>;
+  login(credentials: { username: string; password: string; otp?:string; remember?:boolean }): Promise<OnlineLoginResult>;
   logout(): Promise<void>;
   me(): Promise<OnlineUser>;
   listWorkspaces(): Promise<OnlineWorkspaceSummary[]>;
@@ -253,7 +254,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
       if (response.status === 401 && tokenAttached && epoch === authenticationEpoch && epoch !== rejectedEpoch
           && (parsed.data.code === "unauthorized" || parsed.data.code === "token_expired")) {
         rejectedEpoch = epoch;
-        deps.onUnauthorized?.();
+        await deps.onUnauthorized?.();
       }
       throw new OnlineApiError(response.status, parsed.data.code, parsed.data.message);
     }
@@ -295,7 +296,7 @@ export function createOnlineClient(deps: OnlineClientDeps): OnlineClient {
     },
 
     async authConfig() {
-      return (await request({ method: "GET", path: "/api/v1/auth/config", schema: OnlineAuthConfigSchema })) as { allowRegistration: boolean };
+      return (await request({ method: "GET", path: "/api/v1/auth/config", schema: OnlineAuthConfigSchema })) as OnlineAuthConfig;
     },
 
     async register(input) {

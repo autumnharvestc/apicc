@@ -49,8 +49,10 @@ export const AiSettingsWriteSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("remove-connection"), expectedRevision: revision, connectionId: identifier }).strict(),
   z.object({ operation: z.literal("credential"), expectedRevision: revision, connectionId: identifier, value: z.string().min(1).max(16384), mode: z.enum(["persistent", "session-only"]) }).strict(),
   z.object({ operation: z.literal("preferences"), expectedRevision: revision,
+    copyOf: identifier.optional(), replaceTarget: identifier.optional(),
     application: AiConfigDocumentSchema.shape.application.optional(), models: AiConfigDocumentSchema.shape.models.optional(),
-    bindings: AiConfigDocumentSchema.shape.bindings.optional(), projectOverrides: AiConfigDocumentSchema.shape.projectOverrides.optional(),
+    // The document defaults to [], but an omitted patch must preserve existing overrides.
+    bindings: AiConfigDocumentSchema.shape.bindings.optional(), projectOverrides: AiConfigDocumentSchema.shape.projectOverrides.removeDefault().optional(),
   }).strict(),
   z.object({ operation: z.literal("migrate-legacy") }).strict(),
 ]);
@@ -58,6 +60,7 @@ export type AiSettingsWriteInput = z.infer<typeof AiSettingsWriteSchema>;
 export type AiCredentialState = "available" | "missing" | "unavailable" | "session-only";
 export interface AiSettingsView {
   scope: "desktop-device-personal"; revision: number;
+  projectKey?: string;
   application: import("@apitern/core").AiConfigDocument["application"];
   connections: (z.infer<typeof AiPublicConnectionSchema> & { credentialState: AiCredentialState })[];
   models: import("@apitern/core").AiModelProfile[];

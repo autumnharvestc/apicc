@@ -33,7 +33,7 @@ import type {
 import type { OnlineExecutionInput, OnlineExecutionResult } from "./online/execution.js";
 import type { CollaborationInput, CollaborationResult } from './online/collaboration.js';
 import type { OnlineSchedulingInput, OnlineSchedulingResult } from './online/scheduling.js';
-import type { NetworkProfilesResult, NetworkProfilesSaveInput, NetworkProfilesSaveResult, NetworkSecretImportResult, NetworkSecretImportInput } from "./network.js";
+import type { NetworkCheckResult, NetworkProfilesResult, NetworkProfilesSaveInput, NetworkProfilesSaveResult, NetworkSecretImportResult, NetworkSecretImportInput } from "./network.js";
 import type {
   ApiLocator,
   ApiParentLocator,
@@ -545,7 +545,7 @@ export interface ApiccApi extends TestingApi {
   oauthAuthorizeWait(input: OAuthAuthorizationSessionId): Promise<OAuthAuthorizationSessionView | null>;
   oauthAuthorizeCancel(input: OAuthAuthorizationSessionId): Promise<OAuthAuthorizationSessionView | null>;
   networkProfilesGet(locator: ProjectLocator): Promise<NetworkProfilesResult>;
-  networkProfilesCheck(input: NetworkProfilesSaveInput & { environmentId?: string }): Promise<boolean>;
+  networkProfilesCheck(input: NetworkProfilesSaveInput & { environmentId?: string }): Promise<NetworkCheckResult>;
   networkProfilesSave(input: NetworkProfilesSaveInput): Promise<NetworkProfilesSaveResult>;
   /** The main process opens/reads a secret file; no path or secret bytes cross IPC. */
   networkSecretImport(input: NetworkSecretImportInput): Promise<NetworkSecretImportResult>;
@@ -580,19 +580,20 @@ export interface ApiccApi extends TestingApi {
   /** 注册（不建立登录态）。 */
   authConfig(baseUrl:string): Promise<import("./online/contract.js").OnlineAuthConfig>;
   onlineIdentity(input:import("./online/identity.js").OnlineIdentityInput):Promise<import("./online/identity.js").OnlineDevices|{attemptId:string;secret?:string}>;
+  onlineConnection(input:import("./online/identity.js").OnlineConnectionInput):Promise<import("./online/identity.js").OnlineConnectionStatus>;
   onlineRegister(input: OnlineRegisterChannelInput): Promise<OnlineUser>;
   /** 登录：token 留在 main 进程（tokenStore 持久化），出口只含 expiresAt + user。 */
   onlineLogin(input: OnlineLoginInput): Promise<OnlineLoginOutput>;
   /** 登出：吊销服务端 token + 清本地登录态。 */
-  onlineLogout(): Promise<void>;
+  onlineLogout(owner?:import("./online/ownership.js").OnlineOwner): Promise<void>;
   /** 登录态恢复（任务 2 裁定 A）：存档 token 验活通过 → restored 携用户；失败/无存档 → signed-out（已清档），不抛。 */
   onMemberTarget?(listener:(url:string)=>void):()=>void;
   onOnlineExpired?(listener:(event:{baseUrl:string;userId:string})=>void):()=>void;
   onlineResume(input: OnlineResumeInput): Promise<OnlineResumeOutput>;
   onlineMe(): Promise<OnlineUser>;
-  onlineWorkspaceList(): Promise<OnlineWorkspaceSummary[]>;
+  onlineWorkspaceList(owner?:import("./online/ownership.js").OnlineOwner): Promise<OnlineWorkspaceSummary[]>;
   onlineWorkspaceCreate(input: OnlineWorkspaceCreateInput): Promise<OnlineWorkspaceCreated>;
-  onlineTreeGet(workspaceId: string): Promise<OnlineTree>;
+  onlineTreeGet(workspaceId: string,owner?:import("./online/ownership.js").OnlineOwner): Promise<OnlineTree>;
   onlineFilesGet(input: OnlineFilesGetInput): Promise<OnlineFilesResult>;
   /** 推送单文件：409 冲突不抛错，返回 { outcome: "conflict", conflict }（服务端现状过 IPC 不丢字段）。 */
   onlineFilePut(input: OnlineFilePutInput): Promise<OnlinePushOutcome>;
@@ -603,11 +604,11 @@ export interface ApiccApi extends TestingApi {
   /** 打开在线工作区：main 入表驻留并置活跃（计划 C 任务 1：不覆盖其他驻留工作区）并返回树视图。 */
   onlineWorkspaceOpen(input: OnlineWorkspaceOpenInput): Promise<OnlineWorkspaceView>;
   /** 显式激活驻留工作区（计划 C 任务 1）：纯切活跃指针；未驻留/未登录抛「尚未打开在线工作区」。 */
-  onlineWorkspaceActivate(workspaceId: string): Promise<void>;
+  onlineWorkspaceActivate(workspaceId: string,owner?:import("./online/ownership.js").OnlineOwner): Promise<void>;
   /** 关闭在线工作区（计划 C 任务 1）：可带 workspaceId 出表指定工作区；无参关活跃。 */
-  onlineWorkspaceClose(input?: { workspaceId?: string }): Promise<void>;
+  onlineWorkspaceClose(input?: { workspaceId?: string } & Partial<import("./online/ownership.js").OnlineOwner>): Promise<void>;
   /** 当前在线工作区视图（树缓存：首次取 /tree，之后复用；切换/推送后经此刷新）。 */
-  onlineTreeView(workspaceId: string, fresh?: boolean): Promise<OnlineWorkspaceView>;
+  onlineTreeView(workspaceId: string, fresh?: boolean,owner?:import("./online/ownership.js").OnlineOwner): Promise<OnlineWorkspaceView>;
   /** 扫描本地目录：/ 相对路径 + sha-256 + utf8 内容（跳过 .apicc/.git 生成物）+ 项目目录归属。 */
   onlineMigrateScan(dir: string): Promise<OnlineMigrateScanResult>;
   /** 迁移拉取落盘：按相对路径写目标目录（≤200/批；路径过契约规则，越界拒绝）。 */
@@ -615,7 +616,7 @@ export interface ApiccApi extends TestingApi {
   /** 迁移映射桥（计划 C 任务 2）：本地名称目录二元组 → 服务端实体（行级三态：建成/missing/forbidden）。 */
   onlineProjectMapping(input: OnlineProjectMappingInput): Promise<OnlineMappingResult>;
   /** 组织分组只读清单（计划 C 任务 2 迁移拉取：groupId → 组名反查）。 */
-  onlineGroupsList(workspaceId: string): Promise<OnlineGroup[]>;
+  onlineGroupsList(workspaceId: string,owner?:import("./online/ownership.js").OnlineOwner): Promise<OnlineGroup[]>;
   onlineExecution(input: OnlineExecutionInput): Promise<OnlineExecutionResult>;
   onlineCollaboration(input: CollaborationInput): Promise<CollaborationResult>;
   synchronization(input: SynchronizationInput): Promise<SynchronizationResult>;
@@ -629,7 +630,7 @@ export interface ApiccApi extends TestingApi {
   aiSuggest(input: AiSuggestInput): Promise<AiSuggestedCase[]>;
   /** 连接轻量探测（任务 2）：最小 completions（内容不解析）；resolve 即可用，失败抛 provider 归一化可读错误。 */
   aiTestConfig(input: AiTestConfigInput): Promise<AiTestConfigResult>;
-  aiSettingsRead(): Promise<PersonalAi.AiSettingsView>;
+  aiSettingsRead(source?: PersonalAi.AiSourceRef): Promise<PersonalAi.AiSettingsView>;
   aiSettingsWrite(input: PersonalAi.AiSettingsWriteInput): Promise<PersonalAi.AiSettingsView | PersonalAi.AiMigrationResultDto>;
   aiCatalogImport(input: PersonalAi.AiCatalogImportInput): Promise<PersonalAi.AiCatalogDto>;
   aiCatalogReload(): Promise<PersonalAi.AiCatalogDto>;

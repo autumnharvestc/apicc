@@ -264,8 +264,7 @@ async function startDesktop() {
     const result = await dialog.showMessageBox(lossyExportDialog(diagnostics, locale));
     return result.response === 1;
   };
-  // 在线依赖（M3-B 任务 1，规格 §2 D9）：token 存 userData 目录（safeStorage 加密，
-  // 不可用降级明文 + warn）；client 用全局 fetch（Node 22 内置），超时默认 15s。
+  // Device grants stay in main and require strong platform storage. Temporary logins stay in RAM.
   const online = {
     onExpired: (event: {baseUrl:string;userId:string}) => {
       for (const win of BrowserWindow.getAllWindows()) {

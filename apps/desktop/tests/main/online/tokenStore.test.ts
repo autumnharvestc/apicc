@@ -1,7 +1,8 @@
 // M3-B 任务 2（裁定 A/B）：tokenStore 按 baseUrl 索引多凭据 + 形状守卫测试——
-// safeStorage 可用（密文）/不可用（明文 + console.warn 降级）两路，storage 替身注入，
+// safeStorage 可用（密文）/不可用（仅内存）两路，storage 替身注入，
 // 文件落在临时目录（真实 fs 往返 + 重启读回）。旧单凭据格式（无 servers 字段）作废重登
 // （裁定 A 选型：实现简单者——旧文件校验失败本就降级 null，直接作废不迁移）。
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { createTokenStore, type SafeStorageLike } from "../../../src/main/online
 /** 可用替身：encryptString 产出 base64 密文 Buffer（与明文可区分），decryptString 逆向。 */
 const availableStorage: SafeStorageLike = {
   isEncryptionAvailable: () => true,
+  getSelectedStorageBackend: () => "gnome_libsecret",
   encryptString: (plain) => Buffer.from(Buffer.from(plain, "utf8").toString("base64"), "utf8"),
   decryptString: (encrypted) => Buffer.from(encrypted.toString("utf8"), "base64").toString("utf8"),
 };
@@ -28,7 +30,7 @@ const unavailableStorage: SafeStorageLike = {
 
 const newDir = () => mkdtempSync(join(tmpdir(), "apicc-token-"));
 const SERVER_A = "http://127.0.0.1:8080";
-const SERVER_B = "http://192.168.1.10:8080";
+const SERVER_B = "https://192.168.1.10:8080";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -55,15 +57,44 @@ describe("tokenStore（按 baseUrl 索引多凭据，任务 2 裁定 A）", () =
     expect(createTokenStore({ dir, storage: availableStorage }).load(SERVER_A)).toBe("tok-new");
   });
 
-  it("不可用：save 降级明文 + console.warn，load 读回原 token", () => {
+  it.each([
+    unavailableStorage,
+    { ...availableStorage, getSelectedStorageBackend: () => "basic_text" },
+    { ...availableStorage, getSelectedStorageBackend: () => "unknown" },
+    { ...availableStorage, isEncryptionAvailable: () => { throw Error("private-backend-error"); } },
+    { ...availableStorage, encryptString: () => { throw Error("private-backend-error"); } },
+  ])("AUTH-7 安全存储不可用、弱后端或发生故障时不落盘、不回显底层错误", storage => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const dir = newDir();
-    const store = createTokenStore({ dir, storage: unavailableStorage });
-    store.save(SERVER_A, "tok-plain-456");
-    const persisted = JSON.parse(readFileSync(join(dir, "online-token.json"), "utf8")) as { servers: Record<string, { encrypted: boolean; token: string }> };
-    expect(persisted.servers[SERVER_A]).toMatchObject({ encrypted: false, token: "tok-plain-456" });
-    expect(store.load(SERVER_A)).toBe("tok-plain-456");
-    expect(warn).toHaveBeenCalled();
+    const store = createTokenStore({ dir, storage, platform: "linux" });
+    expect(() => store.save(SERVER_A, "tok-plain-456")).toThrow("secure-storage-unavailable");
+    expect(store.load(SERVER_A)).toBeNull();
+    expect(existsSync(join(dir, "online-token.json"))).toBe(false);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private-backend-error|tok-plain-456/);
+  });
+
+  it("AUTH-8 既有明文作废并移除，旧密文仍按原地址读取", () => {
+    const dir = newDir();
+    const file = join(dir,"online-token.json");
+    const sum = (s:string) => createHash("sha256").update(s).digest("hex");
+    writeFileSync(file,JSON.stringify({servers:{
+      [SERVER_A]:{encrypted:false,token:"legacy-clear",checksum:sum("legacy-clear")},
+      [SERVER_B+"/"]:{encrypted:true,token:availableStorage.encryptString("legacy-safe").toString("base64"),checksum:sum("legacy-safe")},
+    }}));
+    const store = createTokenStore({ dir, storage: availableStorage });
+    expect(store.load(SERVER_A)).toBeNull();
+    expect(store.load(SERVER_B)).toBe("legacy-safe");
+    expect(readFileSync(file,"utf8")).not.toContain("legacy-clear");
+  });
+
+  it("AUTH-5 新密文移入另一服务器档案不可使用", () => {
+    const dir = newDir();
+    const file = join(dir,"online-token.json");
+    const store = createTokenStore({ dir, storage: availableStorage });
+    store.save(SERVER_A,"credential-for-A");
+    const rows=JSON.parse(readFileSync(file,"utf8")).servers;
+    writeFileSync(file,JSON.stringify({servers:{[SERVER_B]:rows[SERVER_A]}}));
+    expect(store.load(SERVER_B)).toBeNull();
   });
 
   it("clear(baseUrl) 只清该服务器凭据：另一服务器保留；全部清空后文件移除", () => {

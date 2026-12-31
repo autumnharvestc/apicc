@@ -6,6 +6,7 @@
  * `{ code, message }`；时间戳 ISO-8601 UTC；不臆造规格未列字段。
  */
 import { z } from "zod";
+import { normalizeOnlineBaseUrl } from "./ownership.js";
 
 // —— 错误与通用形状 ——
 /** §3 约定：错误响应统一 { code, message }。 */
@@ -45,7 +46,14 @@ export const OnlineProjectRoleSchema = z.enum(["OWNER", "ADMIN", "EDITOR", "VIEW
 // —— 用户与认证（§3.1）——
 export const OnlineUserSchema = z.object({ id: z.string(), username: z.string(), displayName: z.string() });
 /** 认证面公开配置（无认证端点 /api/v1/auth/config）：登录对话框按此隐藏注册入口。 */
+const OnlineSessionLimitsSchema = z.object({accessMinutes:z.number().int().positive(),idleMinutes:z.number().int().positive(),maxMinutes:z.number().int().positive()});
 export const OnlineAuthConfigSchema = z.object({ allowRegistration: z.boolean(), oidcEnabled:z.boolean().optional(),
+  adminOrigin:z.string().refine(value=>{
+    try { return normalizeOnlineBaseUrl(value)===new URL(value).origin && /^https?:\/\/[^/?#]+\/?$/i.test(value); }
+    catch { return false; }
+  }).optional(),
+  sessionPolicy:z.object({allowRemember:z.boolean(),remembered:OnlineSessionLimitsSchema,
+    temporary:OnlineSessionLimitsSchema,web:OnlineSessionLimitsSchema}).optional(),
   oidcRequired:z.boolean().optional(),oidcLogout:z.boolean().optional(),otpEnabled:z.boolean().optional(),recoveryEnabled:z.boolean().optional(),
         oidcProviders:z.array(z.object({id:z.string(),label:z.string()})).optional() });
 export type OnlineAuthConfig = z.infer<typeof OnlineAuthConfigSchema>;
@@ -58,11 +66,23 @@ export const OnlineRegisterInputSchema = z.object({
   displayName: z.string(),
 });
 /** login 200：{ token, expiresAt, user }（token 只留在 main 进程，不出 IPC 出口）。 */
-export const OnlineLoginResultSchema = z.object({
-  token: z.string(),
+const LoginSchema = z.object({
+  token: z.string().min(1),
   expiresAt: z.string(),
   user: OnlineUserSchema,
 });
+const DeviceTimeSchema = z.string().refine(s=>Number.isFinite(Date.parse(s)));
+export const OnlineDeviceGrantSchema = LoginSchema.extend({
+  user:OnlineUserSchema.extend({id:z.string().min(1)}),
+  refreshToken:z.string().min(1),sessionId:z.string().uuid(),remember:z.boolean(),
+  accessExpiresAt:DeviceTimeSchema,expiresAt:DeviceTimeSchema,serverTime:DeviceTimeSchema,
+  lastUsedAt:DeviceTimeSchema,idleMinutes:z.number().int().positive(),
+});
+export type OnlineDeviceGrant = z.infer<typeof OnlineDeviceGrantSchema>;
+// A malformed rotating grant cannot be silently reinterpreted as a static legacy token.
+export const OnlineLoginResultSchema = z.union([OnlineDeviceGrantSchema,LoginSchema.extend({
+  refreshToken:z.never().optional(),remember:z.never().optional(),
+})]);
 
 // —— 工作区与成员（§3.2）——
 export const OnlineWorkspaceSummarySchema = z.object({ id: z.string(), name: z.string(), myRole: OnlineRoleSchema, createdAt: z.string() });
@@ -148,11 +168,11 @@ export const OnlineMappingRowSchema = z.object({
 /** 响应：{ mappings: [...] }（逐条目部分成功——单行不建实体不整批失败）。 */
 export const OnlineMappingResultSchema = z.object({ mappings: z.array(OnlineMappingRowSchema) });
 
-/** IPC/客户端共用的 baseUrl 形状：自托管服务端，http/https 均可（尾随 / 由 client 归一）。 */
-export const OnlineBaseUrlSchema = z
-  .string()
-  .min(1)
-  .refine((s) => s.startsWith("http://") || s.startsWith("https://"), "baseUrl 必须以 http:// 或 https:// 开头");
+/** 仅 HTTPS 或本机回环测试，禁止把用户信息和带查询串的地址作为档案。 */
+export const OnlineBaseUrlSchema = z.string().min(1).transform((value,ctx)=>{
+  try { return normalizeOnlineBaseUrl(value); }
+  catch { ctx.addIssue({code:"custom",message:"identity-endpoint-invalid"}); return z.NEVER; }
+});
 
 // —— 推断类型（渲染层 DTO 的单一来源，shared/online/types.ts 再出口）——
 export type OnlineError = z.infer<typeof OnlineErrorSchema>;

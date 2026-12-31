@@ -11,7 +11,7 @@ import { createSystemSecretStore, defaultCredentialPrivateRoot, prepareTestData,
 import { ProjectAssetsSchema, ExecutionSnapshotSchema, ProjectExecutionAgentsSchema, SubmitJobSchema, PolicyConfigSchema, StressRunConfigSchema, runtimeCompatibilityIdForRuntime, logicalNetworkPath, resolveEffectiveConfig, defaultAgentConfig } from "@apitern/execution/contract";
 import { AttachmentPreparationError } from "@apitern/execution/contract";
 import { prepareProjectFiles, assertStressExecutionDeadline, createOnlineProjectSecretStore, prepareRunCredentials, withRunCredentials, withDeclaredInputFiles, selectRunMaterials, createInputBudget } from "@apitern/execution/host";
-import { createMemberExecutionClient, createMemberMaterialsClient, ExecutionHttpError } from "@apitern/execution/client";
+import { createMemberExecutionClient, createMemberMaterialsClient, ExecutionHttpError, recheckLocalExecutionAccess } from "@apitern/execution/client";
 import { readBuildIdentity } from "@apitern/execution/buildIdentity";
 import { OnlineExecutionInputSchema, OnlineJobSchema, OnlineLocalResultSchema, OnlineReportSchema, type OnlineExecutionInput, type OnlineLocalResult, type OnlineReport } from "../../shared/online/execution.js";
 import type { OnlineSession } from "./session.js";
@@ -28,7 +28,7 @@ import { FullOnlineJobSchema, InvocationOutputSchema, onlineJobScope, type FullO
 import { createOnlineDebugHistory } from './debugHistory.js';
 import type { createDesktopDebugHistoryStore } from '../debugHistory.js';
 
-type LocalRun = { context: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
+type LocalRun = { context: string; generation: number; projectId?: string; abort: AbortController; completion: Promise<OnlineLocalResult>; result?: OnlineLocalResult; failure?: OnlineReport; started: boolean; settled: boolean };
 export function createOnlineExecutionHost(deps: { session: OnlineSession; protocolHomeDir?: string; fetch?: typeof fetch; localStore?: () => SecretStore; plugins?: PluginsRuntime; debugHistory?: () => ReturnType<typeof createDesktopDebugHistoryStore>; debugHistoryPreferences?: ReturnType<typeof createDesktopDebugHistoryStore>['getPreferences'];
   pickSuiteDirectory?: (locale:"zh-CN"|"en")=>Promise<string>;
   assertLocalOwner?: (owner: object, context: OnlineExecutionInput["context"], runId: string) => void;
@@ -117,6 +117,7 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
           checkAlive();
           assertAssetsScope(snapshot.assets, input.context);
           if (snapshot.createdByUserId !== binding.userId || snapshot.assets.version !== input.expectedVersion) throw new Error("fixed-input-mismatch");
+          if (run && snapshot.assets.contractProjectId) run.projectId = snapshot.assets.contractProjectId;
           const identity = await readBuildIdentity();
           checkAlive();
           // Reject an unknown local host before allocating a persistent HTTP session.
@@ -200,7 +201,6 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
                   return runDesktopStress({ protocolVersion: 1, identity: { context: input.context, runId: input.runId, snapshotId: snapshot.snapshotId, manifestHash: snapshot.assets.manifestHash, coreBuildId: identity.coreBuildId, scriptApiId: identity.scriptApiId, runtimeCompatibilityId, scriptPlanDigest: prepared.scriptPlanDigest }, assets: snapshot.assets, prepare: { ...fixedPrepare, profile: prepared.prepared.profile }, deadlineAt: Date.now() + remainingMs, cancelGraceMs: policy.cancelGraceMs, workspaceRoot: files.workspaceRoot, preparedTestData: data, privateVariables:applicablePrivateVariables(prepared.prepared.snapshot.project,privateVariables(input.context,contractScope.projectId),prepared.prepared.environmentId), credentials: { scope: contractScope, versions: { ...credentialBindings.versions }, values }, ...(fixedNetwork ? { network: fixedNetwork } : {}), ...(pluginSnapshot ? { pluginSnapshot } : {}) }, abort.signal,value=>{processObservation=value;});
               });
             });
-            binding.assertCurrent();
             // A user stop can return a final, partial report during the child's
             // grace period. The IPC channel already checked the outer run ID.
             // Deadlines, owner shutdown and unverified output remain failures.
@@ -222,8 +222,10 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
             throw error;
           }).finally(() => { if (deadlineTimer) clearTimeout(deadlineTimer); if (run) { run.settled = true; trimHistory(); } });
           // Register before the microtask can enter its first asynchronous admission operation.
-          if (input.location.kind === "local") { run = { context: contextKey(input), abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false }; localRuns.set(input.runId, run); }
-          return completion;
+          if (input.location.kind === "local") { run = { context: contextKey(input), generation: binding.generation, abort, completion: completion as Promise<OnlineLocalResult>, started: false, settled: false }; localRuns.set(input.runId, run); }
+          // A finished process still owns a real receipt after sign-out. Fence
+          // delivery to the old caller separately from recording that result.
+          return completion.finally(() => binding.assertCurrent());
   }
   return {
     hasActiveLocalStress: () => Array.from(localRuns.values()).some(run => !run.settled),
@@ -502,17 +504,33 @@ export function createOnlineExecutionHost(deps: { session: OnlineSession; protoc
           if(input.location.kind==='local'&&localRuns.has(input.runId)) {
             const run=localRuns.get(input.runId)!;
             if(run.context!==contextKey(input))throw new Error('local-run-unavailable-no-backend-handoff');
+            // The same server/account may have lost project or history access
+            // while locked. Never project an old run onto a replaced project.
+            const recheck = run.generation !== binding.generation;
+            if (recheck && input.operation === "cancel" && !run.settled) {
+              await recheckLocalExecutionAccess(binding,input.context,run.projectId,signal,deps.fetch,true);
+              binding.assertCurrent();
+            }
             if(input.operation==='cancel'&&!run.settled)run.abort.abort(new UserStressStop());
+            const receipt = run.result ?? run.failure ?? run.completion.catch(() => run.failure!);
+            const deliver = async (value: OnlineLocalResult | OnlineReport) => {
+              signal.throwIfAborted();
+              binding.assertCurrent();
+              if (recheck) await recheckLocalExecutionAccess(binding,input.context,run.projectId,signal,deps.fetch);
+              signal.throwIfAborted();
+              binding.assertCurrent();
+              return value;
+            };
             if (input.operation === 'report' && trusted.signal) {
               signal.throwIfAborted(); let detach = () => {};
               try {
-                return await Promise.race([Promise.resolve(run.result ?? run.failure ?? run.completion.catch(() => run.failure!)), new Promise<never>((_resolve, reject) => {
+                return await Promise.race([Promise.resolve(receipt).then(deliver), new Promise<never>((_resolve, reject) => {
                   const cancelRead = () => reject(signal.reason); detach = () => signal.removeEventListener('abort', cancelRead);
                   signal.addEventListener('abort', cancelRead, { once: true }); if (signal.aborted) cancelRead();
                 })]);
               } finally { detach(); }
             }
-            return run.result??run.failure??await run.completion.catch(()=>run.failure!);
+            return deliver(await receipt);
           }
           // Legacy local status waits for its original result; the member API exposes nonblocking status.
           if (input.operation === "status" && input.location.kind === "agent")

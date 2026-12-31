@@ -76,6 +76,21 @@ describe("typed preload contract", () => {
     return exposed?.[1] as ApiccApi;
   }
 
+  it("passes the full owner through workspace activation, tree lookup and logout, rejecting secret connection output", async () => {
+    const api=await exposedApi();
+    const owner={baseUrl:"https://one.test",userId:"1"};
+    await api.onlineWorkspaceActivate("2",owner);
+    await api.onlineTreeView("2",true,owner);
+    await api.onlineLogout(owner);
+    expect(electron.invoke.mock.calls).toEqual([
+      ["online:workspace:activate",{workspaceId:"2",...owner}],
+      [IpcChannel.OnlineTreeView,{workspaceId:"2",fresh:true,...owner}],
+      ["online:logout",owner],
+    ]);
+    electron.invoke.mockResolvedValue({secureStorage:true,hasSession:true,token:"not-for-the-renderer"});
+    await expect(api.onlineConnection({action:"status",baseUrl:owner.baseUrl})).rejects.toThrow();
+  });
+
   it('validates collaboration input before invoking and keeps the opaque candidate boundary', async () => {
     const api = await exposedApi(), context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
     electron.invoke.mockResolvedValue({ stage: 'idle' });

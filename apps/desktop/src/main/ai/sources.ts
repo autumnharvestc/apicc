@@ -105,7 +105,16 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
     const report = await read(signal), digest = await aiReportDigest(report), reportId = randomUUID();
     return { reportId, report: structuredClone(report), async assertCurrent(s) { if (await aiReportDigest(await read(s)) !== digest) throw new Error("ai-report-changed"); s.throwIfAborted(); } };
   }
-  return { rememberReport, clearOwner, async capture(input: AiPrepareInput, signal: AbortSignal, owner?: object): Promise<CapturedAiSource> {
+  function projectKey(source: AiSourceRef) {
+    if (source.kind === "online") {
+      const binding = options.online?.captureExecution(source.context);
+      if (!binding) throw new Error("online-ai-source-unavailable");
+      return aiPersonalProjectKey({ kind: "online", serverUrl: binding.serverId, memberId: binding.userId, ...source.context.scope });
+    }
+    if (!options.session.locateProject(source.project)) throw new Error("ai-project-unavailable");
+    return aiPersonalProjectKey({ kind: "local", root: realpathSync(options.session.captureDraftWriteContext().root), ...source.project });
+  }
+  return { rememberReport, clearOwner, projectKey, async capture(input: AiPrepareInput, signal: AbortSignal, owner?: object): Promise<CapturedAiSource> {
     signal.throwIfAborted();
     const selection = structuredClone(input.selection), sourceRef = selection.source;
     let snapshot: ProjectSnapshot, source: AiSourceBinding, projectKey: string, checkSource: (s: AbortSignal) => Promise<void>;
@@ -114,7 +123,7 @@ export function createDesktopAiSources(options: DesktopAiSourceOptions) {
     if (sourceRef.kind === "online") {
       if (!options.online || !options.onlineExecution) throw new Error("online-ai-source-unavailable");
       const binding = options.online.captureExecution(sourceRef.context), context = sourceRef.context;
-      policy = captureAiPolicy(binding,context.scope);
+      policy = captureAiPolicy(binding,context.scope,options.online.controlFetch,{restrictionHints:true});
       const view = await options.onlineExecution.handle({ operation: "assets", context }, { signal }) as OnlineProjectView;
       signal.throwIfAborted(); binding.assertCurrent(); if (!view.project) throw new Error("online-ai-project-unreadable");
       snapshot = createProjectSnapshot(view.project);

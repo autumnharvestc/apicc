@@ -845,13 +845,26 @@ describe("desktop execution credential wiring", () => {
       environmentSelections: [],
     };
     const draft = {locator,revision:initial.revision,configuration};
-    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},draft)).toBe(false);
-    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},{...draft,configuration:{...configuration,projectSelection:{kind:"direct" as const}}})).toBe(true);
+    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},draft)).toEqual({ok:false,issue:"proxyPassword"});
+    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},{...draft,configuration:{...configuration,projectSelection:{kind:"direct" as const}}})).toEqual({ok:true});
+    const tls = { caCertificatePaths: [join(networkPrivateRoot,"missing-private-ca.pem")] };
+    for (const target of [true,false]) {
+      const profile = { id:"saved-proxy",name:"Proxy",kind:"proxy" as const,proxyUrl:"https://127.0.0.1:8043",
+        ...(target ? {targetTlsBindings:[{origin:"https://api.example.test",tls}]} : {proxyTLS:tls,targetTlsBindings:[]}) };
+      const result = await ipc.handle(IpcChannel.NetworkProfilesCheck,{},{...draft,configuration:{...configuration,profiles:[profile]}});
+      expect(result).toEqual({ok:false,issue:target?"targetCertificate":"proxyCertificate"});
+      expect(JSON.stringify(result)).not.toContain("missing-private-ca");
+    }
     expect((await ipc.handle(IpcChannel.NetworkProfilesGet,{},locator)).revision).toBe(initial.revision);
     const saved = await ipc.handle(IpcChannel.NetworkProfilesSave, {}, { locator, revision: initial.revision, configuration });
     const reloaded = await ipc.handle(IpcChannel.NetworkProfilesGet, {}, locator);
     expect(reloaded.revision).toBe(saved.revision);
     expect(reloaded.configuration).toEqual(configuration);
+    const moved = {...draft,revision:saved.revision,configuration:{...configuration,
+      profiles:[{...configuration.profiles[0]!,proxyUrl:"https://other-proxy.example.test"}]}};
+    expect(await ipc.handle(IpcChannel.NetworkProfilesCheck,{},moved)).toEqual({ok:false,issue:"destination"});
+    await expect(ipc.handle(IpcChannel.NetworkProfilesSave,{},moved)).rejects.toThrow("NETWORK_DESTINATION_CHANGED");
+    expect((await ipc.handle(IpcChannel.NetworkProfilesGet,{},locator)).revision).toBe(saved.revision);
     expect(reloaded.secretStatuses).toEqual([{ ref: SECRET_REF, status: "missing" }]);
 
     const imported = await ipc.handle(IpcChannel.NetworkSecretImport, {}, { locator, ref: SECRET_REF });

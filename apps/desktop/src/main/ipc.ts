@@ -320,6 +320,11 @@ export function createIpcDeps(options: IpcDepsOptions) {
     return synchronization;
   };
   const removingProjects = new Set<string>();
+  // A renderer leaving a sync panel may request cancellation before the owned
+  // provider has actually settled. Keep project/group deletion blocked until then.
+  const localProjectOperations = new Map<string, number>();
+  const activityKey = (root: string | null | undefined, project: ProjectLocator) =>
+    JSON.stringify([root,project.workspaceId,project.groupId,project.projectId]);
   const stressOwnerKey = (project: ProjectLocator) => JSON.stringify([project.workspaceId, project.groupId, project.projectId]);
   const stress = createStressController(session, { registry: () => pluginsRuntime.registry(), onProgress(progress, owner) {
     const sender = owner as { send?: (channel: string, value: unknown) => void; isDestroyed?: () => boolean } | undefined;
@@ -642,6 +647,9 @@ export function createIpcDeps(options: IpcDepsOptions) {
             groupId: node.locator.groupId,
             projectId: node.locator.projectId,
           };
+        if (removedProjects.some(project => localProjectOperations.has(activityKey(context.root,project)))) {
+          throw new Error("项目正在同步或保存本机配置，请等待操作完成。");
+        }
         const keys = removedProjects.map(stressOwnerKey);
         if (keys.some(key => removingProjects.has(key)) || removedProjects.some(scope => stress.isActive(scope))) {
           throw new Error("项目正在删除或运行压测，请等待操作完成。");
@@ -1485,24 +1493,28 @@ export function createIpcDeps(options: IpcDepsOptions) {
       }
       case IpcChannel.OnlineIdentity:
         return requireOnline().identity(a[0] as Parameters<OnlineSession["identity"]>[0],owner);
+      case IpcChannel.OnlineConnection:
+        return requireOnline().connection(a[0] as IpcArgsMap[typeof IpcChannel.OnlineConnection][0]);
       case IpcChannel.OnlineAuthConfig: {
         if (!options.online) throw new Error("在线功能未配置");
         const client = options.online.createClient(a[0] as string, { onUnauthorized: () => undefined });
         return client.authConfig();
       }
       case IpcChannel.OnlineLogout:
-        await requireOnline().logout();
+        await requireOnline().logout(a[0] as IpcArgsMap[typeof IpcChannel.OnlineLogout][0]);
         return undefined;
       case IpcChannel.OnlineResume:
         return requireOnline().resume((a[0] as { baseUrl: string }).baseUrl);
       case IpcChannel.OnlineMe:
         return requireOnline().me();
       case IpcChannel.OnlineWorkspaceList:
-        return requireOnline().listWorkspaces();
+        return requireOnline().listWorkspaces(a[0] as IpcArgsMap[typeof IpcChannel.OnlineWorkspaceList][0]);
       case IpcChannel.OnlineWorkspaceCreate:
         return requireOnline().createWorkspace(a[0] as Parameters<OnlineSession["createWorkspace"]>[0]);
-      case IpcChannel.OnlineTreeGet:
-        return requireOnline().getTree((a[0] as { workspaceId: string }).workspaceId);
+      case IpcChannel.OnlineTreeGet: {
+        const input=a[0] as IpcArgsMap[typeof IpcChannel.OnlineTreeGet][0];
+        return requireOnline().getTree(input.workspaceId,input);
+      }
       case IpcChannel.OnlineFilesGet:
         return requireOnline().getFiles(a[0] as Parameters<OnlineSession["getFiles"]>[0]);
       case IpcChannel.OnlineFilePut:
@@ -1518,25 +1530,29 @@ export function createIpcDeps(options: IpcDepsOptions) {
         const input = a[0] as OnlineWorkspaceOpenInput;
         const sessionOnline = requireOnline();
         const tableWasEmpty = sessionOnline.residentIds.length === 0;
-        sessionOnline.openWorkspace(input);
+        const rollback=sessionOnline.openWorkspace(input);
         try {
-          return await sessionOnline.getTreeView(input.workspaceId);
+          return await sessionOnline.getTreeView(input.workspaceId,false,input);
         } catch (e) {
-          if (tableWasEmpty) sessionOnline.closeWorkspace(input.workspaceId);
+          if (tableWasEmpty) rollback();
           throw e;
         }
       }
       // 计划 C 任务 1 会话表化：activate 显式切换活跃驻留工作区；close 载荷可带 workspaceId
       // （出表指定工作区），无参关活跃。
-      case IpcChannel.OnlineWorkspaceActivate:
-        requireOnline().activateWorkspace((a[0] as { workspaceId: string }).workspaceId);
+      case IpcChannel.OnlineWorkspaceActivate: {
+        const input=a[0] as IpcArgsMap[typeof IpcChannel.OnlineWorkspaceActivate][0];
+        requireOnline().activateWorkspace(input.workspaceId,input);
         return undefined;
-      case IpcChannel.OnlineWorkspaceClose:
-        requireOnline().closeWorkspace((a[0] as { workspaceId?: string } | undefined)?.workspaceId);
+      }
+      case IpcChannel.OnlineWorkspaceClose: {
+        const input=a[0] as IpcArgsMap[typeof IpcChannel.OnlineWorkspaceClose][0];
+        requireOnline().closeWorkspace(input?.workspaceId,input);
         return undefined;
+      }
       case IpcChannel.OnlineTreeView: {
-        const {workspaceId,fresh}=a[0] as {workspaceId:string;fresh?:boolean};
-        return requireOnline().getTreeView(workspaceId,fresh);
+        const input=a[0] as IpcArgsMap[typeof IpcChannel.OnlineTreeView][0];
+        return requireOnline().getTreeView(input.workspaceId,input.fresh,input);
       }
       case IpcChannel.OnlineMigrateScan:
         return { files: scanDirFiles((a[0] as { dir: string }).dir) };
@@ -1547,11 +1563,17 @@ export function createIpcDeps(options: IpcDepsOptions) {
       // 迁移映射桥 + 组清单（计划 C 任务 2）：委派 online session（映射行级三态换算在渲染层编排）。
       case IpcChannel.OnlineProjectMapping:
         return requireOnline().projectMapping(a[0] as OnlineProjectMappingInput);
-      case IpcChannel.OnlineGroupsList:
-        return requireOnline().listGroups((a[0] as { workspaceId: string }).workspaceId);
+      case IpcChannel.OnlineGroupsList: {
+        const input=a[0] as IpcArgsMap[typeof IpcChannel.OnlineGroupsList][0];
+        return requireOnline().listGroups(input.workspaceId,input);
+      }
       // Personal AI: shared config/CAS, captured sources and actual sender ownership.
       // Legacy endpoint+unbound-key routes below deliberately fail closed.
-      case IpcChannel.AiSettingsRead: return requireAiPersonal().read();
+      case IpcChannel.AiSettingsRead: {
+        const source = a[0] as import("../shared/ai/contract.js").AiSourceRef | undefined;
+        const settings = await requireAiPersonal().read();
+        return source ? { ...settings, projectKey: aiSources?.projectKey(source) } : settings;
+      }
       case IpcChannel.AiSettingsWrite: return requireAiPersonal().write(a[0] as import("../shared/ai/contract.js").AiSettingsWriteInput, requireOwner(owner));
       case IpcChannel.AiCatalogImport: return requireAiPersonal().catalog(a[0] as import("../shared/ai/contract.js").AiCatalogImportInput);
       case IpcChannel.AiCatalogReload: return requireAiPersonal().catalog();
@@ -1601,10 +1623,25 @@ export function createIpcDeps(options: IpcDepsOptions) {
       return await dispatch(channel, args, owner) as IpcResultMap[Channel];
     }
     const sync = channel === IpcChannel.Synchronization ? args[0] as SynchronizationInput | undefined : undefined;
+    const protectedProject = sync?.scope?.kind === "local" && ["check","apply","rollback","saveSource","changeBinding"].includes(sync.operation)
+      ? sync.scope.locator
+      : channel === IpcChannel.CredentialPut || channel === IpcChannel.CredentialRemove ||
+        channel === IpcChannel.NetworkProfilesSave || channel === IpcChannel.NetworkSecretImport
+        ? (args[0] as { locator: ProjectLocator }).locator : undefined;
+    if (protectedProject && removingProjects.has(stressOwnerKey(protectedProject))) throw new Error("SYNC_CONTEXT_CHANGED");
+    const activity = protectedProject ? activityKey(session.root,protectedProject) : undefined;
+    if (activity) localProjectOperations.set(activity,(localProjectOperations.get(activity) ?? 0)+1);
     const finish = refreshBlockingChannels.has(channel) || (sync?.scope?.kind === "local" && (sync.operation === "apply" || sync.operation === "rollback"))
       ? trackLocalActivity() : undefined;
     try { return await session.withWorkspaceCommand(() => dispatch(channel, args, owner)) as IpcResultMap[Channel]; }
-    finally { finish?.(); }
+    finally {
+      if (activity) {
+        const remaining=(localProjectOperations.get(activity) ?? 1)-1;
+        if (remaining) localProjectOperations.set(activity,remaining);
+        else localProjectOperations.delete(activity);
+      }
+      finish?.();
+    }
   }
 
   async function handleTransport<Channel extends IpcChannelName>(channel: Channel, event: unknown, ...args: unknown[]): Promise<IpcTransportResultMap[Channel]> {

@@ -64,6 +64,17 @@ function setup(handler: (req: CapturedRequest) => Response | Promise<Response>) 
 }
 
 describe("online:* 频道接线", () => {
+  it("CON-16/17 accepts only a target for anonymous probes and retains service limits",async()=>{
+    const baseUrl="https://one.test";
+    const limits={accessMinutes:60,idleMinutes:60,maxMinutes:720};
+    const config={allowRegistration:false,sessionPolicy:{allowRemember:false,remembered:limits,temporary:limits,web:limits}};
+    const {deps,calls}=setup(()=>json(200,config));
+    await expect(deps.handle("online:connection",{}, {action:"test",baseUrl})).resolves.toMatchObject({hasSession:false});
+    expect(await deps.handle("online:auth-config",{},baseUrl)).toEqual(config);
+    await expect(deps.handle("online:connection",{}, {action:"test",baseUrl,password:"secret"} as any)).rejects.toThrow();
+    await expect(deps.handle("online:connection",{}, {action:"test",baseUrl:"https://user:secret@unsafe.test"})).rejects.toThrow();
+    expect(calls).toEqual(Array(2).fill({url:baseUrl+"/api/v1/auth/config",method:"GET",headers:{},body:undefined}));
+  });
   it('delivers default binding receipts and only the requested fixed job inputs through the execution channel', async () => {
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } };
     const attachmentPaths={'fixtures/body.bin':{refId:'fixed',version:'4',hash:'a'.repeat(64)}};
@@ -111,19 +122,29 @@ describe("online:* 频道接线", () => {
       expect(await f.deps.handle('online:execution', {}, { ...input, action: 'status' })).toMatchObject({ ok: true, version: '2', status: 'available' });
     } finally { await f.deps.stopOnlineExecutions(); }
   });
-  it.each(['current', 'relogin', 'other-window', 'relogin-report', 'other-window-report'])('previews the actual online local execution in its owning window without a filesystem root: %s', async change => {
+  it.each(['current', 'relogin', 'other-window', 'relogin-report', 'relogin-denied-report', 'relogin-changed-report', 'other-window-report'])('previews the actual online local execution in its owning window without a filesystem root: %s', async change => {
     const context = { serverId: 'https://control.test/api/v1', ownerId: '7', scope: { workspaceId: '11', groupId: '22', projectId: '33' } }, owner = {}, runId = randomUUID();
     const project = ContractWorkspaceSchema.parse(workspaceFixture()).groups[0]!.projects[0]!;
     project.workflows = [{ executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: '00000000-0000-4000-8000-000000000091', name: 'No target traffic', status: 'enabled', nodes: [{ id: 'only', kind: 'noop' }], edges: [] }];
     const files = [...encodeContractProjectFiles(project).files].map(([path, content]) => ({ path, content, version: '1', hash: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) }));
     const assets = { ...context.scope, format: 'contract-files-v1', contractProjectId: project.id, version: '1', manifestHash: projectAssetsManifestHash(files), files };
+    const accessUrl = context.serverId + '/workspaces/11/projects/33/access';
+    const assetsUrl = context.serverId + '/workspaces/11/projects/33/assets';
+    let loginCount = 0, reads = 0;
     const f = setup(req => {
-      if (req.url.endsWith('/auth/login')) return json(200, { token: 'tok', expiresAt: '2099-01-01T00:00:00Z', user: { ...USER, id: '7' } });
+      if (req.url.endsWith('/auth/login')) return json(200, { token: 'tok-' + ++loginCount, expiresAt: '2099-01-01T00:00:00Z', user: { ...USER, id: '7' } });
       if (req.url.endsWith('/tree')) return json(200, { workspaceId: '11', rootVersion: 1, files: [], projects: [] });
       if (req.url.endsWith('/groups')) return json(200, []);
       if (req.url.endsWith('/execution-agents')) return json(200, { agents: [], defaultAgentId: null, canManageScripts: false, policyVersion: '0', policy: defaultPolicyConfig });
       if (req.url.endsWith('/execution-snapshots')) return json(200, { snapshotId: '66', createdByUserId: '7', assets });
       if (req.url.includes('/local-materials')) return json(200, { snapshotId: '66', scope: context.scope, credentials: [], attachments: [] });
+      if (req.method === 'GET' && req.url === accessUrl) {
+        reads++;
+        return json(200, { accountEnabled: true, member: true, workspaceRole: "EDITOR", projectOverride: null,
+          overrideState: "inherited", effectiveRole: "EDITOR", capabilities: change === 'relogin-denied-report' ? [] : ['history.read'],
+          accessRevision: change === 'relogin-changed-report' ? reads : 1, membershipEpoch: 1, responsibilityEpoch: 1, reasonCode: null });
+      }
+      if (req.method === 'GET' && req.url === assetsUrl) return json(200, assets);
       return json(400, { code: 'unexpected_test_request' });
     });
     try {
@@ -134,7 +155,23 @@ describe("online:* 频道接线", () => {
       expect(preview).toMatchObject({ stage: 'local', artifact: { source: { trust: 'member-claim' } } }); expect(f.calls).toHaveLength(count);
       if (change.startsWith('relogin')) { await f.deps.handle('online:login', {}, { baseUrl: 'https://control.test', username: 'alice', password: 'password8' }); await f.deps.handle('online:workspace:open', {}, { workspaceId: '11', name: 'Workspace', myRole: 'EDITOR' }); }
       const reader = change.startsWith('other-window') ? {} : owner;
-      if (change.endsWith('-report')) { const read = await f.deps.handle('online:execution', { sender: reader }, { operation: 'report', context, runId, location: { kind: 'local' } }); expect(read).toMatchObject({ location: { kind: 'local' }, runId }); }
+      if (change.endsWith('-report')) {
+        const beforeRead = f.calls.length;
+        const read = f.deps.handle('online:execution', { sender: reader }, { operation: 'report', context, runId, location: { kind: 'local' } });
+        if (change === 'relogin-denied-report' || change === 'relogin-changed-report') {
+          await expect(read).rejects.toThrow('forbidden');
+        } else {
+          await expect(read).resolves.toMatchObject({ location: { kind: 'local' }, runId });
+        }
+        const checks = f.calls.slice(beforeRead);
+        const expected = change === 'other-window-report' ? [] : change === 'relogin-denied-report'
+          ? [accessUrl] : [accessUrl, assetsUrl, accessUrl];
+        expect(checks.map(request => request.url)).toEqual(expected);
+        for (const request of checks) {
+          expect(request.method).toBe('GET');
+          expect(request.headers.authorization).toBe('Bearer tok-2');
+        }
+      }
       if (change !== 'current') { const after = f.calls.length; await expect(f.deps.handle('online:collaboration', { sender: reader }, { operation: 'preview-local', context, title: 'Old online result', source: { kind: 'online-local', runId } })).rejects.toThrow('collaboration-source-unavailable'); expect(f.calls).toHaveLength(after); }
     } finally { await f.deps.stopOnlineExecutions(); }
   });

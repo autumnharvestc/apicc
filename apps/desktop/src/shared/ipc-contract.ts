@@ -4,7 +4,7 @@ import { DirectoryChangeSchema } from "./directoryChange.js";
 import { ContainerSettingsSaveSchema } from "./containerSettings.js";
 import { PrivateInputSchema } from "./privateVariables.js";
 import { SynchronizationInputSchema } from './synchronization.js';
-import { OnlineIdentitySchema } from "./online/identity.js";
+import { OnlineConnectionInputSchema, OnlineIdentitySchema } from "./online/identity.js";
 import { z } from "zod";
 import { OnlineExecutionInputSchema,OnlineExecutionContextSchema } from "./online/execution.js";
 import { RecoveryActionSchema } from "./saveRecovery.js";
@@ -75,7 +75,7 @@ import {
 } from "./oauth.js";
 import { IpcChannel, type IpcChannelName } from "./channels.js";
 import { WorkspaceObservationInputSchema, WorkspaceRefreshInputSchema, localWorkspaceFailureMethodsByChannel, type LocalWorkspaceFailure, type LocalWorkspaceFailureChannel } from "./workspace-refresh.js";
-import { AiSettingsWriteSchema, AiCatalogImportSchema, AiPrepareSchema, AiStartSchema, AiCancelSchema, AiProbeSchema, AiDiscoverSchema, AiChoicesInputSchema, AiChoicesPageInputSchema } from "./ai/contract.js";
+import { AiSettingsWriteSchema, AiSourceRefSchema, AiCatalogImportSchema, AiPrepareSchema, AiStartSchema, AiCancelSchema, AiProbeSchema, AiDiscoverSchema, AiChoicesInputSchema, AiChoicesPageInputSchema } from "./ai/contract.js";
 import { DesignExportInputSchema, DesignPreviewInputSchema } from "./design.js";
 import {
   MockConfigSaveInputSchema,
@@ -209,19 +209,20 @@ const ImportPlanInputSchema = z.discriminatedUnion("mode", [
 ]);
 const ImportApplyInputSchema = z.object({ planToken: z.string().uuid(), allowLossy: z.boolean() }).strict();
 const ImportUndoInputSchema = z.object({ undoToken: z.string().uuid() }).strict();
-const OnlineWorkspaceIdSchema = z.object({ workspaceId: z.string().min(1) }).strict();
-const OnlineWorkspaceOpenSchema = z.object({ workspaceId: z.string().min(1), name: z.string().min(1), myRole: OnlineRoleSchema }).strict();
-const OnlineFilesGetSchema = z.object({ workspaceId: z.string().min(1), paths: z.array(z.string()).min(1).max(200) }).strict();
-const OnlineFilePutSchema = z.object({ workspaceId: z.string().min(1), path: OnlinePathSchema, content: z.string(), baseVersion: z.number().int().nonnegative() }).strict();
-const OnlineFilesBatchSchema = z.object({ workspaceId: z.string().min(1), files: z.array(OnlineBatchEntrySchema.strict()).min(1).max(200) }).strict();
-const OnlineFileDeleteSchema = z.object({ workspaceId: z.string().min(1), path: OnlinePathSchema, baseVersion: z.number().int().nonnegative() }).strict();
+const OnlineOwnerSchema = z.object({baseUrl:OnlineBaseUrlSchema,userId:z.string().min(1)}).strict();
+const OptionalOwnerArgs = z.union([z.tuple([]),z.tuple([OnlineOwnerSchema])]);
+const OnlineWorkspaceIdSchema = OnlineOwnerSchema.partial().extend({workspaceId:z.string().min(1)});
+const OnlineWorkspaceOpenSchema = OnlineWorkspaceIdSchema.extend({ name: z.string().min(1), myRole: OnlineRoleSchema });
+const OnlineFilesGetSchema = OnlineWorkspaceIdSchema.extend({ paths: z.array(z.string()).min(1).max(200) });
+const OnlineFilePutSchema = OnlineWorkspaceIdSchema.extend({ path: OnlinePathSchema, content: z.string(), baseVersion: z.number().int().nonnegative() });
+const OnlineFilesBatchSchema = OnlineWorkspaceIdSchema.extend({ files: z.array(OnlineBatchEntrySchema.strict()).min(1).max(200) });
+const OnlineFileDeleteSchema = OnlineWorkspaceIdSchema.extend({ path: OnlinePathSchema, baseVersion: z.number().int().nonnegative() });
 const OnlineMigrateScanSchema = z.object({ dir: z.string().min(1) }).strict();
 const OnlineMigrateWriteSchema = z.object({
   dir: z.string().min(1),
   files: z.array(z.object({ path: OnlinePathSchema, content: z.string() }).strict()).min(1).max(200),
 }).strict();
-const OnlineProjectMappingSchema = z.object({
-  workspaceId: z.string().min(1),
+const OnlineProjectMappingSchema = OnlineWorkspaceIdSchema.extend({
   entries: z.array(OnlineMappingEntrySchema.strict()).min(1).max(200),
 }).strict();
 const AiSaveConfigSchema = z.object({ baseUrl: z.string().min(1), model: z.string().min(1), apiKey: z.string().optional() }).strict();
@@ -395,15 +396,16 @@ export const IpcArgsSchemas = {
   [IpcChannel.NetworkProfilesSave]: z.tuple([NetworkProfilesSaveInputSchema]),
   [IpcChannel.NetworkSecretImport]: z.tuple([NetworkSecretImportInputSchema]),
   [IpcChannel.OnlineRegister]: z.tuple([OnlineRegisterInputSchema.strict().extend({ baseUrl: OnlineBaseUrlSchema }).strict()]),
-  [IpcChannel.OnlineLogin]: z.tuple([z.union([z.object({ baseUrl: OnlineBaseUrlSchema, username: z.string(), password: z.string(),otp:z.string().regex(/^[0-9]{6}$/).optional() }).strict(),
-    z.object({baseUrl:OnlineBaseUrlSchema,method:z.literal("oidc"),provider:z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional()}).strict()])]),
+  [IpcChannel.OnlineLogin]: z.tuple([z.union([z.object({ baseUrl: OnlineBaseUrlSchema, remember:z.boolean().optional(), username: z.string(), password: z.string(),otp:z.string().regex(/^[0-9]{6}$/).optional() }).strict(),
+    z.object({baseUrl:OnlineBaseUrlSchema,remember:z.boolean().optional(),method:z.literal("oidc"),provider:z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/).optional()}).strict()])]),
+  [IpcChannel.OnlineConnection]: z.tuple([OnlineConnectionInputSchema]),
   [IpcChannel.OnlineIdentity]: z.tuple([OnlineIdentitySchema]),
   [IpcChannel.OnlineAuthConfig]: z.tuple([OnlineBaseUrlSchema]),
-  [IpcChannel.OnlineLogout]: z.tuple([]),
+  [IpcChannel.OnlineLogout]: OptionalOwnerArgs,
   [IpcChannel.OnlineResume]: z.tuple([z.object({ baseUrl: OnlineBaseUrlSchema }).strict()]),
   [IpcChannel.OnlineMe]: z.tuple([]),
-  [IpcChannel.OnlineWorkspaceList]: z.tuple([]),
-  [IpcChannel.OnlineWorkspaceCreate]: z.tuple([z.object({ name: z.string().min(1) }).strict()]),
+  [IpcChannel.OnlineWorkspaceList]: OptionalOwnerArgs,
+  [IpcChannel.OnlineWorkspaceCreate]: z.tuple([OnlineOwnerSchema.partial().extend({ name: z.string().min(1) })]),
   [IpcChannel.OnlineTreeGet]: z.tuple([OnlineWorkspaceIdSchema]),
   [IpcChannel.OnlineFilesGet]: z.tuple([OnlineFilesGetSchema]),
   [IpcChannel.OnlineFilePut]: z.tuple([OnlineFilePutSchema]),
@@ -411,7 +413,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.OnlineFileDelete]: z.tuple([OnlineFileDeleteSchema]),
   [IpcChannel.OnlineWorkspaceOpen]: z.tuple([OnlineWorkspaceOpenSchema]),
   [IpcChannel.OnlineWorkspaceActivate]: z.tuple([OnlineWorkspaceIdSchema]),
-  [IpcChannel.OnlineWorkspaceClose]: z.tuple([z.object({ workspaceId: z.string().min(1).optional() }).strict().optional()]),
+  [IpcChannel.OnlineWorkspaceClose]: z.tuple([OnlineWorkspaceIdSchema.partial().optional()]),
   [IpcChannel.OnlineTreeView]: z.tuple([OnlineWorkspaceIdSchema.extend({fresh:z.boolean().optional()})]),
   [IpcChannel.OnlineMigrateScan]: z.tuple([OnlineMigrateScanSchema]),
   [IpcChannel.OnlineMigrateWrite]: z.tuple([OnlineMigrateWriteSchema]),
@@ -425,7 +427,7 @@ export const IpcArgsSchemas = {
   [IpcChannel.AiGetConfig]: z.tuple([]),
   [IpcChannel.AiSuggest]: z.tuple([AiSuggestSchema]),
   [IpcChannel.AiTestConfig]: z.tuple([AiTestConfigSchema]),
-  [IpcChannel.AiSettingsRead]: z.tuple([]),
+  [IpcChannel.AiSettingsRead]: z.tuple([AiSourceRefSchema.optional()]),
   [IpcChannel.AiSettingsWrite]: z.tuple([AiSettingsWriteSchema]),
   [IpcChannel.AiCatalogImport]: z.tuple([AiCatalogImportSchema]),
   [IpcChannel.AiCatalogReload]: z.tuple([]),
@@ -576,6 +578,7 @@ const resultMethodByChannel = {
   [IpcChannel.OnlineRegister]: "onlineRegister",
   [IpcChannel.OnlineLogin]: "onlineLogin",
   [IpcChannel.OnlineIdentity]: "onlineIdentity",
+  [IpcChannel.OnlineConnection]: "onlineConnection",
   [IpcChannel.OnlineAuthConfig]: "authConfig",
   [IpcChannel.OnlineLogout]: "onlineLogout",
   [IpcChannel.OnlineResume]: "onlineResume",

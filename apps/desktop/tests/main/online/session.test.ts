@@ -10,7 +10,7 @@ import type { TokenStore } from "../../../src/main/online/tokenStore.js";
 const json = (status: number, payload: unknown): Response => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
 const USER = { id: "u-1", username: "alice", displayName: "Alice" };
 const SERVER_A = "http://127.0.0.1:8080";
-const SERVER_B = "http://192.168.1.10:8080";
+const SERVER_B = "https://192.168.1.10:8080";
 const LOGIN_OK = (): Response => json(200, { token: "tok-1", expiresAt: "2026-10-03T00:00:00Z", user: USER });
 
 interface CapturedRequest { url: string; method: string; headers: Record<string, string> }
@@ -174,15 +174,16 @@ describe("online session resume（任务 2 裁定 A）", () => {
   });
 });
 
-it("只处理控制端上携带本会话令牌的 401，同批失败只通知一次", async () => {
-  const { makeSession, expirations, cleared, setHandler } = setup(route);
+it("拒绝跨站传递和错配令牌，只处理控制端上携带本会话令牌的 401，同批失败只通知一次", async () => {
+  const { makeSession, expirations, cleared, setHandler, calls } = setup(route);
   const session = makeSession();
   await session.login({baseUrl:SERVER_A, username:"alice",password:"password8"});
   const signed = {headers:{Authorization:"Bearer tok-1"}};
   setHandler(()=>json(401,{code:"unauthorized",message:"expired"}));
-  await session.controlFetch(SERVER_B+"/api/v1/other",signed);
+  await expect(session.controlFetch(SERVER_B+"/api/v1/other",signed)).rejects.toThrow("online-session-changed");
   await session.controlFetch(SERVER_A+"/api/v1/other");
-  await session.controlFetch(SERVER_A+"/api/v1/other",{headers:{Authorization:"Bearer other"}});
+  await expect(session.controlFetch(SERVER_A+"/api/v1/other",{headers:{Authorization:"Bearer other"}})).rejects.toThrow("online-session-changed");
+  expect(calls.filter(call=>call.headers.Authorization)).toHaveLength(0);
   expect(expirations).toEqual([]);
   const requests = [1,2,3].map(() => session.controlFetch(SERVER_A+"/api/v1/projects/1/assets",signed));
   expect((await Promise.all(requests)).every(res => res.status === 401)).toBe(true);
@@ -218,7 +219,8 @@ it.each(["X-ApiTern-Activity-At", "X-Apicc-Activity-At"])("coalesces only a conf
   setHandler(req=>req.url.endsWith("/assets")?new Response(null,{status:204,headers:{[activityHeader]:receipt}}):json(200,[device]));
   await session.identity({...identity,action:"devices"});
   const signed={method:"PUT",headers:{Authorization:"Bearer tok-1"}};
-  await session.controlFetch(SERVER_B+"/api/v1/assets",signed);
+  await expect(session.controlFetch(SERVER_B+"/api/v1/assets",signed)).rejects.toThrow("online-session-changed");
+  expect(calls.some(call=>call.url.startsWith(SERVER_B))).toBe(false);
   await session.identity({...identity,action:"activity"});
   await session.controlFetch(SERVER_A+"/api/v1/assets",signed);
   expect(await session.identity({...identity,action:"activity"})).toMatchObject([{lastUsedAt:receipt}]);

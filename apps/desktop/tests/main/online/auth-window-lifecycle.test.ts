@@ -34,7 +34,7 @@ it.each(['before-resume', 'after-resume'] as const)('G03 renderer dismissal with
   const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   // The real token file implementation is exercised. OS safeStorage is an injected shape,
   // as in tokenStore.test.ts; this does not claim verification of the OS keychain.
-  const storage = { isEncryptionAvailable: () => true, encryptString: (value: string) => Buffer.from(Buffer.from(value).toString('base64')), decryptString: (value: Buffer) => Buffer.from(value.toString(), 'base64').toString() };
+  const storage = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret", encryptString: (value: string) => Buffer.from(Buffer.from(value).toString('base64')), decryptString: (value: Buffer) => Buffer.from(value.toString(), 'base64').toString() };
   const tokenStore = createTokenStore({ dir: directory, storage });
   const deps = createIpcDeps({ session: createSession(), pickDirectory: async () => '', saveFile: async () => '', online: { fetch, tokenStore, createClient: (url, hooks) => createOnlineClient({ baseUrl: url, fetch, timeoutMs: 5000, onUnauthorized: hooks.onUnauthorized }) } });
   const api = createMemoryApi();

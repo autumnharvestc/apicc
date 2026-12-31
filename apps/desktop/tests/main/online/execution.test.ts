@@ -774,6 +774,58 @@ describe("online execution main boundary", () => {
       expect(f.requests.find(row => row.url.endsWith('/jobs') && row.method === 'POST')?.body).toMatchObject({ runConfig: { stress: { workerCount: 2, confirmedTargetOrigins: ['http://127.0.0.1:8123'] } }, preparation: { dispatchKind: 'dedicated-task', stressBinding: { stage: 'compiled-limits', reservation: { jobs: 1, processes: 3, vus: 2, requestConcurrency: 8, maxRps: 1000, metricMemoryBytes: 201326592 } } } });
     } finally { await f.host.close(); }
   });
+  it("REC-14/15 retains the actual local stress receipt across reauthentication, fenced by history access", async () => {
+    let received=0, finish:(()=>void)|undefined;
+    const target=createServer((_req,res)=>{received++; finish=()=>res.end("ok");});
+    await new Promise<void>(resolve=>target.listen(0,"127.0.0.1",resolve));
+    const address=target.address();
+    if(!address || typeof address==="string")throw Error("Missing listener");
+    const origin="http://127.0.0.1:"+address.port;
+    const {project,assets}=assetsFixture(project=>{
+      const collection=project.collections[0]!,asset=collection.apis[0]!;
+      asset.contract.request.baseUrl=origin;asset.contract.request.path="/slow";asset.contract.request.auth={kind:"none"};
+      if(asset.contract.request.protocol==="http")asset.contract.request.body={kind:"none"};
+      project.stressPolicy={...project.stressPolicy,trustedOrigins:[origin]};
+      const plan=StressPlanSchema.parse({formatVersion:1,target:{kind:"case",collectionId:collection.id,apiId:asset.contract.id,caseId:asset.cases[0]!.id},
+        load:{kind:"constant-vus",vus:1},maxVus:1,gracefulStopMs:10000,termination:{maxIterations:1}});
+      project.stressPlans=[{formatVersion:1,id:"recover",name:"Recover",updatedAt:1,plan}];
+    });
+    let allowed=false,moved=false;
+    const f=await fixture(url=>{
+      if(url.endsWith("/execution-agents"))return Response.json({agents:[],defaultAgentId:null,canManageScripts:false,policyVersion:"0",policy:defaultPolicyConfig});
+      if(url.endsWith("/execution-snapshots"))return Response.json({snapshotId:"66",createdByUserId:"7",assets});
+      if(url.endsWith("/local-materials"))return Response.json({snapshotId:"66",scope:context.scope,credentials:[],attachments:[]});
+      if(url.endsWith("/access"))return Response.json({accountEnabled:true,member:true,workspaceRole:"EDITOR",projectOverride:null,
+        overrideState:"inherited",effectiveRole:"EDITOR",capabilities:allowed?["history.read"]:[],accessRevision:1,membershipEpoch:1,responsibilityEpoch:1,reasonCode:null});
+      if(url.endsWith("/assets"))return Response.json(moved?{...assets,contractProjectId:randomUUID()}:assets);
+    });
+    const runId=randomUUID(),location={kind:"local" as const},query={context,operation:"report" as const,runId,location};
+    try{
+      const run=f.host.handle({context,operation:"run",runId,location,target:{kind:"stress",plan:project.stressPlans![0]!.plan},
+        expectedVersion:"1",runConfig:{jobTimeoutMs:30000,stress:{workerCount:1,confirmedTargetOrigins:[origin]}},
+        materials:{projectId:"33",credentials:[],attachments:[]},localOnlyRefIds:[]}).catch(error=>error);
+      await vi.waitFor(()=>expect(received).toBe(1),{timeout:15000});
+      const waiting=f.host.handle(query).catch(error=>error);
+      f.session.invalidate("https://control.test");
+      await expect(f.host.handle(query)).rejects.toThrow("online-session-changed");
+      await f.session.login({baseUrl:"https://control.test",username:"member",password:"password"});
+      finish!();
+      expect(await run).toMatchObject({message:"online-session-changed"});
+      expect(await waiting).toMatchObject({message:"online-session-changed"});
+      await expect(f.host.handle(query)).rejects.toThrow("forbidden");
+      allowed=true; moved=true;
+      await expect(f.host.handle(query)).rejects.toThrow("run-record-unavailable");
+      moved=false;
+      const receipt=OnlineLocalResultSchema.parse(await f.host.handle(query));
+      expect(receipt).toMatchObject({runId,output:{kind:"stress",result:{projectId:project.id,requests:{completed:1}}}});
+      expect(received).toBe(1);
+      expect(f.requests.filter(row=>row.url.endsWith("/execution-snapshots"))).toHaveLength(1);
+    } finally {
+      finish?.();
+      await f.host.close(); target.closeAllConnections();
+      await new Promise<void>(resolve=>target.close(()=>resolve()));
+    }
+  });
   it("ST-06 retains a cancelled stress report after the first observed request with no second iteration", async () => {
     let received = 0;
     const target = createServer(() => { received++; });

@@ -3,16 +3,9 @@ import { createServer } from "node:http";
 import { z } from "zod";
 import { OnlineLoginResultSchema } from "../../shared/online/contract.js";
 import { OnlineDevicesSchema, type OnlineIdentityInput } from "../../shared/online/identity.js";
+import { normalizeOnlineBaseUrl as endpoint } from "../../shared/online/ownership.js";
 
 type OpenExternal=(url:string)=>Promise<void>;
-function endpoint(raw:string) {
-  const url=new URL(raw);
-  if(url.username || url.password || url.hash || url.search ||
-    !(url.protocol==="https:" || (url.protocol==="http:" && ["127.0.0.1","localhost","[::1]"].includes(url.hostname)))) {
-    throw Error("identity-requires-https");
-  }
-  return url.href.replace(/\/+$/,"");
-}
 
 function receive(baseUrl:string,challenge:string,open:OpenExternal,signal:AbortSignal,provider?:string) {
   return new Promise<string>((resolve,reject)=>{
@@ -62,7 +55,7 @@ function receive(baseUrl:string,challenge:string,open:OpenExternal,signal:AbortS
 }
 
 /** The browser and renderer never receive the verifier or application credential. */
-export async function enterpriseLogin(base:string,open:OpenExternal,wire:typeof fetch,abort:AbortSignal,provider?:string) {
+export async function enterpriseLogin(base:string,open:OpenExternal,wire:typeof fetch,abort:AbortSignal,provider?:string,remember?:boolean) {
   const baseUrl=endpoint(base);
   const signal=AbortSignal.any([abort,AbortSignal.timeout(180000)]);
   const verifier=randomBytes(32).toString("base64url");
@@ -71,13 +64,13 @@ export async function enterpriseLogin(base:string,open:OpenExternal,wire:typeof 
   signal.throwIfAborted();
   const result=await wire(baseUrl+"/api/v1/auth/oidc/exchange",{
     method:"POST",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
-    headers:{"Content-Type":"application/json"},body:JSON.stringify({code,verifier}),
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({code,verifier,remember}),
   });
   if(!result.ok)throw Error("identity-denied");
   return OnlineLoginResultSchema.parse(await result.json());
 }
 
-export async function securityRequest(input:Exclude<OnlineIdentityInput,{action:"cancel"}>,wire:typeof fetch,token?:string) {
+export async function securityRequest(input:Exclude<OnlineIdentityInput,{action:"cancel"|"policy"|"forget"}>,wire:typeof fetch,token?:string) {
   const base=endpoint(input.baseUrl)+"/api/v1/auth/";
   const headers:Record<string,string>={};
   let path:string;
@@ -98,7 +91,7 @@ export async function securityRequest(input:Exclude<OnlineIdentityInput,{action:
     if(!token)throw Error("online-not-signed-in");
     headers.Authorization="Bearer "+token;
     path=input.action==="pending"?"mfa/pending":input.action==="activity"?"activity":input.action==="revoke"?"sessions/"+encodeURIComponent(input.sessionId)+"/revoke"
-      :input.action==="provider"?"oidc/logout":input.action==="all"?"logout-all":"sessions";
+      :input.action==="provider"?"oidc/logout":input.action==="others"?"logout-others":input.action==="all"?"logout-all":"sessions";
   }
   return wire(base+path,{method:input.action==="devices"||input.action==="pending"?"GET":"POST",body,headers,redirect:"error",signal:AbortSignal.timeout(15000)});
 }

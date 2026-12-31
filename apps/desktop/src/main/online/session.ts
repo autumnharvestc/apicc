@@ -1,549 +1,672 @@
 /**
- * online 会话（M3-B 任务 1/2）：登录态串联——login 成功 → token 注入 client（请求自动带头）
- * → tokenStore 按 baseUrl 持久化（任务 2 裁定 A：多服务器凭据并存）；401 会话失效事件 →
- * 清该服务器存档 + 清当前 client。任务 2 裁定 A：resume() 恢复链路——启动（或服务器档案
- * 激活）时 load(baseUrl) 存档 → seed client → GET /me 验活：成功 = 登录态恢复；失败
- * （401/网络错误）= 清档并保持登出态。
- *
- * 任务 3 扩展：当前在线工作区状态（openWorkspace/closeWorkspace，纯状态操作不发网络）+
- * 树缓存（getTreeView 首取后缓存，内容变更（put/batch/delete 成功）即失效，切换/关闭重置）。
- * 计划 C 任务 1 会话表化：单槽 → Map<workspaceId, {workspaceState, treeCache}> + 活跃指针——
- * open 入表激活、activateWorkspace 显式切活跃、closeWorkspace 带 id 出表/无参关活跃
- * （出表不自动切活跃）、logout 清全表；树缓存按工作区隔离。
- * 树映射 onlineTreeToDto 为纯函数（裁定 A）：服务端不回树结构，由 files path 清单推导
- * projects/collections/folders/apis 层级（path 实体化 2026-09-08：首段=项目实体 id；
- * 2026-09-09 服务端 BIGINT 化后项目 id 为数字，对外字符串化数字），
- * 工作流/环境/配置文件映射为只读 file 叶（裁定 B：只读浏览，不做编辑器）。
- * 计划 C 任务 3 分组层：getTreeView 同取 /groups 清单（groupId→组名反查表，失败降级空表）
- * 注入映射——有组归属且组名可得的项目挂 `group:<groupId>` 合成组节点，孤儿项目直挂根。
- * **不持文件内容缓存**（审查次要 5 顺修）：文件版本号由渲染层编辑缓冲自持
- * （selectNode 取数即入缓冲、saveApi 前移），main 侧只写不读的缓存已删除。
+ * A service owns one current device and zero or more resident workspaces.
+ * Navigation, device rotation and workspace contents have separate lifetimes.
+ * Only authentication requests may be retried. Business operations are issued once.
  */
-import type { OnlineClient } from "./client.js";
+import { z } from "zod";
+import { activityReceipt, OnlineConflictError, type OnlineClient } from "./client.js";
 import type { OnlineExecutionContext } from "../../shared/online/execution.js";
-import { activityReceipt, OnlineConflictError } from "./client.js";
 import type { TokenStore } from "./tokenStore.js";
+import { createDeviceGrants, diagnosis, type Device } from "./deviceGrant.js";
+import { normalizeOnlineBaseUrl, onlineWorkspaceKey, type OnlineOwner } from "../../shared/online/ownership.js";
 import { onlineTreeToDto } from "../../shared/online/tree.js";
 export { onlineTreeToDto } from "../../shared/online/tree.js";
 import type {
-  OnlineDeleteOutcome,
-  OnlineFilesBatchInput,
-  OnlineFileDeleteInput,
-  OnlineFilePutInput,
-  OnlineFilesGetInput,
-  OnlineLoginInput,
-  OnlineLoginOutput,
-  OnlineProjectMappingInput,
-  OnlinePushOutcome,
-  OnlineRegisterChannelInput,
-  OnlineResumeOutput,
-  OnlineWorkspaceCreateInput,
-  OnlineWorkspaceOpenInput,
-  OnlineWorkspaceView,
+  OnlineDeleteOutcome, OnlineFilesBatchInput, OnlineFileDeleteInput, OnlineFilePutInput, OnlineFilesGetInput,
+  OnlineLoginInput, OnlineLoginOutput, OnlineProjectMappingInput, OnlinePushOutcome, OnlineRegisterChannelInput,
+  OnlineResumeOutput, OnlineWorkspaceCreateInput, OnlineWorkspaceOpenInput, OnlineWorkspaceView,
 } from "../../shared/online/types.js";
 import { enterpriseLogin, openProviderLogout, readDevices, securityRequest } from "./enterprise.js";
-import type { OnlineIdentityInput } from "../../shared/online/identity.js";
-import type { OnlineBatchResult, OnlineFilesResult, OnlineGroup, OnlineMappingResult, OnlinePutFileResult, OnlineTree, OnlineUser, OnlineWorkspaceCreated, OnlineWorkspaceSummary } from "../../shared/online/contract.js";
+import type { OnlineConnectionInput, OnlineConnectionStatus, OnlineIdentityInput } from "../../shared/online/identity.js";
+import type { OnlineBatchResult, OnlineFilesResult, OnlineGroup, OnlineLoginResult, OnlineMappingResult, OnlineTree, OnlineUser, OnlineWorkspaceCreated, OnlineWorkspaceSummary } from "../../shared/online/contract.js";
 
-/** 当前在线工作区状态（渲染层顶栏徽标/只读判定的数据源）。 */
 export interface OnlineWorkspaceState {
   id: string;
   name: string;
   myRole: OnlineWorkspaceOpenInput["myRole"];
 }
-
 export interface OnlineSessionDeps {
-  onExpired?: (event: {baseUrl:string; userId:string}) => void;
+  onExpired?: (event: OnlineOwner) => void;
   openExternal?: (url:string)=>Promise<void>;
   fetch?: typeof fetch;
-  /** client 工厂：baseUrl 定服务端，hooks.onUnauthorized 挂会话失效清理。 */
-  createClient: (baseUrl: string, hooks: { onUnauthorized: () => void; onActivity?:(at:string,sent:number)=>void }) => OnlineClient;
+  createClient: (baseUrl:string,hooks:{onUnauthorized:()=>void;onActivity?:(at:string,sent:number)=>void})=>OnlineClient;
   tokenStore: TokenStore;
 }
 
-/** 在线工作区驻留会话（计划 C 任务 1）：状态 + 按工作区隔离的树缓存。 */
-interface OnlineWorkspaceSession {
-  ownerId?: string;
-  workspaceState: OnlineWorkspaceState;
-  baseUrl: string | null;
-  treeCache: { tree: OnlineTree; groups: OnlineGroup[] } | null;
+interface Workspace {
+  owner?: OnlineOwner;
+  state: OnlineWorkspaceState;
+  treeCache: {tree:OnlineTree;groups:OnlineGroup[]} | null;
   treeGeneration: number;
 }
+type Scope = Partial<OnlineOwner>;
+type DeviceRow = Awaited<ReturnType<typeof readDevices>>[number];
+const changed = () => Error("online-session-changed");
+const mismatch = () => Error("online-workspace-server-conflict");
+const signedOut = () => Error("online-not-signed-in");
+function sameOwner(a?:Scope|null,b?:Scope|null) { return a?.baseUrl===b?.baseUrl && a?.userId===b?.userId; }
+function ownerOf(input?:Scope):OnlineOwner|undefined {
+  if (input?.baseUrl===undefined && input?.userId===undefined) return;
+  if (!input.baseUrl || !input.userId) throw mismatch();
+  return {baseUrl:normalizeOnlineBaseUrl(input.baseUrl),userId:input.userId};
+}
+function key(owner:OnlineOwner|null|undefined,id:string) {
+  return owner ? onlineWorkspaceKey(owner.baseUrl,owner.userId,id) : JSON.stringify([null,null,id]);
+}
+const rememberView = (device:Device) => device.remember===undefined ? {} : {remember:device.remember};
 
 export function createOnlineSession(deps: OnlineSessionDeps) {
-  type ActiveIdentity={baseUrl:string;client:OnlineClient;userId:string};
-  let current: ActiveIdentity | null = null;
-  let authenticationGeneration = 0;
-  let pending: {owner:unknown; controller:AbortController}|undefined;
+  const wire=deps.fetch ?? globalThis.fetch;
+  const store=deps.tokenStore;
+  const devices=new Map<string,Device>();
+  const workspaces=new Map<string,Workspace>();
+  // A pointer is restored per confirmed owner. A parked service is never a fallback for the active one.
+  const pointers=new Map<string,string>();
+  const clocks=new WeakMap<Device,{device:DeviceRow;at?:string;received?:number}>();
+  let current:Device|null=null;
+  let generation=0;
+  let pending:{owner:unknown;baseUrl:string;controller:AbortController}|undefined;
+  let deferredRejection:Device|undefined;
+  let resuming:{baseUrl:string;generation:number;promise:Promise<OnlineResumeOutput>}|undefined;
+
   function cancelIdentity(owner?:unknown) {
-    if(!pending || owner!==undefined && owner!==pending.owner)return;
+    if (!pending || owner!==undefined && owner!==pending.owner) return;
     pending.controller.abort();
     pending=undefined;
   }
-  // 计划 C 任务 1：会话表——Map<workspaceId, {workspaceState, treeCache}> + 活跃指针。
-  // 工作区驻留：open 入表（不覆盖其他驻留工作区）；切换只由 activateWorkspace 显式驱动；
-  // 出表后活跃指针置 null（不自动切）。树缓存随表项走（按工作区隔离，内容变更只失效对应项）。
-  // 不持文件内容缓存（审查次要 5）：版本号在渲染层编辑缓冲自持，main 侧只写不读即死代码。
-  const sessions = new Map<string, OnlineWorkspaceSession>(); // key = workspaceState.id
-  let activeId: string | null = null;
-
-  function activeSession(): OnlineWorkspaceSession | null {
-    return activeId !== null ? sessions.get(activeId) ?? null : null;
+  function activeKey() { return pointers.get(current?.baseUrl ?? ""); }
+  function activeWorkspace() {
+    const selected=activeKey();
+    const entry=selected ? workspaces.get(selected) : undefined;
+    return entry && sameOwner(entry.owner,current) ? entry : undefined;
+  }
+  function clearTrees(baseUrl:string) {
+    for (const ws of workspaces.values()) if (ws.owner?.baseUrl===baseUrl) {
+      ws.treeCache=null;
+      ws.treeGeneration++;
+    }
+  }
+  function dropWorkspaces(baseUrl:string) {
+    for (const [id,entry] of workspaces) if (entry.owner?.baseUrl===baseUrl) workspaces.delete(id);
+    pointers.delete(baseUrl);
+  }
+  function assertCompatible(baseUrl:string,userId:string) {
+    for (const entry of workspaces.values()) {
+      if (entry.owner?.baseUrl===baseUrl && entry.owner.userId!==userId) throw Error("online-owner-mismatch");
+    }
   }
 
-  function requireWorkspace(workspaceId: string): OnlineWorkspaceState {
-    const active = activeSession();
-    if (!active || active.workspaceState.id !== workspaceId) throw new Error("online-workspace-not-open");
-    if ((active.ownerId&&current&&active.ownerId!==current.userId)||(active.baseUrl && active.baseUrl !== current?.baseUrl)) throw new Error("online-workspace-server-conflict");
-    active.ownerId ??= current?.userId;
-    active.baseUrl ??= current?.baseUrl ?? null;
-    return active.workspaceState;
+  function isRegistered(device:Device) { return devices.get(device.baseUrl)===device; }
+  function invalidate(raw:string) {
+    const baseUrl=normalizeOnlineBaseUrl(raw);
+    devices.delete(baseUrl);
+    if (current?.baseUrl===baseUrl) current=null;
+    clearTrees(baseUrl);
+    store.clear(baseUrl);
   }
-
-  /**
-   * 会话失效清理（审查重要 1 修复）：清**指定**服务器的 token 存档；current 属于该服务器
-   * 时一并摘除。钩子按捕获的 baseUrl 调用、不经 current 反查——resume 验活期 current 可能
-   * 仍指旧会话，按 current 清会串档清掉旧服务器的有效存档（且误摘旧会话）。
-   */
-  function invalidate(baseUrl: string): void {
-    deps.tokenStore.clear(baseUrl);
-    if (current?.baseUrl === baseUrl) current = null;
+  function expire(device:Device) {
+    if (!isRegistered(device)) return;
+    if (pending?.baseUrl===device.baseUrl) { deferredRejection=device; return; }
+    const {baseUrl,userId}=device;
+    invalidate(baseUrl);
+    if (userId) deps.onExpired?.({baseUrl,userId});
   }
+  const grants=createDeviceGrants(store,wire,isRegistered,expire);
 
-  // A server acknowledgement can cover the next coalesced foreground tick.
+  // A server acknowledgement may cover the next coalesced foreground tick.
   // Never infer renewal from typing, a GET, or the local wall clock.
-  type Device = Awaited<ReturnType<typeof readDevices>>[number];
-  const clocks=new WeakMap<OnlineClient,{device:Device;at?:string;received?:number}>();
-  function rememberWrite(client:OnlineClient,at:string|null,sent:number) {
-    const clock=clocks.get(client);
-    if(current?.client!==client||!clock?.device.serverTime||!at||
-       !(Date.parse(at)>Date.parse(clock.at??clock.device.serverTime))||
-       Date.parse(at)>=Date.parse(clock.device.expiresAt))return;
-    clock.at=at;clock.received=sent;
+  function rememberWrite(device:Device,at:string|null,sent:number) {
+    const clock=clocks.get(device);
+    if (current!==device || !clock?.device.serverTime || !at ||
+        !(Date.parse(at)>Date.parse(clock.at ?? clock.device.serverTime)) ||
+        Date.parse(at)>=Date.parse(clock.device.expiresAt)) return;
+    clock.at=at;
+    clock.received=sent;
+  }
+  async function rejected(device:Device) {
+    if (!isRegistered(device)) return;
+    if (!device.refreshToken) { expire(device); return; }
+    // A shorter server policy may invalidate access before the advertised time.
+    // Check the device once, without retrying the rejected operation.
+    device.renewAt=0;
+    try { await grants.rotate(device,"refresh"); }
+    catch (error) { if (isRegistered(device)) diagnosis("refresh",error); }
+  }
+  function newDevice(baseUrl:string):Device {
+    const client=deps.createClient(baseUrl,{
+      onActivity:(at,sent)=>rememberWrite(device,at,sent),
+      onUnauthorized:()=>rejected(device),
+    });
+    const device:Device={baseUrl,client,userId:""};
+    return device;
+  }
+  function restoredDevice(baseUrl:string) {
+    const existing=devices.get(baseUrl);
+    if (existing) return existing;
+    const saved=store.load(baseUrl);
+    if (!saved) return;
+    const device=newDevice(baseUrl);
+    if (!grants.restore(device,saved)) return;
+    devices.set(baseUrl,device);
+    return device;
   }
 
-  const lockedOwners = new Map<string,string>();
-  let replacing=0;
-  let deferredRejection:ActiveIdentity|undefined;
-  function expire(captured: NonNullable<typeof current>) {
-    if (current !== captured) return;
-    if (replacing===authenticationGeneration) {
-      deferredRejection=captured;
-      return;
+  function requireDevice(scope?:Scope,workspaceId?:string) {
+    const device=current;
+    if (!device) throw signedOut();
+    const owner=ownerOf(scope);
+    if (owner && !sameOwner(owner,device)) throw mismatch();
+    if (!owner && workspaceId!==undefined) {
+      // Old, unscoped callers may never choose between identical server IDs.
+      for (const entry of workspaces.values()) {
+        if (entry.state.id===workspaceId && entry.owner && !sameOwner(entry.owner,device)) throw mismatch();
+      }
     }
-    const { baseUrl, userId } = captured;
-    current = null;
-    if ([...sessions.values()].some(ws => ws.baseUrl === baseUrl && ws.ownerId === userId)) lockedOwners.set(baseUrl,userId);
-    for (const entry of sessions.values()) if (entry.baseUrl === baseUrl) {
-      entry.treeCache = null;
-      entry.treeGeneration++;
-    }
-    deps.tokenStore.clear(baseUrl);
-    deps.onExpired?.({ baseUrl, userId });
+    return device;
   }
 
-  /** 仅控制端且确实附带当前令牌的响应才影响登录。业务目标和旧请求不参与。 */
-  const controlFetch: typeof fetch = async (input, init) => {
-    const captured = current;
-    const generation = authenticationGeneration;
+  function guard(device:Device) {
+    const captured=generation;
+    return () => { if (device!==current || captured!==generation) throw changed(); };
+  }
+
+  async function request<T>(device:Device,call:(client:OnlineClient)=>Promise<T>):Promise<T> {
+    const check=guard(device);
+    const renewal=grants.ensure(device);
+    if (renewal) { await renewal; check(); }
+    const result=await call(device.client).catch(error=>{
+      // A 409 contains server-specific file metadata, just like a successful read.
+      if (error instanceof OnlineConflictError) check();
+      throw error;
+    });
+    check();
+    return result;
+  }
+
+  async function mutate<T>(input:Scope & {workspaceId:string},call:(client:OnlineClient)=>Promise<T>,dirty:(result:T)=>boolean) {
+    const device=requireDevice(input,input.workspaceId);
+    const entry=workspaces.get(key(device,input.workspaceId));
+    return request(device,async client=>{
+      const result=await call(client);
+      if (entry && dirty(result)) { entry.treeCache=null; entry.treeGeneration++; }
+      return result;
+    });
+  }
+
+  /** Used by execution, materials, sharing and scheduling. Replace only a
+   * verified bearer on its own control endpoint, before the first dispatch. */
+  const controlFetch:typeof fetch=async(input,init)=>{
+    const device=current;
+    const req=input instanceof Request ? input : undefined;
+    const headers=new Headers(init?.headers ?? req?.headers);
+    const auth=headers.get("Authorization");
+    const url=new URL(req?.url ?? String(input));
+    if (!auth?.startsWith("Bearer ")) return wire(input,{...init,redirect:"error"});
+    if (!device?.client.token || auth!=="Bearer "+device.client.token ||
+        !url.href.startsWith(device.baseUrl+"/api/v1/") || url.username || url.password) throw changed();
+    const check=guard(device);
+    const renewal=grants.ensure(device);
+    if (renewal) { await renewal; check(); }
+    const token=device.client.token;
+    if (!token) throw changed();
+    if (auth!=="Bearer "+token) {
+      headers.set("Authorization","Bearer "+token);
+      init={...init,headers};
+    }
     const sent=performance.now();
-    const response = await (deps.fetch ?? globalThis.fetch)(input,{ ...init, redirect: "error" });
-    if (captured && current === captured && (response.status === 401||response.ok) && captured.client.token) {
-      const url = String(input instanceof Request ? input.url : input);
-      const auth = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("Authorization");
-      if (url.startsWith(captured.baseUrl.replace(/\/+$/, "") + "/api/v1/") && auth === "Bearer " + captured.client.token) {
-        if(response.ok) {
-          const method=init?.method??(input instanceof Request?input.method:"GET");
-          if(!["GET","HEAD","OPTIONS"].includes(method.toUpperCase())&&generation===authenticationGeneration)
-            rememberWrite(captured.client,activityReceipt(response.headers),sent);
-          return response;
-        }
-        const body = await response.clone().json().catch(() => null) as { code?:string } | null;
-        if (body?.code === "unauthorized" || body?.code === "token_expired") expire(captured);
+    const response=await wire(input,{...init,redirect:"error"});
+    if (response.status===401) {
+      const body=await response.clone().json().catch(()=>null) as {code?:string}|null;
+      if (current===device && token===device.client.token && (body?.code==="unauthorized" || body?.code==="token_expired")) {
+        try { check(); } catch { return response; }
+        await rejected(device);
+      }
+    } else {
+      // A rejected response can carry a server's private conflict details.
+      check();
+      const method=init?.method ?? req?.method ?? "GET";
+      if (response.ok && token===device.client.token && !["GET","HEAD","OPTIONS"].includes(method.toUpperCase())) {
+        rememberWrite(device,activityReceipt(response.headers),sent);
       }
     }
     return response;
   };
 
-  function requireClient(): OnlineClient {
-    if (!current) throw new Error("online-not-signed-in");
-    return current.client;
+  function openWorkspace(input:OnlineWorkspaceOpenInput) {
+    const owner=current ? ownerOf(requireDevice(input,input.workspaceId)) : undefined;
+    if (!owner && ownerOf(input)) throw signedOut();
+    const id=key(owner,input.workspaceId);
+    const entry:Workspace={owner,state:{id:input.workspaceId,name:input.name,myRole:input.myRole},treeCache:null,treeGeneration:0};
+    workspaces.set(id,entry);
+    pointers.set(owner?.baseUrl ?? "",id);
+    return () => {
+      if (workspaces.get(id)===entry) closeWorkspace(input.workspaceId,owner);
+    };
   }
 
-  function requireWorkspaceClient(workspaceId: string): OnlineClient {
-    const client = requireClient();
-    const owner = sessions.get(workspaceId)?.baseUrl;
-    const ownerId=sessions.get(workspaceId)?.ownerId;
-    if ((ownerId&&ownerId!==current?.userId)||(owner && owner !== current?.baseUrl)) throw new Error("online-workspace-server-conflict");
-    return client;
+  function activateWorkspace(workspaceId:string,scope?:Scope) {
+    if (!current) throw Error("online-workspace-not-open");
+    const device=requireDevice(scope,workspaceId);
+    const id=key(device,workspaceId);
+    let entry=workspaces.get(id);
+    // A pre-authentication placeholder never contains a tree or a credential.
+    const placeholder=key(null,workspaceId);
+    if (!entry && !ownerOf(scope) && workspaces.has(placeholder)) {
+      entry=workspaces.get(placeholder)!;
+      workspaces.delete(placeholder);
+      pointers.delete("");
+      entry.owner=ownerOf(device);
+      workspaces.set(id,entry);
+    }
+    if (!entry) throw Error("online-workspace-not-open");
+    pointers.set(device.baseUrl,id);
   }
 
-  /** put/delete 共用的冲突出口转换：OnlineConflictError → outcome 结果对象（过 IPC 不丢字段）。 */
-  async function pushOutcome(run: () => Promise<OnlinePutFileResult>): Promise<OnlinePushOutcome> {
+  function closeWorkspace(workspaceId?:string,scope?:Scope) {
+    const owner=ownerOf(scope) ?? current;
+    const base=owner?.baseUrl ?? "";
+    const id=workspaceId===undefined ? pointers.get(base) : key(owner,workspaceId);
+    if (!id || !sameOwner(workspaces.get(id)?.owner,owner)) return;
+    workspaces.delete(id);
+    if (pointers.get(base)===id) pointers.delete(base);
+  }
+
+  async function getTreeView(workspaceId:string,fresh=false,scope?:Scope):Promise<OnlineWorkspaceView> {
+    if (!current && !activeWorkspace()) throw Error("online-workspace-not-open");
+    const device=requireDevice(scope,workspaceId);
+    const entry=activeWorkspace();
+    if (!entry || entry.state.id!==workspaceId) throw Error("online-workspace-not-open");
+    const check=guard(device);
+    const stillHere=()=>{
+      check();
+      if (entry!==activeWorkspace()) throw changed();
+    };
+    if (fresh) { entry.treeGeneration++; entry.treeCache=null; }
+    while (!entry.treeCache) {
+      const stamp=entry.treeGeneration;
+      const tree=await request(device,client=>client.getTree(workspaceId));
+      stillHere();
+      if (tree.workspaceId!==workspaceId) throw mismatch();
+      const groups=await request(device,client=>client.listGroups(workspaceId)).catch(()=>[] as OnlineGroup[]);
+      stillHere();
+      if (stamp===entry.treeGeneration) entry.treeCache={tree,groups};
+    }
+    const {state,treeCache}=entry;
+    const groupNames=new Map(treeCache.groups.map(g=>[g.id,g.name]));
+    return {workspaceId:state.id,name:state.name,myRole:state.myRole,projects:treeCache.tree.projects,
+      tree:onlineTreeToDto(treeCache.tree,state.name,groupNames)};
+  }
+
+  async function connection(input:OnlineConnectionInput):Promise<OnlineConnectionStatus> {
+    const secureStorage=store.available?.() ?? false;
+    let baseUrl:string;
+    try { baseUrl=normalizeOnlineBaseUrl(input.baseUrl); }
+    catch (error) {
+      if (input.action!=="remove" || !store.removeLegacyKey) throw error;
+      store.removeLegacyKey(input.baseUrl);
+      return {secureStorage,hasSession:false,revocationPending:true};
+    }
+    if (input.action==="test") {
+      // No profile read, connection selection, Authorization, cookies or project material.
+      await deps.createClient(baseUrl,{onUnauthorized:()=>undefined}).authConfig();
+      return {secureStorage,hasSession:false};
+    }
+    if (input.action==="remove") {
+      const device=restoredDevice(baseUrl);
+      if (pending?.baseUrl===baseUrl) cancelIdentity();
+      if (current?.baseUrl===baseUrl || resuming?.baseUrl===baseUrl) generation++;
+      invalidate(baseUrl);
+      dropWorkspaces(baseUrl);
+      store.setHint?.(baseUrl);
+      const released=!device || await grants.release(device);
+      return {secureStorage,hasSession:false,...(!released?{revocationPending:true}:{})};
+    }
+    const device=devices.get(baseUrl);
+    const hint=store.getHint?.(baseUrl);
+    const saved=!device && !!store.load(baseUrl);
+    return {secureStorage,hasSession:!!device || saved,...hint,
+      ...(device ? rememberView(device) : saved ? {remember:true} : {}),
+      ...(device?.user ? {user:device.user,userId:device.user.id} : {})};
+  }
+
+  async function login(input:OnlineLoginInput,owner?:unknown):Promise<OnlineLoginOutput> {
+    const baseUrl=normalizeOnlineBaseUrl(input.baseUrl);
+    cancelIdentity();
+    const attempt=++generation;
+    const controller=new AbortController();
+    pending={baseUrl,owner,controller};
+    const stale=()=>controller.signal.aborted || attempt!==generation;
+    const remember=input.remember===undefined ? undefined : input.remember && store.available?.()===true;
+    const device=newDevice(baseUrl);
+    const started=performance.now();
     try {
-      return { outcome: "pushed", result: await run() };
-    } catch (e) {
-      if (e instanceof OnlineConflictError) return { outcome: "conflict", conflict: e.conflict };
-      throw e;
+      let result:OnlineLoginResult;
+      if ("method" in input) {
+        if (!deps.openExternal) throw Error("enterprise-login-requires-connected-server");
+        result=await enterpriseLogin(baseUrl,deps.openExternal,wire,controller.signal,input.provider,remember);
+        device.client.setToken(result.token);
+      } else {
+        try {
+          result=await device.client.login({username:input.username,password:input.password,
+            ...(input.otp?{otp:input.otp}:{}),...(remember!==undefined?{remember}:{})});
+        } catch (error) {
+          const code=(error as {code?:string}|null)?.code;
+          if (code && ["otp_required","password_change_required","remember_disabled","invalid_credentials","network_error"].includes(code)) throw Error(code);
+          throw Error("identity-operation-failed");
+        }
+      }
+      device.user=result.user;
+      device.userId=result.user.id;
+      if (result.refreshToken!==undefined) grants.apply(device,result,started);
+      try {
+        if (stale()) throw changed();
+        if (device.remember && !remember) throw Error("identity-operation-failed");
+        assertCompatible(baseUrl,device.userId);
+      } catch (error) {
+        await grants.release(device);
+        throw error;
+      }
+      const previous=devices.get(baseUrl) ?? (remember!==undefined ? restoredDevice(baseUrl) : undefined);
+      if (device.refreshToken) {
+        await grants.persist(device,stale);
+      } else if (remember===undefined) {
+        // Compatibility with existing callers and legacy servers only.
+        // Static access tokens never acquire refresh or extended validity.
+        try { store.save(baseUrl,result.token); }
+        catch { store.clear(baseUrl); device.remember=false; }
+      } else {
+        device.remember=false;
+        store.clear(baseUrl);
+      }
+      if (stale()) {
+        await grants.release(device);
+        throw changed();
+      }
+      devices.set(baseUrl,device);
+      current=device;
+      const placeholder=pointers.get("");
+      const unbound=placeholder ? workspaces.get(placeholder) : undefined;
+      if (unbound && !activeWorkspace() && !unbound.owner && !unbound.treeCache) activateWorkspace(unbound.state.id);
+      if (remember!==undefined) clearTrees(baseUrl);
+      try { store.setHint?.(baseUrl,{username:result.user.username,method:"method" in input?"oidc":"password",preferredRemember:device.remember===true}); }
+      catch { console.warn("session-hint-unavailable"); }
+      if (previous && (previous.refreshToken || remember!==undefined) && previous.client.token!==device.client.token) {
+        await grants.release(previous);
+      }
+      if (stale() || current!==device) throw changed();
+      return {expiresAt:device.expiresAt ?? result.expiresAt,user:result.user,...rememberView(device)};
+    } finally {
+      if (pending?.controller===controller) pending=undefined;
+      const rejectedDevice=deferredRejection;
+      if (rejectedDevice && !pending) {
+        deferredRejection=undefined;
+        expire(rejectedDevice);
+      }
     }
   }
 
-  return {
-    controlFetch,
-    /** Only main consumes this capture. Tokens never enter renderer DTOs. */
-    captureExecution(context: OnlineExecutionContext) {
-      const captured = current;
-      const capturedWorkspace = sessions.get(context.scope.workspaceId);
-      const serverId = captured ? `${captured.baseUrl.replace(/\/$/, "")}/api/v1` : "";
-      const assertCurrent = () => {
-        const workspace = sessions.get(context.scope.workspaceId);
-        if (!captured || current !== captured || context.ownerId !== captured.userId || context.serverId !== serverId
-            || activeId !== context.scope.workspaceId || !workspace || workspace !== capturedWorkspace
-            || (workspace.ownerId && workspace.ownerId !== captured.userId) || (workspace.baseUrl && workspace.baseUrl !== captured.baseUrl)) {
-          throw new Error("online-session-changed");
+  async function validate(device:Device):Promise<OnlineUser> {
+    const renewal=grants.ensure(device);
+    if (renewal) {
+      await renewal;
+      if (!device.user) throw Error("identity-operation-failed");
+      return device.user;
+    }
+    // Fence old bearer hooks when returning to a previously parked connection.
+    const oldToken=device.client.token;
+    if (oldToken) device.client.setToken(oldToken);
+    try { return await device.client.me(); }
+    catch (error) {
+      // /me may have discovered an earlier access cut-off. A successful
+      // credential exchange already verified the owner, so no GET is replayed.
+      if (device.refreshToken && device.client.token!==oldToken && device.user && isRegistered(device)) return device.user;
+      throw error;
+    }
+  }
+
+  function resume(raw:string):Promise<OnlineResumeOutput> {
+    const baseUrl=normalizeOnlineBaseUrl(raw);
+    if (resuming?.baseUrl===baseUrl && resuming.generation===generation) return resuming.promise;
+    cancelIdentity();
+    const attempt=++generation;
+    current=null;
+    const device=restoredDevice(baseUrl);
+    if (!device) return Promise.resolve({outcome:"signed-out"});
+    const promise=(async():Promise<OnlineResumeOutput>=>{
+      try {
+        device.validation ??= validate(device).finally(()=>{device.validation=undefined;});
+        const user=await device.validation;
+        if (attempt!==generation || !isRegistered(device)) return {outcome:"signed-out"};
+        if (device.userId && device.userId!==user.id) {
+          expire(device);
+          return {outcome:"signed-out"};
         }
+        assertCompatible(baseUrl,user.id);
+        device.userId=user.id;
+        device.user=user;
+        clearTrees(baseUrl);
+        current=device;
+        return {outcome:"restored",user,...rememberView(device)};
+      } catch (error) {
+        if (!isRegistered(device) || attempt!==generation) return {outcome:"signed-out"};
+        diagnosis("resume",error);
+        return {outcome:"retry"};
+      } finally {
+        if (resuming?.generation===attempt) resuming=undefined;
+      }
+    })();
+    resuming={baseUrl,generation:attempt,promise};
+    return promise;
+  }
+
+  async function logout(scope?:OnlineOwner) {
+    if (scope && !devices.has(scope.baseUrl)) {
+      // Expiry, MFA and password changes can remove the device before the
+      // renderer confirms closing its protected workspaces.
+      assertCompatible(scope.baseUrl,scope.userId);
+      dropWorkspaces(scope.baseUrl);
+      return;
+    }
+    if (scope) requireDevice(scope);
+    cancelIdentity();
+    generation++;
+    if (!current) return;
+    const device=current;
+    invalidate(device.baseUrl);
+    dropWorkspaces(device.baseUrl);
+    await grants.release(device);
+  }
+
+  async function openPolicy(input:Extract<OnlineIdentityInput,{action:"policy"}>,device:Device) {
+    const check=guard(device);
+    const active=activeWorkspace();
+    if (!active || active.state.id!==input.workspaceId || !deps.openExternal) throw Error("ai-policy-unavailable");
+    const config=await deps.createClient(device.baseUrl,{onUnauthorized:()=>undefined}).authConfig();
+    check();
+    if (active!==activeWorkspace()) throw changed();
+    const path="/workspaces/"+encodeURIComponent(input.workspaceId)
+      +(input.projectId?"/projects/"+encodeURIComponent(input.projectId):"")+"/ai-policy";
+    const response=await controlFetch(device.baseUrl+"/api/v1"+path,{
+      headers:{Authorization:"Bearer "+device.client.token},signal:AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error(response.status===403?"ai-policy-denied":"ai-policy-unavailable");
+    const view=await response.json().catch(()=>null);
+    if (!z.object({revision:z.number(),parentRevision:z.number(),requireGateway:z.boolean()}).safeParse(view).success) throw Error("ai-policy-unavailable");
+    check();
+    if (active!==activeWorkspace()) throw changed();
+    // The renderer cannot supply an external URL, fragment, token or return path.
+    const origin=new URL(config.adminOrigin ?? device.baseUrl).origin;
+    try { await deps.openExternal(origin+path+"?from=desktop"); }
+    catch { throw Error("ai-policy-unavailable"); }
+  }
+
+  async function identity(input:OnlineIdentityInput,owner?:unknown) {
+    if (input.action==="cancel") { cancelIdentity(owner); return []; }
+    const protectedAction="userId" in input;
+    if (protectedAction && (!current || !sameOwner(current,ownerOf(input)))) throw changed();
+    const captured=current;
+    const attempt=generation;
+    const checkOwner=()=>{
+      if (protectedAction && (current!==captured || attempt!==generation)) throw changed();
+    };
+    if (input.action==="policy") { await openPolicy(input,requireDevice(input)); return []; }
+    if (protectedAction && captured) {
+      const renewal=grants.ensure(captured);
+      if (renewal) { await renewal; checkOwner(); }
+    }
+    if (input.action==="forget") {
+      if (!captured?.remember) throw Error("identity-operation-failed");
+      await grants.rotate(captured,"forget");
+      checkOwner();
+      clocks.delete(captured);
+      const hint=store.getHint?.(input.baseUrl);
+      if (hint) store.setHint?.(input.baseUrl,{...hint,preferredRemember:false});
+      return [];
+    }
+    if (input.action==="activity" && captured) {
+      const clock=clocks.get(captured);
+      if (clock?.at && clock.received!==undefined && clock.device.idleMinutes) {
+        const elapsed=performance.now()-clock.received;
+        const instant=Date.parse(clock.at)+elapsed;
+        if (elapsed>=0 && elapsed<Math.min(300000,clock.device.idleMinutes*20000) && instant<Date.parse(clock.device.expiresAt)) {
+          const device={...clock.device,lastUsedAt:clock.at,serverTime:new Date(instant).toISOString()};
+          clocks.set(captured,{device});
+          return [device];
+        }
+      }
+    }
+    const token=protectedAction ? captured?.client.token : undefined;
+    const response=await securityRequest(input,wire,token);
+    checkOwner();
+    if (protectedAction && response.status===401) {
+      const body=await response.json().catch(()=>null) as {code?:string}|null;
+      checkOwner();
+      if (body?.code!=="unauthorized" && body?.code!=="token_expired") throw Error("identity-operation-failed");
+      if (captured && token===captured.client.token) await rejected(captured);
+      if (current===captured) throw Error("identity-operation-failed");
+      throw Error("identity-session-expired");
+    }
+    if (!response.ok) throw Error("identity-operation-failed");
+    if (input.action==="enroll" || input.action==="pending") {
+      const value=await response.json() as {secret?:unknown;attemptId?:unknown};
+      checkOwner();
+      if (input.action==="pending" && value?.attemptId==="") return {attemptId:""};
+      if (typeof value?.attemptId!=="string" || !/^[a-f0-9]{64}$/.test(value.attemptId)) throw Error("identity-operation-failed");
+      if (input.action==="pending") return {attemptId:value.attemptId};
+      if (typeof value?.secret!=="string" || !/^[A-Z2-7]{32}$/.test(value.secret)) throw Error("identity-operation-failed");
+      return {secret:value.secret,attemptId:value.attemptId};
+    }
+    if (input.action==="devices" || input.action==="activity") {
+      const rows=await readDevices(response);
+      checkOwner();
+      const device=rows.find(row=>row.current && row.active);
+      if (captured && device) {
+        if (captured.sessionId && captured.sessionId!==device.sessionId) throw changed();
+        captured.sessionId=device.sessionId;
+        clocks.set(captured,{device});
+      }
+      return rows;
+    }
+    const passwordChanged=input.action==="change" && current===captured && captured?.baseUrl===input.baseUrl &&
+      captured.user?.username===input.username && generation===attempt;
+    if (input.action==="all" || input.action==="provider" || input.action==="confirm" || passwordChanged ||
+        (input.action==="revoke" && input.sessionId===captured?.sessionId)) {
+      invalidate(input.baseUrl);
+      if (input.action==="provider") {
+        try {
+          await openProviderLogout(response,url=>{
+            if (attempt!==generation || !deps.openExternal) throw Error("identity-operation-failed");
+            return deps.openExternal(url);
+          });
+        } finally {
+          if (attempt!==generation) throw changed();
+        }
+      }
+    }
+    return [];
+  }
+
+  return {
+    controlFetch,register(input:OnlineRegisterChannelInput):Promise<OnlineUser> {
+      const {baseUrl,...data}=input;
+      return deps.createClient(normalizeOnlineBaseUrl(baseUrl),{onUnauthorized:()=>undefined}).register(data);
+    },
+    connection,login,resume,logout,identity,cancelIdentity,invalidate,
+    openWorkspace,closeWorkspace,activateWorkspace,getTreeView,
+    get current() { return current ? {baseUrl:current.baseUrl} : null; },
+    get workspace() { return activeWorkspace()?.state ?? null; },
+    get residentIds() { return [...workspaces.keys()]; },
+
+    /** The returned binding never crosses IPC. Its user, service, activation
+     * and resident entry must all still match when a delayed command resumes. */
+    captureExecution(context:OnlineExecutionContext) {
+      const device=current;
+      const workspace=activeWorkspace();
+      const captured=generation;
+      const serverId=device ? device.baseUrl+"/api/v1" : "";
+      const assertCurrent=()=>{
+        if (!device || current!==device || captured!==generation || context.ownerId!==device.userId ||
+            context.serverId!==serverId || !workspace || workspace!==activeWorkspace() ||
+            workspace.state.id!==context.scope.workspaceId || !sameOwner(workspace.owner,device)) throw changed();
       };
       assertCurrent();
-      const base = new URL(serverId);
-      if (base.protocol !== "https:" || base.username || base.password || base.search || base.hash) throw new Error("execution-requires-https");
-      return { serverId, userId: captured!.userId, token: () => { assertCurrent(); if (!captured!.client.token) throw new Error("online-session-changed"); return captured!.client.token; }, assertCurrent,
-        invalidateTree: () => {
-          if (capturedWorkspace && sessions.get(context.scope.workspaceId) === capturedWorkspace && current === captured) {
-            capturedWorkspace.treeCache = null;
-            capturedWorkspace.treeGeneration += 1;
+      if (new URL(serverId).protocol!=="https:") throw Error("execution-requires-https");
+      return {serverId,userId:device!.userId,generation:captured,assertCurrent,
+        token:()=>{ assertCurrent(); if (!device!.client.token) throw changed(); return device!.client.token; },
+        invalidateTree:()=>{
+          if (workspace && workspaces.get(key(device,context.scope.workspaceId))===workspace && isRegistered(device!)) {
+            workspace.treeCache=null;
+            workspace.treeGeneration++;
           }
-        } };
-    },
-    /** 当前登录态信息（任务 2 顶栏/登录面板消费）；未登录为 null。 */
-    get current(): { baseUrl: string } | null {
-      return current ? { baseUrl: current.baseUrl } : null;
+        }};
     },
 
-    /** 活跃在线工作区（渲染层顶栏徽标/只读判定的数据源）；null = 无活跃工作区。 */
-    get workspace(): OnlineWorkspaceState | null {
-      return activeSession()?.workspaceState ?? null;
+    async me():Promise<OnlineUser> {
+      return request(requireDevice(),client=>client.me());
     },
-
-    /** 驻留工作区 id 快照（计划 C 任务 1：IPC open 失败回滚按「表空才回滚」判定用）。 */
-    get residentIds(): string[] {
-      return [...sessions.keys()];
+    async listWorkspaces(owner?:OnlineOwner):Promise<OnlineWorkspaceSummary[]> {
+      return request(requireDevice(owner),client=>client.listWorkspaces());
     },
-
-    /**
-     * 打开在线工作区（纯状态操作，不发网络）：入表（已驻留则更新 workspaceState）+ 置活跃
-     * + 清该工作区树缓存（重开重取）。计划 C 任务 1：不再是覆盖式单槽——其他驻留工作区
-     * 不受影响。与本地工作区的互斥（裁定 E）由 IPC 组合层保证。
-     */
-    openWorkspace(input: OnlineWorkspaceOpenInput): void {
-      const baseUrl = current?.baseUrl ?? null;
-      const existing = sessions.get(input.workspaceId);
-      if ((existing?.ownerId&&existing.ownerId!==current?.userId)||(existing?.baseUrl && existing.baseUrl !== baseUrl)) throw new Error("online-workspace-server-conflict");
-      sessions.set(input.workspaceId, {
-        ownerId: current?.userId,
-        workspaceState: { id: input.workspaceId, name: input.name, myRole: input.myRole },
-        baseUrl,
-        treeCache: null,
-        treeGeneration: 0,
-      });
-      activeId = input.workspaceId;
+    async createWorkspace(input:OnlineWorkspaceCreateInput):Promise<OnlineWorkspaceCreated> {
+      return request(requireDevice(input),client=>client.createWorkspace({name:input.name}));
     },
-
-    /**
-     * 显式激活驻留工作区（计划 C 任务 1）：纯切活跃指针，不动树缓存。
-     * 表中有且已登录才切换；否则抛既有「尚未打开在线工作区」口径错误。
-     */
-    activateWorkspace(workspaceId: string): void {
-      const session = sessions.get(workspaceId);
-      if (!current || !session) throw new Error("online-workspace-not-open");
-      if ((session.ownerId&&session.ownerId!==current.userId)||(session.baseUrl && session.baseUrl !== current.baseUrl)) throw new Error("online-workspace-server-conflict");
-      session.ownerId ??= current.userId;
-      session.baseUrl ??= current.baseUrl;
-      activeId = workspaceId;
+    async getTree(id:string,scope?:Scope):Promise<OnlineTree> {
+      const tree=await request(requireDevice(scope,id),client=>client.getTree(id));
+      if (tree.workspaceId!==id) throw mismatch();
+      return tree;
     },
-
-    /**
-     * 关闭在线工作区：无参关活跃、带 id 出表指定工作区。出表后活跃指针若指向被关工作区
-     * 则置 null——**不自动切**到其他驻留工作区（切换只由 activateWorkspace 显式驱动，
-     * 计划 C 任务 1）。
-     */
-    closeWorkspace(workspaceId?: string): void {
-      const target = workspaceId ?? activeId;
-      if (target === null || !sessions.delete(target)) return;
-      if (activeId === target) activeId = null;
+    async getFiles(input:OnlineFilesGetInput):Promise<OnlineFilesResult> {
+      return request(requireDevice(input,input.workspaceId),client=>client.getFiles(input.workspaceId,input.paths));
     },
-
-    /**
-     * 在线工作区视图（裁定 A）：首次取服务端 /tree 并缓存（组清单 /groups 同取同缓存——
-     * 分组层 groupId→组名反查表，清单失败降级空表：孤儿项目直挂根，树浏览不被阻断），
-     * 映射为侧树 TreeNodeDTO，附带项目角色清单（渲染层逐项目只读判定）。
-     * workspaceId 与当前工作区不符 → 可读错误。
-     */
-    async getTreeView(workspaceId: string, fresh=false): Promise<OnlineWorkspaceView> {
-      const ws = requireWorkspace(workspaceId);
-      const client = requireClient();
-      const entry = sessions.get(workspaceId)!; // requireWorkspace 已保证活跃驻留
-      const owner = current;
-      if(fresh){entry.treeGeneration++;entry.treeCache=null;}
-      while (!entry.treeCache) {
-        const generation = entry.treeGeneration;
-        const tree = await client.getTree(workspaceId);
-        const groups = await client.listGroups(workspaceId).catch(() => [] as OnlineGroup[]);
-        if (current !== owner || sessions.get(workspaceId) !== entry) throw new Error("online-session-changed");
-        if (generation === entry.treeGeneration) entry.treeCache = { tree, groups };
-      }
-      const groupNames = new Map(entry.treeCache.groups.map((g) => [g.id, g.name]));
-      return {
-        workspaceId: ws.id,
-        name: ws.name,
-        myRole: ws.myRole,
-        projects: entry.treeCache.tree.projects,
-        tree: onlineTreeToDto(entry.treeCache.tree, ws.name, groupNames),
-      };
-    },
-
-    /** 会话失效清理（401 事件链的显式入口，测试与组合根可直呼）。 */
-    invalidate,
-
-    async register(input: OnlineRegisterChannelInput): Promise<OnlineUser> {
-      const { baseUrl, ...credentials } = input;
-      // 注册不建立登录态：一次性 client 只发注册请求（hooks 空——注册 401 语义为禁注册等，无会话可失效）。
-      const client = deps.createClient(baseUrl, { onUnauthorized: () => undefined });
-      return client.register(credentials);
-    },
-
-    cancelIdentity,
-    async identity(input:OnlineIdentityInput,owner?:unknown) {
-      if(input.action==="cancel"){cancelIdentity(owner);return [];}
-      if("userId" in input && (current?.userId!==input.userId || current.baseUrl!==input.baseUrl))
-        throw Error("online-session-changed");
-      const captured=current;
-      const generation=authenticationGeneration;
-      const checkOwner=()=>{
-        if("userId" in input && (current!==captured || generation!==authenticationGeneration))
-          throw Error("online-session-changed");
-      };
-      if(input.action==="activity"&&captured){
-        const clock=clocks.get(captured.client);
-        if(clock?.at&&clock.received!==undefined&&clock.device.idleMinutes){
-          const elapsed=performance.now()-clock.received;
-          const instant=Date.parse(clock.at)+elapsed;
-          if(elapsed>=0&&elapsed<Math.min(300000,clock.device.idleMinutes*20000)
-            && instant<Date.parse(clock.device.expiresAt)){
-            const device={...clock.device,lastUsedAt:clock.at,serverTime:new Date(instant).toISOString()};
-            clocks.set(captured.client,{device});
-            return [device];
-          }
-        }
-      }
-      const response=await securityRequest(input,deps.fetch??fetch,captured?.client.token);
-      checkOwner();
-      if("userId" in input && response.status===401){
-        const body = await response.json().catch(() => null) as {code?:string} | null;
-        checkOwner();
-        if (body?.code !== "unauthorized" && body?.code !== "token_expired") throw Error("identity-operation-failed");
-        if (captured) expire(captured);
-        throw Error("identity-session-expired");
-      }
-      if(!response.ok)throw Error("identity-operation-failed");
-      if(input.action==="enroll" || input.action==="pending"){
-        const value=await response.json() as {secret?:unknown;attemptId?:unknown};
-        checkOwner();
-        if(input.action==="pending" && value?.attemptId==="")return {attemptId:""};
-        if(typeof value?.attemptId!=="string" || !/^[a-f0-9]{64}$/.test(value.attemptId))throw Error("identity-operation-failed");
-        if(input.action==="pending")return {attemptId:value.attemptId};
-        if(typeof value?.secret!=="string" || !/^[A-Z2-7]{32}$/.test(value.secret))throw Error("identity-operation-failed");
-        return {secret:value.secret,attemptId:value.attemptId};
-      }
-      if(input.action==="devices" || input.action==="activity"){
-        const rows=await readDevices(response);
-        checkOwner();
-        const device=rows.find(row=>row.current&&row.active);
-        if(captured&&device)clocks.set(captured.client,{device});
-        return rows;
-      }
-      if(input.action==="all" || input.action==="provider" || input.action==="confirm"){
-        invalidate(input.baseUrl);
-        if(input.action==="provider"){
-          try{
-            await openProviderLogout(response,url=>{
-              if(generation!==authenticationGeneration || !deps.openExternal)throw Error("identity-operation-failed");
-              return deps.openExternal(url);
-            });
-          }finally{
-            if(generation!==authenticationGeneration)throw Error("online-session-changed");
-          }
-        }
-      }
-      return [];
-    },
-    async login(input: OnlineLoginInput,owner?:unknown): Promise<OnlineLoginOutput> {
-      cancelIdentity();
-      const generation = ++authenticationGeneration;
-      replacing=generation;
+    async putFile(input:OnlineFilePutInput):Promise<OnlinePushOutcome> {
+      const {workspaceId,path,content,baseVersion}=input;
       try {
-      // 401 钩子按捕获的 baseUrl 清档（审查重要 1）：不经 current 反查，避免串档。
-      const client = deps.createClient(input.baseUrl, { onActivity:(at,sent)=>rememberWrite(client,at,sent), onUnauthorized: () => {
-        if (current?.client === client) expire(current);
-      } });
-      let result;
-      if("method" in input) {
-        if(!deps.openExternal)throw Error("enterprise-login-requires-connected-server");
-        const controller=new AbortController();
-        pending={owner,controller};
-        try {
-          result=await enterpriseLogin(input.baseUrl,deps.openExternal,deps.fetch??fetch,controller.signal,input.provider);
-          if(controller.signal.aborted || generation!==authenticationGeneration)throw Error("identity-cancelled");
-          client.setToken(result.token);
-        } finally { if(pending?.controller===controller)pending=undefined; }
-      }else {
-        try { result=await client.login({username:input.username,password:input.password,...(input.otp?{otp:input.otp}:{})}); }
-        catch(error) {
-          if(error && typeof error==="object" && "code" in error && error.code==="otp_required")throw new Error("otp_required");
-          if(error && typeof error==="object" && "code" in error && error.code==="password_change_required")
-            throw new Error("password_change_required");
-          throw error;
-        }
-      }
-      if (generation !== authenticationGeneration) throw new Error("online-session-changed");
-      const locked = lockedOwners.get(input.baseUrl);
-      const incompatible = [...sessions.values()].some(ws => ws.baseUrl === input.baseUrl && ws.ownerId && ws.ownerId !== result.user.id);
-      if (incompatible || (locked && locked !== result.user.id)) {
-        await client.logout().catch(() => undefined);
-        throw new Error("online-owner-mismatch");
-      }
-      lockedOwners.delete(input.baseUrl);
-      deps.tokenStore.save(input.baseUrl, result.token); // 登录 → 按服务器存档（client 已注入，后续请求自动带头）
-      current = { baseUrl: input.baseUrl, client, userId: result.user.id };
-      return { expiresAt: result.expiresAt, user: result.user }; // token 不出 main 进程
-      } finally {
-        if(replacing===generation) {
-          replacing=0;
-          const rejected=deferredRejection;
-          deferredRejection=undefined;
-          if(rejected)expire(rejected);
-        }
-      }
-    },
-
-    /** 切换目标即摘下原身份。验活期间不能借用上一个服务器的客户端。 */
-    async resume(baseUrl: string): Promise<OnlineResumeOutput> {
-      cancelIdentity();
-      const generation = ++authenticationGeneration;
-      current = null;
-      const token = deps.tokenStore.load(baseUrl);
-      if (token === null) return { outcome: "signed-out" };
-      let rejected = false;
-      const client = deps.createClient(baseUrl, { onActivity:(at,sent)=>rememberWrite(client,at,sent), onUnauthorized: () => {
-        if (!rejected && (current?.client === client || generation === authenticationGeneration)) {
-          rejected = true;
-          if (current?.client === client) expire(current);
-          else invalidate(baseUrl);
-        }
-      } });
-      client.setToken(token);
-      try {
-        const user = await client.me();
-        if (generation !== authenticationGeneration) return { outcome: "signed-out" };
-        if ([...sessions.values()].some(ws => ws.baseUrl === baseUrl && ws.ownerId && ws.ownerId !== user.id))
-          return { outcome: "signed-out" };
-        current = { baseUrl, client, userId: user.id };
-        return { outcome: "restored", user };
+        const result=await mutate(input,client=>client.putFile(workspaceId,{path,content,baseVersion}),()=>true);
+        return {outcome:"pushed",result};
       } catch (error) {
-        if (!rejected&&generation===authenticationGeneration) {
-          const status=(error as {status?:number}|null)?.status;
-          const reason=status===0?"connection_failed":status&&status>=500?"service_unavailable":"invalid_response";
-          console.warn("session",{stage:"resume",client:"desktop",reason,correlation:crypto.randomUUID(),serverTime:null});
-        }
-        // 代理返回的 HTML、断网和服务端故障都不能证明令牌过期。
-        return rejected ? { outcome: "signed-out" } : { outcome: "retry" };
+        if (error instanceof OnlineConflictError) return {outcome:"conflict",conflict:error.conflict};
+        throw error;
       }
     },
-
-    async logout(): Promise<void> {
-      cancelIdentity();
-      authenticationGeneration++;
-      // 计划 C 任务 1：登出清全表（工作区驻留随登录态失效——token 已不可用，缓存无意义）。
-      lockedOwners.clear();
-      sessions.clear();
-      activeId = null;
-      if (!current) return;
-      const { baseUrl, client } = current;
-      invalidate(baseUrl); // 先摘本地态再吊销；吊销失败（网络断等）不阻断本地登出——本地态已清，服务端按该会话策略失效
+    async batchPush(input:OnlineFilesBatchInput):Promise<OnlineBatchResult> {
+      return mutate(input,client=>client.batchPush(input.workspaceId,{files:input.files}),result=>result.results.some(row=>row.status==="pushed"));
+    },
+    async deleteFile(input:OnlineFileDeleteInput):Promise<OnlineDeleteOutcome> {
+      const {workspaceId,path,baseVersion}=input;
       try {
-        await client.logout();
-      } catch (e) {
-        const status=(e as {status?:number}|null)?.status;
-        const reason=status===0?"connection_failed":status&&status>=500?"service_unavailable":"invalid_response";
-        console.warn("session",{stage:"logout",client:"desktop",reason,correlation:crypto.randomUUID(),serverTime:null});
+        await mutate(input,client=>client.deleteFile(workspaceId,{path,baseVersion}),()=>true);
+        return {outcome:"deleted"};
+      } catch (error) {
+        if (error instanceof OnlineConflictError) return {outcome:"conflict",conflict:error.conflict};
+        throw error;
       }
     },
-
-    async me(): Promise<OnlineUser> {
-      return requireClient().me();
+    async projectMapping(input:OnlineProjectMappingInput):Promise<OnlineMappingResult> {
+      return request(requireDevice(input,input.workspaceId),client=>client.onlineProjectMapping(input.workspaceId,input.entries));
     },
-
-    async listWorkspaces(): Promise<OnlineWorkspaceSummary[]> {
-      return requireClient().listWorkspaces();
-    },
-
-    async createWorkspace(input: OnlineWorkspaceCreateInput): Promise<OnlineWorkspaceCreated> {
-      return requireClient().createWorkspace(input);
-    },
-
-    async getTree(workspaceId: string): Promise<OnlineTree> {
-      return requireWorkspaceClient(workspaceId).getTree(workspaceId);
-    },
-
-    async getFiles(input: OnlineFilesGetInput): Promise<OnlineFilesResult> {
-      // 直通出口（不缓存文件内容——版本号由渲染层编辑缓冲自持，审查次要 5 顺修备案）
-      return requireWorkspaceClient(input.workspaceId).getFiles(input.workspaceId, input.paths);
-    },
-
-    async putFile(input: OnlineFilePutInput): Promise<OnlinePushOutcome> {
-      const { workspaceId, path, content, baseVersion } = input;
-      const outcome = await pushOutcome(() => requireWorkspaceClient(workspaceId).putFile(workspaceId, { path, content, baseVersion }));
-      // 推送成功使该工作区的树缓存失效（推送后 refreshTreeView 取到新 hash/新文件）；
-      // 冲突不动缓存——服务端现状以冲突对象带回。按工作区失效（计划 C 任务 1），不扰其他驻留项。
-      if (outcome.outcome === "pushed") {
-        const entry = sessions.get(workspaceId);
-        if (entry) { entry.treeCache = null; entry.treeGeneration += 1; }
-      }
-      return outcome;
-    },
-
-    async batchPush(input: OnlineFilesBatchInput): Promise<OnlineBatchResult> {
-      const { workspaceId, files } = input;
-      const result = await requireWorkspaceClient(workspaceId).batchPush(workspaceId, { files });
-      // 任一文件推送成功即该工作区树缓存失效（迁移推送后的树刷新必须见到新文件/新 hash）。
-      if (result.results.some((r) => r.status === "pushed")) {
-        const entry = sessions.get(workspaceId);
-        if (entry) { entry.treeCache = null; entry.treeGeneration += 1; }
-      }
-      return result;
-    },
-
-    async deleteFile(input: OnlineFileDeleteInput): Promise<OnlineDeleteOutcome> {
-      try {
-        await requireWorkspaceClient(input.workspaceId).deleteFile(input.workspaceId, { path: input.path, baseVersion: input.baseVersion });
-        const entry = sessions.get(input.workspaceId);
-        if (entry) { entry.treeCache = null; entry.treeGeneration += 1; }
-        return { outcome: "deleted" };
-      } catch (e) {
-        if (e instanceof OnlineConflictError) return { outcome: "conflict", conflict: e.conflict };
-        throw e;
-      }
-    },
-
-    /** 迁移映射桥（计划 C 任务 2）：本地名称目录 → 服务端实体（直通出口，行级三态由渲染层换算）。 */
-    async projectMapping(input: OnlineProjectMappingInput): Promise<OnlineMappingResult> {
-      return requireWorkspaceClient(input.workspaceId).onlineProjectMapping(input.workspaceId, input.entries);
-    },
-
-    /** 组织分组只读清单（计划 C 任务 2 迁移拉取：groupId → 组名反查数据源）。 */
-    async listGroups(workspaceId: string): Promise<OnlineGroup[]> {
-      return requireWorkspaceClient(workspaceId).listGroups(workspaceId);
+    async listGroups(id:string,scope?:Scope):Promise<OnlineGroup[]> {
+      return request(requireDevice(scope,id),client=>client.listGroups(id));
     },
   };
 }
-
-export type OnlineSession = ReturnType<typeof createOnlineSession>;
+export type OnlineSession=ReturnType<typeof createOnlineSession>;

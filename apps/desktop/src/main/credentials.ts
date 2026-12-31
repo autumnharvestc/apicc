@@ -1,6 +1,7 @@
 import { loadSyncState } from "@apitern/core/sync";
 import {
   prepareNetworkRun,
+  NetworkProfileError,
   createNetworkProfileHost,
   createSystemSecretStore,
   createFileOAuthProfileStore,
@@ -16,6 +17,7 @@ import {
   type SecretRef,
 } from "@apitern/core";
 import { readFile, stat } from "node:fs/promises";
+import { movesNetworkCredential, type NetworkCheckResult } from "../shared/network.js";
 import type { createSession } from "./session.js";
 import { createCredentialHost } from "./credentialHost.js";
 import { ProjectLocatorSchema, type ProjectLocator } from "../shared/locations.js";
@@ -254,16 +256,27 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
   }
 
   // Use the normal local run preparation on the draft. Never return key material or make a request.
-  async function networkProfilesCheck(input: { locator: ProjectLocator; revision: string; configuration: NetworkConfiguration; environmentId?:string }) {
+  async function networkProfilesCheck(input: { locator: ProjectLocator; revision: string; configuration: NetworkConfiguration; environmentId?:string }): Promise<NetworkCheckResult> {
     try {
       const {host,location}=await networkHost(input.locator,input.environmentId);
-      if(input.environmentId&&!location.project.environments.some(e=>e.id===input.environmentId))return false;
+      if(input.environmentId&&!location.project.environments.some(e=>e.id===input.environmentId))return {ok:false,issue:"environment"};
+      const current = await host.store.load(host.scope);
+      if (movesNetworkCredential(current.configuration,input.configuration)) return {ok:false,issue:"destination"};
       await prepareNetworkRun({ scope:host.scope,secretStore:getStore(),store:{
         load:async()=>({revision:input.revision,configuration:input.configuration}),
         save:async()=>{throw new Error("read-only");},
       }});
-      return true;
-    }catch{return false;}
+      return {ok:true};
+    } catch (error) {
+      if (error instanceof NetworkProfileError) {
+        if (error.field === "selection" || error.code === "NETWORK_PROFILE_NOT_FOUND") return {ok:false,issue:"selection"};
+        if (error.field === "passwordRef") return {ok:false,issue:"proxyPassword"};
+        const key = error.code.startsWith("NETWORK_SECRET_");
+        if (error.field === "targetTlsBindings") return {ok:false,issue:key ? "targetKey" : "targetCertificate"};
+        if (error.field === "proxyTLS") return {ok:false,issue:key ? "proxyKey" : "proxyCertificate"};
+      }
+      return {ok:false,issue:"configuration"};
+    }
   }
 
   async function networkProfilesGet(locatorValue: ProjectLocator) {
@@ -311,7 +324,9 @@ export function createDesktopCredentialHost(session: Session, options: DesktopCr
       privateRoot: options.networkPrivateRoot ?? defaultNetworkPrivateRoot(),
       secretStore: getStore(),
     });
-    const existing=(await host.store.load(host.scope)).configuration.profiles;
+    const current=await host.store.load(host.scope);
+    if (movesNetworkCredential(current.configuration,parsed.data)) throw new Error("NETWORK_DESTINATION_CHANGED");
+    const existing=current.configuration.profiles;
     const removed=new Set(existing.filter(p=>!parsed.data.profiles.some(q=>q.id===p.id)).map(p=>p.id));
     if(removed.size && (await syncReferences(context)).some(r=>removed.has(r.profileId)))throw new Error("Network profile in use by a sync source.");
     return { revision: await host.store.save(host.scope, parsed.data, input.revision) };

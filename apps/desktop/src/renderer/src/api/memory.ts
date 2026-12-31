@@ -1,3 +1,4 @@
+import {normalizeOnlineBaseUrl as serverOrigin} from "../../../shared/online/ownership.js";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -70,6 +71,7 @@ import type { ContainerSaveInput, ContainerSaveResult, ProjectGlobalSettings, Wo
 import type { DesktopCredentialErrorCode } from "../../../shared/credentials.js";
 import type { DesignExportInput, DesignPreviewInput, DesignPreviewResult } from "../../../shared/design.js";
 import type { CredentialMutationResult, CredentialPutInput, CredentialRefInput, CredentialStatusResult } from "../../../shared/credentials.js";
+import { movesNetworkCredential } from "../../../shared/network.js";
 import type { NetworkProfilesGetInput, NetworkProfilesResult, NetworkProfilesSaveInput, NetworkSecretImportInput, NetworkSecretImportResult } from "../../../shared/network.js";
 import type { OAuthAuthorizationBeginInput, OAuthAuthorizationSessionId, OAuthAuthorizationSessionView, OAuthProfileActionInput, OAuthProfileMutationResult, OAuthProfilesGetInput, OAuthProfilesResult, OAuthProfileSaveInput, OAuthProfileUnlinkInput } from "../../../shared/oauth.js";
 import { OnlineTreeSchema, type OnlineTree } from "../../../shared/online/contract.js";
@@ -251,6 +253,8 @@ export function createMemoryApi(options?: { root?: string; onlineRootFile?: (typ
   // 在线状态（M3-B 任务 1）：替身不发网络——登录态 + 内存工作区/文件版本模型，
   // 载荷形状钉在 shared/online 契约上，与主进程 online session 同构（错误文案逐字对齐）。
   let onlineUser: OnlineUser | null = null;
+  const serverUsers=new Map<string,OnlineUser>();
+  let selectedOrigin="";
   let onlineExpiresAt = "";
   let onlineWorkspaceSeq = 0;
   const onlineWorkspaces: OnlineWorkspaceSummary[] = [];
@@ -990,7 +994,10 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
 
     async networkProfilesCheck(input) {
       await ensureReady();
-      return credentialContextExists(input.locator) && NetworkConfigurationSchema.safeParse(input.configuration).success;
+      const current=networkProfiles.get(networkProfileKey(input.locator));
+      if (current && movesNetworkCredential(current.configuration,input.configuration)) return {ok:false as const,issue:"destination" as const};
+      return credentialContextExists(input.locator) && NetworkConfigurationSchema.safeParse(input.configuration).success
+        ? {ok:true as const} : {ok:false as const, issue:"configuration" as const};
     },
     async networkProfilesSave(input: NetworkProfilesSaveInput) {
       await ensureReady();
@@ -1000,6 +1007,7 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       if (!parsed.success) throw new Error("Network profile configuration is invalid.");
       const key = networkProfileKey(input.locator);
       const current = networkProfiles.get(key) ?? { revision: "memory:0", configuration: emptyNetworkConfiguration() };
+      if (movesNetworkCredential(current.configuration,parsed.data)) throw new Error("NETWORK_DESTINATION_CHANGED");
       if (current.revision !== input.revision) throw new Error("Network profile settings changed; reload before saving.");
       const next = {
         revision: `memory:${Number(current.revision.slice("memory:".length)) + 1}`,
@@ -1612,6 +1620,8 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     async onlineLogin(input: OnlineLoginInput): Promise<OnlineLoginOutput> {
       if ("method" in input) throw new Error("enterprise-login-requires-connected-server");
       onlineUser = { id: "u-online-1", username: input.username, displayName: "示例用户" };
+      selectedOrigin=serverOrigin(input.baseUrl);
+      serverUsers.set(selectedOrigin,onlineUser);
       onlineExpiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString(); // 登录态 30 天（§2 D4 同口径）
       seedOnlineWorkspace();
       return { expiresAt: onlineExpiresAt, user: onlineUser };
@@ -1620,10 +1630,24 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
       throw new Error("online-execution-requires-connected-server");
     },
     async onlineCollaboration() { throw new Error('online-collaboration-requires-connected-server'); },
+    async onlineConnection({baseUrl, action}) {
+      const address=serverOrigin(baseUrl);
+      if(action==="test") throw new Error("connection-test-requires-connected-server");
+      if(action==="remove") {
+        serverUsers.delete(address);
+        if(selectedOrigin===address){ onlineUser=null; onlineActiveId=null; }
+      }
+      const user=serverUsers.get(address);
+      return {secureStorage:false,hasSession:!!user,...(user ? {user, userId:user.id, username:user.username} : {})};
+    },
     async onlineIdentity() { throw new Error("identity-requires-connected-server"); },
     async onlineScheduling() { throw new Error('online-scheduling-requires-connected-server'); },
 
-    async onlineLogout(): Promise<void> {
+    async onlineLogout(owner): Promise<void> {
+      const target=owner?serverOrigin(owner.baseUrl):selectedOrigin;
+      if(owner && serverUsers.get(target)?.id!==owner.userId)return;
+      serverUsers.delete(target);
+      if(target!==selectedOrigin)return;
       onlineUser = null;
       onlineExpiresAt = "";
     },
@@ -1632,6 +1656,8 @@ function newNodeDTO<K extends Extract<NodeLocator["kind"], "group" | "project" |
     // 否则 signed-out。main 进程的存档/清档/验活重启语义由 tests/main/online/session.test.ts
     // 钉住（替身不建模跨重启持久化），这里只同构「resume 返回可辨别结果、不抛」的出口契约。
     async onlineResume(_input: OnlineResumeInput): Promise<OnlineResumeOutput> {
+      selectedOrigin=serverOrigin(_input.baseUrl);
+      onlineUser=serverUsers.get(selectedOrigin)??null;
       return onlineUser ? { outcome: "restored", user: onlineUser } : { outcome: "signed-out" };
     },
 
