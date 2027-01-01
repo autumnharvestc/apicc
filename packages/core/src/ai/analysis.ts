@@ -8,6 +8,7 @@ import { reportingUnits } from "../report/units.js";
 import type { SafeExecutionEvidence, EvidencePreview } from "../report/types.js";
 import { compareStressReports, isStressReportV2 } from "../stress/compare.js";
 import { stripCodeFence } from "./suggest.js";
+import { addStressObservations, safeStressPlan, stressField } from "./stressAnalysis.js";
 
 const references = z.array(z.string()).min(1);
 const observation = z.object({ evidenceIds: references }).strict();
@@ -31,6 +32,25 @@ export function parseAnalysisOutput(text: string, evidence: readonly AiEvidence[
 }
 
 function isDebug(report: AiReadableReport): report is DebugResult { return "sourceProjectRevision" in report && "outcomes" in report && "run" in report; }
+// Preserve the status check when it is present. A first failed body assertion
+// or a stale contract is not evidence of the expected HTTP status.
+function statusAssertion(value:SafeExecutionEvidence|undefined) {
+  if(value?.state!=="collected")return;
+  const integer=(field:EvidencePreview|undefined)=>{
+    if(!field || field.truncated || field.omitted || !/^(?:[1-5]\d\d|"[1-5]\d\d")$/.test(field.text))return;
+    return Number(field.text.replace(/"/g,""));
+  };
+  const assertions=value.assertions?.flatMap(item=>{
+    if(item.selector.truncated || item.selector.omitted || item.op.truncated || item.op.omitted || item.op.text!=="eq")return [];
+    try {
+      if(JSON.parse(item.selector.text)?.target!=="status")return [];
+    } catch {return [];}
+    const expected=integer(item.expected), actual=integer(item.actual);
+    return expected!==undefined && actual!==undefined && (value.response?.status===undefined || value.response.status===actual)
+      ? [{expected, actual}] : [];
+  });
+  return assertions?.length===1?assertions[0]:undefined;
+}
 /** Same native ownership gate for trusted source adapters and the shared AI projection. */
 export function assertAiReportOwnership(report: AiReadableReport, projectId: string): void {
   if (isDebug(report)) {
@@ -134,6 +154,8 @@ export function projectAiReport(input: Extract<AiContextInput, { purpose: "repor
         row.visitRecovered = true;
       }
       row.assertions = outcome.assertions.map(assertion => ({ pass: assertion.pass, code: assertion.code, kind: assertion.kind, message: assertion.message }));
+      const status=statusAssertion(outcome.evidence);
+      if(status) row.statusAssertion=status;
       // Preserve the first failed assignment even when the model budget excludes the trace.
       // No extractor values, paths, defaults, patterns, arbitrary diagnostics or private labels.
       const extractions = outcome.evidence?.state === "collected" ? outcome.evidence.extractions : undefined;
@@ -173,16 +195,18 @@ export function projectAiReport(input: Extract<AiContextInput, { purpose: "repor
         ["stress-lifecycle", "lifecycle"], ["stress-iterations", "iterations"], ["stress-case-rows", "caseRows"],
         ["stress-requests", "requests"], ["stress-http-exchanges", "httpExchanges"],
       ] as const;
-      for (const [kind, field] of fields) add(kind, field, report[field]);
+      for (const [kind, field] of fields) add(kind, field, stressField(report,field));
       add("stress-metrics", "metrics", { rps: report.rps, latency: report.latency, scriptLatency: report.scriptLatency, iterationLatency: report.iterationLatency });
-      add("stress-plan", "plan", report.plan);
+      add("stress-plan", "plan", safeStressPlan(report.plan));
     } else {
       add("stress-completeness", "completeness", null, "legacy");
       omitted.push({ item: "completeness", reason: "legacy-not-collected" });
       add("stress-legacy", "legacy", { totalRequests: report.totalRequests, ok: report.ok, failed: report.failed, rps: report.rps, latency: report.latency, incomplete: report.incomplete });
     }
     report.failureEvidence?.forEach((item, index) => executionEvidence(item, `failureEvidence[${index}]`));
+    let includeBaseline = false;
     if (input.comparison) {
+      assertAiReportOwnership(input.comparison.baseline, input.source.projectId);
       const calculated = compareStressReports(input.comparison.baseline, report);
       if (!input.comparison.judgment.directlyComparable || !calculated.directlyComparable) throw new Error("comparison-unavailable");
       comparisonSource = { baseline: reportSource(input.comparison.baselineReportId, input.comparison.baseline), candidate: source };
@@ -190,7 +214,9 @@ export function projectAiReport(input: Extract<AiContextInput, { purpose: "repor
         baseline: { ...comparisonSource.baseline, location: "iterations" },
         candidate: { ...comparisonSource.candidate, location: "iterations" },
       });
+      includeBaseline = !input.evidenceSelection || input.evidenceSelection.includes(evidence.at(-1)!.id);
     }
+    addStressObservations(input, report, includeBaseline ? input.comparison?.baseline : undefined, add, omitted);
   }
   for (const selection of selected) if (!available.has(selection)) throw new Error("body-selection-unavailable");
   return { evidence, included, omitted, source, comparisonSource, availableBodies: [...available] };

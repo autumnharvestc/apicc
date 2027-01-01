@@ -1,5 +1,8 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { describe, expect, it } from "vitest";
+// Load the public barrel during collection. Its cold transform should not use
+// the first dataset's execution budget, or vary with the selected test order.
+import { exportOpenapi as publicExporter } from "../../src/index.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import type { ProjectSnapshot } from "../../src/assets/snapshot.js";
 import type { ParameterBinding } from "../../src/contract/model.js";
@@ -101,10 +104,8 @@ function makeOpenapiProject(): ContractProject {
 }
 
 async function getExporter(): Promise<OpenapiExporter> {
-  const core = await import("../../src/index.js") as unknown as { exportOpenapi?: OpenapiExporter };
-  expect(core.exportOpenapi).toBeTypeOf("function");
-  if (typeof core.exportOpenapi !== "function") throw new Error("exportOpenapi is unavailable");
-  return core.exportOpenapi;
+  expect(publicExporter).toBeTypeOf("function");
+  return publicExporter;
 }
 
 describe("exportOpenapi", () => {

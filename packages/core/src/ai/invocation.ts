@@ -42,8 +42,9 @@ async function delay(ms: number, signal: AbortSignal): Promise<void> {
   finally { clearTimeout(timer); }
 }
 
-export interface AiAuxiliaryInput { connection: import("./config.js").AiConnection; protection: AiApplicationProtection; signal: AbortSignal; timeoutMs: number }
-export interface AiAuxiliarySession { signal: AbortSignal; request(): Promise<string> }
+export interface AiAuxiliaryInput { connection: import("./config.js").AiConnection; protection: AiApplicationProtection; signal: AbortSignal; timeoutMs: number; maxPages?: number }
+export interface AiCatalogCursor { key: "after" | "cursor"; value: string }
+export interface AiAuxiliarySession { signal: AbortSignal; request(cursor?: AiCatalogCursor): Promise<string> }
 export interface AiAuxiliaryHost extends AiInvocationHost { runAuxiliary<T>(input: AiAuxiliaryInput, work: (session: AiAuxiliarySession) => Promise<T>): Promise<T> }
 export function createAiInvocationHost(deps: AiInvocationDependencies): AiAuxiliaryHost {
   let bufferedBytes = 0;
@@ -95,14 +96,25 @@ export function createAiInvocationHost(deps: AiInvocationDependencies): AiAuxili
     const cancel = () => abort.abort(new AiInvocationError("cancelled"));
     input.signal.addEventListener("abort", cancel, { once: true }); if (input.signal.aborted) cancel();
     const timer = setTimeout(() => abort.abort(new AiInvocationError("deadline")), Math.min(input.timeoutMs, protection.modelDiscoveryTimeoutMs));
-    let lease: Awaited<ReturnType<typeof admit>> | undefined; let sent = false;
+    let lease: Awaited<ReturnType<typeof admit>> | undefined;
+    const maxPages = Number.isInteger(input.maxPages) ? Math.min(10, Math.max(1, input.maxPages!)) : 1;
+    let sent = 0, remaining = protection.maxStreamBytes;
     try {
       lease = await admit(protection, abort.signal);
-      return await abortable(work({ signal: abort.signal, async request() {
-        throwIfAiAborted(abort.signal); if (sent) throw new AiInvocationError("request-budget"); sent = true;
+      return await abortable(work({ signal: abort.signal, async request(cursor) {
+        throwIfAiAborted(abort.signal);
+        if (sent >= maxPages || (!!sent !== !!cursor) || remaining <= 0) throw new AiInvocationError("request-budget");
+        sent++;
+        // No continuation URL from a remote response can change the target or path.
+        const url = new URL(connection.baseUrl);
+        url.pathname = url.pathname.replace(/\/+$/, "").replace(/(?:\/models)?$/, "/models");
+        if (cursor) {
+          if (!["after", "cursor"].includes(cursor.key) || !cursor.value || cursor.value.length > 512) throw new AiInvocationError("discovery-cursor");
+          url.searchParams.set(cursor.key, cursor.value);
+        }
         const auth = await authenticate(connection, abort.signal);
-        const response = await abortable((deps.fetch ?? globalThis.fetch)(`${connection.baseUrl}/models`, { method: "GET", headers: { ...connection.headers, ...auth.headers }, redirect: "error", signal: abort.signal }), abort.signal, late => { void late.body?.cancel().catch(() => {}); });
-        const text = await readAiBody(response, { maxStreamBytes: Math.min(protection.maxStreamBytes, protection.maxEventBytes), maxEventBytes: protection.maxEventBytes }, lease!.account, abort.signal, response.ok);
+        const response = await abortable((deps.fetch ?? globalThis.fetch)(url.href, { method: "GET", headers: { ...connection.headers, ...auth.headers }, redirect: "error", signal: abort.signal }), abort.signal, late => { void late.body?.cancel().catch(() => {}); });
+        const text = await readAiBody(response, { maxStreamBytes: Math.min(remaining, protection.maxEventBytes), maxEventBytes: protection.maxEventBytes, onBytes(bytes) { remaining -= bytes; } }, lease!.account, abort.signal, response.ok);
         if (!response.ok) throw new AiInvocationError("http", response.status);
         return text;
       } }), abort.signal);
@@ -180,14 +192,15 @@ export function createAiInvocationHost(deps: AiInvocationDependencies): AiAuxili
         ...(protocol === "anthropic-messages" ? { "anthropic-version": "2023-06-01" } : {}) };
       const body = protocol === "openai-chat-completions" ? chatCompletionsBody(resolved, attempt) : protocol === "openai-responses" ? responsesBody(resolved, attempt) : messagesBody(resolved, attempt);
       const path = protocol === "openai-chat-completions" ? "chat/completions" : protocol === "openai-responses" ? "responses" : "messages";
-      validateAiInputBudget(resolved, { messages: attempt.messages, outputSchema: attempt.outputSchema, instruction: attempt.messages.filter(m => m.role === "system").map(m => m.content).join("\n") }, deps.localCounter);
+      const wireBody = JSON.stringify(body);
+      validateAiInputBudget(resolved, { messages: attempt.messages, outputSchema: attempt.outputSchema, instruction: attempt.messages.filter(m => m.role === "system").map(m => m.content).join("\n") }, deps.localCounter, wireBody);
       if (requests >= resolved.budgets.maxRequests) throw new AiInvocationError("request-budget");
       if (reservedTokens + resolved.budgets.maxOutputTokens > resolved.budgets.totalOutputTokens) throw new AiInvocationError("token-budget");
       requests++; reservedTokens += resolved.budgets.maxOutputTokens;
       emit("request");
       throwIfAiAborted(signal);
       let response: Response;
-      try { response = await abortable((deps.fetch ?? globalThis.fetch)(`${resolved.connection.baseUrl}/${path}`, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal }), signal, late => { void late.body?.cancel().catch(() => {}); }); }
+      try { response = await abortable((deps.fetch ?? globalThis.fetch)(`${resolved.connection.baseUrl}/${path}`, { method: "POST", headers, body: wireBody, redirect: "error", signal }), signal, late => { void late.body?.cancel().catch(() => {}); }); }
       catch (error) { throwIfAiAborted(signal); throw new AiInvocationError("network", undefined, undefined, classifyNetworkError(error)); }
       const rawId = response.headers.get("x-request-id") ?? response.headers.get("request-id");
       const requestId = rawId && /^[A-Za-z0-9_.:-]{1,128}$/.test(rawId) ? rawId : undefined;
@@ -230,6 +243,9 @@ export function createAiInvocationHost(deps: AiInvocationDependencies): AiAuxili
     function settle(usage: { inputTokens?: number; outputTokens?: number } | undefined): void {
       for (const value of [usage?.inputTokens, usage?.outputTokens]) {
         if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new AiInvocationError("usage-invalid");
+      }
+      if (usage?.inputTokens !== undefined && resolved.budgets.maxInputTokens !== undefined && usage.inputTokens > resolved.budgets.maxInputTokens) {
+        throw new AiInvocationError("ai-input-usage-exceeded");
       }
       if (usage?.outputTokens !== undefined) {
         if (usage.outputTokens > resolved.budgets.maxOutputTokens) throw new AiInvocationError("usage-exceeded");

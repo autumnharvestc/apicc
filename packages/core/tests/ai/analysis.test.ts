@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseAnalysisOutput } from "../../src/ai/analysis.js";
+import { safeAiValue } from "../../src/ai/contractView.js";
 import { prepareAiContext, type AiEvidence, type AiContextInput } from "../../src/ai/context.js";
 import { createProjectSnapshot } from "../../src/assets/snapshot.js";
 import type { RunResult } from "../../src/report/types.js";
@@ -136,6 +137,22 @@ function reportInput(): Extract<AiContextInput, { purpose: "report-analysis" }> 
 }
 
 describe("safe functional report projection", () => {
+  it("compares one complete HTTP status equality check only, without projecting unrelated expected values",()=>{
+    const input=reportInput(), record=(input.report as RunResult).cases[0]!;
+    const text=(text:string)=>({text,truncated:false});
+    const status={pass:false,id:text("check"),selector:text('{"target":"status","match":"first"}'),op:text("eq"),
+      actual:text("503"),expected:text('"200"'),message:text("private message"),code:text("FAIL")};
+    const body={...status,selector:text('{"target":"body"}'),expected:text("private expected value")};
+    const row=()=>prepareAiContext(input).evidence.find(f=>f.kind==="case-outcome")!.value;
+    record.evidence!.assertions=[body,status];
+    expect(row()).toMatchObject({statusAssertion:{expected:200,actual:503}});
+    expect(JSON.stringify(row())).not.toContain("private");
+    for(const evidence of [[body],[status,status],[{...status,actual:text("409")}],[{...status,op:text("neq")}],
+      [{...status,expected:{...text("200"),truncated:true}}]]) {
+      record.evidence!.assertions=evidence;
+      expect(row()).not.toHaveProperty("statusAssertion");
+    }
+  });
   it("default_projection_omits_bodies_and_does_not_expose_nested_raw_evidence", () => {
     const preview = prepareAiContext(reportInput());
     expect(JSON.stringify(preview)).not.toMatch(/request-body-private|response-secret|report-secret|header-secret/);
@@ -218,7 +235,10 @@ describe("stress report facts and approved comparability", () => {
     input.report = report;
     const before = JSON.stringify(report);
     const preview = prepareAiContext(input);
-    expect(preview.evidence.find(item => item.kind === "stress-plan")?.value).toMatchObject({ lifecycle: { setup: { inputs: { password: "[REDACTED]", qty: 7 } } } });
+    expect(safeAiValue(report.plan)).toMatchObject({ lifecycle: { setup: { inputs: { password: "[REDACTED]", qty: 7 } } } });
+    // The report projection is now stricter than the reusable secret masker.
+    expect(preview.evidence.find(item => item.kind === "stress-plan")?.value).toMatchObject({ lifecycle: { setup: { configured: true } } });
+    expect(JSON.stringify(preview)).not.toMatch(/password|qty/);
     expect(JSON.stringify(preview)).not.toMatch(/123456|object-private/);
     expect(JSON.stringify(report)).toBe(before);
   });

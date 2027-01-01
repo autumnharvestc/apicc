@@ -1,3 +1,4 @@
+import { isCredentialFieldName } from "../import/schemaMapping.js";
 import { stableJson } from "../assert/schemaValue.js";
 import type { ProjectSnapshot } from "../assets/snapshot.js";
 import type { ProjectAssetContextReadView } from "../assets/context.js";
@@ -36,6 +37,7 @@ interface AiContextBase {
   excludeFields?: readonly string[];
   maxContextBytes?: number;
   currentDraft?: { locator: AiApiLocator; contract: ApiContract; documentation?: string; editRevision: number;
+    assertionCase?: Pick<import("../contract/model.js").ApiTestCase, "id"|"scope"|"name"|"parameters"|"assertions">;
     requestCase?: { caseId: string; scope: string; override: boolean } };
 }
 
@@ -125,7 +127,14 @@ function currentAsset(input: AiContextInput, target: AiApiLocator): DeepReadonly
   let container: DeepReadonly<{ folders: import("../contract/workspace.js").ContractFolder[]; apis: ApiAsset[] }> | undefined = collection;
   for (const id of target.folderIds) container = container?.folders.find(item => item.id === id);
   const asset = container?.apis.find(item => item.contract.id === target.apiId);
-  if (!asset || ((target.caseId !== undefined || target.scope !== undefined) && !asset.cases.some(item => item.id === target.caseId && item.scope === target.scope))) throw new Error("target-not-found");
+  const draft = input.currentDraft?.assertionCase;
+  const requestCase = input.currentDraft?.requestCase;
+  if (draft && (input.purpose!=="assertion-suggestion" || input.basis.kind!=="contract" ||
+      requestCase && (requestCase.caseId!==draft.id || requestCase.scope!==draft.scope) ||
+      draft.id!==target.caseId || draft.scope!==target.scope)) throw new Error("draft-invalid");
+  // Contract suggestions can target a new local draft. An observation, however,
+  // must still have a persisted target AND the exact recorded locator.
+  if (!asset || (!draft && (target.caseId !== undefined || target.scope !== undefined) && !asset.cases.some(item => item.id === target.caseId && item.scope === target.scope))) throw new Error("target-not-found");
   return asset;
 }
 
@@ -147,22 +156,46 @@ function excludeExamples(value: unknown) {
 }
 
 /** Operates only on fresh, projected data. Contract evidence shares the same safe view. */
+// A recorded, typed header may identify the field, never its secret value.
+// Drop credentials from editable inputs completely, including inherited IDs.
+function publicFields(value: unknown, recordedHeaders = false) {
+  if (recordedHeaders && Array.isArray(value) && value.every(Array.isArray)) {
+    return value.filter(([name]) => typeof name === "string" && !/^(?:set-cookie|cookie|authorization|proxy-authorization)$/i.test(name))
+      .map(([name, text]) => [name, isCredentialFieldName(name) ? "[REDACTED]" : text]);
+  }
+  if (Array.isArray(value)) return value.filter(field => {
+    const name = Array.isArray(field) ? field[0] : field?.name;
+    return typeof name === "string" && !isCredentialFieldName(name);
+  });
+  if (value && typeof value === "object") return Object.fromEntries(
+    Object.entries(value).filter(([name]) => !isCredentialFieldName(name)));
+  return value;
+}
+
+function publicUrl(value: string) {
+  const start = value.indexOf("?");
+  if (start < 0) return value;
+  const query = value.slice(start + 1).split("#")[0]!.split("&").filter(pair => {
+    try { return !isCredentialFieldName(decodeURIComponent(pair.split("=")[0]!.replace(/\+/g," "))); }
+    catch { return false; }
+  }).join("&");
+  return value.slice(0, start) + (query ? "?" + query : "");
+}
+
 function filterRequest(request: Record<string, unknown>, excluded: Set<string>) {
   if (excluded.has("path")) {
     delete request.baseUrl; delete request.path; delete request.pathParams; delete request.url;
   }
-  if (excluded.has("query")) {
-    delete request.query;
-    for (const key of ["path", "baseUrl", "url"]) {
-      const text = request[key];
-      if (typeof text === "string") request[key] = text.split("?")[0];
-    }
+  if (excluded.has("query")) delete request.query;
+  for (const key of ["path", "baseUrl", "url"]) {
+    const text = request[key];
+    if (typeof text === "string") request[key] = excluded.has("query") ? text.split("?")[0] : publicUrl(text);
   }
   if (excluded.has("headers")) delete request.headers;
-  if (excluded.has("cookies")) {
-    delete request.cookies;
-    if (Array.isArray(request.headers)) request.headers = request.headers.filter(header =>
-      !/^(?:set-)?cookie$/i.test(String(Array.isArray(header) ? header[0] : header?.name)));
+  delete request.auth;
+  delete request.cookies;
+  for (const key of ["headers", "query", "pathParams"]) {
+    if (key in request) request[key] = publicFields(request[key], key === "headers");
   }
 }
 
@@ -205,14 +238,37 @@ function projectAiContext(input: AiContextInput) {
       const identity = draft.requestCase;
       const override = identity && selected.cases.find(item => item.id === identity.caseId && item.scope === identity.scope)?.requestOverride;
       const saved = override ? { ...selected.contract, request: override } : selected.contract;
-      const unsaved = !!identity?.override !== !!override || asset.documentation !== selected.documentation
+      const prior = selected.cases.find(item => item.id===draft.assertionCase?.id && item.scope===draft.assertionCase.scope);
+      const caseEdited = draft.assertionCase && (!prior || stableJson(draft.assertionCase) !== stableJson({
+        id:prior.id, scope:prior.scope, name:prior.name, parameters:prior.parameters, assertions:prior.assertions,
+      }));
+      const unsaved = !!caseEdited || !!identity?.override !== !!override || asset.documentation !== selected.documentation
         || stableJson(parsed.data) !== stableJson(ApiContractSchema.parse(saved));
       source = { ...source, editor: identity?.override ? "case" : "api", unsaved };
     }
     source.target = structuredClone(input.target);
     resource.api = redactAiText(asset.contract.metadata.name);
     const contract = contractAiView(asset, context, { includeBodies: false });
+    const visibleIds = (request: Record<string, unknown>) => ["pathParams", "query", "headers", "cookies"]
+      .flatMap(key => Array.isArray(request[key]) ? request[key].map(p => String(p.id)) : []);
+    const privateIds = new Set(visibleIds(contract.request));
     filterRequest(contract.request, excluded);
+    for (const id of visibleIds(contract.request)) privateIds.delete(id);
+    // A draft may have removed or renamed the credential that used to own an
+    // opaque parameter ID. Do not revive its old value from a case override.
+    if (input.currentDraft) {
+      const saved = contractAiView(selected, input.context, { includeBodies:false }).request;
+      const active = new Set(visibleIds(contract.request)), original = visibleIds(saved);
+      filterRequest(saved, excluded);
+      const safe = new Set(visibleIds(saved));
+      for (const id of original) if (!active.has(id) || !safe.has(id)) privateIds.add(id);
+    }
+    for (const response of contract.responses) {
+      const row = response as Record<string, unknown>;
+      const definition = (row.definition ?? row) as Record<string, unknown>;
+      if (excluded.has("headers")) delete definition.headers;
+      else if ("headers" in definition) definition.headers = publicFields(definition.headers);
+    }
     if (excluded.has("examples")) excludeExamples(contract);
     if (excluded.has("documentation")) delete contract.description;
     assertionContext = projectAssertionContext(contract, input.purpose === "assertion-suggestion" ? input.basis.kind : "contract");
@@ -253,10 +309,20 @@ function projectAiContext(input: AiContextInput) {
     if (!input.bodySelection.includes("contract:request-body")) omitted.push({ item: "contract:request-body", reason: "default-omitted" });
     included.push("contract", "related-models-and-components");
     if (!excluded.has("cases")) included.push("existing-case-names");
-    const current = asset.cases.find(item => item.id === input.target.caseId && item.scope === input.target.scope);
+    const current = input.currentDraft?.assertionCase ?? asset.cases.find(item => item.id === input.target.caseId && item.scope === input.target.scope);
     view = { contract, ...(excluded.has("documentation") ? {} : { documentation: safeAiValue(asset.documentation) }),
       ...(excluded.has("cases") ? {} : { existingCases: safeAiValue(asset.cases.map(({ name, scope }) => ({ name, scope }))) }),
-      ...(current && !excluded.has("cases") ? { currentCase: safeAiValue({ name: current.name, scope: current.scope, parameters: current.parameters, assertions: current.assertions.map(assertionAiView) }) } : {}), bodies };
+      ...(current && !excluded.has("cases") ? { currentCase: safeAiValue({
+        name: current.name, scope: current.scope,
+        parameters: Object.fromEntries(Object.entries(current.parameters).filter(([id]) =>
+          !privateIds.has(id) && !isCredentialFieldName(id))),
+        assertions: current.assertions.filter(assertion =>
+          (assertion.target !== "cookie" || !excluded.has("cookies")) &&
+          (assertion.target !== "header" || (!excluded.has("headers") && !!assertion.headerName &&
+            !(excluded.has("cookies") && /^(?:set-)?cookie$/i.test(assertion.headerName)))))
+          .map(assertion => assertion.target === "cookie" && assertion.expected !== undefined
+            ? assertionAiView({...assertion,expected:"[REDACTED]"}) : assertionAiView(assertion)),
+      }) } : {}), bodies };
   }
   if (input.purpose === "report-analysis") {
     const projected = projectAiReport(input);
@@ -278,8 +344,9 @@ function projectAiContext(input: AiContextInput) {
   for (const item of evidence) {
     if (item.kind === "request" && item.value && typeof item.value === "object")
       filterRequest(item.value as Record<string, unknown>, excluded);
-    if (item.kind === "response-headers" && (excluded.has("headers") || excluded.has("cookies"))) {
-      item.value = []; item.state = "omitted";
+    if (item.kind === "response-headers") {
+      if (excluded.has("headers")) { item.value = []; item.state = "omitted"; }
+      else item.value = publicFields(item.value, true);
     }
   }
   return { evidence, included, omitted, source, view, assertionContext, limit, evidenceSelection, bodyChoices, resource };

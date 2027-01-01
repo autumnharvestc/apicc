@@ -24,6 +24,10 @@ function fixture() {
 it.each([
   { name: "sensitive header", selector: { target: "header" as const, headerName: "x-api-key" }, expected: "OPAQUE_A1", want: "[REDACTED]" },
   { name: "sensitive cookie", selector: { target: "cookie" as const, cookieName: "session_id" }, expected: "OPAQUE_A2", want: "[REDACTED]" },
+  { name: "XML password", selector: { target: "bodyXml" as const, path: "/account/password" }, expected: "OPAQUE_XML_1", want: "[REDACTED]" },
+  { name: "XML attribute", selector: { target: "bodyXml" as const, path: "/account/@token" }, expected: "OPAQUE_XML_2", want: "[REDACTED]" },
+  { name: "XML child", selector: { target: "bodyXml" as const, path: "/account/secret[1]/text()" }, expected: "OPAQUE_XML_3", want: "[REDACTED]" },
+  { name: "ordinary XML status", selector: { target: "bodyXml" as const, path: "/account/state" }, expected: "paid", want: "paid" },
   { name: "normalized saved JSONPath", selector: { target: "bodyJson" as const, path: '$.users[0]["pass\\u0077ord"]' }, expected: "OPAQUE_A3", want: "[REDACTED]" },
   { name: "ordinary assertion", selector: { target: "bodyJson" as const, path: "$.state" }, expected: "ready", want: "ready" },
 ])("final C1 projects $name consistently across builtin AI and MCP", ({ selector, expected, want }) => {

@@ -41,6 +41,9 @@ it("native debug projection masks typed exchange headers while retaining observe
   expect(output.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "response-status", value: 503 })]));
   const request = output.evidence.find(item => item.location === "exchanges[0].request")?.value;
   expect(request).toMatchObject({ headers: [["x-api-key", "[REDACTED]"]] });
+  const withoutHeaders = prepareAiContext({...f.input,excludeFields:["headers"]});
+  expect(withoutHeaders.evidence.find(item => item.location === "exchanges[0].request")?.value).not.toHaveProperty("headers");
+  expect(JSON.stringify(withoutHeaders.messages)).not.toContain("OPAQUE_REQUEST_HEADER");
   const json = JSON.stringify(output); expect(json).not.toContain("OPAQUE_REQUEST_HEADER"); expect(json).not.toContain("OPAQUE_RESPONSE_COOKIE"); expect(json).not.toContain("PRIVATE_URL"); expect(json).toContain("visible=yes");
 });
 it("native debug projection records body omissions without exposing unselected text", () => {

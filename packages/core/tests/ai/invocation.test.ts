@@ -223,6 +223,32 @@ describe("persistent operation budgets and immutable input", () => {
     const host = createAiInvocationHost({ credentials, fetch: async () => Response.json(value) });
     await expect(host.run(input(), s => s.invoke(attempt))).rejects.toMatchObject({ code: "usage-invalid" });
   });
+  it.each(["openai-chat-completions","openai-responses","anthropic-messages"] as const)("blocks a tiny explicit input budget on %s before any request, including repairs", async protocol => {
+    let sent = 0;
+    const host = createAiInvocationHost({ credentials, fetch: async () => { sent++; return Response.json(payload(protocol)); } });
+    const config = { ...input(), resolved: resolved(protocol) };
+    config.resolved.budgets.maxInputTokens = 1;
+    await expect(host.run(config, s => s.invoke(attempt))).rejects.toMatchObject({ code: "ai-input-reserve" });
+    expect(sent).toBe(0);
+    config.resolved.budgets.maxInputTokens = 4096;
+    await expect(host.run(config, async s => {
+      await s.invoke(attempt);
+      return s.invoke({ ...attempt, kind: "repair", messages: [...attempt.messages, {role:"user",content:"改".repeat(1400)}] });
+    })).rejects.toMatchObject({ code: "ai-input-reserve" });
+    expect(sent).toBe(1);
+  });
+  it("stops after reported input usage exceeds an explicit budget without retrying", async () => {
+    let sent = 0;
+    const host = createAiInvocationHost({ credentials, fetch: async () => {
+      const value = payload("openai-chat-completions");
+      value.usage.prompt_tokens = 4097; sent++;
+      return Response.json(value);
+    } });
+    const config = input();
+    config.resolved.budgets.maxInputTokens = 4096;
+    await expect(host.run(config, s => s.invoke(attempt))).rejects.toMatchObject({ code: "ai-input-usage-exceeded" });
+    expect(sent).toBe(1);
+  });
   it("uses an injected model-specific local counter before sending", async () => {
     let sent = 0;
     const host = createAiInvocationHost({ credentials, localCounter: () => 60000, fetch: async () => { sent++; return Response.json(payload("openai-chat-completions")); } });

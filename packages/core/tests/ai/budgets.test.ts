@@ -56,6 +56,23 @@ describe("resource and complete input budgets", () => {
     expect(validateAiInputBudget(independent, { messages: [] }, () => 1809)?.tokenStatus).toBe("exact");
     expect(() => validateAiInputBudget(independent, { messages: [] }, () => 1901)).toThrowError(expect.objectContaining({ field: "maxInputTokens" }));
   });
+  it("reserves headroom on an explicit cap only and still reports unconfirmed token usage", () => {
+    const request = { messages: [{ role: "user" as const, content: "中文" }], outputSchema: { description: "安全" } };
+    const bytes = new TextEncoder().encode(JSON.stringify(request)).length;
+    const minimum = Math.ceil(bytes * 10 / 9);
+    const withCap = (maxInputTokens: number) => resolveAiInvocation({ document: fixture(), purpose: "case-suggestion", overrides: { maxInputTokens } });
+    const below = withCap(minimum - 1);
+    expect(() => validateAiInputBudget(below, request)).toThrowError(expect.objectContaining({ code: "ai-input-reserve", field: "maxInputTokens" }));
+    expect(validateAiInputBudget(withCap(minimum), request)).toEqual({ inputBytes: bytes, tokenStatus: "unconfirmed", windowStatus: "unconfirmed" });
+    expect(validateAiInputBudget(below, request, () => 2)).toMatchObject({ tokenStatus: "exact", inputTokens: 2 });
+    expect(() => validateAiInputBudget(withCap(minimum), request, undefined, "x".repeat(minimum + 1))).toThrowError(expect.objectContaining({ code: "ai-input-reserve" }));
+    const document = fixture();
+    document.application.purposeDefaults["case-suggestion"].maxInputTokens = 1;
+    expect(() => validateAiInputBudget(resolveAiInvocation({document,purpose:"case-suggestion"}), request)).toThrowError(expect.objectContaining({ code:"ai-input-reserve" }));
+    delete document.application.purposeDefaults["case-suggestion"].maxInputTokens;
+    document.models[0].capabilities.contextWindowTokens = 8193;
+    expect(validateAiInputBudget(resolveAiInvocation({document,purpose:"case-suggestion"}), request).tokenStatus).toBe("unconfirmed");
+  });
   it("reports unconfirmed tokens without a counter rather than inventing bytes-to-token precision", () => {
     const invocation = resolveAiInvocation({ document: fixture(), purpose: "case-suggestion" });
     expect(validateAiInputBudget(invocation, { messages: [{ role: "user", content: "中文" }] })).toMatchObject({ tokenStatus: "unconfirmed" });

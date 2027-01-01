@@ -93,7 +93,64 @@ function contractInput(): Extract<AiContextInput, { purpose: "case-suggestion" }
   };
 }
 
+it("omits cookies, authentication and hidden case values without removing ordinary headers", () => {
+  const input = contractInput();
+  const project = createContractExecutionProject("https://api.example.com");
+  const asset = project.collections[0]!.folders[0]!.folders[0]!.apis[0]!;
+  const req = asset.contract.request;
+  req.path += "?session%49d=private-token-value&keep=allowed";
+  asset.cases.find(row => row.id===input.target.caseId)!.assertions.push(
+    {target:"cookie", cookieName:"theme", id:"sample-cookie", op:"equals", expected:"forbidden-cookie-value"},
+    {target:"header", headerName:"X-Test", id:"sample-header", op:"equals", expected:"public-value"});
+  const field = (name: string, n: number) => ({ kind: "inline" as const, id: "10000000-0000-4000-8000-00000000006"+n,
+    name, value: "canary-"+n, enabled: true, required: false, description: "", schema: { kind:"scalar" as const, type:"string" as const } });
+  req.headers = [field("Authorization",1), field("X-Visible",2), field("COokie",3)];
+  req.cookies = [field("flavor",4)];
+  asset.cases.find(row => row.id===input.target.caseId)!.parameters[req.cookies[0]!.id] = "not-a-public-override";
+  const snapshot = createProjectSnapshot(project);
+  const prepared = prepareAiContext({ ...input, snapshot, context:snapshot.context,
+    source: { ...input.source, definitionRevision:snapshot.definitionRevision } });
+  const user = prepared.messages.find(m=>m.role==="user")!.content;
+  expect(user).toContain("canary-2");
+  expect(user).toContain("keep=allowed");
+  expect(user).toContain("public-value");
+  const selectors = JSON.parse(user).view.currentCase.assertions;
+  expect(selectors).toContainEqual(expect.objectContaining({target:"cookie",cookieName:"theme",expected:"[REDACTED]"}));
+  const noCookies = prepareAiContext({ ...input,snapshot,context:snapshot.context,excludeFields:["cookies"],
+    source: {...input.source,definitionRevision:snapshot.definitionRevision} });
+  expect(noCookies.messages.find(m=>m.role==="user")!.content).not.toContain("sample-cookie");
+  expect(user).not.toMatch(/canary-[134]|not-a-public-override|flavor|"cookies":|"auth":|private-token-value|forbidden-cookie-value/);
+  const hidden = prepareAiContext({ ...input, snapshot, context:snapshot.context, excludeFields:["headers"],
+    source: { ...input.source, definitionRevision:snapshot.definitionRevision } });
+  expect(hidden.messages.find(m=>m.role==="user")!.content).not.toMatch(/public-value|canary-2/);
+  const contract=ApiContractSchema.parse(asset.contract);
+  contract.request.cookies=[];
+  const draft=prepareAiContext({...input,snapshot,context:snapshot.context,
+    source:{...input.source,definitionRevision:snapshot.definitionRevision},
+    currentDraft:{contract,locator:input.target,editRevision:input.source.editRevision}});
+  expect(draft.messages.find(m=>m.role==="user")!.content).not.toContain("not-a-public-override");
+});
+
 describe("AI snapshot and source identity", () => {
+  it("admits a new exact contract draft, never as another case or an observation",()=>{
+    const input=contractInput();
+    const target={...input.target,caseId:"new-draft",scope:"base"};
+    const contract=ApiContractSchema.parse(input.context.getContract(target.apiId));
+    const request={...input,purpose:"assertion-suggestion" as const,basis:{kind:"contract" as const},target,
+      currentDraft:{contract,locator:target,editRevision:input.source.editRevision,
+        assertionCase:{id:target.caseId,scope:target.scope,name:"new-unsaved",parameters:{},assertions:[]}}};
+    const preview=prepareAiContext(request);
+    expect(preview.source).toMatchObject({unsaved:true,target});
+    expect(preview.messages.find(m=>m.role==="user")!.content).toContain("new-unsaved");
+    expect(()=>prepareAiContext({...request,currentDraft:undefined})).toThrow("target-not-found");
+    expect(()=>prepareAiContext({...request,target:{...target,scope:"other"}})).toThrow("draft-invalid");
+    expect(()=>prepareAiContext({...request,currentDraft:{...request.currentDraft,
+      requestCase:{caseId:"other",scope:target.scope,override:true}}})).toThrow("draft-invalid");
+    expect(()=>prepareAiContext({...request,basis:{kind:"observation",reportId:"run",
+      report:{} as import("../../src/report/types.js").RunResult,caseIndex:0}})).toThrow("draft-invalid");
+    expect(()=>prepareAiContext({...request,currentDraft:{...request.currentDraft,editRevision:17}})).toThrow("draft-invalid");
+    expect(input.snapshot.project.collections[0]!.folders[0]!.folders[0]!.apis[0]!.cases.some(c=>c.id==="new-draft")).toBe(false);
+  });
   it("rejects_context_from_another_snapshot_even_with_identical_definition", () => {
     const input = contractInput();
     input.context = createProjectSnapshot(createContractExecutionProject("https://api.example.com")).context;

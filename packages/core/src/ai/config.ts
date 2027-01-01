@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { AiBudgetOverridesSchema, type AiBudgetOverrides, type AiEffectiveBudgets } from "./usageBudget.js";
+export * from "./usageBudget.js";
+import { AiRoutingSchema, effectiveModel, routeRefs, wirePurpose, usageOf, type AiTask, type AiModelSource } from "./routing.js";
+export * from "./routing.js";
 
 export const AiProtocolSchema = z.enum(["openai-chat-completions", "openai-responses", "anthropic-messages"]);
 export type AiProtocol = z.infer<typeof AiProtocolSchema>;
@@ -8,18 +12,6 @@ const id = z.string().trim().min(1).max(256);
 const integer = (min: number, max: number) => z.number().int().min(min).max(max);
 const KiB = 1024, MiB = KiB * KiB;
 
-/** Usage fields only; identity, protocol, capabilities and shared protection are separate. */
-export const AiBudgetOverridesSchema = z.object({
-  deadlineMs: integer(10000, 7200000).optional(), requestTimeoutMs: integer(10000, 3600000).optional(),
-  maxRequests: integer(1, 10).optional(), transportRetries: integer(0, 9).optional(), repairAttempts: integer(0, 3).optional(),
-  maxInputBytes: integer(4 * KiB, 4 * MiB).optional(), maxInstructionBytes: integer(KiB, 64 * KiB).optional(),
-  maxOutputBytes: integer(64 * KiB, 32 * MiB).optional(), maxInputTokens: integer(1, Number.MAX_SAFE_INTEGER).optional(),
-  maxOutputTokens: integer(16, Number.MAX_SAFE_INTEGER).optional(), totalOutputTokens: integer(16, Number.MAX_SAFE_INTEGER).optional(),
-  candidateCount: integer(1, 50).optional(), evidenceCount: integer(1, 200).optional(),
-  maxEventBytes: integer(16 * KiB, 4 * MiB).optional(), maxStreamBytes: integer(MiB, 512 * MiB).optional(),
-}).strict();
-export type AiBudgetOverrides = z.infer<typeof AiBudgetOverridesSchema>;
-export type AiEffectiveBudgets = Required<Omit<AiBudgetOverrides, "maxInputTokens">> & { maxInputTokens?: number };
 export const AiApplicationProtectionSchema = z.object({
   maxOutputTokens: integer(16, Number.MAX_SAFE_INTEGER), maxInputBytes: integer(4 * KiB, 4 * MiB),
   maxInstructionBytes: integer(KiB, 64 * KiB), maxOutputBytes: integer(64 * KiB, 32 * MiB),
@@ -112,7 +104,7 @@ export const AiPurposeBindingSchema = z.object({ purpose: AiPurposeSchema, model
 export type AiPurposeBinding = z.infer<typeof AiPurposeBindingSchema>;
 export const AiConfigDocumentSchema = z.object({
   formatVersion: z.literal(1), revision: integer(1, Number.MAX_SAFE_INTEGER),
-  application: z.object({ purposeDefaults: purposeBudgets, protection: AiApplicationProtectionSchema }).strict(),
+  application: z.object({ purposeDefaults: purposeBudgets, protection: AiApplicationProtectionSchema, routing: AiRoutingSchema.optional() }).strict(),
   connections: z.array(AiConnectionSchema), models: z.array(AiModelProfileSchema), bindings: z.array(AiPurposeBindingSchema),
   projectOverrides: z.array(z.object({ projectKey: id, purpose: AiPurposeSchema, modelProfileId: id.optional(), budgets: AiBudgetOverridesSchema.default({}) }).strict()).default([]),
 }).strict().superRefine((document, ctx) => {
@@ -122,6 +114,14 @@ export const AiConfigDocumentSchema = z.object({
   unique(document.models.map(m => m.id), "models");
   unique(document.bindings.map(b => b.purpose), "bindings");
   unique(document.projectOverrides.map(p => JSON.stringify([p.projectKey, p.purpose])), "projectOverrides");
+  const routing = document.application.routing;
+  if (routing) {
+    unique(routing.projects.map(row => row.projectKey), "routing");
+    const valid = new Set(document.models.map(model => model.id));
+    for (const row of [routing.device, ...routing.projects]) {
+      if (routeRefs(row).some(id => !valid.has(id))) issue(["application", "routing", "modelProfileId"]);
+    }
+  }
   document.models.forEach((model, index) => {
     const connection = document.connections.find(c => c.id === model.connectionId);
     if (!connection) issue(["models", index, "connectionId"]);
@@ -155,8 +155,9 @@ export class AiConfigurationError extends Error {
 }
 export type AiBudgetSource = { source: "application" | "model" | "purpose" | "project" | "invocation"; limitedBy?: "model"; explanation?: string };
 export type AiCapabilityConfirmation = Record<Exclude<keyof AiModelCapabilities, "status" | "source">, "confirmed" | "unconfirmed">;
-export interface AiResolveInput { document: AiConfigDocument; purpose: AiPurpose; modelProfileId?: string; projectKey?: string; overrides?: AiBudgetOverrides }
+export interface AiResolveInput { document: AiConfigDocument; purpose: AiPurpose; task?: AiTask; modelProfileId?: string; projectKey?: string; overrides?: AiBudgetOverrides }
 export interface AiResolvedInvocation {
+  modelSource?: AiModelSource;
   purpose: AiPurpose; connection: AiConnection; model: AiModelProfile; budgets: AiEffectiveBudgets;
   sources: Record<Exclude<keyof AiEffectiveBudgets, "maxInputTokens">, AiBudgetSource> & { maxInputTokens?: AiBudgetSource }; protection: AiApplicationProtection;
   capabilityStatus: "confirmed" | "unconfirmed"; capabilityConfirmation: AiCapabilityConfirmation; warnings: string[];
@@ -177,7 +178,11 @@ export function resolveAiInvocation(input: AiResolveInput): AiResolvedInvocation
   const override = parse(AiBudgetOverridesSchema, input.overrides ?? {}, "invocation");
   const binding = document.bindings.find(b => b.purpose === purpose);
   const project = document.projectOverrides.find(b => b.projectKey === input.projectKey && b.purpose === purpose);
-  const model = document.models.find(m => m.id === (input.modelProfileId ?? project?.modelProfileId ?? binding?.modelProfileId));
+  if (input.task !== undefined && wirePurpose(input.task) !== purpose) throw new AiConfigurationError("ai-generation-purpose", "purpose", "invocation");
+  const routed = input.task === undefined ? undefined : effectiveModel(document, input.task, input.projectKey, input.modelProfileId);
+  if (routed?.disabled) throw new AiConfigurationError("ai-purpose-disabled", "purpose", "purpose");
+  const id = routed ? routed.modelProfileId : input.modelProfileId ?? project?.modelProfileId ?? binding?.modelProfileId;
+  const model = document.models.find(m => m.id === id);
   if (!model) throw new AiConfigurationError("missing-model", "modelProfileId", "purpose");
   const connection = document.connections.find(c => c.id === model.connectionId);
   if (!connection) throw new AiConfigurationError("missing-connection", "connectionId", "model");
@@ -190,7 +195,17 @@ export function resolveAiInvocation(input: AiResolveInput): AiResolvedInvocation
     model.capabilities.maxInputTokens !== undefined ||
     (model.capabilities.sharedContextWindow === true && model.capabilities.contextWindowTokens !== undefined)
   );
-  const layers = [["application", application], ["model", model.budgets], ["model", model.purposeBudgets[purpose]], ["purpose", binding?.budgets], ["project", project?.budgets], ["invocation", override]] as const;
+  // Feature budgets augment the original wire-purpose limits. Preserve historical
+  // limits even when the legacy binding has been disabled or no longer has a model.
+  const routing = document.application.routing;
+  const use = input.task === undefined ? undefined : usageOf(input.task);
+  const appBudget = use && routing?.device.budgets?.[use];
+  const projectBudget = use && routing?.projects.find(r => r.projectKey === input.projectKey)?.budgets?.[use];
+  const layers = [
+    ["application", application], ["model", model.budgets], ["model", model.purposeBudgets[purpose]],
+    ["purpose", binding?.budgets ?? (use && routing?.retained?.[purpose])], ["purpose", appBudget],
+    ["project", project?.budgets], ["project", projectBudget], ["invocation", override],
+  ] as const;
   for (const [source, layer] of layers) for (const [key, value] of Object.entries(layer ?? {})) {
     if (value === undefined) continue;
     if (!hasConfirmedInputCapacity && key === "maxInputBytes" && value > factoryDefaults.maxInputBytes!) throw new AiConfigurationError("capability-unconfirmed", key, source, factoryDefaults.maxInputBytes);
@@ -237,6 +252,6 @@ export function resolveAiInvocation(input: AiResolveInput): AiResolvedInvocation
     }
   }
   if (budgets.totalOutputTokens < budgets.maxOutputTokens || budgets.totalOutputTokens > budgets.maxOutputTokens * 10) throw new AiConfigurationError("budget-exceeded", "totalOutputTokens", sources.totalOutputTokens.source, `${budgets.maxOutputTokens}–${budgets.maxOutputTokens * 10}`);
-  return { purpose, connection, model, budgets, sources, protection, capabilityStatus: model.capabilities.status, capabilityConfirmation,
+  return { purpose, ...(routed ? { modelSource: routed.source } : {}), connection, model, budgets, sources, protection, capabilityStatus: model.capabilities.status, capabilityConfirmation,
     warnings: budgets.maxRequests > 5 ? ["请求次数超过 5，可能增加费用和等待时间"] : [] };
 }

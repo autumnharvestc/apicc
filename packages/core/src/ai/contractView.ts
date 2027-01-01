@@ -395,7 +395,10 @@ export function safeAiValue(value: unknown, field?: string): unknown {
 /** Preserve saved selectors while applying their known secret semantics to expected. */
 export function assertionAiView(assertion: DeepReadonly<Assertion>): Record<string, unknown> {
   const field = assertion.headerName ?? assertion.cookieName ?? (assertion.target === "bodyJson"
-    ? jsonPathFieldNames(normalizeSavedAssertionPath(assertion) ?? "$").find(isCredentialFieldName) : assertion.path);
+    ? jsonPathFieldNames(normalizeSavedAssertionPath(assertion) ?? "$").find(isCredentialFieldName)
+    : assertion.target === "bodyXml"
+      ? assertion.path?.match(/[\p{L}_][\p{L}\p{N}_.-]*/gu)?.find(isCredentialFieldName)
+      : assertion.path);
   return { id: assertion.id, target: assertion.target, op: assertion.op, path: assertion.path, headerName: assertion.headerName,
     cookieName: assertion.cookieName, match: assertion.match, expected: assertion.expected === undefined ? undefined : safeAiValue(assertion.expected, field),
     namespaces: assertion.namespaces ? { ...assertion.namespaces } : undefined, options: safeAiValue(assertion.options) };
