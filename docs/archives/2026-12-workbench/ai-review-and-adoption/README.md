@@ -1,6 +1,6 @@
 # ApiTern · AI 配置、生成、审阅和采用
 
-2027-01-01 · `feature/improve-261213` · 基线 52c1461b8639677f32fba331ddd391b2e910cba8 · [实施与分模式复验](implementation.md) · [未关闭范围](evidence.md)
+2027-01-01 · `feature/improve-261213` · 基线 52c1461b8639677f32fba331ddd391b2e910cba8 · [实施与分模式复验](implementation.md) · [真实模型复验](real-model.md)
 
 [工作台总索引](../README.md) · [问题与依据](review.md) · [34 张样板和 12 张操作补图](samples/README.md) · [逐项清单](requirements.md) · [分模式进度](evidence.md) · [冻结摘要](scope.sha256) · [验收方法](acceptance.md)
 
@@ -29,7 +29,7 @@
 
 ## 实施进度
 
-2027-01-01 截至 `5fbac71a`，300 个编号的 584 条路径已验。QA-4 的本地、在线本机、在线代理共 3 条路径仍需真实模型质量复核，整轮尚未关闭。开发增量通过，条件跳过两项。见[实施批次、报告和压测核对](implementation.md)及[按模式记录的结果](evidence.md#qa)。
+2027-01-02 按原范围核对 301 个编号、587 条路径。`5fbac71a` 的 584 条已验路径继续有效。`5a60f4aa` 修正实测问题后，补齐了 QA-4 本地、在线本机和在线代理的[真实生成质量复核](real-model.md)。共 85 组，含命令行 4 组。查看[实施与增量记录](implementation.md)和[分模式核对](evidence.md#qa)。
 
 ## 归档时的建议次序
 
