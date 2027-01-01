@@ -1,5 +1,7 @@
 # 管理台、企业身份与 AI 的覆盖复查
 
+2027-01-01 在 [AI 审阅专题](../../ai-review-and-adoption/README.md)补充[报告分析](../../ai-review-and-adoption/reports.md)、[压测编排](../../ai-review-and-adoption/plans.md)、[其他生成任务](../../ai-review-and-adoption/adoption.md)的审核与回程。原 GEN、PLAN、EXT 和 QAI 的适用范围继续保留，[新增范围](../../ai-review-and-adoption/requirements.md)另行验收。
+
 2026-12-21 · 基线 0dcfdcc4 · 五批产品工作与入口实测已完成，供应商最终请求数已核对。本次没有新样板。适用[展示规范](../../../../ui-presentation-guidelines.md)与[接口四证](../../../../api-workbench-verification.md)。
 
 [首次管理台审查](../management.md)、[首次 AI 审查](../assistance.md)和本次逐项反查共同构成来源。原[需求与模式](../requirements.md)和[历史证据](../evidence.md)保留。原 68 个编号、108 条路径的关闭结果只适用于当时记录的范围。以下判断更新了对产品完整度的评估，旧证据不能代替新增入口、不同数据范围或外部实测。

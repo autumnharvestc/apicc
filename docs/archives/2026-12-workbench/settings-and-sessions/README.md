@@ -2,6 +2,8 @@
 
 2026-12-31 · `feature/improve-261213` · 基线 `e740cefd18e177c2ee964028370cf76d106e72dc` · **本轮实施及分模式验收已完成**
 
+2027-01-01 后续复查见 [AI 配置、生成、审阅和采用](../ai-review-and-adoption/README.md)。手动发现、批量行、用途和业务回程新增[补充清单](../ai-review-and-adoption/requirements.md)，未改本轮冻结记录。[V7 导航图标](samples/README.md#v7)仍为定版。
+
 [工作台总索引](../README.md) · [七批实施与验收](rollout.md) · [8 张样板及修订](samples/README.md) · [原问题与复现](review.md) · [验收清单](requirements.md) · [分模式进度](evidence.md) · [冻结摘要](scope.sha256)
 
 ## 实施核对

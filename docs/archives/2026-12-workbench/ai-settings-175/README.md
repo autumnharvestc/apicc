@@ -2,6 +2,8 @@
 
 2026-12-31 · 基线 75cdd119 · [范围](requirements.md) · [验收](evidence.md) · [个人 AI 使用说明](../../../f7e-ai-mcp.md)
 
+2027-01-01 续记见[供应商发现、逐行模型配置与用途分配](../ai-review-and-adoption/settings.md)和[新样板](../ai-review-and-adoption/samples/README.md)。新增要求独立追踪，首轮结果保留。
+
 后续复核以本轮提交 `e740cefd` 为起点。见[新增问题与实测](../settings-and-sessions/review.md#models)、[新样板及修订](../settings-and-sessions/samples/README.md)和[增补清单](../settings-and-sessions/requirements.md#sup)。下文「没有新的确认样板」和 21 项验收仅指本次首轮，不含后续的批量添加、模型替换与统一设置入口。
 
 原页面在 1280 × 800 的空配置实机中，576 像素可用高度承载 3052 像素内容、61 个输入与选择控件，首屏优先展示空模板差异和空连接表。多个编辑器独立默认到第一条记录。首次配置需要跨区记住连接、密钥、模型、协议、用途和预算。
