@@ -1,6 +1,7 @@
 import type { ApiLocator, ProjectLocator } from "../../../shared/locations.js";
 import type { LocalTreeNodeDTO } from "../../../shared/tree-dto.js";
 import type { ApiDetail } from "../../../shared/types.js";
+import { caseRoute } from "../../../shared/testing.js";
 
 /** a-cascader 选项形状（value 沿用模型中的 API/case id）。 */
 export interface BindOption {
@@ -10,7 +11,10 @@ export interface BindOption {
 }
 
 /** 单项目绑定索引；取数与名称解析均按完整 API 定位符分区。 */
-interface BindingCase {scope:string;names:string[];templates?:string[]}
+interface BindingCase {
+  scope: string; names: string[]; templates?: string[];
+  review?: { path: string; fields: Record<string, string> };
+}
 export interface WfBindIndex {
   projectLocator: ProjectLocator | null;
   /** 当前项目全部接口 id：Workflow 节点仅持有 API id，missing 检测在项目内进行。 */
@@ -134,8 +138,14 @@ export async function buildBindIndex(
         const identity=apiCaseKey(entry.locator,item.id);
         caseNames.set(identity,item.name);
         if(!caseMeta.has(identity))caseMeta.set(identity,[]);
+        const request = item.requestOverride ?? detail.api.contract?.request;
+        // Local-only hints for the graph. Never send paths or extraction selectors
+        // across the provider boundary or expose values from a response.
+        const fields = Object.fromEntries((item.extractors ?? []).flatMap(rule =>
+          !rule.sensitive && rule.selector?.path ? [[rule.name, rule.selector.path]] : []));
         caseMeta.get(identity)!.push({scope:item.scope,names:(item.extractors??[]).map(rule=>rule.name),
-          templates:requestTemplates(item.requestOverride??detail.api.contract?.request)});
+          templates:requestTemplates(request),
+          ...(request && typeof request.path === "string" ? { review: { path: caseRoute(request).path, fields } } : {})});
       }
     } catch {
       casesByApi.set(key, []);

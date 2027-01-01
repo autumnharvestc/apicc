@@ -4,6 +4,7 @@ import type { TestingAssets, TestingEnvironment } from "../../../shared/testing.
 
 export interface StressChoice {
   target: StressTarget; label: string; dataRows?: number | "file";
+  review?: { path: string; fields: Record<string, string> };
   variants?: Array<{ scope: string; label: string; http: boolean; dataRows?: number | "file" }>;
 }
 

@@ -39,6 +39,15 @@ interface PlanValue { name: string; plan: StressPlan }
 interface PlanDraft extends PlanValue {
   root: string; scope: ProjectLocator; savedId: string | null; baseline: PlanValue;
   persisted: boolean; saving: boolean; remote?: PlanValue; deleted?: boolean; incomplete?: boolean;
+  /** A case/workflow shortcut must never inherit another plan's traffic. */
+  shortcutTarget?: string;
+}
+function shortcutKey(root: string, scope: ProjectLocator, target: StressTarget) {
+  return JSON.stringify([projectSessionKey(root, scope), stressTargetIdentity(target)]);
+}
+function acceptsShortcut(draft: PlanDraft | undefined, key: string) {
+  return draft?.shortcutTarget === key && !draft.savedId && !draft.persisted && !draft.deleted && !draft.plan.scenarios
+    && shortcutKey(draft.root, draft.scope, draft.plan.target) === key;
 }
 const samePlanValue = (left: PlanValue, right: PlanValue) => sameProjectSaveValue([left.name, left.plan], [right.name, right.plan]);
 
@@ -195,7 +204,8 @@ export function createStressStore(deps: {
         for (const [target, previous] of Object.entries(this.planTargetIndex)) {
           if (previous === key) delete this.planTargetIndex[target];
         }
-        this.planTargetIndex[JSON.stringify([ownerKey(owner.root, owner.scope), stressTargetIdentity(this.plan.target)])] = key;
+        if (draft.shortcutTarget && acceptsShortcut(draft, draft.shortcutTarget))
+          this.planTargetIndex[draft.shortcutTarget] = key;
         return this.planDrafts[key]!;
       },
       markPlanIncomplete(incomplete: boolean) {
@@ -315,19 +325,24 @@ export function createStressStore(deps: {
         const changed = !this.planOwner || ownerKey(root, scope) !== ownerKey(this.planOwner.root, this.planOwner.scope);
         if (changed) { this.clear(); this.planOwner = { root, scope: clone(scope) }; }
         this.planDefaultTarget = clone(target);
-        if (!this.plan || JSON.stringify(stressTargetIdentity(this.plan.target)) !== JSON.stringify(stressTargetIdentity(target))) {
+        const key = shortcutKey(root, scope, target);
+        this.rememberPlan();
+        this.planReadRequest++;
+        if (!this.plan || !acceptsShortcut(this.planDrafts[this.planDraftKey], key)) {
           if (!changed && this.plan) { if (activePlan) void this.stopPlan(); this.generation++; }
-          this.rememberPlan();
-          const previous = this.planTargetIndex[JSON.stringify([ownerKey(root, scope), stressTargetIdentity(target)])];
-          if (previous && this.planDrafts[previous]) this.selectPlanDraft(previous);
+          const previous = this.planTargetIndex[key];
+          if (previous && acceptsShortcut(this.planDrafts[previous], key)) this.selectPlanDraft(previous);
           else {
             this.plan = StressPlanSchema.parse({ formatVersion: 1, target: clone(target),
               ...(initialEnvironmentId ? { environmentId: initialEnvironmentId } : {}),
               load: { kind: "constant-vus", vus: 1 }, termination: { maxIterations: 10 } });
-            this.savedPlanId = null; this.planName = ""; this.planDraftKey = ""; this.rememberPlan();
-            this.planReport = null; this.planFile = null; this.comparison = null; this.comparisonError = null; this.denyPlanTarget();
+            this.savedPlanId = null; this.planName = ""; this.planDraftKey = "";
+            this.rememberPlan()!.shortcutTarget = key;
+            this.planTargetIndex[key] = this.planDraftKey;
           }
+          this.planReport = null; this.planFile = null; this.comparison = null; this.comparisonError = null;
         }
+        this.denyPlanTarget();
         await this.loadPlans();
       },
       async loadPlans() {
@@ -391,7 +406,7 @@ export function createStressStore(deps: {
           const nextKey = JSON.stringify([ownerKey(owner.root, owner.scope), "saved", saved.id]);
           if (nextKey !== key) {
             this.planDrafts[nextKey] = draft; delete this.planDrafts[key];
-            for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) this.planTargetIndex[target] = nextKey;
+            for (const [target, selected] of Object.entries(this.planTargetIndex)) if (selected === key) delete this.planTargetIndex[target];
           }
           if (active) { this.planDraftKey = nextKey; this.savedPlanId = saved.id; }
           if (this.planCurrent(owner, generation)) await this.loadPlans();

@@ -42,6 +42,41 @@ it.each(["follow", "fixed"])("RA-19 initializes the case shortcut once, then kee
   expect(store.plan?.environmentId).toBe(mode === "fixed" ? fixed : undefined);
 });
 
+it.each(["case","workflow"] as const)("START-17 %s shortcut never inherits another saved or mixed plan with the same primary target", async kind => {
+  const f = await contractAssetFixture();
+  const primary = kind === "workflow" ? target : { kind, collectionId: crypto.randomUUID(), apiId: crypto.randomUUID(), caseId: "base" };
+  const second = {kind:"workflow" as const,workflowId:"write-orders"};
+  const mixed = saved("mixed");
+  mixed.plan.target = primary;
+  mixed.plan.scenarios = [{name:"read",target:primary,weight:1},{name:"write",target:second,weight:1}];
+  f.api.stressPlansGet = async () => mixed;
+  f.api.stressPlansList = async () => [mixed];
+  const store = createStressStore({api:f.api,getContext:()=>({root:f.root,locator:null,projectLocator:f.projectLocator})});
+  await store.openLibrary(f.projectLocator);
+  await store.openPlan("mixed");
+  store.planName = "Preserve edits";
+  const libraryKey = store.planDraftKey;
+  await store.openWorkbench(f.projectLocator, primary);
+  expect(store.planDraftKey).not.toBe(libraryKey);
+  expect(store.savedPlanId).toBeNull();
+  expect(store.plan?.target).toEqual(primary);
+  expect(store.plan?.scenarios).toBeUndefined();
+  store.planName = "My shortcut";
+  const original = store.planDraftKey;
+  await store.openPlan("mixed");
+  expect(store.planName).toBe("Preserve edits");
+  expect(store.plan?.scenarios).toHaveLength(2);
+  await store.openWorkbench(f.projectLocator, second);
+  await store.openWorkbench(f.projectLocator, primary);
+  expect(store.planDraftKey).toBe(original);
+  expect(store.planName).toBe("My shortcut");
+  store.plan!.scenarios = structuredClone(mixed.plan.scenarios);
+  await store.openWorkbench(f.projectLocator, primary);
+  expect(store.planDraftKey).not.toBe(original);
+  expect(store.plan!.scenarios).toBeUndefined();
+  expect(store.planDrafts[original]!.plan.scenarios).toEqual(mixed.plan.scenarios);
+});
+
 it("keeps root and group identity in parked drafts and restores after clear", async () => {
   const f = await contractAssetFixture(); f.api.stressPlansGet = async (_scope, id) => saved(id);
   f.api.stressPlansList = async () => [];

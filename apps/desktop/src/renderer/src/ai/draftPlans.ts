@@ -1,8 +1,9 @@
 import type { StressPlan, Workflow } from "@apitern/core";
 import { StressPlanSchema } from "@apitern/core/schema";
 import { placeStep } from "../wf/steps.js";
-import type { WfBindIndex } from "../wf/wfBindings.js";
+import { apiCaseKey, type WfBindIndex } from "../wf/wfBindings.js";
 import { stressKey, type StressChoice } from "../execution/stressTargets.js";
+import { plannedSlots } from "./planTraffic.js";
 
 export function workflowChoices(index: WfBindIndex | null): StressChoice[] {
   if (!index) return [];
@@ -13,7 +14,10 @@ export function workflowChoices(index: WfBindIndex | null): StressChoice[] {
     return (api.children ?? []).flatMap(item => {
       if (seen.has(item.value)) return [];
       seen.add(item.value);
+      const variants = index.caseMeta?.get(apiCaseKey(locators[0]!, item.value));
+      const review = variants?.[0]?.review;
       return [{ label: [collection.label, api.label, item.label].join(" / "),
+        ...(review && variants?.every(v => JSON.stringify(v.review) === JSON.stringify(review)) ? { review } : {}),
         target: { kind: "case" as const, collectionId: collection.value, apiId: api.value, caseId: item.value } }];
     });
   }));
@@ -48,15 +52,17 @@ export function weightedPlan(original: StressPlan, selection: (StressChoice & { 
 export function estimateIterations(plan: StressPlan): number | undefined {
   const { load, termination } = plan;
   let total: number | undefined;
+  let plateau = false;
   if (load.kind === "constant-arrival" && termination.durationMs) total = load.rate * termination.durationMs / 1000;
   if (load.kind === "stages" && load.executor === "arrival") {
     let previous = load.startTarget;
     total = load.stages.reduce((sum, stage) => {
-      const count = stage.durationMs * (previous + stage.target) / 2000;
+      const count = (previous + stage.target) / 2 * stage.durationMs / 1000;
+      plateau = previous === 0 && stage.target === 0;
       previous = stage.target;
       return sum + count;
     }, 0);
   }
   if (total === undefined || !Number.isFinite(total)) return;
-  return Math.min(Math.round(total), termination.maxIterations ?? Infinity);
+  return Math.min(plannedSlots(total, plateau), termination.maxIterations ?? Infinity);
 }
