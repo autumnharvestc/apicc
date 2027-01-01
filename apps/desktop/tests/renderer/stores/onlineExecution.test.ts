@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createOnlineExecutionStore } from "../../../src/renderer/src/stores/onlineExecution.js";
 import { rememberStressLink, readStressLinks } from "../../../src/renderer/src/stores/onlineStressLinks.js";
 import { ONLINE_EXECUTION_CACHE_SETTINGS_KEY } from '../../../src/renderer/src/stores/onlineExecutionCachePreferences.js';
@@ -1109,6 +1109,170 @@ describe("online project update ownership", () => {
     await store.run({ kind: "workflow", workflowId });
     expect(executionVersions).toEqual(["1", "2"]);
     store.setVisible(false);
+  });
+  it.each(["same","known","newer","denied","switch"] as const)("CASE-8 checks the live project before applying reviewed edits · %s", async trigger => {
+    const initial = projectView("1", project.name);
+    const revised = projectView("2", "Modified remotely");
+    const check = vi.fn(async () => trigger !== "denied");
+    const reads: string[] = [];
+    const store = createOnlineExecutionStore({ onlineExecution: async input => {
+      reads.push(input.operation);
+      if (input.operation !== "assets") throw new Error("No business execution or write");
+      return trigger === "newer" || trigger === "known" ? revised : initial;
+    } }, { storage: null, recheckRole: check });
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context, initial);
+    try {
+      if (trigger === "known") await store.checkForUpdates();
+      const validation = store.verifyReviewSource();
+      if (trigger === "switch") { store.setVisible(false); store.setVisible(true); }
+      expect(await validation).toBe(trigger === "same");
+      expect(reads).toEqual(trigger === "switch" || trigger === "denied" ? [] : ["assets"]);
+      expect(store.view?.assets.version).toBe("1");
+      expect(store.project?.name).toBe(project.name);
+    } finally { store.setVisible(false); }
+  });
+  it.each(["older", "hash", "identity", "scope", "broken"] as const)("CASE-8 refuses stale or inconsistent read receipts · %s", async trigger => {
+    const initial = projectView("2", project.name);
+    const observed = projectView(trigger === "older" ? "1" : "2", project.name);
+    if (trigger === "hash") observed.assets.manifestHash = "b".repeat(64);
+    if (trigger === "identity") observed.assets.contractProjectId = workflowId;
+    if (trigger === "scope") observed.assets.projectId = "77";
+    if (trigger === "broken") observed.project = null;
+    const store = createOnlineExecutionStore({onlineExecution: async input => {
+      if (input.operation !== "assets") throw new Error("No writes");
+      return observed;
+    }}, {storage:null, recheckRole:async () => true});
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context,initial);
+    try {
+      expect(await store.verifyReviewSource()).toBe(false);
+      if (trigger === "older" || trigger === "hash") expect(store.view?.assets).toEqual(initial.assets);
+      if (trigger === "broken") {
+        expect(store.projectAccessLost).toBe(false);
+        expect(store.projectReadIssue).toBe("online-project-content-unavailable");
+        expect(store.project?.name).toBe(project.name);
+      }
+    } finally { store.setVisible(false); }
+  });
+  it.each([true,false])("BACK-22 checks read access after a denied edit and ignores earlier successful reads (readable=%s)", async readable=>{
+    const initial=projectView("1",project.name);
+    const flow={executionVersion:2 as const,inputs:{},outputs:{},limits:{maxConcurrency:4,timeoutMs:300000},
+      id:workflowId,name:"Independent access check",status:"draft" as const,nodes:[],edges:[]};
+    let release!:()=>void;
+    const earlier=new Promise<void>(resolve=>{release=resolve;});
+    const calls:string[]=[];
+    const recheckRole=vi.fn(async()=>true);
+    const store=createOnlineExecutionStore({onlineExecution:async input=>{
+      calls.push(input.operation);
+      if(input.operation==="saveAssetEdit")return {status:"rejected",reason:"authorization"};
+      if(input.operation!=="assets")throw Error("unexpected operation "+input.operation);
+      if(calls.length===1) {await earlier;return initial;}
+      if(!readable)throw new Error("online-project-access-lost");
+      return initial;
+    }},{storage:null,recheckRole});
+    store.activate(context);store.setVisible(true);store.acceptDirectoryView(context,initial);
+    const earlierRead=store.checkForUpdates();
+    try {
+      const saved=store.saveAssetEdit({kind:"workflow-create",workflow:flow},initial.project!,"create-flow","Draft");
+      await vi.waitFor(()=>expect(calls).toEqual(["assets","saveAssetEdit","assets"]));
+      expect(await saved).toBeNull();
+      expect(store.projectAccessLost).toBe(!readable);
+      expect(recheckRole).toHaveBeenCalledTimes(readable ? 1 : 0);
+      if(readable)expect(store.saveFeedback).toMatchObject({reason:"authorization"});
+      else {
+        expect(store.saveFeedback).toBeNull();
+        expect(store.view).toBeNull();
+      }
+    } finally {release();await earlierRead;}
+    expect(store.projectAccessLost).toBe(!readable);
+    expect(!!store.project).toBe(readable);
+    store.setVisible(false);
+  });
+  it("BACK-22 fences new edits until role revalidation finishes and preserves an unresolved write", async () => {
+    const initial = projectView("1", project.name);
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "Draft", status: "draft" as const, nodes: [], edges: [] };
+    let release!: () => void;
+    const check = new Promise<void>(resolve => { release = resolve; });
+    const recheckRole = vi.fn(async () => { await check; return true; });
+    let saves = 0;
+    const store = createOnlineExecutionStore({ onlineExecution: async input => {
+      if (input.operation === "assets") return initial;
+      if (input.operation === "saveAssetEdit") return ++saves === 1 ? { status:"rejected", reason:"authorization" } : { status:"unknown" };
+      throw new Error("Unexpected operation");
+    } }, { storage: null, recheckRole });
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context, initial);
+    const save = (subject = "create") => store.saveAssetEdit({kind:"workflow-create",workflow}, initial.project!, subject, "Draft");
+    try {
+      const first = save();
+      await vi.waitFor(() => expect(recheckRole).toHaveBeenCalledWith(context, expect.any(Function)));
+      expect(store.recheckingAccess).toBe(true);
+      expect(await save()).toBeNull();
+      expect(await save("other")).toBeNull();
+      expect(saves).toBe(1);
+      release(); await first;
+      expect(store.recheckingAccess).toBe(false);
+      await save();
+      expect(saves).toBe(2);
+      expect(store.saveFeedback?.status).toBe("unknown");
+    } finally { release(); store.setVisible(false); }
+  });
+  it("BACK-22 cannot unlock a newer visit with a late role response", async () => {
+    const initial = projectView("1", project.name);
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "Old visit", status: "draft" as const, nodes: [], edges: [] };
+    const responses: Array<{resolve: () => void; current: () => boolean}> = [];
+    const store = createOnlineExecutionStore({ onlineExecution: async input => {
+      if (input.operation === "assets") return initial;
+      if (input.operation === "saveAssetEdit") return { status:"rejected", reason:"authorization" };
+      throw new Error("Unexpected operation");
+    } }, { storage: null, recheckRole: async (_, current) => {
+      await new Promise<void>(resolve => { responses.push({resolve, current}); });
+      return true;
+    } });
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context, initial);
+    const first = store.saveAssetEdit({kind:"workflow-create",workflow}, initial.project!, "create", "Draft");
+    try {
+      await vi.waitFor(() => expect(responses).toHaveLength(1));
+      store.setVisible(false); store.setVisible(true);
+      const current = store.checkForUpdates();
+      await vi.waitFor(() => expect(responses).toHaveLength(2));
+      responses[0]!.resolve();
+      await first;
+      expect(store.recheckingAccess).toBe(true);
+      expect(responses[0]!.current()).toBe(false);
+      expect(responses[1]!.current()).toBe(true);
+      responses[1]!.resolve();
+      expect(await current).toBe(true);
+      expect(store.recheckingAccess).toBe(false);
+    } finally { responses.forEach(r => r.resolve()); store.setVisible(false); }
+  });
+  it("BACK-22 retains the need to verify permissions when inactive asset caches are disabled", async () => {
+    const initial = projectView("1", project.name);
+    const workflow = { executionVersion: 2 as const, inputs: {}, outputs: {}, limits: { maxConcurrency: 4, timeoutMs: 300000 }, id: workflowId, name: "Inactive", status: "draft" as const, nodes: [], edges: [] };
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const recheckRole = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const store = createOnlineExecutionStore({ onlineExecution: async input => {
+      if (input.operation === "saveAssetEdit") { await delayed; return { status: "rejected", reason: "authorization" }; }
+      if (input.operation === "assets") return initial;
+      throw new Error("Unexpected operation");
+    } }, { storage: null, recheckRole, preferences: { maxInactiveContexts: 0, inactiveTtlMinutes: 30, maxInactivePayloadMiB: 1 } });
+    store.activate(context); store.setVisible(true); store.acceptDirectoryView(context, initial);
+    try {
+      const save = store.saveAssetEdit({kind:"workflow-create",workflow}, initial.project!, "create", "Draft");
+      store.activate({...context, scope: {...context.scope, projectId:"34"}});
+      release(); await save;
+      expect(store.cacheUsage.inactiveContexts).toBe(0);
+      expect(store.recheckingAccess).toBe(false);
+      expect(recheckRole).not.toHaveBeenCalled();
+      store.activate(context);
+      expect(store.recheckingAccess).toBe(true);
+      expect(await store.checkForUpdates()).toBe(false);
+      expect(store.projectReadIssue).toBe("online-project-content-unavailable");
+      expect(store.recheckingAccess).toBe(true);
+      expect(await store.checkForUpdates()).toBe(true);
+      expect(store.projectReadIssue).toBe("");
+      expect(recheckRole).toHaveBeenCalledTimes(2);
+      expect(store.recheckingAccess).toBe(false);
+    } finally { release(); store.setVisible(false); }
   });
   it("keeps an unresolved save fenced after a verification permission error", async () => {
     const initial = projectView("1", project.name);

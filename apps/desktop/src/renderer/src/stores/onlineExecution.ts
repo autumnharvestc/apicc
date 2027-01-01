@@ -58,7 +58,7 @@ export type RunRecord = { restoredStress?: true; context: OnlineExecutionContext
 type CachedContext = { context: OnlineExecutionContext; visit: number; lastUsed: number; payloadBytes?: number; debugKeys: Set<string>;
   pending: Set<string>; displaced?: RunRecord; pendingRestriction?: HistoryRestriction;
   uncertain: Map<string, RunRecord>; jobs: Map<string, { jobId: string; executionId: string; agentId: string }>; jobCursor: number };
-export interface OnlineExecutionCacheOptions { storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
+export interface OnlineExecutionCacheOptions { recheckRole?: (context: OnlineExecutionContext, isCurrent: () => boolean) => Promise<boolean>; storage?: ExecutionCacheStorage | null; now?: () => number; preferences?: OnlineExecutionCachePreferences; confirmNewSubmission?: (runId: string) => boolean }
 export type OnlineAssetSaveFeedback = { status: "saving" | "superseded" | OnlineAssetEditResult["status"]; target: string; conflict?: ProjectSaveConflict;
   references?: Extract<OnlineAssetEditResult, { status: "conflict" }>["references"];
   review?: () => DraftReview | undefined;
@@ -93,7 +93,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
   const contexts = shallowReactive(new Map<string, CachedContext>());
   const projectViews = new Map<string, ProjectViewCache>();
   const assetSaves = shallowReactive(new Map<string, Map<string, SaveRecord>>());
-  let checking: { token: number; promise: Promise<boolean> } | undefined;
+  let checking: { token: number; epoch: number; promise: Promise<boolean> } | undefined;
   let preview: OnlineProjectView | null = null;
   let memoSnapshot = "";
   let memoProject: ContractProject | null = null;
@@ -133,6 +133,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     return memoProject;
   }
   let accessEpoch = 0;
+  // Pending permission checks carry no asset payload. Keep them across LRU
+  // eviction (including zero-cache mode) until revalidated or signed out.
+  const pendingRoles = shallowReactive(new Map<string, Pick<OnlineExecutionContext, "serverId" | "ownerId">>());
   // History can be revoked independently of project access. A missing archive only invalidates that run.
   const historyEpoch = ref(0);
   const missingRuns = shallowReactive(new Map<string, number>());
@@ -292,10 +295,21 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
         };
       }
     }
+    // A denied write does not establish read access. Fence this project, even
+    // when the user switched away before the receipt. Its next visible read
+    // will check the role before applying any cached write feedback.
+    if ("reason" in result && result.reason === "authorization") {
+      pendingRoles.set(key(context), { serverId: context.serverId, ownerId: context.ownerId });
+      if (key(store.context) === key(context)) {
+        accessEpoch++;
+        if (store.visible && !store.projectAccessLost) await store.checkForUpdates();
+      }
+    }
     record.feedback = feedback;
     retain(context).payloadBytes = undefined;
-    if (key(store.context) === key(context) && store.visible) {
-      if ("reason" in result && (result.reason === "removed" || result.reason === "scope" || result.reason === "identity")) loseProjectAccess();
+    if (key(store.context) === key(context) && store.visible && "reason" in result &&
+      (result.reason === "removed" || result.reason === "scope" || result.reason === "identity")) loseProjectAccess();
+    if (!store.projectAccessLost && key(store.context) === key(context) && store.visible) {
       if (result.status !== "saved" && "view" in result && result.view) observeProject(context, result.view);
       deliverSaves(context);
       setFeedback(record);
@@ -341,6 +355,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     projectedDirectoryFiles: [] as DirectoryFiles,
     projectedDirectoryDeletes: [] as string[],
     projectAccessLost: false,
+    get recheckingAccess(): boolean { return pendingRoles.has(key(store.context)); },
     projectReadIssue: "" as "" | "online-project-content-unavailable" | "online-project-access-lost" | "online-project-gone" | "online-project-identity-changed" | "execution-requires-https",
     updatePreview: null as { version: string; changes: OnlineProjectChange[] } | null,
     saveFeedback: null as OnlineAssetSaveFeedback | null,
@@ -541,22 +556,61 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       store.closeUpdatePreview();
       return applied;
     },
-    async checkForUpdates(): Promise<boolean> {
+    async verifyReviewSource(): Promise<boolean> {
+      const context = store.context && plain(store.context);
+      const snapshot = store.view?.assets;
+      if (!context || !snapshot || !store.visible || store.projectAccessLost || store.recheckingAccess) return false;
+      const token = generation;
+      const valid = () => current(token, context) && !store.projectAccessLost && !store.recheckingAccess &&
+        store.view?.assets.manifestHash === snapshot.manifestHash && store.view.assets.version === snapshot.version;
+      if (store.latestView && store.latestView.assets.version !== snapshot.version) return false;
+      if (!options.recheckRole || !await options.recheckRole(context, valid) || !valid()) return false;
+      // Do not accept an in-flight read from before the approval. A newer
+      // remote snapshot is for review, never an implicit draft replacement.
+      accessEpoch++;
+      return await store.checkForUpdates(snapshot) && valid() && store.latestView?.assets.version === snapshot.version &&
+        store.latestView.assets.manifestHash === snapshot.manifestHash;
+    },
+    async checkForUpdates(approval?: OnlineProjectView["assets"]): Promise<boolean> {
       const context = store.context && plain(store.context);
       if (!context || !store.visible) return false;
       const token = generation;
-      if (checking?.token === token) return checking.promise;
+      const epoch = accessEpoch;
+      if (checking?.token === token && checking.epoch === epoch) return checking.promise;
       const promise = (async () => {
         try {
-          const epoch = accessEpoch;
           const view = OnlineProjectViewSchema.parse(await api.onlineExecution({ operation: "assets", context }));
           if (!current(token, context) || epoch !== accessEpoch) return false;
+          if (approval) {
+            if (!sameScope(view, context) || view.assets.contractProjectId !== approval.contractProjectId ||
+              (view.project && view.project.id !== approval.contractProjectId)) throw new Error("online-project-scope-mismatch");
+            if (!view.project || view.problems.length) throw new Error("online-project-content-unavailable");
+            // Polling can ignore stale receipts, but a new approval cannot
+            // borrow the last cached success when this read is inconsistent.
+            if (BigInt(view.assets.version) < BigInt(approval.version) ||
+              (view.assets.version === approval.version && view.assets.manifestHash !== approval.manifestHash)) return false;
+          }
+          const pending = pendingRoles.get(key(context));
+          const isCurrent = () => current(token, context) && epoch === accessEpoch && pendingRoles.get(key(context)) === pending;
+          if (pending) {
+            if (!sameScope(view, context)) throw new Error("online-project-scope-mismatch");
+            if (options.recheckRole && !await options.recheckRole(context, isCurrent)) {
+              // A concurrent directory refresh may supersede the role lookup.
+              // Keep the fence and the existing explicit retry action together.
+              if (isCurrent()) store.projectReadIssue = "online-project-content-unavailable";
+              return false;
+            }
+            if (!isCurrent()) return false;
+          }
           const accepted = observeProject(context, view, true);
-          if (accepted) store.projectReadIssue = "";
+          if (accepted) {
+            store.projectReadIssue = "";
+            if (pending && isCurrent()) pendingRoles.delete(key(context));
+          }
           deliverSaves(context);
           return accepted;
         } catch (error) {
-          if (current(token, context)) {
+          if (current(token, context) && epoch === accessEpoch) {
             const message = error instanceof Error ? error.message : String(error);
             if (/(?:^|: )(?:online-project-access-lost|online-project-gone|forbidden|online-project-scope-mismatch)$/.test(message)) {
               loseProjectAccess();
@@ -567,8 +621,8 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
           }
           return false;
         }
-      })().finally(() => { if (checking?.token === token) checking = undefined; });
-      checking = { token, promise };
+      })().finally(() => { if (checking?.token === token && checking.epoch === epoch) checking = undefined; });
+      checking = { token, epoch, promise };
       return promise;
     },
     caseWritePending(locator: ApiLocator, item: {caseId:string;scope:string}) {
@@ -595,6 +649,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       return result;
     },
     releaseConnection(baseUrl:string, ownerId?:string) {
+      for (const [id, subject] of pendingRoles) {
+        if (subject.serverId === baseUrl.replace(/\/$/, "") + "/api/v1" && (!ownerId || subject.ownerId === ownerId)) pendingRoles.delete(id);
+      }
       for (const [id,entry] of contexts) {
         if (entry.context.serverId===baseUrl.replace(/\/$/,"")+"/api/v1" && (!ownerId || entry.context.ownerId===ownerId)
           && !protectedContext(entry)) drop(id,entry);
@@ -620,6 +677,7 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
       review?: SaveRecord["review"], draftOwner?: object): Promise<OnlineProjectView | null> {
       const context = store.context && plain(store.context);
       if (!context || !store.visible || !store.view?.project || baseline.id !== store.project?.id) throw new Error("online-project-unavailable");
+      if (store.recheckingAccess) return null;
       const records = saveRecords(context);
       const pending = [...records].find(([owner, record]) => {
         if (record.feedback.status !== "saving" && record.feedback.status !== "unknown") return false;
@@ -650,7 +708,9 @@ export function createOnlineExecutionStore(api: OnlineExecutionPort & Partial<Pi
     },
     async verifyAssetSave() {
       const context = store.context;
-      if (!context || !store.visible) return false;
+      // A lookup by the original intent is still safe after a transient read failure.
+      // Never start a new write until access has been revalidated.
+      if (!context || !store.visible || store.projectAccessLost) return false;
       const record = [...(assetSaves.get(key(context))?.values() ?? [])].find(row => row.feedback === store.saveFeedback && row.feedback.status === "unknown");
       if (!record) return false;
       return performAssetEdit(record, true);

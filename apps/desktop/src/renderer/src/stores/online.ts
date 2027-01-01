@@ -240,7 +240,14 @@ export function createOnlineStore(deps: {
 }) {
   const api = deps.api;
   const storage = deps.storage ?? localStorage;
-  const execution = createOnlineExecutionStore(api, { storage, confirmNewSubmission: deps.confirmNewSubmission });
+  const execution = createOnlineExecutionStore(api, {
+    storage, confirmNewSubmission: deps.confirmNewSubmission,
+    recheckRole: async (context, isCurrent): Promise<boolean> => {
+      const active = store.executionContext(context.scope.projectId);
+      if (!active || !sameProjectSaveValue(active, context) || store.sessionLocked) return false;
+      return store.refreshTreeView(true, isCurrent);
+    },
+  });
   const formalBaselines = new WeakMap<OnlineEditorBuffer, { context: OnlineExecutionContext; version: string; project: ContractProject }>();
   const schedules = createOnlineSchedulesStore(api);
   watch(() => [execution.context, execution.visible] as const, ([context, visible]) => schedules.activate(context, visible), { flush: 'sync' });
@@ -438,6 +445,7 @@ export function createOnlineStore(deps: {
             return session.workspace.myRole === "ADMIN" || session.workspace.myRole === "OWNER";
           }
           const project = session.projects.find((p) => path === p.id || path.startsWith(`${p.id}/`));
+          if (execution.recheckingAccess && execution.context?.scope.projectId === project?.id) return false;
           return !!project && project.myRole !== "VIEWER" && project.myRole !== "NONE";
         };
       },
@@ -562,7 +570,7 @@ export function createOnlineStore(deps: {
         return (this.loggedIn || this.sessionLocked) && parsed.success ? parsed.data : null;
       },
       canWriteDirectory(context: OnlineExecutionContext | null): boolean {
-        if (!context || JSON.stringify(this.executionContext(context.scope.projectId)) !== JSON.stringify(context)) return false;
+        if (!context || execution.recheckingAccess || JSON.stringify(this.executionContext(context.scope.projectId)) !== JSON.stringify(context)) return false;
         const project = this.projects.find(row => row.id === context.scope.projectId && row.groupId === context.scope.groupId);
         return !!project && (project.myRole === "EDITOR" || project.myRole === "ADMIN" || project.myRole === "OWNER");
       },
@@ -1119,14 +1127,14 @@ export function createOnlineStore(deps: {
       },
 
       /** 刷新活跃工作区树视图（推送/迁移后调用；main 侧内容变更（put/batch/delete 成功）已使树缓存失效，此处取到的是新树）。 */
-      async refreshTreeView(fresh=false): Promise<boolean> {
+      async refreshTreeView(fresh=false, validVisit: () => boolean = () => true): Promise<boolean> {
         const capture = captureMigration(this);
         if (!capture) return false;
         const { workspaceId, isCurrent } = capture;
         const generation = ++directoryTreeGeneration;
         try {
           const view = await api.onlineTreeView(workspaceId, fresh, capture.owner);
-          if (!isCurrent() || generation !== directoryTreeGeneration) return false;
+          if (!validVisit() || !isCurrent() || generation !== directoryTreeGeneration) return false;
           const session = this.sessions[workspaceId];
           if (!session) return false;
           session.tree = view.tree;
@@ -1135,7 +1143,7 @@ export function createOnlineStore(deps: {
           session.projects = view.projects;
           return true;
         } catch (e) {
-          if (isCurrent() && generation === directoryTreeGeneration) {
+          if (validVisit() && isCurrent() && generation === directoryTreeGeneration) {
             this.error = e instanceof Error ? e.message : String(e);
             const session=this.sessions[workspaceId];
             if (fresh && session) {
