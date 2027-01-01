@@ -74,7 +74,8 @@ const workflowPrompt = [
   "生成顺序工作流 JSON 对象，只有 steps 数组。每个目标编号恰好出现一次，按依赖排序。",
   "retained=true 表示已在画布的上游。先按给出的次序列出这些步骤，保留原操作，不增加条件、映射或清理，使用空依赖和 always。可供新步骤引用。blockedInput 表示需要人工处理，不能猜测。",
   '每一步字段 {"target":"T1","source":"","output":"","input":"","when":"always","equals":"","cleanup":false,"certainty":"supported","reason":"说明实际证据或假设"}。',
-  "无依赖用空字符串。依赖必须指定先前目标 source、该目标 outputs 中的 output 和当前 inputs 中的 input，优先同名。",
+  "source、output、input 三项只表示本步读取的依赖。output 是 source 指向的上游提取变量，不是本步产生的变量。每步自身可用的提取结果已由 facts.outputs 确定，不要重复声明。",
+  '已有步骤和无依赖步骤一律填 "source":"","output":"","input":"","when":"always","equals":""。例如 T1 提取的 orderId 仅在读取它的 T2 上填 "source":"T1","output":"orderId","input":"orderId"。依赖的输入和输出优先同名。',
   "when 仅 always、exists 或 equals。后两者判断所依赖的 output，不满足则只跳过当前请求。equals 仅等值判断时填入非敏感字符串，否则留空。",
   "执行语义：提取器 required=true 时缺失会在生产者立即失败并停止整条链，不会继续执行。只要进入后续步骤，该必需 output 就已存在。",
   "条件仅影响本步，不改变更早步骤的输出。正常路径清理要引用实际生产者，可跨过带条件的中间步骤复用前面必需的提取结果，若用户要求明确且输入输出匹配可标为 supported。",
@@ -86,7 +87,8 @@ const stressPrompt = [
   '结构 {"mode":"weighted","maxRps":2,"certainty":"supported","assumption":"依据与假设","targets":[{"target":"T1","weight":2},{"target":"T2","weight":1}],"schedules":[{"startRate":1,"maxVus":1,"iterations":3,"delaySeconds":0,"stages":[{"seconds":3,"rate":1}]}]}。',
   "weighted 只有一个共享 schedule，delaySeconds=0，权重为 1..100 整数比例。independent 每个目标依次有一个 schedule，weight 均为 1，允许延迟。",
   "每路 1 到 8 个阶段。每阶段从前一个速率线性变为 rate（次迭代/秒），seconds 为正整数。每路积分至少一次迭代。工作流和数据驱动不能保证每次迭代只有一个请求。",
-  "所有 schedule 峰值之和不超过 maxRps，maxRps 不超过 limits.maxRps。并发和迭代上限分别求和不超过 limits.maxVus 和 limits.iterations。延迟加阶段总时长不得超过 limits.seconds。",
+  "maxRps 是整份计划的 HTTP 请求速率上限，与各阶段的迭代速率不同。用户明确指定全局上限时按原值填写，不能用峰值之和替代，也不得超过 limits.maxRps。若指定值超出限制则标 uncertain，解释冲突，不擅自扩大流量。",
+  "所有 schedule 迭代峰值之和不超过 maxRps。并发和迭代上限分别求和不超过 limits.maxVus 和 limits.iterations。延迟加阶段总时长不得超过 limits.seconds。",
 ].join("\n");
 interface Payload { kind: Planning["kind"]; facts: PlanFact[]; instruction: string }
 export function preparePlan(context: Pick<CapturedAiSource, "snapshot" | "source">, input: AiPrepareInput, resolved: AiResolvedInvocation): AiContextPreview {

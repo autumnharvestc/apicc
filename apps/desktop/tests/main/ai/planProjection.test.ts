@@ -13,16 +13,37 @@ function setup() {
   const targets = [first, second].map((api, i) => ({ kind: "case" as const, collectionId: project.collections[i]!.id,
     apiId: api.contract.id, caseId: api.cases[0]!.id }));
   const projectPlanning: Planning = {kind:"workflow", targets, retained:[0]};
-  function prepare(planning: Planning = projectPlanning) {
+  function preview(planning: Planning = projectPlanning, instruction = "顺序查询") {
     const snapshot = createProjectSnapshot(project);
     return preparePlan({ snapshot, source: { kind: "local", projectId: project.id, definitionRevision: snapshot.definitionRevision,
       bindingId: "fixture", rootIdentity: "workspace", editRevision: 0 } },
-    { instruction: "顺序查询", bodySelection: [], planning, selection: planSelection(source, planning) }, resolved)
-      .messages.find(m => m.role === "user")!.content;
+    { instruction, bodySelection: [], planning, selection: planSelection(source, planning) }, resolved);
   }
-  return { project, first, second, targets, prepare };
+  const prepare = (planning?: Planning) => preview(planning).messages.find(m => m.role === "user")!.content;
+  return { project, first, second, targets, prepare, preview };
 }
 describe("PLAN safe scope, dependencies and retained metadata", () => {
+  it("QA4 distinguishes the incoming binding from an extractor declaration in both prompt and schema", () => {
+    const input = setup().preview();
+    const prompt = input.messages.find(m => m.role === "system")!.content;
+    expect(prompt).toContain("不是本步产生的变量");
+    expect(prompt).toContain('"source":"","output":"","input":""');
+    expect(JSON.stringify(input.outputSchema)).toContain("source 指向的上游提取变量");
+  });
+  it("QA4 distinguishes an explicit global HTTP cap from the scheduled iteration rate", () => {
+    const { preview, targets } = setup();
+    const limits = { maxRps: 5, maxVus: 2, iterations: 10, seconds: 6 };
+    const instruction = "两个场景独立运行，各 1 VU，每秒 1 次迭代，第二路延迟 1 秒，每路两个 2 秒阶段，全局上限每秒 4 个 HTTP 请求。";
+    const input = preview({ kind: "stress", targets, limits }, instruction);
+    const system = input.messages.find(m => m.role === "system")!.content;
+    expect(system).toContain("不能用峰值之和替代");
+    expect(system).toContain("不得超过 limits.maxRps");
+    expect(JSON.stringify(input.outputSchema)).toContain("用户指定的全局 HTTP 请求速率上限");
+    const payload = JSON.parse(input.messages.find(m => m.role === "user")!.content);
+    expect(payload.instruction).toBe(instruction);
+    expect(payload.limits).toEqual(limits);
+    expect(payload.facts.map((item: { ref: string }) => item.ref)).toEqual(["T1", "T2"]);
+  });
   it("projects only public dependencies and identifiers in their positional order", () => {
     const { first, second, prepare } = setup();
     first.contract.metadata.name = "Create https://private.test/account?name=internal-person";

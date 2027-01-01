@@ -22,6 +22,20 @@ function traffic(): StressDraft {
     targets: facts.map(f => ({ target: f.ref, weight: 1 })), schedules: [schedule(40, 14, 12000, 0), schedule(20, 8, 6000, 30)] };
 }
 describe("AI stress proposal and compiled plan", () => {
+  it("QA4 preserves the requested 4 HTTP requests/s independently of the 2 iter/s peak and 5 requests/s limit", () => {
+    const authorized = { maxRps: 5, maxVus: 2, iterations: 10, seconds: 6 };
+    const draft: StressDraft = { ...traffic(), maxRps: 4, schedules: [0, 1].map(delaySeconds => ({
+      startRate: 1, maxVus: 1, iterations: 4, delaySeconds, stages: [{ rate: 1, seconds: 2 }, { rate: 1, seconds: 2 }],
+    })) };
+    const preview = reviewTraffic(draft, authorized);
+    expect(preview.issues).toEqual([]);
+    expect(preview.metrics).toMatchObject({ conservativePeak: 2, concurrentPeak: 2, iterations: 8, seconds: 5 });
+    const compiled = compilePlan({ facts, draft }, choices, { plan, limits: authorized });
+    expect(compiled.stress?.maxRps).toBe(4);
+    expect(compiled.stress?.scenarios?.map(row => row.schedule?.delayMs)).toEqual([0, 1000]);
+    expect(compiled.requests).toBe(8);
+    expect(() => compilePlan({ facts, draft: { ...draft, maxRps: 6 } }, choices, { plan, limits: authorized })).toThrow("traffic");
+  });
   it("F1/F4 preserves original protections while computing independent schedules from the edited stages", () => {
     expect(defaultLimits(plan, 40)).toEqual({ maxRps: 5, maxVus: 10, seconds: 60, iterations: 100 });
     const draft = traffic();

@@ -100,6 +100,21 @@ export function workflowTerminalValid(flow: Workflow) {
   return priorWriters(flow, new Map()) !== undefined;
 }
 
+// Some models repeat a retained producer's own extraction in the incoming
+// binding field. Ignore only a redundant declaration proven by the real graph,
+// never infer an edge or change an extractor on behalf of the model.
+function redundantFirstOutput(steps: ProposedStep[], fact: PlanFact, writers: Writers) {
+  const first = steps[0]!;
+  if (!fact.retained || fact.inputs.length || fact.blockedInput || fact.otherWrites ||
+      first.certainty !== "supported" || first.source || first.input || first.when !== "always" ||
+      first.equals || first.cleanup || !first.output || writers.get(first.output) !== fact.ref) return false;
+  const declared = fact.outputs.filter(output => output.name === first.output);
+  if (declared.length !== 1 || !declared[0]!.required) return false;
+  const readers = steps.slice(1).filter(s => s.output === first.output || s.input === first.output);
+  return readers.length > 0 && readers.every(s => s.source === fact.ref &&
+    s.output === first.output && s.input === first.output);
+}
+
 export function inspectWorkflow(flow: Workflow, steps: ProposedStep[], facts: PlanFact[], choices: StressChoice[]) {
   const byNode = new Map<string, PlanFact>();
   const existing = choices.map((choice, i) => {
@@ -123,7 +138,8 @@ export function inspectWorkflow(flow: Workflow, steps: ProposedStep[], facts: Pl
     }
     seen.add(step.target);
     if (matches.length || fact.retained) {
-      if (matches.length !== 1 || added || step.input || step.source || step.output || step.when !== "always" || step.equals || step.cleanup)
+      if (i === 0 && matches.length === 1 && redundantFirstOutput(steps, fact, writers)) item.step = { ...step, output: "" };
+      if (matches.length !== 1 || added || step.input || step.source || item.step.output || step.when !== "always" || step.equals || step.cleanup)
         item.issue = "existing";
       else if (step.certainty !== "supported") item.issue = "uncertain";
       continue;

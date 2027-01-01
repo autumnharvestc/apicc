@@ -25,12 +25,18 @@ const field = z.string().max(128);
 const certainty = z.enum(["supported", "uncertain"]);
 export const WorkflowDraftSchema = z.object({
   steps: z.array(z.object({
-    target: ref, source: field, output: field, input: field, when: z.enum(["always", "exists", "equals"]),
+    target: ref,
+    source: field.describe("读取依赖的上游步骤编号。已有步骤或无依赖时填空字符串"),
+    output: field.describe("source 指向的上游提取变量，不能声明本步输出。source 为空时必须为空字符串"),
+    input: field.describe("本步接收依赖的输入变量。source 为空时必须为空字符串"),
+    when: z.enum(["always", "exists", "equals"]),
     equals: field, cleanup: z.boolean(), certainty, reason: z.string().min(1).max(300),
   }).strict()).min(2).max(16),
 }).strict();
 export const StressDraftSchema = z.object({
-  mode: z.enum(["weighted", "independent"]), maxRps: z.number().positive(), certainty,
+  mode: z.enum(["weighted", "independent"]),
+  maxRps: z.number().positive().describe("用户指定的全局 HTTP 请求速率上限，不是迭代速率或峰值之和。必须在 limits.maxRps 内"),
+  certainty,
   assumption: z.string().min(1).max(500),
   targets: z.array(z.object({ target: ref, weight: integer.max(100) }).strict()).min(2).max(16),
   schedules: z.array(z.object({

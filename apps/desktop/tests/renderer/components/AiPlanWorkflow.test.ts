@@ -21,6 +21,57 @@ function setup() {
   return { flow, facts, steps, inspect, run };
 }
 describe("AI workflow graph proof", () => {
+  it("QA4 accepts a redundant declaration of the existing first extractor without changing the graph or model reply", () => {
+    const { run, inspect, flow, steps } = setup();
+    steps[0]!.output = "orderId";
+    const inspected = inspect();
+    expect(inspected.issue).toBeUndefined();
+    expect(inspected.items[0]?.step).toMatchObject({ source: "", output: "", input: "" });
+    expect(steps[0]!.output).toBe("orderId");
+    const compiled = run();
+    expect(compiled.nodes[0]).toEqual(flow.nodes[0]);
+    expect(compiled.nodes.map(n => n.kind)).toEqual(["request", "request", "condition", "request", "request"]);
+    expect(compiled.edges.find(e => e.port === "false")?.to).toBe(compiled.nodes[4]?.id);
+  });
+
+  it.each(["unknown", "not-retained", "input", "blocked", "optional", "other-writes", "duplicate",
+    "shadowed", "source", "condition", "equals", "prior-input", "no-reader", "cleanup",
+    "missing-link", "changed-link", "uncertain"])(
+    "QA4 keeps a conflicting first output blocked (%s)", problem => {
+      const { run, inspect, steps, facts, flow } = setup();
+      const first = steps[0]!, fact = facts[0]!;
+      first.output = "orderId";
+      if (problem === "unknown") first.output = "anotherId";
+      if (problem === "not-retained") delete fact.retained;
+      if (problem === "input") first.input = "orderId";
+      if (problem === "blocked") fact.blockedInput = "sensitive";
+      if (problem === "optional") fact.outputs[0]!.required = false;
+      if (problem === "other-writes") fact.otherWrites = true;
+      if (problem === "duplicate") fact.outputs.push({ name: "orderId", required: true });
+      if (problem === "shadowed") {
+        flow.nodes.push({ id: "rewrite", kind: "assign", assignments: { orderId: { kind: "literal", value: "different" } } });
+        flow.edges.push({ id: "overwrite", from: "create1", to: "rewrite" });
+      }
+      if (problem === "source") first.source = "T2";
+      if (problem === "condition") first.when = "exists";
+      if (problem === "equals") first.equals = "unexpected";
+      if (problem === "prior-input") fact.inputs = ["customerId"];
+      if (problem === "no-reader") {
+        for (const i of [1, 3]) {
+          facts[i]!.inputs = [];
+          Object.assign(steps[i]!, { source: "", input: "", output: "" });
+        }
+      }
+      if (problem === "cleanup") first.cleanup = true;
+      if (problem === "missing-link") steps[1]!.source = "";
+      if (problem === "changed-link") steps[1]!.output = "other";
+      if (problem === "uncertain") first.certainty = "uncertain";
+      const inspected = inspect();
+      expect(inspected.items[0]?.issue).toBe("existing");
+      expect(inspected.items[0]?.step.output).toBe(first.output);
+      expect(inspected.issue).toBe("existing");
+      expect(() => run()).toThrow("existing");
+    });
   it("E1 reuses the existing upstream without duplicating side effects and rejoins explicit cleanup", () => {
     const { run, inspect, flow } = setup();
     expect(inspect().issue).toBeUndefined();

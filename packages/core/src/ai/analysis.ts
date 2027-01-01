@@ -9,6 +9,7 @@ import type { SafeExecutionEvidence, EvidencePreview } from "../report/types.js"
 import { compareStressReports, isStressReportV2 } from "../stress/compare.js";
 import { stripCodeFence } from "./suggest.js";
 import { addStressObservations, safeStressPlan, stressField } from "./stressAnalysis.js";
+import { assertReportQuality } from "./analysisQuality.js";
 
 const references = z.array(z.string()).min(1);
 const observation = z.object({ evidenceIds: references }).strict();
@@ -28,6 +29,7 @@ export function parseAnalysisOutput(text: string, evidence: readonly AiEvidence[
   for (const fact of [...output.observedFacts, ...output.possibleCauses, ...output.checks]) {
     if (fact.evidenceIds.some(id => !known.has(id))) throw new Error("unknown-evidence");
   }
+  assertReportQuality(output, evidence);
   return output;
 }
 
