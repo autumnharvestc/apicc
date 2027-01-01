@@ -23,7 +23,7 @@ export interface AiTestConfigResult { ok: true }
 
 import { z } from "zod";
 import { PlanningSchema, type AiPlanResult } from "./plan.js";
-import { AiConnectionSchema, AiConfigDocumentSchema, ApiContractSchema, DebugHistoryOwnerIdentitySchema } from "@apitern/core/schema";
+import { AiConnectionSchema, AiConfigDocumentSchema, ApiContractSchema, AssertionSchema, DebugHistoryOwnerIdentitySchema } from "@apitern/core/schema";
 import type { AiBusinessResult, AiContextPreview, AiResolvedInvocation, AiProgress } from "@apitern/core";
 import { ProjectLocatorSchema } from "../locations.js";
 import { OnlineExecutionContextSchema, ExecutionLocationSchema } from "../online/execution.js";
@@ -114,6 +114,8 @@ export const AiPrepareSchema = z.object({ selection: AiSelectionSchema, bodySele
   excludeFields: z.array(z.string().min(1).max(32)).max(8).optional(),
   evidenceSelection: z.array(identifier).max(200).optional(), modelProfileId: identifier.optional(),
   currentDraft: z.object({ sourceApiRevision: identifier, contract: ApiContractSchema, documentation: z.string().max(4 * 1024 * 1024).optional(),
+    assertionCase: z.object({id:identifier,scope:identifier,name:z.string().max(4096),
+      parameters:z.record(z.string(),z.string()), assertions:z.array(AssertionSchema).max(256)}).strict().optional(),
     requestCase: z.object({ caseId: z.string(), scope: z.string(), override: z.boolean() }).strict().optional() }).strict().optional(),
 }).strict();
 export type AiPrepareInput = z.infer<typeof AiPrepareSchema>;
@@ -141,8 +143,10 @@ export interface AiChoicesDto {
 export const AiStartSchema = z.object({ previewId: z.string().uuid(), operationId: z.string().uuid(), selection: AiSelectionSchema }).strict();
 export type AiStartInput = z.infer<typeof AiStartSchema>;
 export const AiCancelSchema = z.object({ operationId: z.string().uuid() }).strict();
-export const AiProbeSchema = z.object({ operationId: z.string().uuid(), modelProfileId: identifier }).strict();
-export const AiDiscoverSchema = z.object({ operationId: z.string().uuid(), connectionId: identifier }).strict();
+export const AiProbeSchema = z.object({ operationId: z.string().uuid(), modelProfileId: identifier, expectedRevision: revision.optional() }).strict();
+export type AiProbeInput = z.infer<typeof AiProbeSchema>;
+export const AiDiscoverSchema = z.object({ operationId: z.string().uuid(), connectionId: identifier, probe: z.literal(true).optional(), expectedRevision: revision.optional() }).strict();
+export type AiDiscoverInput = z.infer<typeof AiDiscoverSchema>;
 export interface AiContextPreviewDto {
   generation?:import("./generation.js").GenerationCatalog;
   outbound?: { resource: AiContextPreview["resource"]; content: string; excludeFields: readonly string[];
@@ -150,9 +154,16 @@ export interface AiContextPreviewDto {
   purpose: AiContextPreview["purpose"]; bytes: number; source: AiContextPreview["source"];
   evidence: AiContextPreview["evidence"]; included: readonly string[]; omitted: AiContextPreview["omitted"]; redaction: AiContextPreview["redaction"];
   limit?: number; evidenceSelection?: AiContextPreview["evidenceSelection"];
-  destination: { baseUrl: string; modelProfileId: string; modelId: string; protocol: import("@apitern/core").AiProtocol };
+  destination: { baseUrl: string; modelProfileId: string; modelId: string; protocol: import("@apitern/core").AiProtocol; modelSource?: AiResolvedInvocation["modelSource"] };
   budgets: AiResolvedInvocation["budgets"]; budgetSources: AiResolvedInvocation["sources"];
   capabilityStatus: AiResolvedInvocation["capabilityStatus"]; warnings: string[];
 }
 export type AiBusinessResultDto = AiBusinessResult & { bindingId: string; generation?: GenerationResult; plan?: AiPlanResult };
-export interface AiDiscoverResultDto { status: "available" | "unsupported"; models: { id: string }[]; reason?: string }
+export interface AiDirectoryModel {
+  id: string; name?: string; contextWindowTokens?: number; maxOutputTokens?: number;
+  inputs?: string[]; outputs?: string[]; protocols?: string[]; reasoning?: boolean;
+}
+export interface AiDiscoverResultDto {
+  status: "available" | "unsupported"; models: AiDirectoryModel[]; reason?: string;
+  incomplete?: boolean; ignored?: number;
+}

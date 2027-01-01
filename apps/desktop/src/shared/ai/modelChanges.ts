@@ -1,5 +1,5 @@
 import type { AiConfigDocument, AiModelProfile } from "@apitern/core";
-import { resolveAiInvocation } from "@apitern/core/ai/config";
+import { aiUses, effectiveModel, resolveAiInvocation, wirePurpose } from "@apitern/core/ai/config";
 import { AiPurposeSchema } from "@apitern/core/schema";
 import type { AiSettingsWriteInput } from "./contract.js";
 
@@ -28,6 +28,17 @@ export function validatePreferences(current: AiConfigDocument, patch: Preference
   }
   for (const row of projectOverrides) {
     if (row.modelProfileId || bindings.some(b => b.purpose === row.purpose)) resolveAiInvocation({ document: next, purpose: row.purpose, projectKey: row.projectKey });
+  }
+  if (next.application.routing) {
+    // A feature may be routed to a different model than the old three wire-purpose bindings.
+    // Validate the actual selections, including inherited models and extraction compatibility.
+    for (const projectKey of [undefined, ...next.application.routing.projects.map(row => row.projectKey)]) {
+      for (const task of [...aiUses, "extract"] as const) {
+        if (effectiveModel(next, task, projectKey).modelProfileId) {
+          resolveAiInvocation({document: next, purpose: wirePurpose(task), projectKey, task});
+        }
+      }
+    }
   }
   return next;
 }

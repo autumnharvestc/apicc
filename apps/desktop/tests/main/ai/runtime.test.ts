@@ -467,7 +467,7 @@ describe("desktop AI runtime", () => {
   it.each([
     { method: "testConnection" as const, stage: "snapshot" },
     { method: "discover" as const, stage: "snapshot" },
-    { method: "discover" as const, stage: "catalog" },
+    { method: "discover" as const, stage: "credential" },
   ])("I1 cancels $method while $stage capture is pending, before any request", async ({ method, stage }) => {
     const f = await setup(async () => { f.calls.push({ url: "unexpected transport", init: {} }); return method === "discover" ? Response.json({ data: [{ id: "safe-model" }] }) : response('{"ok":true}'); });
     if (method === "discover") {
@@ -477,13 +477,13 @@ describe("desktop AI runtime", () => {
     }
     let enter!: () => void, release!: () => void;
     const entered = new Promise<void>(r => { enter = r; }), gate = new Promise<void>(r => { release = r; });
-    const originalRead = f.personal.repository.read, originalCatalogRead = f.personal.repository.readProviderFiles;
+    const originalRead = f.personal.repository.read;
     const originalGet = f.personal.backend.get, originalResolve = f.personal.host.credentialResolver.resolve;
     let backendReads = 0, credentialResolutions = 0, capturedWork: Promise<unknown> | undefined;
     f.personal.backend.get = async (ref, audience) => { backendReads++; return originalGet.call(f.personal.backend, ref, audience); };
     f.personal.host.credentialResolver.resolve = async connection => { credentialResolutions++; return originalResolve(connection); };
     if (stage === "snapshot") f.personal.repository.read = () => { const work = (async () => { enter(); await gate; return originalRead(); })(); capturedWork = work; return work; };
-    else f.personal.repository.readProviderFiles = () => { const work = (async () => { enter(); await gate; return originalCatalogRead(); })(); capturedWork = work; return work; };
+    else f.personal.host.credentialResolver.resolve = connection => { const work = (async () => { const credentials = await originalResolve(connection); enter(); await gate; return credentials; })(); capturedWork = work; return work; };
     const owner = {}, operationId = randomUUID();
     const pending = (method === "testConnection" ? f.runtime.testConnection({ operationId, modelProfileId: "m" }, owner) : f.runtime.discover({ operationId, connectionId: "c" }, owner)).then(value => ({ value }), error => ({ error }));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -492,7 +492,7 @@ describe("desktop AI runtime", () => {
       const settledBeforeRelease = await Promise.race([pending.then(() => true), new Promise<boolean>(r => { timer = setTimeout(() => r(false), 200); })]);
       release(); const outcome = await pending; await capturedWork;
       expect({ cancelled: cancellation.cancelled, settledBeforeRelease, delivered: "value" in outcome, requests: f.calls.length, lateBackendReads: backendReads - readsBeforeCancel, lateCredentialResolutions: credentialResolutions - resolutionsBeforeCancel }).toEqual({ cancelled: true, settledBeforeRelease: true, delivered: false, requests: 0, lateBackendReads: 0, lateCredentialResolutions: 0 });
-    } finally { if (timer) clearTimeout(timer); release(); await pending; await capturedWork; f.personal.repository.read = originalRead; f.personal.repository.readProviderFiles = originalCatalogRead; f.personal.backend.get = originalGet; f.personal.host.credentialResolver.resolve = originalResolve; f.runtime.clearOwner(owner); }
+    } finally { if (timer) clearTimeout(timer); release(); await pending; await capturedWork; f.personal.repository.read = originalRead; f.personal.backend.get = originalGet; f.personal.host.credentialResolver.resolve = originalResolve; f.runtime.clearOwner(owner); }
   });
   it.each(["testConnection", "discover"] as const)("I1 %s counts exhausted snapshot time against its actual configured deadline", async method => {
     let calls = 0; const f = await setup(async () => { calls++; return method === "discover" ? Response.json({ data: [{ id: "safe" }] }) : response('{"ok":true}'); });
@@ -807,18 +807,99 @@ describe("desktop AI runtime", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("discovers only a captured template revision with modelDiscovery and returns safe unconfirmed model IDs", async () => {
+  it("discovers the same saved target for manual, imported and revised templates without exposing credentials", async () => {
     const traffic: string[] = [];
     const { runtime, personal } = await setup(async (url, init) => { traffic.push(String(url)); expect(init).toMatchObject({ method: "GET", redirect: "error" }); return Response.json({ data: [{ id: "hand-picked" }, { id: "sk-runtime-synthetic" }] }); });
     const owner = {};
-    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toMatchObject({ status: "unsupported" }); expect(traffic).toEqual([]);
+    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toEqual({status:"available",models:[{id:"hand-picked"}],ignored:1});
+    expect(traffic).toEqual(["https://ai.example/v1/models"]);
     const template = { formatVersion: 1 as const, id: "custom", revision: 1, name: "Custom", baseUrl: "https://ai.example/v1", auth: { kind: "bearer" as const }, headers: {}, protocols: ["openai-chat-completions" as const], defaultProtocol: "openai-chat-completions" as const, modelDiscovery: true };
     await personal.catalog({ file: "custom.json", document: { formatVersion: 1, providers: [template] }, apply: true });
     let doc = await personal.repository.read(); await personal.host.saveConnection({ ...doc.connections[0]!, templateSource: { id: "custom", revision: 1 } }, doc.revision);
-    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toEqual({ status: "available", models: [{ id: "hand-picked" }] });
-    expect(traffic).toEqual(["https://ai.example/v1/models"]);
+    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toEqual({ status: "available", models: [{ id: "hand-picked" }], ignored: 1 });
+    expect(traffic).toEqual(Array(2).fill("https://ai.example/v1/models"));
     await personal.catalog({ file: "custom.json", document: { formatVersion: 1, providers: [{ ...template, revision: 2 }] }, apply: true, confirmConflicts: true });
-    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toMatchObject({ status: "unsupported" }); expect(traffic).toHaveLength(1);
+    expect(await runtime.discover({ connectionId: "c", operationId: randomUUID() }, owner)).toMatchObject({status:"available",models:[{id:"hand-picked"}]});
+    expect(traffic).toEqual(Array(3).fill("https://ai.example/v1/models"));
     doc = await personal.repository.read(); expect(doc.models[0]!.modelId).toBe("model-x");
+  });
+});
+
+describe("AI provider directory and six task routes", () => {
+  it("keeps the disabled-purpose reason in the message received over Electron IPC, including explicit model selection", async () => {
+    const {runtime,personal,calls}=await setup();
+    const doc=await personal.repository.read();
+    doc.application.routing={version:1,device:{assignments:{"case-suggestion":null},defaultModelProfileId:"m"},projects:[]};
+    await personal.repository.write(doc,doc.revision);
+    const owner={};
+    await expect(runtime.inspectChoices({operation:"capture",input:{selection}},owner)).rejects.toThrow(/^ai-purpose-disabled$/);
+    await expect(runtime.prepare({selection,bodySelection:[],modelProfileId:"m"},owner)).rejects.toThrow(/^ai-purpose-disabled$/);
+    expect(calls).toEqual([]);
+  });
+  it("checks directory rows during a provider probe and removes URL and local-path metadata", async () => {
+    const results: unknown[][] = [
+      [null,{}], [null,{}], [], [{id:"vendor/model",name:"https://private.example/hidden",
+        input_modalities:["file:///home/secret", "C:\\secret", "text"],protocols:["/etc/secret"]},
+        {id:"https://private.example/model"},{id:"/opt/private/model"}],
+    ];
+    const { runtime } = await setup(async () => Response.json({ data: results.shift() }));
+    const request = (probe?:true) => runtime.discover({operationId:randomUUID(), connectionId:"c", probe},{});
+    await expect(request(true)).rejects.toThrow("ai-discovery-response-invalid");
+    await expect(request()).rejects.toThrow("ai-discovery-response-invalid");
+    await expect(request(true)).resolves.toEqual({status:"available",models:[],reason:"empty-directory"});
+    await expect(request()).resolves.toEqual({status:"available",models:[{id:"vendor/model",inputs:["text"]}],ignored:2});
+    expect(results).toEqual([]);
+  });
+  it("tests a provider without a model by one GET and follows bounded cursors only for discovery", async()=>{
+    const calls: string[]=[];
+    const {runtime,personal}=await setup(async(url,init)=>{
+      calls.push(String(url));
+      expect(init).toMatchObject({method:"GET",redirect:"error"});
+      expect(init?.body).toBeUndefined();
+      return calls.length<3 ? Response.json({data:[{id:"a",name:"A",context_length:65536,max_output_tokens:16384,capabilities:{reasoning:true}, secret:"private"}],has_more:true,last_id:"a"})
+        :Response.json({data:[{id:"a"},{id:"b",name:"sk-runtime-synthetic"}],next:"https://foreign.test/unsafe"});
+    });
+    const doc=await personal.repository.read();
+    doc.models=[]; doc.bindings=[];
+    await personal.repository.write(doc,doc.revision);
+    const request=(probe?:true)=>runtime.discover({operationId:randomUUID(),connectionId:"c",probe},{});
+    await expect(request(true)).resolves.toEqual({status:"available",models:[]});
+    expect(calls).toEqual(["https://ai.example/v1/models"]);
+    await expect(request()).resolves.toEqual({status:"available",models:[{id:"a",name:"A",contextWindowTokens:65536,maxOutputTokens:16384,reasoning:true},{id:"b"}],incomplete:true});
+    expect(calls).toEqual(["https://ai.example/v1/models","https://ai.example/v1/models","https://ai.example/v1/models?after=a"]);
+    expect((await personal.repository.read()).models).toHaveLength(0);
+  });
+  it.each([[401,"ai-auth-rejected"],[403,"ai-access-denied"],[404,"ai-target-unavailable"],[405,"ai-target-unavailable"],[429,"ai-rate-limited"]] as const)
+    ("classifies directory HTTP %i separately without exposing response data",async(status,code)=>{
+      const {runtime}=await setup(async()=>new Response("private-provider-error",{status}));
+      const result=await runtime.discover({operationId:randomUUID(),connectionId:"c"},{}).catch(e=>String(e));
+      expect(String(result)).toContain(code);
+      expect(String(result)).not.toContain("private-provider-error");
+    });
+  it("rejects old connection revisions and unsupported protocols before transport",async()=>{
+    const {runtime,personal,calls}=await setup();
+    await expect(runtime.discover({connectionId:"c",operationId:randomUUID(),expectedRevision:1},{})).rejects.toThrow("ai-configuration-changed");
+    await expect(runtime.testConnection({modelProfileId:"m",operationId:randomUUID(),expectedRevision:1},{})).rejects.toThrow("ai-configuration-changed");
+    const doc=await personal.repository.read();
+    doc.connections[0]!.protocols=["anthropic-messages"];doc.models=[];doc.bindings=[];
+    await personal.repository.write(doc,doc.revision);
+    expect((await runtime.discover({connectionId:"c",operationId:randomUUID()},{})).status).toBe("unsupported");
+    expect(calls).toHaveLength(0);
+  });
+  it("derives the workflow model in the host and never uses a different model during confirmation",async()=>{
+    const {runtime,personal,calls}=await setup();
+    const doc=await personal.repository.read();
+    doc.models.push({...doc.models[0]!,id:"flow",modelId:"workflow-only"});
+    doc.application.routing={version:1,device:{assignments:{workflow:"flow",stress:null},defaultModelProfileId:"m"},projects:[]};
+    await personal.repository.write(doc,doc.revision);
+    const targets=[IDS.deepApi, IDS.secondApi].map((apiId,index)=>({kind:"case" as const,collectionId:index===0?IDS.collectionOne:IDS.secondCollection,apiId,caseId:IDS.sharedCase}));
+    const planning={kind:"workflow" as const,targets};
+    const input={selection:planSelection(selection.source,planning),bodySelection:[],planning,instruction:"plan"};
+    const owner={};
+    expect((await runtime.prepare(input,owner)).preview.destination).toMatchObject({modelProfileId:"flow",modelSource:"purpose"});
+    expect((await runtime.prepare({...input,modelProfileId:"m"},owner)).preview.destination).toMatchObject({modelProfileId:"m",modelSource:"invocation"});
+    const stress={kind:"stress" as const,targets,limits:{maxRps:3,maxVus:2,seconds:4,iterations:5}};
+    await expect(runtime.prepare({...input,planning:stress,selection:planSelection(selection.source,stress),modelProfileId:"m"},owner)).rejects.toThrowError(expect.objectContaining({code:"ai-purpose-disabled"}));
+    expect(calls).toEqual([]);
   });
 });

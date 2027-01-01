@@ -1,6 +1,7 @@
 export const WindowChromeChannel = {
   SetTheme: "window-chrome:set-theme",
   ShowApplicationMenu: "window-chrome:show-application-menu",
+  RequestClose: "window-chrome:request-close",
 } as const;
 
 export const windowChromeColors = {

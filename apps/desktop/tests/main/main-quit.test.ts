@@ -636,6 +636,24 @@ describe("main.ts 退出拦截接线（electron mock 冒烟）", () => {
     expect(win.setTitleBarOverlay).toHaveBeenCalledExactlyOnceWith({ color: "#141b27", symbolColor: "#e6edf8", height: 46 });
   });
 
+  it("BACK-13 re-enters the native close guard from only the main frame of the same window", async () => {
+    const request = electronState.ipcHandlers.get("window-chrome:request-close");
+    expect(request).toBeTypeOf("function");
+    const close = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(win, "close");
+    Object.defineProperty(win, "close", { configurable: true, value: close });
+    try {
+      await request!({ sender: win.webContents, senderFrame: {} });
+      await request!({ sender: {}, senderFrame: win.webContents.mainFrame });
+      expect(close).not.toHaveBeenCalled();
+      await request!({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original) Object.defineProperty(win, "close", original);
+      else Reflect.deleteProperty(win, "close");
+    }
+  });
+
   it("无 dirty：close 先 preventDefault，应答 false → 直接销毁（不经 showMessageBox）", async () => {
     electronState.messageBoxResponse = 0;
     const event = { preventDefault: vi.fn() };

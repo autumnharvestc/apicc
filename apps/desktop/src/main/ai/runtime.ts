@@ -1,3 +1,6 @@
+import { supportsModelDiscovery } from "../../shared/ai/discovery.js";
+import { discoverModels } from "./discovery.js";
+import type { AiDiscoverInput, AiProbeInput } from "../../shared/ai/contract.js";
 import type { DesktopAiPersonal } from "./personal.js";
 import { aiCredentialAudience } from "@apitern/core/ai/config";
 import type { AiPolicyPlan } from "@apitern/execution/client";
@@ -20,6 +23,15 @@ type PreviewRecord = { planning?: boolean; generation?: ReturnType<typeof prepar
 type ChoicesRecord = { id: string; input: AiPrepareInput; context: CapturedAiSource; resolved: AiResolvedInvocation; settings: PersonalSettings; metadata: AiContextChoices; totals: { evidence: number; bodies: number }; cursors: Partial<Record<'evidence' | 'bodies', { token: string; offset: number; limit: number }>> };
 type OwnerState = { closed: boolean; preparing?: AbortController; preview?: PreviewRecord; choices?: ChoicesRecord; operations: Map<string, AbortController> };
 type Credentials = { value: AiResolvedCredentials; settings: PersonalSettings; record?: PreviewRecord; invalidated?: boolean };
+// Electron drops custom Error properties. Send only the stable configuration code
+// on every route (choices, direct plans and probes), never a field or a raw value.
+function resolveDesktopInvocation(input: Parameters<typeof resolveAiInvocation>[0]) {
+  try { return resolveAiInvocation(input); }
+  catch (error) {
+    if (error instanceof AiConfigurationError) throw Object.assign(new Error(error.code), { code: error.code });
+    throw error;
+  }
+}
 /** Observe late readonly completion/failure, but never hold a cancelled caller open. */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -37,7 +49,7 @@ function publicPreview(record: PreviewRecord): AiContextPreviewDto {
       mode: record.policy?.mode ?? "personal", target: record.policy?.target,
       bodies: p.included.filter(item=>item==="contract:request-body" || p.evidence.some(e=>e.kind==="body"&&e.location===item)) },
     ...(p.limit !== undefined ? { limit: p.limit } : {}), ...(p.evidenceSelection ? { evidenceSelection: p.evidenceSelection } : {}),
-    destination: { baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
+    destination: { modelSource: r.modelSource, baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
     budgets: r.budgets, budgetSources: r.sources, capabilityStatus: r.capabilityStatus, warnings: r.warnings });
 }
 function publicResult(result: AiBusinessResult & { plan?: AiPlanResult }): AiBusinessResultDto {
@@ -49,14 +61,18 @@ function publicResult(result: AiBusinessResult & { plan?: AiPlanResult }): AiBus
 function choicesMetadata(context: CapturedAiSource, input: AiPrepareInput): AiContextChoices {
   return inspectAiContextChoices({ ...context.business, snapshot: context.snapshot, context: context.snapshot.context, source: context.source, bodySelection: input.bodySelection, currentDraft: context.currentDraft, excludeFields: input.excludeFields });
 }
+import { reportPriority } from "../../shared/ai/reportPriority.js";
 function rankedEvidence(metadata: AiContextChoices, source: CapturedAiSource["business"]) {
   if (source.purpose !== "report-analysis") return metadata.evidence;
   const cases="cases" in source.report ? source.report.cases : undefined;
   const recovered = new Set(metadata.evidence.filter(item => item.visitRecovered).map(item => item.location));
-  const summaries=new Set(["logical-summary","request-summary","workflow-units","comparison","stress-verdict","stress-completeness"]);
+  const stress="formatVersion" in source.report && source.report.formatVersion===2 && "scenarios" in source.report ? source.report : undefined;
   const rank=(item:AiContextChoices["evidence"][number])=>{
-    if(item.state!=="collected")return 6;
-    if(summaries.has(item.kind))return 0;
+    const group=/^(scenarios|endpoints)\[(\d+)\]$/.exec(item.location);
+    const row=group?.[1]==="scenarios"?stress?.scenarios?.[Number(group[2])]:undefined;
+    const endpoint=group?.[1]==="endpoints"&&"endpoints" in source.report ?source.report.endpoints?.[Number(group[2])]:undefined;
+    const priority=reportPriority(item.kind,item.state,!!(row?.failed || row?.observation?.requests.failed || endpoint?.caseFailures));
+    if(priority!==undefined)return priority;
     const index=/^cases\[(\d+)\]/.exec(item.location)?.[1];
     const outcome = index !== undefined ? cases?.[Number(index)] : undefined;
     if(outcome?.passed === false && !outcome.skipped && !recovered.has(`cases[${index}]`)){
@@ -83,7 +99,7 @@ function publicChoices(record: ChoicesRecord): AiChoicesDto {
     ? metadata.evidence.slice(0, Math.min(r.budgets.evidenceCount, 200)).map(item => item.id)
     : undefined;
   return structuredClone({ ...(suggestedEvidenceIds ? {suggestedEvidenceIds} : {}), choicesId: record.id, source: metadata.source, bodySelection: record.input.bodySelection,
-    destination: { baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
+    destination: { modelSource: r.modelSource, baseUrl: r.connection.baseUrl, modelProfileId: r.model.id, modelId: r.model.modelId, protocol: r.model.protocol },
     budgets: r.budgets, budgetSources: r.sources, capabilityStatus: r.capabilityStatus, warnings: r.warnings,
     evidence: choicesPage(record, 'evidence', 20), bodies: choicesPage(record, 'bodies', 20) });
 }
@@ -179,7 +195,10 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
     }
     catch (error) {
       if (scope.invalidated) throw new Error("ai-configuration-changed");
-      const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "ai-request-failed";
+      const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
+      const known = status === 401 ? "ai-auth-rejected" : status === 403 ? "ai-access-denied"
+        : status === 404 || status === 405 ? "ai-target-unavailable" : status === 429 ? "ai-rate-limited" : undefined;
+      const code = known ?? (error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "ai-request-failed");
       throw new Error(sanitizer.redactText(`AI 请求失败（${/^[a-z][a-z0-9-]{0,100}$/.test(code) ? code : "ai-request-failed"}）`));
     } finally { markers.length = 0; }
   }
@@ -211,7 +230,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
       try {
         const context = await options.sources.capture(input, abort.signal, owner);
         const { document } = await options.personal.host.snapshot();
-        const resolved = resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
+        const resolved = resolveDesktopInvocation({ document, purpose: input.selection.business.purpose, task: input.planning?.kind ?? input.generation?.kind ?? input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const settings = captureSettings(document.revision, resolved.connection);
         const metadata = choicesMetadata(context, input);
         await context.assertCurrent(abort.signal); abort.signal.throwIfAborted();
@@ -220,10 +239,6 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         const record: ChoicesRecord = { id: randomUUID(), input, context, resolved, settings, ...catalog(metadata, context.business), cursors: {} };
         state.choices = record;
         return publicChoices(record);
-      } catch (error) {
-        // Electron invoke forwards Error.message and drops custom fields.
-        if (error instanceof AiConfigurationError && error.code === "missing-model") throw new Error(error.code);
-        throw error;
       } finally { if (state.preparing === abort) state.preparing = undefined; }
     },
     async readChoicesPage(input: AiChoicesPageInput, owner: object): Promise<AiChoicesPageDto> {
@@ -235,11 +250,12 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
       if (input.cursor && (!cursor || cursor.token !== input.cursor || cursor.limit !== limit)) throw new Error('ai-choices-cursor-unavailable');
       return choicesPage(record, input.section, limit, input.cursor ? cursor!.offset : 0);
     },
-    async testConnection(input: { operationId: string; modelProfileId: string }, owner: object): Promise<{ ok: true }> {
+    async testConnection(input: AiProbeInput, owner: object): Promise<{ ok: true }> {
       return owned(input.operationId, owner, "connectionTestTimeoutMs", async (signal, configure) => {
         const document = await options.personal.repository.read();
         signal.throwIfAborted(); configure(document.application.protection);
-        const base = resolveAiInvocation({ document, purpose: "case-suggestion", modelProfileId: input.modelProfileId });
+        if (input.expectedRevision !== undefined && input.expectedRevision !== document.revision) throw new Error("ai-configuration-changed");
+        const base = resolveDesktopInvocation({ document, purpose: "case-suggestion", modelProfileId: input.modelProfileId });
         const resolved = structuredClone(base);
         resolved.budgets = { ...resolved.budgets, deadlineMs: base.protection.connectionTestTimeoutMs, requestTimeoutMs: base.protection.connectionTestTimeoutMs,
           maxOutputTokens: Math.min(16, base.budgets.maxOutputTokens), totalOutputTokens: Math.min(16, base.budgets.maxOutputTokens), maxRequests: 1, transportRetries: 0, repairAttempts: 0 };
@@ -252,24 +268,20 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         return { ok: true as const };
       });
     },
-    async discover(input: { operationId: string; connectionId: string }, owner: object): Promise<import("../../shared/ai/contract.js").AiDiscoverResultDto> {
-      return owned(input.operationId, owner, "modelDiscoveryTimeoutMs", async (signal, configure) => {
+    async discover(input: AiDiscoverInput, owner: object): Promise<import("../../shared/ai/contract.js").AiDiscoverResultDto> {
+      const deadline = input.probe ? "connectionTestTimeoutMs" : "modelDiscoveryTimeoutMs";
+      return owned(input.operationId, owner, deadline, async (signal, configure) => {
         const document = await options.personal.repository.read();
         signal.throwIfAborted(); configure(document.application.protection);
         const connection = document.connections.find(c => c.id === input.connectionId);
         if (!connection) throw new Error("ai-connection-unavailable");
+        if (input.expectedRevision !== undefined && input.expectedRevision !== document.revision) throw new Error("ai-configuration-changed");
         const settings = captureSettings(document.revision, connection);
-        const catalog = await options.personal.catalog(); signal.throwIfAborted();
-        const template = catalog.catalog.find(t => t.id === connection.templateSource?.id && t.revision === connection.templateSource.revision);
-        if (!template?.modelDiscovery || template.baseUrl !== connection.baseUrl || !isDeepStrictEqual(template.auth, connection.auth)) return { status: "unsupported", models: [], reason: "manual-model-configuration-required" };
+        if (!supportsModelDiscovery(connection)) return { status: "unsupported", models: [], reason: "manual-model-configuration-required" };
         return authenticated(settings, signal, sanitizer =>
-          host.runAuxiliary({ connection, protection: document.application.protection, signal, timeoutMs: document.application.protection.modelDiscoveryTimeoutMs }, async session => {
-            const raw: unknown = JSON.parse(await session.request());
-            if (!raw || typeof raw !== "object" || !("data" in raw) || !Array.isArray(raw.data)) throw new Error("ai-discovery-response-invalid");
-            const ids = new Set<string>();
-            for (const entry of raw.data) if (entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 256 && !/[\x00-\x1f\x7f]/.test(entry.id) && sanitizer.redactText(entry.id) === entry.id) ids.add(entry.id);
-            return { status: "available" as const, models: [...ids].map(id => ({ id })) };
-          }));
+          host.runAuxiliary({ connection, protection: document.application.protection, signal,
+            timeoutMs: document.application.protection[deadline], maxPages: input.probe ? 1 : 10 },
+          session => discoverModels(cursor => session.request(cursor), s => sanitizer.redactText(s), !!input.probe)));
       });
     },
     async prepare(raw: AiPrepareInput, owner: object): Promise<{ previewId: string; preview: AiContextPreviewDto }> {
@@ -288,7 +300,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
         }
         const context = choice?.context ?? await options.sources.capture(input, abort.signal, owner);
         const { document } = await options.personal.host.snapshot();
-        const resolved = choice?.resolved ?? resolveAiInvocation({ document, purpose: input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
+        const resolved = choice?.resolved ?? resolveDesktopInvocation({ document, purpose: input.selection.business.purpose, task: input.planning?.kind ?? input.generation?.kind ?? input.selection.business.purpose, projectKey: context.projectKey, modelProfileId: input.modelProfileId });
         const settings = choice?.settings ?? captureSettings(document.revision, resolved.connection);
         // Validate the same asset/draft/locator used for normal suggestions, without
         // charging GEN for an unrelated prompt that will never be dispatched.
@@ -299,7 +311,7 @@ export function createDesktopAiRuntime(options: { personal: DesktopAiPersonal; s
           // Coverage is derived from the complete contract and existing requests.
           // Drop it on any partial projection, even if the choices were captured earlier.
           ...(input.contractReview && !input.excludeFields?.length && context.business.purpose === "case-suggestion" && !input.currentDraft
-            ? { instruction: input.contractReview } : {}),
+            ? { instruction: [input.contractReview, context.business.instruction].filter(Boolean).join("\n") } : {}),
           bodySelection: input.bodySelection, excludeFields: input.excludeFields, maxContextBytes: resolved.budgets.maxInputBytes, candidateCount: resolved.budgets.candidateCount, currentDraft: context.currentDraft,
           ...(context.business.purpose === "report-analysis" ? { evidenceSelection: input.evidenceSelection } : {}),
         }));

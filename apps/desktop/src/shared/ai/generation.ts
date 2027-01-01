@@ -6,7 +6,8 @@ export const GenerationTaskSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("request") }).strict(),
   z.object({ kind: z.literal("extract") }).strict(),
   z.object({ kind: z.literal("dataset") }).strict(),
-  z.object({ kind: z.literal("bind"), datasetId: z.string().uuid() }).strict(),
+  z.object({ kind: z.literal("bind"), datasetId: z.string().uuid(),
+    columns: z.array(z.string().min(1).max(64)).min(1).max(64).optional() }).strict(),
 ]);
 export type GenerationTask = z.infer<typeof GenerationTaskSchema>;
 export const GenerationWire = z.object({
@@ -98,11 +99,16 @@ export function generationCatalog(contract:ApiContract,task:GenerationTask,exclu
       }
     }
   }
-  const columns = task.kind==="bind" && dataset?.id===task.datasetId ? dataset.columns.filter(name=>safe(name)&&/^[A-Za-z0-9_-]+$/.test(name)).slice(0,64) : [];
+  const columns = task.kind==="bind" && dataset?.id===task.datasetId ? bindingColumns(dataset).filter(name=>!task.columns || task.columns.includes(name)) : [];
+  if (task.kind==="bind" && task.columns && columns.length!==task.columns.length) fail("ai-generation-dataset-unavailable");
   if(task.kind==="bind" && (!columns.length||!dataset?.rows.length))fail("ai-generation-dataset-unavailable");
   const available=fields.filter(f=>!ambiguous.has(f.id)&&(!success.length||success.every(item=>f.responses?.includes(item))));
   if(!available.length)fail("ai-generation-no-fields");
   return {task,fields:available,columns,limit:task.kind==="dataset"?Math.min(limit,12):1};
+}
+
+export function bindingColumns(dataset: Pick<DatasetAsset,"columns">) {
+  return dataset.columns.filter(name=>safe(name)&&/^[A-Za-z0-9_-]+$/.test(name)).slice(0,64);
 }
 
 function convert(field:GenerationField,text:string) {
@@ -126,7 +132,7 @@ function status(f:GenerationField,value:JsonValue){
     ||(f.exclusiveMaximum!==undefined&&n>=f.exclusiveMaximum)||(f.multipleOf!==undefined&&Math.abs(n/f.multipleOf-Math.round(n/f.multipleOf))>1e-8))return "negative";
   return (min===n||max===n||n===0||n===1||n===-1)?"boundary":"valid";
 }
-export function checkRows(info:GenerationCatalog,rows:GenerationRow[]) {
+export function checkRows(info:GenerationCatalog,rows:GenerationRow[], decisions:GenerationEdits={}) {
   GenerationWire.parse({rows});
   if(rows.length>info.limit||new TextEncoder().encode(JSON.stringify(rows)).length>32768)fail();
   const {kind}=info.task, seen=new Set<string>();
@@ -142,6 +148,8 @@ export function checkRows(info:GenerationCatalog,rows:GenerationRow[]) {
         if(!info.columns.includes(value))fail();
       }else if(kind==="extract"){
         if(!safe(value)||/^(?:true|false|null|undefined)$/i.test(value)||!/^[a-zA-Z_]\w*$/.test(value))fail();
+      }else if (kind==="request" && (decisions[field]==="omit" || decisions[field]==="null")) {
+        continue; // The hidden editor value is not part of this change.
       }else{
         const rule=status(f,convert(f,value));
         negative ||= rule==="negative";boundary ||= rule==="boundary";
@@ -164,10 +172,24 @@ export function materialize(info:GenerationCatalog,rows:GenerationRow[]) {
 // Preserve unquoted typed substitutions while editing adjacent JSON fields.
 // Ignore quoted JSON strings and reject embedded expressions of other kinds.
 function jsonDraft(content:string,typed:Map<string,string>){
-  return JSON.parse((content.trim()||"{}").replace(/"(?:\\.|[^"\\])*"|\{\{[\p{L}_][\p{L}\d_-]{0,63}\}\}/gu, part=>{
+  const raw=(content.trim()||"{}").replace(/"(?:\\.|[^"\\])*"|\{\{[\p{L}_][\p{L}\d_-]{0,63}\}\}/gu, part=>{
     if(part.startsWith('"'))return part;
     const marker=crypto.randomUUID();typed.set(marker,part);return JSON.stringify(marker);
-  }));
+  });
+  const root=JSON.parse(raw);
+  // JSON.parse silently keeps the last key. Reject an ambiguous edit before
+  // rewriting a body, including collisions hidden by Unicode escapes.
+  const stack:Set<string>[]=[];
+  for (const token of raw.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
+    if (token[0]==="{") stack.push(new Set());
+    else if (token[0]==="}") stack.pop();
+    else if (token[1]) {
+      const key=JSON.parse(token[0].slice(0,-token[1].length)), keys=stack.at(-1)!;
+      if (keys.has(key)) fail("ai-generation-duplicate-key");
+      keys.add(key);
+    }
+  }
+  return root;
 }
 
 export function previousGenerationValue(contract:ApiContract,item:ApiTestCase,field:string):string|undefined{
@@ -196,6 +218,8 @@ export function previousGenerationValue(contract:ApiContract,item:ApiTestCase,fi
     const param=params.find(p=>p.kind==="inline"&&p.name===name&&p.enabled);
     if(param?.kind==="inline")value=param.value;
   }
+  if(value===null)return "null";
+  if(value==="")return '""';
   if(typeof value==="string"&&value.length>0&&!/^(?:true|false|-?\d{1,8}(?:\.\d+)?)$/.test(value))return "•••";
   // Existing free-form text may contain arbitrary private content.
   if(typeof value==="boolean"||typeof value==="number"||
@@ -229,16 +253,24 @@ function validateBinding(dataset:DatasetAsset, column:string, field:GenerationFi
   }
 }
 
-export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:GenerationCatalog,rows:GenerationRow[],dataset?:DatasetAsset):ApiTestCase {
-  checkRows(info,rows);
+/** Explicit local review decisions. The provider schema cannot activate any of these options. */
+export type GenerationEdits = Partial<Record<string, "omit"|"optional"|"null">>;
+export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:GenerationCatalog,rows:GenerationRow[],dataset?:DatasetAsset,decisions:GenerationEdits={}):ApiTestCase {
+  checkRows(info,rows,decisions);
   const result:ApiTestCase=JSON.parse(JSON.stringify(item));
   const cells=rows[0]!.cells,task=info.task;
   if(task.kind==="dataset")fail();
+  for(const [id,decision] of Object.entries(decisions)) {
+    if (!cells.some(cell=>cell.field===id)) fail();
+    if(decision==="optional" ? task.kind!=="extract"
+        : task.kind!=="request" || (decision==="null" ? !id.startsWith("json.")
+        : decision!=="omit" || !/^(json|headers|form|query)\./.test(id)))fail();
+  }
   if(task.kind==="extract"){
     result.extractors??=[];
     for(const {field,value} of cells){
       if(result.extractors.some(x=>x.name===value)||Object.hasOwn(result.parameters??{},value)||result.extractors.length>=64)fail("ai-generation-duplicate");
-      result.extractors.push({id:crypto.randomUUID(),name:value,method:"value",expectedType:info.fields.find(f=>f.id===field)!.type,required:true,sensitive:false,selector:{target:"bodyJson",path:field,match:"first"}});
+      result.extractors.push({id:crypto.randomUUID(),name:value,method:"value",expectedType:info.fields.find(f=>f.id===field)!.type,required:decisions[field]!=="optional",sensitive:false,selector:{target:"bodyJson",path:field,match:"first"}});
     }
     return result;
   }
@@ -278,7 +310,12 @@ export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:Gener
       }
       const last=path.at(-1)??key;
       if(!safe(last)||!current||typeof current!=="object"||Array.isArray(current)||typeof current[last]==="object"&&current[last]!==null)fail();
-      if(task.kind==="bind"&&f.type!=="string"){
+      if(decisions[field]==="omit"){
+        if (!Object.hasOwn(current,last)) fail();
+        delete current[last];
+      }else if(decisions[field]==="null"){
+        current[last]=null;
+      }else if(task.kind==="bind"&&f.type!=="string"){
         // An unquoted numeric/boolean template is resolved by the existing request runtime.
         const marker=crypto.randomUUID();typed.set(marker,text);current[last]=marker;
       }else current[last]=task.kind==="bind"?text:convert(f,text);
@@ -288,12 +325,17 @@ export function applyGeneration(contract:ApiContract,item:ApiTestCase,info:Gener
       const matches=buttons.filter(r=>r.name===key&&r.enabled);
       const p=matches[0];
       if(matches.length!==1||!p||!("value" in p))fail();
-      p.value=text;
+      if(decisions[field]==="omit")p.enabled=false; else p.value=text;
     }else{
       const params=part==="path"?req.pathParams:part==="headers"?req.headers:req.query;
-      const found=params.filter(p=>p.kind==="inline"&&p.name===key&&p.enabled);
+      const found=params.filter(p=>p.kind==="inline" && (part==="headers"
+        ? p.name.toLowerCase()===key.toLowerCase() : p.name===key && (part!=="query" || p.enabled)));
       if(found.length!==1)fail();
-      found[0]!.value=text;
+      const entry=found[0]!;
+      if (!entry.enabled || entry.kind!=="inline" || entry.name!==key) fail();
+      if(part==="path" && typeof req.path==="string" &&
+        !req.path.split(/\{\{\s*[\w.$-]+\s*\}\}/).some(segment=>segment.includes("{"+key+"}")))fail();
+      if(decisions[field]==="omit")entry.enabled=false; else entry.value=text;
     }
   }
   if(req.body.kind==="json")for(const [marker,text] of typed)req.body.content=req.body.content.replace(JSON.stringify(marker),()=>text);

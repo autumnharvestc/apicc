@@ -353,6 +353,14 @@ async function startDesktop() {
       win.setTitleBarOverlay(windowOverlay(theme));
     }
   });
+  ipcMain.handle(WindowChromeChannel.RequestClose, event => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && mainWindows.has(win) && !win.isDestroyed() && event.senderFrame === event.sender.mainFrame) {
+      // Do not destroy from the renderer. The native close handler must check
+      // current drafts and tasks again before the final discard decision.
+      win.close();
+    }
+  });
   ipcMain.handle(WindowChromeChannel.ShowApplicationMenu, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win && mainWindows.has(win) && event.senderFrame === event.sender.mainFrame) {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { createDebugHistoryStore, createDebugHistoryOwnerKey, createProjectSnapshot, prepareDebugExecution, failedDebugResult, prepareAiContext, encodeContractProjectFiles, createEvidenceBudget, type RunResult, type ApiRequest } from "@apitern/core";
 import { createSession } from "../../../src/main/session.js";
-import { createDesktopAiSources } from "../../../src/main/ai/sources.js";
+import { createDesktopAiSources, type DesktopAiSourceOptions } from "../../../src/main/ai/sources.js";
 import { writeStressRunScope } from "../../../src/main/runs.js";
 import { aiReportDigest } from "../../../src/shared/ai/reportDigest.js";
 import { createOnlineSession } from "../../../src/main/online/session.js";
@@ -22,6 +22,80 @@ afterEach(() => { for (const root of dirs.splice(0)) rmSync(root, { recursive: t
 const project = { workspaceId: IDS.workspace, groupId: IDS.groupOne, projectId: IDS.projectOne };
 const locator = { ...project, collectionId: IDS.collectionOne, folderIds: [], apiId: IDS.sharedApi };
 const signal = () => new AbortController().signal;
+it.each(["local","agent"] as const)("rechecks online %s stress metadata on both sides before and after comparison",async kind=>{
+  const asset=makeWorkspace().groups[0]!.projects[0]!;
+  const context={serverId:"https://control.test/api/v1",ownerId:"7",scope:{workspaceId:"11",groupId:"22",projectId:"33"}};
+  const location=kind==="agent"?{kind,agentId:"5"} as const:{kind} as const;
+  const runtime={coreBuildId:"a".repeat(64),scriptApiId:"b".repeat(64),nodeVersion:"22.19.0",v8Version:"12.4",runtimeCompatibilityId:"compatible"};
+  let workers=1, omitMetadata=false, agentId="5", foreign=false, generation=1, extraFailures=3;
+  const online={captureExecution:()=>({serverId:context.serverId,userId:context.ownerId,generation,
+    assertCurrent(){if(this.generation!==generation)throw Error("session-changed");}})};
+  const onlineExecution={async handle({operation,runId}:{operation:string;runId:string}) {
+    if(operation==="assets")return {project:asset,assets:{version:"1",manifestHash:"a".repeat(64)}};
+    const workerCount=runId==="98"?workers:1, processes=workerCount===1?1:workerCount+1;
+    if(operation==="report"){
+      const result={...stressV2Report(),projectId:asset.id,runId,environmentFingerprint:"c".repeat(64),
+        failureEvidence:Array.from({length:runId==="98"?extraFailures:3},()=>({
+          identity:{projectId:asset.id,definitionRevision:"revision"},state:"collected",truncated:false,
+          scriptDiagnostics:"not-collected",response:{status:503},
+        }))};
+      const identity=kind==="agent"?{executionId:runId}:{runId,...(!omitMetadata?{localStress:{workerCount,processBudget:processes,runtime}}:{})};
+      return {...identity,output:{kind:"stress",result}};
+    }
+    if(operation!=="status" || kind!=="agent")throw Error("unexpected operation "+operation);
+    const reservation={jobs:1,processes,vus:1,requestConcurrency:1,maxRps:null,metricMemoryBytes:256};
+    return {jobId:runId,executionId:runId,agentId:"5",reportState:"archived",
+      task:{contractProjectId:foreign?"other":asset.id,jobId:runId,executionId:runId,scope:context.scope},
+      stressMetadata:omitMetadata?undefined:{workerCount,processes,location:{kind,agentId},executor:{id:agentId,name:"agent"},
+        resources:{effective:reservation,requested:reservation},runtime,status:{preparation:"ready",execution:"finished",upload:"complete"},contentionHints:[]}};
+  }};
+  const sources=createDesktopAiSources({session:createSession(),online,onlineExecution} as unknown as DesktopAiSourceOptions);
+  const ref=(runId:string)=>({kind:"online" as const,location,runId});
+  const request:AiPrepareInput={ selection:{source:{kind:"online",context},editGeneration:1,
+    business:{purpose:"report-analysis",report:ref("99"),baseline:ref("98")}},bodySelection:[]};
+  const owner={};
+  const captured=await sources.capture(request,signal(),owner);
+  expect(view(captured).evidence.find(f=>f.kind==="comparison")?.value).toMatchObject({directlyComparable:true});
+  // Reopening settings, switching a model and editing the instruction all
+  // recapture the same facts. A selection that spans multiple pages stays
+  // exact, while the source binding and authorisation are always fresh.
+  const original=view(captured);
+  expect(original.evidence.length).toBeGreaterThan(20);
+  const selected=original.evidence.filter((e,index)=>index%2===0||e.kind==="comparison");
+  const narrowed={...request,evidenceSelection:selected.map(e=>e.id)};
+  for (const changes of [{},{modelProfileId:"once"},{instruction:"Only compare requests."}]) {
+    const next=await sources.capture({...narrowed,...changes},signal(),owner);
+    expect(next.source.bindingId).not.toBe(captured.source.bindingId);
+    expect(view(next).evidence).toEqual(selected);
+  }
+  for(const reason of ["different-window","baseline-changed","re-login"]){
+    if(reason==="baseline-changed")extraFailures++;
+    if(reason==="re-login")generation++;
+    const next=await sources.capture(narrowed,signal(),reason==="different-window"?{}:owner);
+    expect(()=>view(next)).toThrow(/evidence-selection-unavailable/);
+    // Reestablish the original pair, including after changing only the baseline.
+    extraFailures=3;
+    const reacquired=view(await sources.capture(request,signal(),owner));
+    narrowed.evidenceSelection=reacquired.evidence.filter((_,index)=>index%2===0).map(e=>e.id);
+  }
+  await expect(captured.assertCurrent(signal())).rejects.toThrow(/session-changed/);
+  const current=await sources.capture(request,signal(),owner);
+  await current.assertCurrent(signal());
+  workers=2;
+  await expect(current.assertCurrent(signal())).rejects.toThrow(/report-changed/);
+  await expect(sources.capture(request,signal())).rejects.toThrow(/comparison-unavailable/);
+  workers=1;omitMetadata=true;
+  await expect(sources.capture(request,signal())).rejects.toThrow(/comparison-unavailable/);
+  // Missing metadata disables comparisons, never the standalone report.
+  expect(view(await sources.capture({...request,selection:{...request.selection,business:{purpose:"report-analysis",report:ref("99")}}},signal()))
+    .evidence.some(f=>f.kind==="stress-requests")).toBe(true);
+  if(kind==="agent"){
+    omitMetadata=false;agentId="6";
+    await expect(sources.capture(request,signal())).rejects.toThrow(/comparison-unavailable/);
+    agentId="5";foreign=true;
+    await expect(sources.capture(request,signal())).rejects.toThrow(/comparison-unavailable/);
+  }
+});
 const input = (report: AiReportRef, baseline?: AiReportRef): AiPrepareInput => ({ selection: { source: { kind: "local", project }, editGeneration: 1, business: { purpose: "report-analysis", report, baseline } }, bodySelection: [] });
 async function local() { const root = directory(), session = createSession(); await persistWorkspace(root, makeWorkspace()); await session.open(root); return { root, session }; }
 function view(c: Awaited<ReturnType<ReturnType<typeof createDesktopAiSources>["capture"]>>) { return prepareAiContext({ ...c.business, snapshot: c.snapshot, context: c.snapshot.context, source: c.source, bodySelection: [] }); }
@@ -66,7 +140,7 @@ it("stress comparison loads both owned reports and retains their separate opaque
   const { runs, captured } = await captureStressPair(baselineEnvironment);
   expect(view(captured).source.comparison).toMatchObject({ baseline: { reportId: expect.any(String) }, candidate: { reportId: expect.any(String) } });
   expect(captured.business.purpose === "report-analysis" && captured.business.comparison?.baselineReportId).not.toBe(captured.business.purpose === "report-analysis" && captured.business.reportId);
-  writeFileSync(join(runs, "stress-base.json.scope"), "{}"); await expect(captured.assertCurrent(signal())).rejects.toThrow();
+  writeFileSync(join(runs, "stress-base.json.scope"), "{}"); await expect(captured.assertCurrent(signal())).rejects.toThrow(/ai-report-unattributable/);
 });
 it.each([["missing", undefined], ["different", "b".repeat(64)]] as const)("refuses AI comparison with a %s environment fingerprint", async (_, fingerprint) => {
   const { captured } = await captureStressPair(fingerprint);

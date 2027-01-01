@@ -228,6 +228,7 @@ const api: ApiccBridge = {
   pluginsList: () => invoke(IpcChannel.PluginsList),
   setWindowChromeTheme: (theme) => ipcRenderer.invoke(WindowChromeChannel.SetTheme, theme),
   showApplicationMenu: () => ipcRenderer.invoke(WindowChromeChannel.ShowApplicationMenu),
+  requestWindowClose: () => ipcRenderer.invoke(WindowChromeChannel.RequestClose),
   onDirtyCheck: (handler, review) => {
     readDirty = () => {
       const dirty = handler();

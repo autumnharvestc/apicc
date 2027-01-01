@@ -12,7 +12,9 @@ export const PlanLimitsSchema = z.object({
   seconds: integer.max(604800), iterations: integer.max(100000000),
 }).strict();
 export const PlanningSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("workflow"), targets: z.array(caseTarget).min(2).max(16) }).strict(),
+  z.object({ kind: z.literal("workflow"), targets: z.array(caseTarget).min(2).max(16),
+    // Selection indices only. Do not send the existing graph/stored inputs to a model.
+    retained: z.array(z.number().int().min(0).max(15)).max(15).optional() }).strict(),
   z.object({ kind: z.literal("stress"), targets: z.array(z.discriminatedUnion("kind", [caseTarget, flowTarget])).min(2).max(16), limits: PlanLimitsSchema }).strict(),
 ]);
 
@@ -43,6 +45,10 @@ export type WorkflowDraft = z.infer<typeof WorkflowDraftSchema>;
 export type StressDraft = z.infer<typeof StressDraftSchema>;
 export interface PlanFact {
   ref: string; name: string; method: string; inputs: string[]; outputs: { name: string; required: boolean }[];
+  retained?: boolean;
+  inputKind?: "path" | "query";
+  blockedInput?: "sensitive" | "body" | "multiple";
+  otherWrites?: boolean;
   /** Undefined for a workflow or an external dataset with unresolved cardinality. */
   calls?: number;
 }

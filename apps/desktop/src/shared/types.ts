@@ -445,6 +445,8 @@ export interface ApiccApi extends TestingApi {
   readonly windowsTitleBarOverlay?: boolean;
   setWindowChromeTheme?(theme: import("./window-chrome.js").WindowChromeTheme): Promise<void>;
   showApplicationMenu?(): Promise<void>;
+  /** Ask the owning native window to run its normal close guard again. */
+  requestWindowClose?(): Promise<void>;
   wsOpen(rootPath: string, project?: ProjectLocator): Promise<WorkspaceOpenResult>;
   wsResolveRoot(rootPath: string): Promise<string>;
   wsRefresh(input: WorkspaceRefreshInput): Promise<WorkspaceRefreshResult>;
@@ -634,8 +636,8 @@ export interface ApiccApi extends TestingApi {
   aiSettingsWrite(input: PersonalAi.AiSettingsWriteInput): Promise<PersonalAi.AiSettingsView | PersonalAi.AiMigrationResultDto>;
   aiCatalogImport(input: PersonalAi.AiCatalogImportInput): Promise<PersonalAi.AiCatalogDto>;
   aiCatalogReload(): Promise<PersonalAi.AiCatalogDto>;
-  aiConnectionTest(input: { operationId: string; modelProfileId: string }): Promise<{ ok: true }>;
-  aiDiscover(input: { operationId: string; connectionId: string }): Promise<PersonalAi.AiDiscoverResultDto>;
+  aiConnectionTest(input: PersonalAi.AiProbeInput): Promise<{ ok: true }>;
+  aiDiscover(input: PersonalAi.AiDiscoverInput): Promise<PersonalAi.AiDiscoverResultDto>;
   aiPrepareAssistance(input: PersonalAi.AiPrepareInput): Promise<{ previewId: string; preview: PersonalAi.AiContextPreviewDto }>;
   aiInspectChoices(input: PersonalAi.AiChoicesInput): Promise<PersonalAi.AiChoicesDto>;
   aiReadChoicesPage(input: PersonalAi.AiChoicesPageInput): Promise<PersonalAi.AiChoicesPageDto>;
