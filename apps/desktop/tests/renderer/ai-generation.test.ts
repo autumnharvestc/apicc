@@ -15,6 +15,40 @@ const dataset = {formatVersion:1,name:'x',id:crypto.randomUUID(),columns:['units
 const catalog=(task:GenerationTask)=>generationCatalog(source,task,[],dataset);
 const row=(field:string,value:string,kind:'valid'|'negative'|'boundary'='valid')=>({kind,cells:[{field,value}]});
 describe('approved AI edits',()=>{
+ it("only publishes approved bind columns and rejects arbitrary or sensitive column names",()=>{
+   const d={...dataset,columns:['other','units','secret']};
+   const kind='bind' as const, datasetId=d.id;
+   const info=generationCatalog(source,{kind,datasetId,columns:['units']},[],d);
+   expect(info.columns).toEqual(['units']);
+   expect(JSON.stringify(info)).not.toContain("other");
+   expect(()=>checkRows(info,[row("query.page","other")])).toThrow();
+   for(const columns of [['not_found'],['secret'],['units','units']])
+     expect(()=>generationCatalog(source,{kind,datasetId,columns},[],d)).toThrow("ai-generation-dataset-unavailable");
+ });
+ it("does not confuse an omitted value, null and a retained field",()=>{
+   const info=catalog({kind:'request'});
+   const records=[{kind:"valid" as const,cells:[{field:"query.page",value:"invalid"},{field:"json.order.qty",value:""}]}];
+   expect(()=>applyGeneration(source,item,info,records)).toThrow();
+   const draft=applyGeneration(source,item,info,records,undefined,{"query.page":"omit","json.order.qty":"null"});
+   expect(draft.requestOverride).toMatchObject({query:[{enabled:false}],body:{content:expect.stringContaining('"qty": null')}});
+   expect(source.request.query[0]?.enabled).toBe(true);
+   expect(()=>applyGeneration(source,item,info,[row("path.id","")],undefined,{"path.id":"omit"})).toThrow();
+ });
+ it("fails closed for a duplicate JSON key, missing path slot or shadowed header",()=>{
+   const info=catalog({kind:'request'}), c=JSON.parse(JSON.stringify(source));
+   c.request.body.content='{"order":{"qty":4,"q\\u0074y":5}}';
+   expect(()=>applyGeneration(c,item,info,[row("json.order.qty","2")])).toThrow("duplicate-key");
+   c.request.headers.push({...param("x-count"),enabled:false});
+   expect(()=>applyGeneration(c,item,info,[row("headers.X-Count","2")])).toThrow();
+   c.request.path="/{{id}}";
+   expect(()=>applyGeneration(c,item,info,[row("path.id","2")])).toThrow();
+ });
+ it("applies explicit optional extraction without changing the variable name",()=>{
+   const rows=[row('$.order.qty','quantity')],info=catalog({kind:"extract"});
+   const draft=applyGeneration(source,item,info,rows,undefined,{'$.order.qty':"optional"});
+   expect(draft.extractors).toMatchObject([{name:"quantity",required:false}]);
+   expect(()=>applyGeneration(source,item,info,rows,undefined,{'$.order.qty':"null"})).toThrow();
+ });
  it("uses only the authorized structural repair and accounts for both generations",async()=>{
    const {runGeneration,generationMessages}=await import("../../src/main/ai/generation.js");
    const info=catalog({kind:"dataset"}),messages=generationMessages(info);

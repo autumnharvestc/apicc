@@ -9,6 +9,29 @@ import { useCasesStore } from "../../../src/renderer/src/stores/cases.js";
 import AiSuggestionsDrawer from "../../../src/renderer/src/components/AiSuggestionsDrawer.vue";
 import AiConfigDialog from "../../../src/renderer/src/components/AiConfigDialog.vue";
 import CasePanel from "../../../src/renderer/src/components/CasePanel.vue";
+import AiCaseRequestSummary from "../../../src/renderer/src/components/ai/AiCaseRequestSummary.vue";
+import { nextDatasetName } from "../../../src/renderer/src/ai/adoption.js";
+
+it("审阅区区分临时调试输入和继承的实际定义，只有覆盖才替换请求", () => {
+  const request = (n: number) => ({ protocol:"http",method:"POST",path:"/orders/"+n+"?token=hidden",
+    pathParams:[],headers:[],query:[{kind:"inline",id:"n",name:"number",enabled:true,value:String(n)}] });
+  const {i18n}=createI18nInstance();
+  for (const override of [undefined,request(3)]) {
+    const ai={reviewRequest:{saved:request(1),current:request(2)}} as unknown as ReturnType<typeof createAiStore>;
+    const wrapper=mount(AiCaseRequestSummary, {props:{ai, parameters:{},override:override as unknown as import("@apitern/core").ApiRequest},
+      global:{plugins:[i18n]}});
+    const summary=wrapper.get('[data-testid="ai-case-request-details"]');
+    const after=summary.findAll('tbody tr').map(row=>row.findAll("td").at(-1)!.text());
+    expect(after[0]).toContain("/orders/"+(override?3:1));
+    expect(after[1]).toContain(override?"3":"1");
+    expect(summary.text()).toContain("/orders/2");
+    expect(summary.text()).not.toContain("hidden");
+  }
+});
+it("连续生成数据集时同时避开当前、已存及保留中的草稿名称",()=>{
+  expect(nextDatasetName("AI 表",["AI 表","AI 表 2"," AI 表 3 "])).toBe("AI 表 4");
+  expect(nextDatasetName("AI 表",["AI 表 2"])).toBe("AI 表");
+});
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: (media: string) =>
@@ -158,6 +181,7 @@ it("A05 binds the first newly-added model without reopening settings or editing 
   await flushPromises();
   expect((find("budget-model") as HTMLSelectElement).value).toBe("model-a");
   for (const purpose of ["case-suggestion", "assertion-suggestion", "report-analysis"]) {
+    await control("ai-binding-" + purpose).setValue("model-a");
     expect((find("ai-binding-" + purpose) as HTMLSelectElement).value).toBe("model-a");
     await control("ai-bind-" + purpose).trigger("click");
     await flushPromises();

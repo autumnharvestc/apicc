@@ -52,6 +52,10 @@ describe('AI outbound confirmation',()=>{
     const ui=createI18nInstance();ui.setLocale(locale);
     mount(AiSuggestionsDrawer,{props:{ai},global:{plugins:[ui.i18n]}});await flushPromises();
     const section=()=>document.body.querySelector<HTMLElement>('[data-testid="ai-outbound-preview"]')!;
+    const open=document.body.querySelector<HTMLButtonElement>('[data-testid="ai-show-preview"]')!;
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    open.click();await flushPromises();
+    expect(open.getAttribute('aria-expanded')).toBe('true');
     const scope=section().querySelector('[data-testid="ai-outbound-scope"]')?.textContent;
     for(const text of ['Orders','Read invoice','office',locale==='en'?'No bodies':'不含正文'])expect(scope).toContain(text);
     expect(scope).toContain(locale==='en'?'Current case override':'当前用例覆盖');
@@ -61,11 +65,18 @@ describe('AI outbound confirmation',()=>{
     const raw=section().querySelector('details[data-testid="ai-content"]') as HTMLDetailsElement;
     expect(raw.open).toBe(false);expect(raw.textContent).toContain('visible-marker');
     expect(section().querySelector('details[data-testid="ai-advanced"]')?.hasAttribute('open')).toBe(false);
-    section().querySelector<HTMLInputElement>('[data-testid="ai-exclude-headers"]')!.click();
+    const headers=()=>document.body.querySelector<HTMLInputElement>('[data-testid="ai-send-headers"]')!;
+    expect(headers().checked).toBe(true);
+    headers().click();
     expect(ai.outboundPreview).toBeNull();
     await flushPromises();
     expect(ai.outboundPreview?.preview.outbound?.excludeFields).toEqual(['headers']);
+    expect(headers().checked).toBe(false);
     expect(section().textContent).not.toContain('visible-marker');
+    headers().click();await flushPromises();
+    expect(headers().checked).toBe(true);
+    expect(ai.outboundPreview?.preview.outbound?.excludeFields).toEqual([]);
+    expect(section().textContent).toContain('visible-marker');
     expect(ai.businessResult).toBeNull();
   });
   it('keeps online report review available to an authorized viewer without granting adoption',async()=>{

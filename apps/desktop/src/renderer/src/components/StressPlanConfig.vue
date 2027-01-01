@@ -26,6 +26,9 @@ const props = defineProps<{
   online?: boolean;
   newPlan?: boolean;
   vuLimit?: number;
+  planName?: string;
+  locationKey?: string;
+  dirty?: boolean;
 }>();
 const expanded = ref(false);
 const emit = defineEmits<{ create:[type:'case'|'workflow']; valid: [value: boolean]; "editing-invalid": [value: boolean]; target: [value: StressTarget]; environment: [value: string] }>();
@@ -68,6 +71,7 @@ function restoreModel() {
 watch(() => JSON.stringify(props.plan), current => {
   if (undoModel.value && current !== undoModel.value.after) undoModel.value = undefined;
 });
+watch(() => props.dirty, dirty => { if (dirty === false) undoModel.value = undefined; });
 function applyMode(updated:StressPlan) {
   if(props.disabled || editingInvalid.value)return;
   if(!updated.scenarios)delete props.plan.scenarios;
@@ -166,9 +170,11 @@ watch(() => props.plan.load.kind, kind => { if (kind === "stages") expanded.valu
       <p v-if="plan.dataPolicy">{{local('changePolicy')}}</p>
       <template #actions><button data-testid="stress-mode-cancel" @click="switching=undefined">{{local('cancel')}}</button><button class="primary" data-testid="stress-mode-apply" :disabled="disabled" @click="confirmMode">{{local('apply')}}</button></template>
     </StressOverlay>
-    <template v-if="ai?.planContext && targets && !settings && mode !== 'phased' && !mapped && !plan.dataPolicy">
+    <template v-if="ai?.planContext && targets && !settings">
       <AiModelPlan :ai="ai" :project="project" :plan="plan" :targets="targets" :vu-limit="vuLimit"
-        :disabled="disabled || editingInvalid || !!targetMissing || !!pendingTarget || targets.length < 2" @stress="adoptModel" />
+          :plan-name="planName" :location-key="locationKey" :environment-id="environmentId"
+          :environment-name="envs.find(item=>item.id===(plan.environmentId || environmentId))?.name"
+        :disabled="disabled || editingInvalid || !!targetMissing || !!pendingTarget || !!environmentMissing" @stress="adoptModel" />
       <button type="button" v-if="undoModel" data-testid="ai-model-plan-undo" :disabled="disabled || editingInvalid" @click="restoreModel">{{ en ? "Undo AI changes" : "撤销 AI 编排" }}</button>
     </template>
     <AiDraftPlans v-if="targets && !settings && mode === 'weighted' && !mapped && !plan.dataPolicy"

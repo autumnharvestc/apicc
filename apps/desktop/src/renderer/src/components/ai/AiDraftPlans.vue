@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import type { Workflow, StressPlan } from "@apitern/core";
 import { stressKey, type StressChoice } from "../../execution/stressTargets.js";
 import { composeWorkflow, estimateIterations, weightedPlan } from "../../ai/draftPlans.js";
+import { estimatedShares } from "../../ai/planTraffic.js";
 
 const props = defineProps<{ workflow?: Workflow; plan?: StressPlan; targets: StressChoice[]; disabled: boolean }>();
 const emit = defineEmits<{ workflow: [flow: Workflow]; stress: [plan: StressPlan] }>();
@@ -31,6 +32,7 @@ const rows = computed(() => chosen.value.map(key => {
 }).filter(item => item !== undefined));
 const sum = computed(() => rows.value.reduce((acc, item) => acc + Number(item.weight), 0));
 const estimate = computed(() => props.plan ? estimateIterations(props.plan) : undefined);
+const shares = computed(() => estimate.value === undefined ? [] : estimatedShares(estimate.value, rows.value));
 const preview = computed(() => {
   if (!opened.value || props.disabled || rows.value.length !== chosen.value.length || rows.value.length < 2) return;
   try {
@@ -64,9 +66,9 @@ function apply() {
     <p v-if="plan">{{ tr("场景","Scenarios") }} {{ restored.length }} → {{ rows.length }} · {{ plan.maxVus }} VU
       · {{ tr("测量期预计迭代","Estimated measured iterations") }} {{ estimate ?? tr("依赖实际响应时间", "Depends on response time") }}
       <span v-if="plan.termination.maxIterations"> · {{ tr("迭代上限","Iteration limit") }} {{ plan.termination.maxIterations }}</span></p>
-    <ol><li v-for="row in rows" :key="row.key">{{ row.label }}
+    <ol><li v-for="(row,i) in rows" :key="row.key">{{ row.label }}
       <span v-if="plan && preview"> · {{ (100 * row.weight / sum).toFixed(1) }}%
-        <span v-if="estimate !== undefined"> · ≈ {{ Math.round(estimate * row.weight / sum) }} {{ tr("次迭代","iterations") }}</span></span>
+        <span v-if="estimate !== undefined"> · ≈ {{ shares[i] }} {{ tr("次迭代","iterations") }}</span></span>
     </li></ol>
     <p v-if="!preview && rows.length >= 2" role="alert">{{ tr("请核对引用、权重、负载配置或工作流末尾。","Review target references, weights, load limits or the workflow end.") }}</p>
     <p>{{ tr("仅生成本地编辑草稿，未保存、未执行。实际请求数受数据行、重试和分支影响。保存后仍需核对执行位置、目标权限和脚本批准。",

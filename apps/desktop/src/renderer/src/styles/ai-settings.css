@@ -181,7 +181,9 @@
 .ai-settings .ai-model-table th:first-child { width: 27%; }
 .ai-settings .ai-model-table th:nth-child(2) { width: 21%; }
 .ai-settings .ai-model-table th:nth-child(3) { width: 15%; }
-.ai-settings .ai-model-table th:last-child { width: 100px; text-align: end; }
+.ai-settings .ai-model-table th:last-child { width: 134px; text-align: end; }
+.ai-settings .ai-model-table td.ai-col-action > button:not(.ant-btn) { padding-inline: 5px; }
+.ai-model-library > .ai-capsule { align-self: start; }
 .ai-settings .ai-model-table td, .ai-settings .ai-model-table th { box-sizing: border-box; padding-inline: 9px; }
 .ai-settings .ai-model-table td { height: 58px; }
 .ai-settings .ai-model-table td.ai-col-action { text-align: end; }

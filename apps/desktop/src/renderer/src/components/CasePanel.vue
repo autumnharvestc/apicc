@@ -9,6 +9,7 @@ type SavedOverride = {
 </script>
 <script setup lang="ts">
 import CaseRequestFields from "./CaseRequestFields.vue";
+import AiAdoptionDetail from "./ai/AiAdoptionDetail.vue";
 import { privateRevision } from "../execution/privateRevision.js";
 import { caseVersion } from "../execution/resultVersion.js";
 import { canRunOnlineSavedCase } from "../execution/savedCaseGuard.js";
@@ -134,7 +135,7 @@ const jsonOwner = computed(() => selected.value && session.value
   ? { session: session.value, unit: caseUnit(identityOf(selected.value)) } : undefined);
 const invalidJson = computed(() => !!jsonOwner.value?.session.caseJsonDrafts?.has(jsonOwner.value.unit));
 const diskCaseBlocked = computed(() => invalidJson.value || !!selected.value && !!session.value?.diskConflicts?.[caseUnit(identityOf(selected.value))]);
-watch(observedBasis, basis=>{ if(!basis)assertionBasis.value="contract" });
+watch(observedBasis, basis=>{ assertionBasis.value=basis?"observation":"contract"; },{immediate:true});
 const generationDataset=ref("");
 let generationMounted=true;
 onBeforeUnmount(()=>{generationMounted=false});
@@ -157,7 +158,9 @@ function suggestFields(kind:import("../../../shared/ai/generation.js").Generatio
   if(!valid())return;
   const original=session.value;
   if(!original)return;
-  const contract=JSON.parse(JSON.stringify(original.api.contract));
+  // The test case inherits the saved request. Copying a debug tab's live
+  // request would also persist unrelated path, credential or body edits.
+  const contract=JSON.parse(original.snapshot).contract;
   if(current.requestOverride)contract.request=JSON.parse(JSON.stringify(current.requestOverride));
   void props.ai.fetchSuggestions(undefined,undefined,valid,undefined,{
     sourceApiRevision:original.sourceApiRevision,contract,
@@ -720,6 +723,8 @@ function removeOp(kind: "pre" | "post", index: number) {
       <div class="case-layout">
       <aside v-if="workbench" class="case-navigation" :aria-label="t('testWorkbench.caseList')">
         <div class="case-list-head"><h2>{{ t("testPresentation.caseColumn") }}</h2>
+        <a-button v-if="suggestCases && selected" type="text" size="small" data-testid="ai-suggest-cases" :disabled="readOnly || ai?.suggestLoading" @click="suggestCases">
+          <ThunderboltOutlined/>{{locale.startsWith("en")?"Generate":"生成用例"}}</a-button>
         <a-button class="new-case" :title="t('testWorkbench.newCase')" :aria-label="t('testWorkbench.newCase')" type="text" size="small" data-testid="case-add" :disabled="readOnly" @click="addCase">
           <PlusOutlined />
         </a-button></div>
@@ -785,13 +790,17 @@ function removeOp(kind: "pre" | "post", index: number) {
         </div>
         <p v-if="ai.adoption.length > 1 && batchPending.length">{{ t("aiReview.saveBatch", { count: batchPending.length }) }}</p>
         <ul aria-live="polite">
-          <li v-for="row in ai.adoption" :key="row.caseId">
+          <li v-for="row in ai.adoption" :key="row.scope + '/' + row.caseId" style="flex-wrap:wrap">
             <button type="button" :disabled="row.state === 'removed' || savingCurrent" @click="selectCase(row.caseId, row.scope)">
               {{ row.name }} · {{ scopeLabel(row.scope) }}
             </button>
             {{ t("aiReview." + row.state) }}
+            <AiAdoptionDetail v-if="row.detail && row.state!=='removed'" :detail="row.detail" />
           </li>
         </ul>
+        <span v-if="!ai.canUndo && ai.adoption.some(row => !['pending','failed'].includes(row.state))" class="muted">
+          {{locale.startsWith("en") ? "Undo unavailable. This batch contains saved, edited or removed items." : "本次有已保存、已修改或已移除的内容，不能整批撤销。"}}
+        </span>
       </section>
       <ContractTestPlan v-if="editor.api.contract.request.protocol === 'http' && !caseUnavailable" :key="contextKey"
         :editor="editor" :selected="selected" :ai="ai" :read-only="readOnly || savingCurrent || refreshingDisk || diskCaseBlocked"
@@ -837,7 +846,7 @@ function removeOp(kind: "pre" | "post", index: number) {
               @click="saveCases()">{{ t("case.save") }}</a-button>
             <RevisionLink kind="case" :parent="editor.locator?.apiId" :asset-id="selected.id" :scope="selected.scope" />
             <ActionMenu test-id="case-detail-more" :label="t('requestWorkbench.more')"
-              :items="[...caseActions(selected).filter(item => item.key === 'copy' || item.key === 'edit' || item.key === 'delete'), ...(suggestCases ? [{ key: 'suggest', label: t('ai.suggestBtn'), disabled: readOnly || ai?.suggestLoading }] : [])]"
+              :items="caseActions(selected).filter(item => item.key === 'copy' || item.key === 'edit' || item.key === 'delete')"
               @select="onCaseAction($event, selected!)"><EllipsisOutlined /></ActionMenu>
           </div>
         </div>
@@ -871,11 +880,10 @@ function removeOp(kind: "pre" | "post", index: number) {
       <template v-if="selected">
         <section class="case-card group-card case-data">
         <div class="group-head"><h3 class="group-title">{{ t('testPresentation.caseSettings') }}</h3>
-          <details v-if="ai && !readOnly && editor.api?.contract.request.protocol==='http'" class="generation-menu" data-testid="ai-field-menu">
-            <summary><ThunderboltOutlined /> {{ t('generation.open') }}</summary>
+          <div v-if="ai && !readOnly && editor.api?.contract.request.protocol==='http'" class="generation-menu" data-testid="ai-field-menu">
             <div>
-              <a-button v-for="kind in (['request','extract','dataset'] as const)" :key="kind" :data-testid="'ai-field-'+kind"
-                size="small" :disabled="ai.suggestLoading || generationBlocked" @click="suggestFields(kind)">{{ t('generation.'+kind) }}</a-button>
+              <a-button data-testid="ai-field-dataset" size="small" :disabled="ai.suggestLoading || generationBlocked" @click="suggestFields('dataset')">
+                <ThunderboltOutlined/>{{t('generation.dataset')}}</a-button>
               <template v-if="datasets?.length">
                 <select :aria-label="t('generation.choose')" data-testid="ai-field-source" :disabled="!!bindings.length" :value="generationDataset||datasets[0]?.id" @change="generationDataset=($event.target as HTMLSelectElement).value">
                   <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }}</option>
@@ -883,7 +891,7 @@ function removeOp(kind: "pre" | "post", index: number) {
                 <a-button size="small" data-testid="ai-field-bind" :disabled="ai.suggestLoading || generationBlocked" @click="suggestFields('bind')">{{t('generation.bind')}}</a-button>
               </template>
             </div>
-          </details>
+          </div>
         </div>
         <div class="group-body case-data-body">
         <label>{{ t(workbench ? 'testPresentation.tags' : 'testing.tags') }}<a-input :title="t('testing.tags')" :value="selected.tags?.join(', ')" :disabled="readOnly" @update:value="value => setTags(value ?? '')" /></label>
@@ -900,7 +908,9 @@ function removeOp(kind: "pre" | "post", index: number) {
         </div>
         </section>
         <details :key="contextKey + selected.id" :open="!workbench || !!selected.requestOverride" class="case-card group-card case-request-override" data-testid="case-request-override">
-          <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><span class="mode-switch" @click.stop>
+          <summary class="group-head"><span class="group-title">{{ t("debugLoop.caseRequest") }}</span><a-button v-if="ai && !readOnly && editor.api?.contract.request.protocol==='http'" size="small" data-testid="ai-field-request"
+            :disabled="ai.suggestLoading || generationBlocked" @click.stop.prevent="suggestFields('request')"><ThunderboltOutlined/>{{t("generation.request")}}</a-button>
+            <span class="group-tail"><span v-if="overrideError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span><span class="mode-switch" @click.stop>
             <button type="button" data-testid="case-request-inherit" :disabled="readOnly || savingCurrent || !!bindings.length || !selected.requestOverride" :aria-pressed="!selected.requestOverride" @click="inheritDefaultRequest">{{t("quality.inherit")}}</button>
             <button type="button" data-testid="case-request-copy-default" :disabled="readOnly || savingCurrent || !!selected.requestOverride" :aria-pressed="!!selected.requestOverride" @click="customize">{{t("quality.custom")}}</button>
           </span></span></summary>
@@ -926,15 +936,14 @@ function removeOp(kind: "pre" | "post", index: number) {
         <span class="group-count">{{ selected.assertions.length }}</span>
         <span v-if="assertionError" class="status-chip is-fail">{{ t("testWorkbench.fixValidation") }}</span>
         <a-button v-if="ai" size="small" :disabled="readOnly || ai.suggestLoading || (assertionBasis === 'observation' && !observedBasis)" data-testid="ai-suggest-assertions" @click="ai.prepareAssertions({ caseId: selected.id, scope: selected.scope }, assertionBasis === 'observation' ? observedBasis : { kind: 'contract' })"><ThunderboltOutlined /> {{ t('ai.suggestAssertions') }}</a-button>
-        <details v-if="ai" class="basis-options">
-          <summary :title="t('ai.basis')" :aria-label="t('ai.basis')"><EllipsisOutlined /></summary>
+        <div v-if="ai" class="basis-options">
           <label>{{ t('ai.basis') }}
             <select v-model="assertionBasis" data-testid="ai-assertion-basis">
               <option value="contract">{{ t('ai.bases.contract') }}</option>
               <option value="observation" :disabled="!observedBasis">{{ t('ai.bases.observation') }}</option>
             </select>
           </label>
-        </details>
+        </div>
         </div>
         <p v-if="observedBasis" class="group-note">{{ t('ai.selectedObservationRow', { index: observedBasis.caseIndex + 1 }) }}</p>
         <div class="group-body">
@@ -942,7 +951,10 @@ function removeOp(kind: "pre" | "post", index: number) {
         </div>
         </section>
         <details :open="!workbench || invalidJson" class="case-card group-card extraction-card">
-        <summary class="group-head"><span class="group-title">{{ t('testing.extractions') }}</span><span class="group-count">{{ selected.extractors?.length ?? 0 }}</span></summary>
+        <summary class="group-head"><span class="group-title">{{ t('testing.extractions') }}</span><span class="group-count">{{ selected.extractors?.length ?? 0 }}</span>
+          <a-button v-if="ai && !readOnly && editor.api?.contract.request.protocol==='http'" size="small" data-testid="ai-field-extract"
+            :disabled="ai.suggestLoading || generationBlocked" @click.stop.prevent="suggestFields('extract')"><ThunderboltOutlined/>{{ t("generation.extract") }}</a-button>
+        </summary>
         <div class="group-body">
         <ExtractionEditor :key="`${contextKey}:${selected.id}:${selected.scope}:extractions`" :json-owner="jsonOwner" :items="selected.extractors ?? (selected.extractors = [])" :read-only="readOnly" @validity="message => extractionError = message" />
         </div>
@@ -1001,7 +1013,7 @@ function removeOp(kind: "pre" | "post", index: number) {
 
 <style scoped>
 .generation-menu{margin-left:auto;max-width:100%}
-.generation-menu summary{cursor:pointer;color:var(--primary);text-align:right}
+.generation-menu button{max-width:100%}
 .generation-menu>div{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding:8px 0}
 .bound-columns{grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;overflow-wrap:anywhere}
 .generation-menu select{max-width:160px;height:26px}
@@ -1083,8 +1095,8 @@ details[open] summary { margin-bottom: 12px; }
 .case-request-override summary label { display:flex; align-items:center; gap:4px; font-weight:400; }
 .case-workbench summary { cursor:pointer; font-weight:600; padding:3px 0; color:var(--text); }
 .basis-options { position:relative; }
-.basis-options summary { list-style:none; }
-.basis-options[open] label { position:absolute; z-index:3; inset-inline-end:0; top:100%; white-space:nowrap; display:flex; align-items:center; gap:5px; padding:8px; background:var(--bg); border:1px solid var(--border); border-radius:5px; }
+.basis-options label{display:inline-flex;align-items:center;gap:6px;color:var(--text-secondary)}
+.basis-options select{font:inherit;color:var(--text);border:1px solid var(--border);background:var(--control-bg);padding:3px 7px;border-radius:5px}
 .case-workbench .scripts { grid-template-columns:1fr; gap:5px; }
 .case-workbench .script-row summary span { font-size:11px; }
 .extraction-card :deep(h4) { display:none; }

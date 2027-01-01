@@ -28,8 +28,7 @@ import WfResultDrawer from "../WfResultDrawer.vue";
 import CaseEvidencePanel from "../CaseEvidencePanel.vue";
 import StressReportView from '../StressReportView.vue';
 import StressComparisonSources from '../StressComparisonSources.vue';
-import { caseEvidenceIdentity, debugEvidence } from "../../ai/evidenceNavigation.js";
-import { workflowCaseRows } from "@apitern/core/workflow/adapter";
+import { debugEvidence, focusReportTarget, reportCaseIndex } from "../../ai/evidenceNavigation.js";
 import type { AiEvidence, CaseOutcome } from "@apitern/core";
 import { observationLocator } from "../../ai/observationLocator.js";
 import { summarizeStressExecution,compareStressExecutions } from '@apitern/execution/client/stressComparison';
@@ -218,6 +217,7 @@ const selectionKey = computed(() => {
 const stressView = ref<InstanceType<typeof StressReportView>>();
 const workflowView = ref<InstanceType<typeof WfResultDrawer>>();
 const debugView = ref<InstanceType<typeof ResponseViewer>>();
+const rawCases = ref<HTMLElement>();
 function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[],index?:number) {
   const value = output.value;
   if (!value || value.kind === "stress-failure") return;
@@ -230,10 +230,17 @@ function evidenceAction(evidence: AiEvidence, allowed: readonly AiEvidence[],ind
     if (target && debugView.value) return () => debugView.value?.revealEvidence(target);
     return;
   }
-  if (value.kind === "workflow" && workflowView.value?.evidenceStep(evidence)) return () => workflowView.value?.revealEvidence(evidence);
-  const rows = value.kind === "workflow" ? workflowCaseRows(value.result) : value.result.cases;
-  const identity = caseEvidenceIdentity(evidence, allowed, rows);
-  if (identity) return () => { emit("locate", identity); return false; };
+  if (value.kind === "workflow") {
+    if(workflowView.value?.evidenceStep(evidence,allowed))return () => workflowView.value?.revealEvidence(evidence,allowed);
+    return;
+  }
+  const position=reportCaseIndex(evidence,allowed,value.result.cases);
+  if(position===undefined)return;
+  const target=rawCases.value?.querySelector<HTMLElement>('[data-result-row="'+position+'"]');
+  if(target)return ()=>{
+    void nextTick(()=>{if(target.isConnected && output.value===value)focusReportTarget(target);});
+    return true;
+  };
 }
 const guardReport = useReportGuard([selectionKey, () => local.value ?? report.value, () => props.reportVisible, () => !props.reportOnly || reportExpanded.value, () => stressReport.value ? baseline.value : null]);
 const analysisReasonId=useId();
@@ -254,7 +261,7 @@ function chooseObservation(row:CaseOutcome,index:number){
   props.ai.selectAssertionObservation({target:{...project,...locator,folderIds:[...locator.folderIds]},
     basis:{kind:"observation",report,caseIndex:index},
     isCurrent:props.execution.captureHistoryAccess(report.runId)});
-  if(row.evidence?.identity)emit("locate",row.evidence.identity);
+  if(row.evidence?.identity)emit("locate",{...row.evidence.identity,locator});
 }
 function analyzeReport() {
   if(analysisReason.value || props.ai?.suggestLoading)return;
@@ -266,6 +273,7 @@ function analyzeReport() {
   const comparable=pinned?.ref && pinned.ref.runId!==current.runId && comparison.value?.directlyComparable ? pinned.ref : undefined;
   const sourceKey = JSON.stringify(context);
   void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report: current, displayed,
+    ...(props.reportOnly && stressReport.value ? { nativeReportOwner: analysisReasonId } : {}),
     ...(comparable?{baseline:comparable}:{}),
     canLocateEvidence: (evidence, allowed,index) => !!evidenceAction(evidence, allowed,index),
     locateEvidence: (evidence, allowed,index) => {
@@ -489,13 +497,14 @@ const recordedEnvironment = computed(() => {
     <section v-if="(report || local) && !(report?.reasonCode === 'local-run-cancelled' && !output)" class="exec-section" data-testid="online-execution-report">
       <header class="report-heading"><h4>{{ t(stressSelected ? "stressProtection.report" : output?.kind === "workflow" ? "wf.report.timeline" : "runRecords.caseResults") }}</h4><button v-if="reportOnly" class="exec-button exec-button-quiet" :aria-expanded="reportExpanded" data-testid="record-open-report" @click="reportExpanded = !reportExpanded">{{ t(reportExpanded ? "runImprovements.hideReport" : "runRecords.openReport") }}</button></header>
       <component :is="reportOnly && stressReport && reportExpanded ? StressOverlay : 'div'"
-        v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true, visible: !(ai?.drawerOpen && ai.businessPurpose==='report-analysis') } : {}"
+        v-bind="reportOnly && stressReport && reportExpanded ? { title: t('stressProtection.report'), wide: true, visible: !ai?.configDialogOpen && !(ai?.drawerOpen && ai.businessPurpose==='report-analysis') } : {}"
         @close="reportExpanded=false">
       <div ref="container" @click.capture="rememberFocus" v-show="!reportOnly || reportExpanded" class="report-body">
         <div class="exec-actions">
           <OnlineSuiteExport v-if="suiteExport" :execution="execution" :source="suiteExport" :active="reportVisible && (!reportOnly || reportExpanded)" />
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-baseline-pin" @click="pinBaseline">{{ t('stressPresentation.pin') }}</button>
-          <button v-if="reportOnly && reportExpanded && stressReport && !ai?.drawerOpen && ai?.businessResult?.purpose==='report-analysis'" class="exec-button" type="button"
+          <button v-if="reportOnly && reportExpanded && reportVisible && stressReport && !ai?.drawerOpen && !ai?.configDialogOpen
+            && ai?.businessResult?.purpose==='report-analysis' && ai.reportReturnHost==='native' && ai.nativeReportOwner===analysisReasonId && ai.canReturnAnalysis()" class="exec-button" type="button"
             data-testid="ai-return-analysis" @click="ai.returnToAnalysis()">{{ locale.startsWith('en') ? 'Return to analysis' : '返回 AI 分析' }}</button>
           <button v-if="stressReport" class="exec-button" data-testid="online-stress-export" @click="exportStressHtml">{{ t('stressPresentation.export') }}</button>
           <template v-if="ai">
@@ -531,12 +540,13 @@ const recordedEnvironment = computed(() => {
               <p>{{ t('onlineExecution.requestTotals', { started: output.result.requestFacts?.requestStarted ?? '—', completed: output.result.requestFacts?.requestCompleted ?? '—', exchanges: output.result.requestFacts?.httpExchanges ?? '—' }) }}</p>
               <ul class="unit-list"><li v-for="(unit, index) in units!.invocations" :key="'invocation-' + index" class="unit-row" :data-tone="toneOf(unit.verdict)"><span :title="unit.workflowId">{{ t("reportPresentation.workflowKind") }} {{ index+1 }}</span> · {{ label(unit.verdict) }} <span v-if="unit.error" class="unit-error">{{ unit.error }}</span></li>
                 <li v-for="(entry, index) in units!.diagnostics" :key="'diagnostic-' + index" class="unit-row" :data-tone="toneOf(entry.status)"><span :title="entry.entryId">{{ t("reportPresentation.suite") }} {{ index+1 }}</span> · {{ label(entry.status) }} <span v-if="entry.error" class="unit-error">{{ entry.error }}</span></li></ul>
-              <ul class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b>
+              <ul ref="rawCases" class="unit-list"><li v-for="(row, index) in output.result.cases" :key="index" :data-result-row="index" class="unit-row" :data-tone="row.passed ? 'pass' : 'fail'">{{ row.apiName }} / {{ row.caseName }} · {{ label(row.passed ? 'passed' : 'failed') }} · <b class="num">{{ duration(row.durationMs) }} ms</b>
                 <span v-if="row.enterpriseProtocol">{{row.enterpriseProtocol.id}} · {{row.enterpriseProtocol.version}} · {{row.enterpriseProtocol.operation}}</span>
                 <span v-if="row.error" class="unit-error">{{ row.error }}</span><CaseEvidencePanel v-if="row.evidence" :api-name="row.apiName" :case-name="row.caseName" :evidence="row.evidence" v-bind="replayControls(row)" :inspect="inspectEvidence" @locate="emit('locate',$event)" />
                 <button v-else disabled class="exec-button" :title="msg('notRecorded')">{{t('caseEvidence.locate')}} · {{msg("notRecorded")}}</button>
                 <button type="button" v-if="ai" class="exec-button" data-testid="ai-select-observation"
                   :disabled="!observationAvailable(row)" @click="chooseObservation(row,index)">{{t('ai.selectObservation')}}</button>
+                <small v-if="ai && !observationAvailable(row)">{{t(observationLocator(row) ? 'ai.errors.evidence-unavailable' : 'ai.observationLocatorMissing')}}</small>
               </li></ul>
             </template>
           </section>

@@ -44,6 +44,34 @@ function result(): DebugResult {
 }
 
 describe('response ownership and failures', () => {
+  it('locates the failed assertion within the selected outcome, not a passing status check or another row',async()=>{
+    const report=result();
+    report.outcomes=[0,1].map(index=>({...report.outcomes[0]!,row:index,passed:false,failureKind:'assertion' as const,
+      assertions:[{pass:true,message:'HTTP 200'},{pass:false,message:'JSON error '+index}]}));
+    const wrapper=mount(ResponseViewer,{attachTo:document.body,props:{result:report},global:{plugins:[language()]}});
+    try {
+      expect(wrapper.vm.revealEvidence({panel:'assertions',index:1})).toBe(true);
+      await flushPromises();
+      expect(document.activeElement).toBe(wrapper.get('[data-outcome="1"][data-failed="true"]').element);
+      expect(document.activeElement?.textContent).toContain('JSON error 1');
+    } finally { wrapper.unmount(); }
+  });
+  it('focuses the exact exchange after an analysis jump and never opens an empty assertion table for that request', async () => {
+    const report=result();
+    report.exchanges.push({...report.exchanges[0]!,order:2,hopIndex:1});
+    const wrapper=mount(ResponseViewer,{attachTo:document.body,props:{result:report},global:{plugins:[language()]}});
+    try {
+      expect(wrapper.vm.revealEvidence({panel:'exchanges',order:2})).toBe(true);
+      await flushPromises();
+      expect(document.activeElement).toBe(wrapper.get('[data-testid="response-exchange-2"]').element);
+      expect(wrapper.vm.revealEvidence({panel:'assertions',index:0})).toBe(true);
+      await flushPromises();
+      expect(document.activeElement).toBe(wrapper.get('[data-testid="response-exchange-1"]').element);
+      expect(wrapper.vm.revealEvidence({panel:'exchanges',order:3})).toBe(false);
+      expect(wrapper.vm.revealEvidence({panel:'assertions',index:99})).toBe(false);
+    } finally { wrapper.unmount(); }
+  });
+
   it('marks previous data in either layout, restores the verdict and keeps the actual execution context', async () => {
     const i18n = language();
     const wrapper = mount(ResponseViewer, { props: { result: result(), executionLocation: 'Linux 代理' }, global: { plugins: [i18n] } });

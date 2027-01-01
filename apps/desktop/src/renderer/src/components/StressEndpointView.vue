@@ -28,7 +28,7 @@ const breakdowns = computed(() => view.value.items.filter(item => item.warning |
         <table>
           <thead><tr><th v-for="header in view.headers" :key="header" scope="col">{{ header }}</th></tr></thead>
           <tbody>
-            <tr v-for="(item, index) in view.items" :key="index">
+            <tr v-for="(item, index) in view.items" :key="index" :data-ai-endpoint="index">
               <th scope="row" :title="item.identity || undefined">
                 {{ item.name }}<small v-if="item.identity && collisions.has(item.name)">{{ item.identity }}</small>
               </th>

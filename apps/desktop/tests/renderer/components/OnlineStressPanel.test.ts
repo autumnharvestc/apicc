@@ -378,9 +378,10 @@ describe('online stress plan entry', () => {
   });
   it("A14 releases the native modal during analysis and restores the selected interval and return action",async()=>{
     const f=panelFixture({onlineExecution:async()=>[]}),report=stressV2Report();
-    type Analysis = { isCurrent: () => boolean; locateEvidence:(fact:unknown,all:unknown[],index:number)=>void };
+    type Analysis = { nativeReportOwner:string; isCurrent: () => boolean; locateEvidence:(fact:unknown,all:unknown[],index:number)=>void };
     const ai=reactive({drawerOpen:false,businessPurpose:"report-analysis",businessResult:{purpose:"report-analysis"},
-      prepareReportAnalysis:vi.fn((_input:Analysis):void=>{ai.drawerOpen=true;}),returnToAnalysis:vi.fn(():void=>{ai.drawerOpen=true;})});
+      reportReturnHost:"native",nativeReportOwner:"",configDialogOpen:false,canReturnAnalysis:vi.fn(()=>true),
+      prepareReportAnalysis:vi.fn((input:Analysis):void=>{ai.nativeReportOwner=input.nativeReportOwner;ai.drawerOpen=true;}),returnToAnalysis:vi.fn(():void=>{ai.drawerOpen=true;})});
     f.store.localResult=OnlineLocalResultSchema.parse(JSON.parse(JSON.stringify({location:{kind:"local"},runId:report.runId,snapshotId:"66",
       manifestHash:"a".repeat(64),runtimeCompatibilityId:"compatible",scriptTimeoutMs:3000,output:{kind:"stress",result:report}})));
     f.store.resultSelection={kind:"local",runId:report.runId};
@@ -391,10 +392,17 @@ describe('online stress plan entry', () => {
       await view.get('[data-testid="ai-analyze-report"]').trigger("click");
       expect(view.find("dialog[open]").exists()).toBe(false);
       const input=ai.prepareReportAnalysis.mock.calls[0]![0];
+      ai.drawerOpen=false;ai.configDialogOpen=true;await flushPromises();
+      expect(view.find("dialog[open]").exists()).toBe(false);
+      expect(view.find('[data-testid="ai-return-analysis"]').exists()).toBe(false);
+      ai.configDialogOpen=false;ai.drawerOpen=true;await flushPromises();
       const evidence={kind:"stress-timeline",value:report.timeline,id:"t",state:"collected",purpose:"report-analysis"};
       input.locateEvidence(evidence,[evidence],0);await flushPromises();
       expect(view.find("dialog[open]").exists()).toBe(true);
       expect(document.activeElement?.getAttribute("data-ai-bucket")).toBe("0");
+      ai.nativeReportOwner="another-report";await flushPromises();
+      expect(view.find('[data-testid="ai-return-analysis"]').exists()).toBe(false);
+      ai.nativeReportOwner=input.nativeReportOwner;await flushPromises();
       await view.get('dialog[open] [data-testid="ai-return-analysis"]').trigger("click");
       expect(ai.returnToAnalysis).toHaveBeenCalledOnce();
       expect(input.isCurrent()).toBe(true);

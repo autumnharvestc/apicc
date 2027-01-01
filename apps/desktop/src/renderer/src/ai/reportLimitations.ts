@@ -2,6 +2,7 @@ import type { AiEvidence } from "@apitern/core";
 
 type Translate = (key: string) => string;
 const fields = new Map([
+  ["scenarios","reportMetrics.scenarios"], ["endpoints","reportMetrics.endpoints"],
   ["scripts", "outboundItems.scripts"], ["dataset-rows", "outboundItems.datasetRows"],
   ["secrets-attachments-absolute-paths", "outboundItems.restricted"],
   ["requestFacts", "factKinds.requestFacts"], ["trace", "factKinds.trace"], ["completeness", "factKinds.completeness"],

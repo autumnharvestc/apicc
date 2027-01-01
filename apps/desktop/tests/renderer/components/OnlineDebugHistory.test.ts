@@ -160,6 +160,7 @@ describe("saved online API debug history", () => {
       await analyze.trigger("click"); await flushPromises();
       expect(prepared.at(-1)?.selection.business).toMatchObject({ purpose: "report-analysis",
         report: { kind: "debug", historyId: value.historyId, owner: { locator: f.locator() } } });
+      expect(ai.reportLocation).toBeUndefined();
       expect(ai.drawerOpen).toBe(true);
       expect(drawer().find(".debug-history-list").exists()).toBe(false);
       ai.drawerOpen = false; await flushPromises();
@@ -183,7 +184,7 @@ describe("saved online API debug history", () => {
         await f.wrapper().get(`[data-testid="${tab}"]`).trigger("click");
         const trigger = f.wrapper().find('.request-heading [data-testid="ai-suggest-btn"]');
         expect(trigger.exists()).toBe(true);
-        expect(trigger.text()).toBe("AI 建议用例");
+        expect(trigger.text()).toBe("AI 生成用例");
         await trigger.trigger("click"); await flushPromises();
         expect(prepared.at(-1)?.currentDraft?.contract.request.path).toBe("/not-saved");
         expect(prepared.at(-1)?.selection.business).toMatchObject({ purpose: "case-suggestion", target: { apiId: active.id } });

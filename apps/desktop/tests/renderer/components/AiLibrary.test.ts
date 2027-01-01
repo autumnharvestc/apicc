@@ -6,6 +6,7 @@ import { useEditorStore } from "../../../src/renderer/src/stores/editor.js";
 import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
 import AiConfigDialog from "../../../src/renderer/src/components/AiConfigDialog.vue";
 import { createSafeAiSettingsFixture } from "../fixtures/aiSettings.js";
+import { modelLabel } from "../../../src/renderer/src/ai/settings.js";
 import type { AiSourceRef } from "../../../src/shared/ai/contract.js";
 
 enableAutoUnmount(afterEach);
@@ -28,6 +29,16 @@ async function setup(empty = false) {
   const value = (id: string) => (get(id).element as HTMLInputElement).value;
   return { ...f, w, ai, get, click, value, setLocale };
 }
+it("distinguishes the same provider, name and model ID when two protocols are enabled", () => {
+  const settings = createSafeAiSettingsFixture({empty:false}).read();
+  const chat = { ...settings.models[0]!, displayName:"Shared", protocol:"openai-chat-completions" as const };
+  const responses = { ...chat, id:"alternate", protocol:"openai-responses" as const };
+  settings.models=[chat];
+  expect(modelLabel(settings,chat)).not.toContain("Chat Completions");
+  settings.models.push(responses);
+  expect(modelLabel(settings,chat)).toContain("Chat Completions");
+  expect(modelLabel(settings,responses)).toContain("Responses");
+});
 it("returns to the model empty state after cancelling provider setup and can start again", async () => {
   const { w, click, get, read, networkActions } = await setup(true);
   expect(w.find("aside").exists()).toBe(false);
@@ -69,12 +80,17 @@ it("previews pasted and typed rows, rejects duplicates, then performs one offlin
   await get("model-id").setValue("keep-input");
   await get("model-id").trigger("paste", { clipboardData: { getData: () => "new-id\r\nmanual-model-A\nnew-id\n\nlast-id" } });
   expect(value("model-id")).toBe("keep-input");
-  expect(get("model-batch-counts").text()).toMatch(/可添加 3.*已存在 1.*批内重复 1.*无效 1/);
+  expect(get("model-batch-counts").text()).toMatch(/可添加 3.*另有 2/);
+  expect(get("model-id-2").element.closest(".ai-add-row")?.textContent).toContain("已存在");
+  expect(get("model-id-3").element.closest(".ai-add-row")?.textContent).toContain("批内重复");
+  expect(value("model-id-4")).toBe("last-id");
   await get("model-name-1").setValue("Fast");
   await click("model-save");
   expect(read().revision).toBe(2);
   expect(read().models.slice(2)).toMatchObject([{ modelId: "keep-input" }, { modelId: "new-id", displayName: "Fast" }, { modelId: "last-id" }]);
   expect(read().bindings).toHaveLength(1);
+  expect(value("model-id")).toBe("manual-model-A");
+  expect(value("model-id-1")).toBe("new-id");
   expect(networkActions).toEqual([]);
   expect(ai.configDialogOpen).toBe(true);
 });
@@ -87,12 +103,14 @@ it("keeps multi-selection through filters and a save failure without another dis
   await get("model-pick-0").setValue(true);
   await get("model-discovery-search").setValue("new-b");
   await get("model-pick-all").setValue(true);
-  expect(get("model-save").text()).toContain("2");
+  await click("model-enqueue");
+  expect(get("model-batch-counts").text()).toContain("2");
+  expect(get("model-save").text()).toBe("添加");
   expect(discoveries).toBe(1);
   vi.spyOn(api, "aiSettingsWrite").mockRejectedValueOnce(new Error("revision-conflict"));
   await click("model-save");
   expect(read().models).toHaveLength(2);
-  expect(get("model-save").text()).toContain("2");
+  expect(get("model-batch-counts").text()).toContain("2");
   await click("model-recheck");
   await click("model-save");
   expect(read().models.slice(2).map(m => m.modelId)).toEqual(["new-a", "new-b"]);
@@ -127,16 +145,33 @@ it("saves model and protection drafts from the settings shell, restores context,
   await click("ai-jump-models"); await get("model-context-model-a").setValue("auto"); await flushPromises();
   expect(read().models[0]?.limits?.contextWindowTokens).toBeUndefined();
   await click("ai-jump-bindings");
+  await click("ai-scope-project");
   await get("ai-project-case-suggestion").setValue("model-b"); await click("ai-project-save-case-suggestion");
   expect(read().projectOverrides).toEqual([{ projectKey: "synthetic-project", modelProfileId: "model-b", purpose: "case-suggestion", budgets: {} }]);
   expect(read().bindings[0]?.modelProfileId).toBe("model-a");
   await get("ai-project-case-suggestion").setValue(""); await click("ai-project-save-case-suggestion");
   expect(read().projectOverrides).toHaveLength(0);
 });
+it("describes conservative input checks only for explicit limits, including before save", async () => {
+  const { w, click, get, read, networkActions } = await setup();
+  await click("ai-jump-budgets");
+  await get("budget-layer").setValue("modelPurpose");
+  expect(w.find('[data-testid="budget-input-reserve"]').exists()).toBe(false);
+  await get("budget-maxInputTokens").setValue("1024");
+  expect(get("budget-input-reserve").text()).toContain("预留 10%");
+  await click("budget-save");
+  expect(read().models[0]?.purposeBudgets["case-suggestion"]?.maxInputTokens).toBe(1024);
+  expect(get("budget-input-reserve").text()).toContain("UTF-8");
+  await click("inherit-maxInputTokens");
+  expect(read().models[0]?.purposeBudgets["case-suggestion"]?.maxInputTokens).toBeUndefined();
+  expect(w.find('[data-testid="budget-input-reserve"]').exists()).toBe(false);
+  expect(networkActions).toHaveLength(0);
+});
 it("prevents a low output cap from concealing a conflicting total and allows local correction", async () => {
   const { w, click, get, read, ai } = await setup();
   await click("ai-jump-models"); await click("model-new");
   await get("model-id").setValue("small");
+  await click("model-advanced-0");
   await click("model-output-4096");
   expect(get("model-save").attributes("disabled")).toBeDefined();
   expect(w.text()).toContain("4096–40960 Token");
@@ -194,11 +229,13 @@ it.each(["manual", "discovery"] as const)("keeps a manual capacity out of other 
   api.aiDiscover = async () => ({ status: "available", models: [{ id: "discovered" }] });
   await click("ai-jump-models"); await click("model-new");
   await get("model-id").setValue("confirmed-first");
+  await click("model-advanced-0");
   await get("capability-status").setValue("confirmed"); await click("model-context-65536");
   if (mode === "manual") {
     await click("model-add-row"); await get("model-id-1").setValue("other");
   } else {
     await click("model-discover"); await get("model-pick-0").setValue(true);
+    await click("model-enqueue");
   }
   await click("model-save");
   const added = read().models.slice(2);
@@ -211,6 +248,7 @@ it.each(["manual", "discovery"] as const)("keeps a manual capacity out of other 
 it("invalidates a new target after manual capacity confirmation and a subsequent ID edit", async () => {
   const { click, get, value, read } = await setup();
   await click("ai-jump-models"); await click("model-new"); await get("model-id").setValue("original");
+  await click("model-advanced-0");
   await get("capability-status").setValue("confirmed"); await click("model-context-65536");
   await get("model-id").setValue("changed");
   expect(value("capability-status")).toBe("unconfirmed");
@@ -256,9 +294,156 @@ it("blocks stale discovery results after a different revision until the user rec
   await get("model-pick-0").setValue(true);
   await ai.writeSettings({ operation: "preferences", expectedRevision: 1, bindings: [] });
   await flushPromises();
-  expect(get("model-save").attributes("disabled")).toBeDefined();
+  expect(get("model-enqueue").attributes("disabled")).toBeDefined();
   expect(read().models).toHaveLength(2);
   await click("model-review-selection");
   await click("model-save");
   expect(read().models[2]?.modelId).toBe("candidate");
+});
+it("keeps independent profiles when deleting the original first row and inserting before the edited middle row", async () => {
+  const { click, get, read, value } = await setup();
+  await click("ai-jump-models"); await click("model-new");
+  await get("model-id").setValue("A");
+  await get("model-row-context-0").setValue("131072");
+  await click("model-advanced-0");
+  await get("model-streaming").setValue(false);
+  await click("model-add-row"); await get("model-id-1").setValue("B");
+  await get("model-row-output-1").setValue("8192");
+  await click("model-advanced-1"); await get("model-parameter-temperature").setValue(true);
+  await get("model-id").trigger("paste", {clipboardData:{getData:() => "middle-1\nmiddle-2"}});
+  expect(value("model-id-3")).toBe("B");
+  expect(value("model-row-output-3")).toBe("8192");
+  await click("model-remove-row-1");
+  await click("model-remove-row-0");
+  await click("model-save");
+  const [middle,b] = read().models.slice(2);
+  expect(middle).toMatchObject({modelId:"middle-2",streaming:true,supportedParameters:[]});
+  expect(b).toMatchObject({modelId:"B",streaming:true,supportedParameters:["temperature"],limits:{maxOutputTokens:8192}});
+  expect(b?.limits?.contextWindowTokens).toBeUndefined();
+  expect(middle?.limits).toBeUndefined();
+});
+it("marks only the invalid field after editing and keeps the batch local until it is corrected", async () => {
+  const { click, get, read, networkActions } = await setup();
+  await click("ai-jump-models"); await click("model-new");
+  await get("model-id").setValue("X".repeat(257));
+  await get("model-id").trigger("blur");
+  expect(get("model-id").attributes("aria-invalid")).toBe("true");
+  expect(get("model-save").attributes("disabled")).toBeDefined();
+  await get("model-id").setValue("candidate");
+  await get("model-name").setValue("N".repeat(257));
+  await get("model-name").trigger("blur");
+  expect(get("model-id").attributes("aria-invalid")).toBe("false");
+  expect(get("model-name").attributes("aria-invalid")).toBe("true");
+  expect(get("model-save").attributes("disabled")).toBeDefined();
+  await get("model-name").setValue("Candidate");
+  await click("model-save");
+  expect(read().models.slice(2)).toMatchObject([{ modelId: "candidate", displayName: "Candidate" }]);
+  expect(networkActions).toEqual([]);
+});
+it("restores automatic limits only on checked rows without leaving stale custom inputs", async () => {
+  const { click, get, value, read, w } = await setup();
+  await click("ai-jump-models"); await click("model-new");
+  await get("model-id").trigger("paste", { clipboardData: { getData: () => "a\nb" } });
+  await get("model-row-context-0").setValue("custom");
+  await get("model-row-context-0-custom").setValue("147456");
+  await get("model-row-output-0").setValue("custom");
+  await get("model-row-output-0-custom").setValue("8199");
+  await get("model-row-context-1").setValue("262144");
+  await get("model-select-0").setValue(true);
+  await click("model-bulk");
+  await get("bulk-context").setValue("auto");
+  await get("bulk-output").setValue("auto");
+  await click("bulk-apply");
+  for (const id of ["model-row-context-0", "model-row-output-0"]) {
+    expect(value(id)).toBe("");
+    expect(w.find('[data-testid="' + id + '-custom"]').exists()).toBe(false);
+  }
+  expect(value("model-row-context-1")).toBe("262144");
+  await click("model-save");
+  expect(read().models.slice(2).map(row => row.limits)).toEqual([undefined, { contextWindowTokens: 262144 }]);
+});
+it("applies only requested fields to checked rows and leaves unchecked rows in the pending save", async () => {
+  const { click, get, read } = await setup();
+  await click("ai-jump-models"); await click("model-new");
+  await get("model-id").trigger("paste", {clipboardData:{getData:() => "A\nB\nC"}});
+  await get("model-row-context-0").setValue("131072");
+  await get("model-row-context-2").setValue("32768");
+  await get("model-row-output-0").setValue("custom");
+  await get("model-select-0").setValue(true);
+  await get("model-select-2").setValue(true);
+  await click("model-bulk");
+  expect(get("bulk-context").text()).toContain("不同值");
+  await get("bulk-output").setValue("custom");
+  expect(get("bulk-apply").attributes("disabled")).toBeDefined();
+  await get("bulk-output-custom").setValue("7000");
+  await click("bulk-apply");
+  expect(get("model-row-output-0-custom").isVisible()).toBe(true);
+  await click("model-save");
+  const [a,b,c] = read().models.slice(2);
+  expect(a?.limits).toEqual({contextWindowTokens:131072,maxOutputTokens:7000});
+  expect(b?.limits).toBeUndefined();
+  expect(c?.limits).toEqual({contextWindowTokens:32768,maxOutputTokens:7000});
+});
+it("reviews removed directory entries, guards pending picks and returns from duplicate editing without losing other rows", async () => {
+  const { click, get, read, api, value, w } = await setup();
+  const discover = vi.spyOn(api,"aiDiscover");
+  discover.mockResolvedValueOnce({status:"available",models:[{id:"x"},{id:"y"}]})
+    .mockResolvedValueOnce({status:"available",models:[{id:"x",name:"Latest",maxOutputTokens:4096}]});
+  await click("ai-jump-models"); await click("model-new");
+  await get("model-id").setValue("manual-model-A");
+  await click("model-add-row"); await get("model-id-1").setValue("manual");
+  expect(discover).toHaveBeenCalledTimes(0);
+  await click("model-discover"); await get("model-pick-all").setValue(true);
+  await click("model-manual");
+  expect(get("model-save").attributes("disabled")).toBeDefined();
+  await click("model-pending"); await click("model-refresh");
+  expect(w.text()).toContain("目录已移除 · y");
+  await click("model-enqueue");
+  expect(value("model-id-2")).toBe("x");
+  expect(value("model-name-2")).toBe("Latest");
+  await click("model-edit-existing-0");
+  const edit = w.get(".ai-model-panel");
+  expect((edit.get('[data-testid="model-id"]').element as HTMLInputElement).value).toBe("manual-model-A");
+  await edit.get('[data-testid="model-cancel"]').trigger("click");
+  await flushPromises();
+  expect(value("model-id-1")).toBe("manual");
+  await click("model-save");
+  expect(read().models.slice(2).map(m=>m.modelId)).toEqual(["manual","x"]);
+  expect(discover).toHaveBeenCalledTimes(2);
+});
+it("isolates workflow and load-test budgets from the old case target and each other",async()=>{
+  const {ai,get,click,read,value} = await setup();
+  await click("ai-jump-bindings");
+  await get("ai-binding-workflow").setValue("model-b");
+  await click("ai-bind-workflow");
+  await click("ai-budget-workflow");
+  expect(value("budget-layer")).toBe("feature");
+  expect(value("budget-purpose")).toBe("workflow");
+  expect(value("budget-model")).toBe("model-b");
+  await get("budget-candidateCount").setValue("3");
+  await click("budget-save");
+  expect(read().application.routing?.device.budgets?.workflow).toEqual({candidateCount:3});
+  expect(read().bindings[0]?.modelProfileId).toBe("model-a");
+  await click("ai-jump-bindings"); await click("ai-scope-project"); await click("ai-budget-stress");
+  expect(value("budget-layer")).toBe("projectFeature");
+  await get("budget-candidateCount").setValue("2");
+  await click("budget-save");
+  expect(ai.resolveSettings("model-b","case-suggestion","synthetic-project","workflow").budgets.candidateCount).toBe(3);
+  expect(ai.resolveSettings("model-a","case-suggestion","synthetic-project","stress").budgets.candidateCount).toBe(2);
+  expect(read().projectOverrides).toHaveLength(0);
+  expect(read().bindings[0]).toMatchObject({modelProfileId:"model-a", budgets:{}});
+});
+it("returns from model management and single-model editing to the same assignment draft",async()=>{
+  const {get,click,value,w}=await setup();
+  await click("ai-jump-bindings");
+  await click("ai-scope-project");
+  await get("ai-project-workflow").setValue("model-b");
+  await click("ai-bindings-models");
+  await click("ai-resume-bindings");
+  expect(value("ai-project-workflow")).toBe("model-b");
+  await click("ai-go-model-workflow");
+  expect((w.get('.ai-model-panel [data-testid="model-id"]').element as HTMLInputElement).value).toBe("manual-model-B");
+  await click("model-cancel");
+  expect(get("ai-project-workflow").isVisible()).toBe(true);
+  expect(value("ai-project-workflow")).toBe("model-b");
 });

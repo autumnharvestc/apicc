@@ -604,7 +604,7 @@ describe("ai store explicit safe connection tests (migrated existing coverage)",
     await ai.testConnection("model-a");
     expect(ai.testResult).toBe("success");
     expect(ai.error).toBeNull();
-    expect(received).toEqual([{ operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), modelProfileId: "model-a" }]);
+    expect(received).toEqual([{ operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), modelProfileId: "model-a", expectedRevision: ai.settings!.revision }]);
   });
 
   it("records a real runtime failure code for localized presentation", async () => {
@@ -700,7 +700,7 @@ describe("ai store：可信准备与显式确认（迁移既有业务覆盖）",
 });
 
 describe("ai store：勾选采用与丢弃（裁定③④，沿用任务 1 语义）", () => {
-  it("identifies duplicate model suggestions and keeps one copy after adoption", async () => {
+  it("blocks a duplicate batch atomically and accepts one copy after explicit deselection", async () => {
     const ctx = await withConfig(await seeded());
     await ctx.ai.fetchSuggestions();
     await ctx.ai.confirmAssistance();
@@ -708,6 +708,10 @@ describe("ai store：勾选采用与丢弃（裁定③④，沿用任务 1 语�
     ctx.ai.suggestions!.push({ ...first, id: "other", name: "same request and assertions" });
     const before = ctx.editor.api!.cases.length;
     ctx.ai.toggleSelect(first.id);
+    ctx.ai.toggleSelect("other");
+    expect(ctx.ai.adopt()).toBe(0);
+    expect(ctx.editor.api!.cases).toHaveLength(before);
+    expect(ctx.ai.selectedIds).toEqual([first.id, "other"]);
     ctx.ai.toggleSelect("other");
     expect(ctx.ai.adopt()).toBe(1);
     expect(ctx.editor.api!.cases).toHaveLength(before + 1);

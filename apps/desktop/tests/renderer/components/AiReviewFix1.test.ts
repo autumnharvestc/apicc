@@ -82,27 +82,80 @@ it.each(['suite', 'workflow'] as const)('T11 fix1 I2 locates actual Core-project
   const start = api.aiStart;
   api.aiStart = async input => { const metadata = await start(input); const result = analysisResult(projected.evidence); return { ...result, source: metadata.source, bindingId: metadata.bindingId }; };
   let panel;
-  if (kind === 'workflow') panel = mount(WfResultDrawer, { props: { open: true, embedded: true, result: flow, projectLocator: project, ai }, global: globalUi() });
+  if (kind === 'workflow') {
+    const workflow = mount(WfResultDrawer, { attachTo: document.body, props: { open: true, embedded: true, result: flow, projectLocator: project, ai }, global: globalUi() });
+    const owning = flow.nodeResults[1]!;
+    for (const nodes of [[{ ...owning, nodeVisitId: 'different-visit' }], [owning, { ...owning }], [owning, structuredClone(owning)]]) {
+      await workflow.setProps({ result: { ...flow, nodeResults: nodes } });
+      expect.soft(workflow.vm.evidenceStep(evidence, projected.evidence)?.step.key).toBeUndefined();
+    }
+    const compact = { ...flow, invocationId: identity.invocationId, nodeResults: [
+      flow.nodeResults[0]!, { ...owning, outcome: { ...outcome, nodeId: undefined, invocationId: undefined } },
+    ] };
+    const facts = projectReport(project.projectId, { ...workflowToRunResult(compact), projectId: project.projectId, definitionRevision }).evidence;
+    const fact = facts.find(f => f.kind === 'execution-identity')!;
+    await workflow.setProps({ result: compact });
+    expect.soft(workflow.vm.evidenceStep(fact, facts)).toMatchObject({step:{node:{nodeId:'request-owned'}}, attempt:2, ordinal:0});
+    await workflow.setProps({ result: { ...compact, invocationId:'unrelated-invocation' } });
+    expect(workflow.vm.evidenceStep(fact, facts)).toBeUndefined();
+    const visit = {invocationId:identity.invocationId, nodeVisitId:identity.nodeVisitId, attempt:2};
+    const event = { ...visit, type: 'node-end' as const, nodeId: owning.nodeId, invocationPath:[{workflowId:flow.workflowId}] };
+    const traced = { ...flow, nodeResults:[{...flow.nodeResults[0]!, ...visit}, {...owning, ...visit}],
+      trace:{events:[event],truncated:false,totalEvents:1} };
+    const full = projectReport(project.projectId, { ...workflowToRunResult(traced), projectId: project.projectId, definitionRevision }).evidence;
+    const trace = full.find(f=>f.kind==='trace-event')!;
+    await workflow.setProps({result:traced});
+    expect.soft(workflow.vm.evidenceStep(trace, [])?.step.key).toBeUndefined();
+    expect.soft(workflow.vm.evidenceStep(trace, full)?.step.node.nodeId).toBe(owning.nodeId);
+    await workflow.setProps({result:{...traced,nodeResults:[{...owning,...visit},{...structuredClone(owning),...visit}]}});
+    expect.soft(workflow.vm.evidenceStep(trace,full)?.step.key).toBeUndefined();
+    await workflow.setProps({ result: flow });
+    expect(workflow.vm.evidenceStep(evidence, [])).toBeUndefined();
+    panel = workflow;
+  }
   else {
     const testing = createTestingStore(api, { confirmDiscard: () => true });
     testing.view = { context: { root: workspace.root, project, revision: definitionRevision }, readOnly: false, datasets: [], suites: [], environments: [], collections: [], workflows: [], cases: [] };
     testing.suite = { formatVersion: 1, id: crypto.randomUUID(), name: 'suite', tags: [], failFast: false, reporters: ['html'], selection: { kind: 'explicit', entries: [] } };
     testing.result = { invocationId: 'suite-owned', context: testing.view.context, result: native };
-    panel = mount(SuitePanel, { props: { testing, ai }, global: globalUi() });
+    testing.snapshot = JSON.stringify(testing.suite);
+    testing.inspectEvidence = async () => ({ available: true, changed: false, definitionRevision });
+    panel = mount(SuitePanel, { attachTo: document.body, props: { testing, ai }, global: globalUi() });
   }
   mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
   await panel.get('[data-testid="ai-analyze-report"]').trigger('click'); await flushPromises(); await ai.confirmAssistance(); await flushPromises();
   const summary = projected.evidence.find(item => item.kind === 'logical-summary')!;
-  const rows = [...document.body.querySelectorAll('.analysis .ai-evidence-list > li')];
+  const evidenceTab = document.body.querySelector<HTMLButtonElement>('[data-testid="ai-report-tab-evidence"]')!;
+  await new DOMWrapper(evidenceTab).trigger('click');
+  expect(evidenceTab.getAttribute('aria-pressed')).toBe('true');
+  const rows = [...document.body.querySelectorAll('.analysis .ai-evidence-list .evidence-row')];
   expect(rows).toHaveLength(projected.evidence.length);
   const summaryIndex = projected.evidence.indexOf(summary), identityIndex = projected.evidence.indexOf(evidence);
   const summaryRow = rows[summaryIndex]!;
-  expect(summaryRow.textContent).toContain(`逻辑用例统计 · 证据 #${summaryIndex + 1} · 不可定位`);
-  expect(summaryRow.querySelector('button')).toBeNull();
-  const button = rows[identityIndex]!.querySelector('button');
-  expect(button?.textContent).toBe(`执行标识 · 证据 #${identityIndex + 1}`);
+  // The title reads the local evidence. Only the separate source action may navigate.
+  expect(summaryRow.querySelector('.title')?.textContent).toBe(`逻辑用例统计 · 证据 #${summaryIndex + 1}`);
+  expect(summaryRow.textContent).toContain('不可定位');
+  expect(summaryRow.querySelector('.jump')).toBeNull();
+  const target = rows[identityIndex]!;
+  expect(target.querySelector('.title')?.textContent).toBe(`执行标识 · 证据 #${identityIndex + 1}`);
+  const button = target.querySelector<HTMLButtonElement>('button.jump');
+  expect(button?.textContent).toContain('原位置');
   await new DOMWrapper(button!).trigger('click');
-  expect(panel.emitted(kind === 'suite' ? 'locate-evidence' : 'locate')?.at(-1)?.[0]).toMatchObject(identity);
+  await flushPromises();
+  expect(ai.drawerOpen).toBe(false);
+  const event = kind === 'suite' ? 'locate-evidence' : 'locate';
+  expect(panel.emitted(event)).toBeUndefined();
+  if (kind === 'suite') {
+    const row = panel.get('[data-result-row="0"]');
+    expect(row.attributes('open')).toBeDefined();
+    expect(document.activeElement).toBe(row.get('summary').element);
+    await row.get('[data-testid="evidence-locate"]').trigger('click');
+  } else {
+    const step = panel.findAll('[data-testid="wf-result-node"]')[1]!;
+    expect(document.activeElement).toBe(step.get('[data-ai-attempt="2"][data-ai-ordinal="0"]').element);
+    await step.get('[data-testid="wf-view-case"]').trigger('click');
+  }
+  expect(panel.emitted(event)?.at(-1)?.[0]).toMatchObject(identity);
 });
 
 // I2: catches active-looking evidence actions that have neither a target nor a supplied navigator.
@@ -111,8 +164,13 @@ it('T11 fix1 I2 marks summary and callback-free evidence as non-navigable instea
   const native: RunResult = { collectionId: editor.locator!.collectionId, collectionName: 'empty native', total: 0, passed: 0, failed: 0, cases: [], startedAt: '2026-10-31T01:00:00.000Z', finishedAt: '2026-10-31T01:00:00.001Z' };
   ai.businessResult = analysisResult(projectReport(editor.locator!.projectId, native).evidence); ai.drawerOpen = true;
   mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
-  expect.soft(document.body.querySelectorAll('.analysis li button')).toHaveLength(0);
-  expect.soft(page()).toMatch(/不可定位|仅供阅读/);
+  await new DOMWrapper(document.body.querySelector('[data-testid="ai-report-tab-evidence"]')!).trigger('click');
+  const rows = [...document.body.querySelectorAll('.analysis .evidence-row')];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.querySelector('.jump')).toBeNull();
+    expect(row.textContent).toMatch(/不可定位|仅供阅读/);
+  }
 });
 
 // I3: catches adoption of selector/options semantics that the user could not distinguish in either candidate view.
@@ -132,8 +190,22 @@ it.each(['case', 'assertion'] as const)('T11 fix1 I3 shows full legal selector a
     ai.suggestions = [{ ...candidate, parameters: candidate.parameters ?? {}, preOperations: candidate.preOperations ?? [], postOperations: candidate.postOperations ?? [] }];
   }
   ai.drawerOpen = true; mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
-  for (const text of ['X-Region-Required', 'session-region-cookie', 'urn:business:orders', '/p:order/p:region', 'im']) expect.soft(page()).toContain(text);
-  expect.soft(page()).toMatch(/全部匹配/); expect.soft(page()).toMatch(/首个匹配/);
+  const choices = [...document.body.querySelectorAll<HTMLButtonElement>('.ai-assertions .ar-option button')];
+  if (kind === 'assertion') expect(choices).toHaveLength(assertions.length);
+  else document.body.querySelector<HTMLDetailsElement>('.case-detail details:has(.ai-assertion)')!.open = true;
+  for (const [index, expected] of [
+    ['X-Region-Required', '全部匹配', '^north$', 'im'],
+    ['session-region-cookie', '首个匹配', 'north'],
+    ['urn:business:orders', '/p:order/p:region', '全部匹配', '^north$'],
+  ].entries()) {
+    if (kind === 'assertion') {
+      await new DOMWrapper(choices[index]!).trigger('click');
+      expect(choices[index]!.getAttribute('aria-pressed')).toBe('true');
+    }
+    const detail = document.body.querySelectorAll('.ar-detail .ai-assertion')[kind === 'case' ? index : 0]!;
+    for (const text of expected) expect.soft(detail.textContent).toContain(text);
+  }
+  expect(ai.selectedIds).toHaveLength(0);
   expect(document.body.querySelector('pre')).toBeNull();
 });
 
@@ -147,15 +219,29 @@ it('T11 fix1 I3 associates each native case explanation and evidence with its ow
     { name: 'First native candidate', scope: 'base', parameters: [], preOperations: [], postOperations: [], assertions: [], reason: 'First candidate requires explicit region', evidenceIds: [evidenceId] },
     { name: 'Second native candidate', scope: 'base', parameters: [], preOperations: [], postOperations: [], assertions: [], reason: 'Second candidate handles absent region', evidenceIds: [evidenceId] },
   ] }), corePreview);
+  const prepare = api.aiPrepareAssistance;
+  api.aiPrepareAssistance = async input => {
+    const result = await prepare(input); result.preview.evidence = corePreview.evidence; return result;
+  };
   await ai.fetchSuggestions();
   const start = api.aiStart;
   api.aiStart = async input => { const result = await start(input); if (result.purpose !== 'case-suggestion') throw new Error('fixture purpose');
     return { ...result, ...decoded }; };
   await ai.confirmAssistance(); mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
   const rows = [...document.body.querySelectorAll('[data-testid="ai-suggest-item"]')]; expect(rows).toHaveLength(2);
-  expect.soft(rows[0]!.textContent).toContain('First candidate requires explicit region'); expect.soft(rows[0]!.textContent).toContain(evidenceId);
-  expect.soft(rows[1]!.textContent).toContain('Second candidate handles absent region'); expect.soft(rows[1]!.textContent).toContain(evidenceId);
-  expect.soft(rows[0]!.textContent).not.toContain('Second candidate handles absent region');
+  const reasons = ['First candidate requires explicit region', 'Second candidate handles absent region'];
+  const source = corePreview.evidence[0]!.value as { name: string; request: { method: string; path: string } };
+  for (const index of [0, 1, 0]) {
+    await new DOMWrapper(rows[index]!.querySelector('button')!).trigger('click');
+    const detail = document.body.querySelector('.case-detail')!;
+    expect(detail.textContent).toContain(reasons[index]);
+    expect(detail.textContent).not.toContain(reasons[1 - index]);
+    const citations = detail.querySelector<HTMLDetailsElement>('.ai-note details')!;
+    citations.open = true;
+    for (const text of [evidenceId, '接口契约', source.name, source.request.method, source.request.path]) {
+      expect.soft(citations.textContent).toContain(text);
+    }
+  }
 });
 
 // I4: catches request labels reused for iterations and raw statistical/phase codes losing units and meaning.
@@ -181,18 +267,31 @@ it('T11 fix1 I4 renders real stress iteration request statistics and phase facts
 
 // I5: catches indistinguishable same-project API/case outbound sources and a missing safe connection identity.
 it('T11 fix1 I5 distinguishes exact same-project targets and the saved connection in the real outbound preview', async () => {
-  const { ai, api, editor } = await seedAiBusinessFixture(); const locator = editor.locator!, testCase = editor.api!.cases[0]!;
+  const { ai, api, editor, started } = await seedAiBusinessFixture(); const locator = editor.locator!, testCase = editor.api!.cases[0]!;
   await ai.prepareAssertions({ caseId: testCase.id, scope: testCase.scope });
   const first = ai.outboundPreview!;
   mount(AiSuggestionsDrawer, { props: { ai }, global: globalUi() }); await flushPromises();
-  for (const text of [locator.apiId, testCase.id, testCase.scope, '个人主连接']) expect.soft(page()).toContain(text);
-  expect.soft(page()).toMatch(/未保存|草稿/); expect.soft(page()).toMatch(new RegExp(`(?:编辑|草稿).*${first.preview.source.editRevision}`));
+  const preview = () => document.body.querySelector<HTMLElement>('[data-testid="ai-outbound-preview"]');
+  await new DOMWrapper(document.body.querySelector('[data-testid="ai-show-preview"]')!).trigger('click');
+  preview()!.querySelector<HTMLDetailsElement>('[data-testid="ai-advanced"]')!.open = true;
+  for (const text of [locator.apiId, testCase.id, testCase.scope, '个人主连接']) expect.soft(preview()!.textContent).toContain(text);
+  expect.soft(preview()!.textContent).toMatch(/未保存|草稿/);
+  expect.soft(preview()!.textContent).toMatch(new RegExp(`(?:编辑|草稿).*${first.preview.source.editRevision}`));
   const { credentialState: _credentialState, ...connection } = ai.settings!.connections[0]!;
   await ai.writeSettings({ operation: 'connection', expectedRevision: ai.settings!.revision, connection: { ...connection, name: 'Changed after prepared revision' } }); await flushPromises();
-  expect.soft(page()).not.toContain('Changed after prepared revision');
+  // A live model option may already show the new name. It must never re-label an old confirmation.
+  expect(preview()).toBeNull();
+  expect(ai.outboundConnection).toBeNull();
+  expect(document.body.querySelector('[data-testid="ai-confirm-send"]')).toBeNull();
+  await ai.confirmAssistance();
+  expect(ai.businessResult).toBeNull();
+  expect(started).toHaveLength(0);
   const created = await api.nodeCreate({ kind: 'api', parent: { workspaceId: locator.workspaceId, groupId: locator.groupId, projectId: locator.projectId, collectionId: locator.collectionId }, api: { name: 'Second actual target', method: 'GET', path: '/second', baseUrl: 'https://synthetic.example.test' } });
   if (created.kind !== 'api') throw new Error('fixture API'); await editor.load(created.locator); await ai.fetchSuggestions(); await flushPromises();
-  expect.soft(page()).toContain(created.locator.apiId); expect.soft(page()).not.toContain(locator.apiId);
+  expect(preview()!.textContent).toContain(created.locator.apiId);
+  expect(preview()!.textContent).not.toContain(locator.apiId);
+  expect(preview()!.textContent).toContain('Changed after prepared revision');
+  expect(preview()!.textContent).not.toContain('个人主连接');
 });
 
 // I5: catches flattening report/baseline/candidate identities into role-free repeated ID lines.

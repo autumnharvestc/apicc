@@ -3,6 +3,13 @@ import type { AiSourceRef } from "../../../shared/ai/contract.js";
 import type { ApiccApi } from "../../../shared/types.js";
 import type { useEditorStore } from "../stores/editor.js";
 
+export function nextDatasetName(label: string, existing: string[]): string {
+  const used = new Set(existing.map(item => item.trim()));
+  let name = label;
+  for (let n = 2; used.has(name); ++n) name = label + " " + n;
+  return name;
+}
+
 export type ScriptList = "preOperations" | "postOperations";
 export function scriptKey(row: AiSuggestedCase, group: ScriptList, index: number) {
   const op = row[group][index]!;
@@ -26,7 +33,17 @@ export async function onlineScriptAccess(api: ApiccApi, source: AiSourceRef) {
 
 type Editor = ReturnType<typeof useEditorStore>;
 export interface AdoptionRow { caseId: string; scope: string; name: string; draft: string; previous?: Assertion[]; beforeCase?:ApiTestCase; saved?: string; failed?: boolean }
-export interface Adoption { key: string; generation: number; rows: AdoptionRow[] }
+export type AdoptionDetail = {
+  model?: string;
+  reasons: string[];
+  /** Reference only. User changes may have invalidated the model's explanation. */
+  editedFrom?: { model?: string; reason?: string };
+  assertions?: Assertion[];
+  fields?: { name: string; before?: string; after: string; action?: "omit"|"optional"|"null" }[];
+  scripts?: number;
+  basis?: string;
+};
+export interface Adoption { key: string; generation: number; rows: (AdoptionRow & { detail?: AdoptionDetail })[] }
 export function adoptionRow(item: ApiTestCase, saved: ApiTestCase | undefined, previous?: Assertion[]): AdoptionRow {
   return { caseId: item.id, scope: item.scope, name: item.name, draft: JSON.stringify(previous ? item.assertions : item),
     previous, saved: saved && JSON.stringify(previous ? saved.assertions : saved) };

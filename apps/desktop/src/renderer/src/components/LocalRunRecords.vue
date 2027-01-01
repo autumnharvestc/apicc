@@ -2,7 +2,7 @@
 import { useReportGuard } from "../ai/reportGuard.js";
 import RunRevisionLink from "./RunRevisionLink.vue";
 import ModuleStopSummary from "./ModuleStopSummary.vue";
-import { observationLocator } from "../ai/observationLocator.js";
+import { observationLocator, observationReady } from "../ai/observationLocator.js";
 import { archiveReadFailure, archiveReadFailureCode } from "../execution/archiveReadFailure.js";
 import { useLaunchMessages } from "../execution/launchMessages.js";
 import RecordFilters from "./RecordFilters.vue";
@@ -19,7 +19,7 @@ import type { CollaborationLocalSource } from "../../../shared/online/collaborat
 import type { useRunStore } from "../stores/run.js";
 import type { useWorkspaceStore } from "../stores/workspace.js";
 import type { AiStore } from "../stores/ai.js";
-import { caseEvidenceIdentity } from "../ai/evidenceNavigation.js";
+import { focusReportTarget, reportCaseIndex } from "../ai/evidenceNavigation.js";
 import { useReportReading } from "../stores/reportReading.js";
 import WfResultDrawer from "./WfResultDrawer.vue";
 import { workflowReason } from "../wf/workflowReport.js";
@@ -56,6 +56,7 @@ const selectedFile = ref(""), baseline = ref(""), comparison = shallowRef<Stress
 const rerunTarget = shallowRef<{identity:EvidenceIdentity;previewDigest?:string} | null>(null), issue = ref(""), loading = ref(false);
 const legacyOpen = ref(false), list = ref<HTMLElement>(), showReport = ref(false);
 const root = ref<HTMLElement>();
+const workflowView=ref<InstanceType<typeof WfResultDrawer>>();
 /** 列表筛选：即时过滤，不改 store 数据。 */
 const savedCases = shallowRef<CaseRunRecord[]>([]);
 const archiveIssue = ref(""), caseIssue = ref(false);
@@ -154,12 +155,14 @@ const showEmpty = computed(() => !loading.value && !issue.value && !archiveIssue
 function selectObservation(index:number) {
   const row = runReport.value?.cases[index], file = selected.value?.file, key = context.value;
   const proof = row && observationLocator(row);
-  if (!file || !trusted.value || !proof || selected.value?.kind !== "collection") return;
+  if (!file || !trusted.value || !proof || selected.value?.kind !== "collection" || !row?.evidence ||
+    props.workspace.readOnly || !observationReady(row)) return;
   props.ai?.selectAssertionObservation({
     target: { ...props.project, ...proof, folderIds: [...proof.folderIds] },
     basis: { kind: "observation", report: { kind: "run", file }, caseIndex: index },
     isCurrent: () => context.value === key,
   });
+  emit("locate-evidence",{...row.evidence.identity,locator:proof});
 }
 const kind = (row: Item) => row.kind === "case" ? t("runImprovements.single") : t(row.kind === "collection" ? "run.kindCollection" : row.kind === "stress" ? "run.kindStress" : "onlineExecution.states." + row.kind);
 function title(row: Item) {
@@ -314,8 +317,19 @@ function analyze() {
   void props.ai.prepareReportAnalysis({ source: source.value, report: { kind: "run", file: row.file, archiveDigest: row.archiveDigest,
       workflowId: displayed.workflowId, invocationId: displayed.executionIdentity?.invocationId }, displayed,
     isCurrent: guardReport(() => showReport.value && trusted.value && context.value === key && runReport.value === displayed),
-    canLocateEvidence: (e, allowed) => !!caseEvidenceIdentity(e, allowed, displayed.cases),
-    locateEvidence: (e, allowed) => { const id = caseEvidenceIdentity(e, allowed, displayed.cases); if (id) emit('locate-evidence', id); } });
+    canLocateEvidence: (e, allowed) => workflowResult.value
+      ? !!workflowView.value?.evidenceStep(e,allowed)
+      : reportCaseIndex(e, allowed, displayed.cases)!==undefined,
+    locateEvidence: (e, allowed) => {
+      if(workflowResult.value){
+        if(props.ai && workflowView.value?.revealEvidence(e,allowed))props.ai.drawerOpen=false;
+        return;
+      }
+      const index=reportCaseIndex(e,allowed,displayed.cases);
+      if(index===undefined || !props.ai)return;
+      props.ai.drawerOpen=false;
+      locateCase(index);
+    } });
 }
 async function exportStress() {
   if (!selected.value || !trusted.value) return;
@@ -331,7 +345,7 @@ function locateCase(index: number) {
     const target = root.value?.querySelector<HTMLDetailsElement>('#' + caseDetailId(index));
     if (!target) return;
     target.open = true;
-    target.scrollIntoView?.({ block: 'center' });
+    focusReportTarget(target.querySelector<HTMLElement>("summary")??target);
   });
 }
 function inspectPending() {
@@ -454,7 +468,7 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
           </table></div>
         </section>
         <template v-if="runReport">
-          <WfResultDrawer :view-scope="position" v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
+          <WfResultDrawer ref="workflowView" :view-scope="position" v-if="workflowResult" :project-locator="trusted ? project : null" embedded :open="true" :result="workflowResult" :location="t('onlineExecution.local')"
             :inspect="trusted ? inspect : undefined" :rerun="trusted && !workspace.readOnly ? askRerun : undefined" :disabled="run.running"
             @locate="emit('locate-evidence',$event)" />
           <template v-else>
@@ -479,7 +493,8 @@ const rawTrace = computed(() => runReport.value?.trace ? JSON.stringify(runRepor
               <span class="case-duration">{{ duration(row.durationMs) }} ms</span></summary>
             <p v-if="row.enterpriseProtocol">{{row.enterpriseProtocol.id}} · {{row.enterpriseProtocol.version}} · {{row.enterpriseProtocol.operation}}</p>
             <button v-if="ai && trusted && selected.kind === 'collection'" class="record-back" data-testid="ai-select-observation"
-              :disabled="!observationLocator(row)" @click="selectObservation(index)">{{ t('ai.selectObservation') }}</button>
+              :disabled="workspace.readOnly || !observationReady(row)" @click="selectObservation(index)">{{ t('ai.selectObservation') }}</button>
+            <span v-if="ai && trusted && selected.kind==='collection' && !observationReady(row)">{{ t(observationLocator(row)?'ai.errors.evidence-unavailable':'ai.observationLocatorMissing') }}</span>
             <p v-if="caseVerdict(row) === 'aborted'">{{ t("runImprovements.caseStopped") }}</p>
             <p v-else-if="row.error || row.skipReason" class="case-error">{{ row.error ?? row.skipReason }}</p>
             <p v-for="(a,i) in row.assertions" :key="i" class="case-assert" :class="{ fail: !a.pass }">{{ a.message }}</p>

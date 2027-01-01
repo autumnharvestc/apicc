@@ -366,7 +366,23 @@ const debugPathKey = computed(() => JSON.stringify([contextKey.value, requestKey
 const debugSettingsOpen = ref(false), previewOpen = ref(false);
 const linkedCasesOpen = ref(false), linkedCase = ref<CaseIdentity>();
 const linkedTitle = computed(() => locale.value.startsWith("zh") ? "关联用例" : "Linked cases");
+const apiPane=ref<HTMLElement>();
+const compactSuggestions=ref(false);
+watch(apiPane,(pane,_,cleanup)=>{
+  if (!pane) return;
+  const measure=()=>{compactSuggestions.value=(pane.clientWidth || window.innerWidth)<680;};
+  const observer=typeof ResizeObserver==="undefined"?undefined:new ResizeObserver(measure);
+  observer?.observe(pane);
+  window.addEventListener("resize",measure);
+  measure();
+  cleanup(()=>{observer?.disconnect();window.removeEventListener("resize",measure);});
+});
 function debugMenu(key: string) {
+  if (key==="suggest-cases" && !pendingApi.value && !draft.value && selectedEntry.value) {
+    const trigger=apiPane.value?.querySelector<HTMLElement>('[data-testid="online-debug-more"]');
+    void action(()=>suggestOnlineCases(trigger??null));
+    return;
+  }
   if (key === "settings") debugSettingsOpen.value = true;
   else if (key === "cases" && selectedEntry.value && !draft.value) {
     linkedCase.value = undefined;
@@ -670,7 +686,8 @@ function analyzeHistory(row: typeof debugHistory.value[number]) {
   const selection = JSON.stringify(report);
   const selected = () => debugSelection.value === row.runId && !!debugOutput.value;
   let readingEvidence = false;
-  void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report, displayed: row,
+  const location=sessionDebugHistory.value.find(item=>item.runId===row.submissionId)?.location.kind;
+  void props.ai.prepareReportAnalysis({ source: { kind: 'online', context }, report, displayed: row, location,
     canLocateEvidence: evidence => selected() && !!debugEvidence(evidence, debugOutput.value!),
     locateEvidence: async evidence => {
       if (!selected()) return;
@@ -831,8 +848,10 @@ watch([() => props.ai?.drawerOpen, () => props.ai?.configDialogOpen], ([drawer, 
   const entry = suggestionFocus;
   suggestionFocus = undefined;
   void nextTick(() => {
-    if (!props.ai?.drawerOpen && !props.ai?.configDialogOpen && entry.button.isConnected && entry.current()) {
-      entry.button.focus({ preventScroll: true });
+    if (!props.ai?.drawerOpen && !props.ai?.configDialogOpen && entry.current()) {
+      const trigger = entry.button.isConnected ? entry.button : apiPane.value?.querySelector<HTMLElement>(
+        compactSuggestions.value ? '[data-testid="online-debug-more"]' : '[data-testid="ai-suggest-btn"]');
+      trigger?.focus({ preventScroll: true });
     }
   });
 }, { flush: "post" });
@@ -1255,7 +1274,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
           </div>
         </template>
       </section>
-      <section v-else-if="moduleView === 'api'" class="api-workbench" :data-testid="draft ? 'online-draft' : undefined">
+      <section ref="apiPane" v-else-if="moduleView === 'api'" class="api-workbench" :data-testid="draft ? 'online-draft' : undefined">
         <p v-if="!draft && (apiActivating || online.editorLoading) && (online.editorKind !== 'api' || !online.editorPath)" class="guide guide-loading" role="status" data-testid="online-project-api-loading">{{ t('onlineExecution.loading') }}</p>
         <div v-else-if="!draft && (online.editorKind !== 'api' || !online.editorPath)" class="guide" data-testid="online-project-api-empty">
           <div class="guide-card">
@@ -1278,7 +1297,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
               <a-button v-if="!draft && selectedEntry" size="small" data-testid="share-api-document"
                 @click="emit('share-document', selectedEntry.apiId)">{{ t('collaboration.shareDocument') }}</a-button>
               <template v-if="ai">
-              <a-button size="small" data-testid="ai-suggest-btn" :loading="ai.suggestLoading"
+              <a-button v-if="!compactSuggestions || draft || readOnly" size="small" data-testid="ai-suggest-btn" :loading="ai.suggestLoading"
                 :disabled="readOnly || !!draft || !selectedEntry || !!pendingApi"
                 @click="openOnlineSuggestions">{{ t('ai.suggestBtn') }}</a-button>
               <span v-if="readOnly || draft || !selectedEntry" class="feedback">{{ t(readOnly ? "aiReview.readOnly" : "aiReview.saveFirst") }}</span>
@@ -1291,6 +1310,7 @@ async function publish() { const item = props.localProjects.find(item => item.pr
             <template #more>
               <ActionMenu :label="t('requestWorkbench.more')" test-id="online-debug-more" :disabled="(!selectedEntry && !draft) || readOnly || execution.running"
                 :items="[{ key: 'preview', label:t('requestPreview.title'), testId:'request-preview-open' },
+                  ...(ai && compactSuggestions && !readOnly && !draft && selectedEntry ? [{key:'suggest-cases',label:t('ai.suggestBtn'),testId:'ai-suggest-btn',disabled:!!pendingApi || ai.suggestLoading}] : []),
                   ...(selectedEntry && !draft ? [{ key: 'cases', label:linkedTitle, testId:'linked-cases-open' }] : []),
                   { key: 'settings', label: t('debugLoop.settings'), testId:'debug-settings-open' }, { key: 'session', label: t('onlineExecution.newSession') }]" @select="debugMenu">⋯</ActionMenu>
             </template>

@@ -14,11 +14,10 @@ import { Alert as AAlert, Drawer as ADrawer } from "ant-design-vue";
 import { CheckOutlined, ClockCircleOutlined, CloseOutlined, DesktopOutlined, DownOutlined, GlobalOutlined, RightOutlined, UpOutlined, MinusOutlined } from "@ant-design/icons-vue";
 import type { CaseOutcome, EvidenceIdentity, WorkflowTraceEvent } from "@apitern/core";
 import type { AiEvidence } from "@apitern/core";
-import { focusReportTarget } from "../ai/evidenceNavigation.js";
+import { focusReportTarget, reportCaseIndex } from "../ai/evidenceNavigation.js";
 import type { ProjectLocator } from "../../../shared/locations.js";
 import type { EvidenceTarget } from "../../../shared/testing.js";
-import { workflowCaseRows } from "@apitern/core/workflow/adapter";
-import { caseEvidenceIdentity } from "../ai/evidenceNavigation.js";
+import { workflowCaseRows, workflowToRunResult } from "@apitern/core/workflow/adapter";
 import { assertionFailure, failureReason, terminalRow, workflowReport, type Step } from "../wf/workflowReport.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import WfReportSteps from "./WfReportSteps.vue";
@@ -52,12 +51,10 @@ function analyzeReport() {
   const key = JSON.stringify([project, props.onlineAnalysis]);
   const current = guardReport(() => props.result === displayed && props.open && JSON.stringify([props.projectLocator, props.onlineAnalysis]) === key);
   void props.ai.prepareReportAnalysis({ ...target, displayed, isCurrent: current,
-    canLocateEvidence: (evidence, authorised) => !!evidenceStep(evidence) || !!caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed)),
+    canLocateEvidence: (evidence, authorised) => !!evidenceStep(evidence,authorised),
     locateEvidence: (evidence, authorised) => {
       if (!current()) return;
-      if (revealEvidence(evidence) && props.ai) { props.ai.drawerOpen = false; return; }
-      const identity = caseEvidenceIdentity(evidence, authorised, workflowCaseRows(displayed));
-      if (identity) emit('locate', identity);
+      if (revealEvidence(evidence,authorised) && props.ai) props.ai.drawerOpen = false;
     } });
 }
 
@@ -181,33 +178,82 @@ function revealFailure() {
 function locate(step:Step, row?:CaseOutcome) {
   if (!props.projectLocator) return;
   const {node,flow} = step;
+  const identity = row?.evidence?.identity;
   remember();
-  emit("locate", { ...row?.evidence?.identity, projectId:props.projectLocator.projectId,
-    definitionRevision:row?.evidence?.identity?.definitionRevision ?? props.result?.definitionRevision ?? "",
-    invocationId:flow.invocationId, parentInvocationId:flow.parentInvocationId, invocationPath:flow.invocationPath,
-    nodeVisitId:node.nodeVisitId, attempt:row?.attempt ?? node.attempt, workflowId:flow.workflowId, nodeId:node.nodeId,
-    locator:row?.locator ?? row?.evidence?.identity?.locator, rowIndex:row?.row ?? row?.evidence?.identity?.rowIndex });
+  emit("locate", { ...identity, projectId:props.projectLocator.projectId,
+    definitionRevision:identity?.definitionRevision ?? props.result?.definitionRevision ?? "",
+    invocationId:node.invocationId ?? flow.invocationId ?? row?.invocationId ?? identity?.invocationId,
+    parentInvocationId:flow.parentInvocationId ?? identity?.parentInvocationId,
+    invocationPath:flow.invocationPath ?? identity?.invocationPath,
+    nodeVisitId:node.nodeVisitId ?? row?.nodeVisitId ?? identity?.nodeVisitId,
+    attempt:row?.attempt ?? identity?.attempt ?? node.attempt, workflowId:flow.workflowId, nodeId:node.nodeId,
+    locator:row?.locator ?? identity?.locator, rowIndex:row?.row ?? identity?.rowIndex });
 }
 function eventStep(event:WorkflowTraceEvent) {
   return event.nodeVisitId && report.value?.visits.get(event.nodeVisitId) ||
     report.value?.all.find(s=>s.node.nodeId===event.nodeId && s.flow.invocationId===event.invocationId);
 }
-function evidenceStep(evidence: AiEvidence) {
-  if (evidence.state !== "collected" || evidence.kind !== "trace-event" || !evidence.value || typeof evidence.value !== "object") return;
+const actualRows=computed(()=>props.result?.report?.cases??(props.result?workflowCaseRows(props.result):[]));
+// The Core adapter assigns entryId from nodeId on native outcomes. Compare
+// against that projection but keep the original row object for step ownership.
+const projectedRows=computed(()=>props.result?.report?.cases??(props.result?workflowToRunResult(props.result).cases:[]));
+function evidenceStep(evidence: AiEvidence,authorised:readonly AiEvidence[] = []) {
+  if (evidence.purpose!=="report-analysis" || evidence.state !== "collected") return;
+  if(evidence.kind!=="trace-event"){
+    const index=reportCaseIndex(evidence,authorised,projectedRows.value);
+    if(index===undefined)return;
+    const row=actualRows.value[index];
+    if(!row?.nodeVisitId)return;
+    // Core de-duplicates equivalent rows and fills missing node IDs by
+    // shallow copy. Count logical owners before checking the original row.
+    const id=row.evidence?.identity;
+    const attempt=row.attempt??1;
+    const matches=report.value?.all.flatMap(step=>step.rows.filter(r=>
+      r.nodeVisitId===row.nodeVisitId && (r.attempt??1)===attempt &&
+      r.apiId===row.apiId && r.caseId===row.caseId && r.scope===row.scope &&
+      r.row===row.row && r.suiteRow===row.suiteRow
+    ).map(source=>({step,source})));
+    if(matches?.length!==1)return;
+    const {step,source}=matches[0]!;
+    if(source!==row && (source.nodeId!==undefined || source.assertions!==row.assertions || source.evidence!==row.evidence))return;
+    const conflict=(...ids:(string|undefined)[])=>new Set(ids.filter(v=>v!==undefined)).size>1;
+    if(conflict(step.node.nodeId,row.nodeId,id?.nodeId)
+      ||conflict(step.node.nodeVisitId,row.nodeVisitId,id?.nodeVisitId)
+      ||conflict(step.node.invocationId,step.flow.invocationId,row.invocationId,id?.invocationId)
+      ||(id?.attempt!==undefined && id.attempt!==attempt))return;
+    const ordinal=step.rows.filter(r=>(r.attempt??1)===attempt).indexOf(source);
+    return {step,attempt,ordinal};
+  }
+  const approved=authorised.find(item=>item.id===evidence.id && item.kind===evidence.kind &&
+    item.purpose===evidence.purpose && item.state==="collected" && item.location===evidence.location);
+  if (!approved?.value || typeof approved.value !== "object") return;
   const match = /^trace\.events\[(\d+)\]$/.exec(evidence.location);
   const row = match && trace.value?.events[Number(match[1])];
-  if (!row || !row.nodeVisitId || !("nodeVisitId" in evidence.value) || row.nodeVisitId !== evidence.value.nodeVisitId) return;
-  return report.value?.visits.get(row.nodeVisitId);
+  if (!row || !row.nodeVisitId) return;
+  const projected=approved.value as Partial<WorkflowTraceEvent>;
+  if(projected.nodeVisitId!==row.nodeVisitId || projected.nodeId!==row.nodeId ||
+    projected.invocationId!==row.invocationId || projected.attempt!==row.attempt || projected.type!==row.type)return;
+  const owners=report.value?.all.filter(item=>item.node.nodeVisitId===row.nodeVisitId &&
+    (row.nodeId===undefined || row.nodeId===item.node.nodeId) &&
+    (item.node.invocationId??item.flow.invocationId)===row.invocationId);
+  if(owners?.length===1)return {step:owners[0]!,attempt:row.attempt,ordinal:undefined};
 }
-function revealEvidence(evidence: AiEvidence) {
-  const step = evidenceStep(evidence);
-  if (!step) return false;
+function revealEvidence(evidence: AiEvidence,authorised:readonly AiEvidence[] = []) {
+  const selected=evidenceStep(evidence,authorised);
+  if (!selected) return false;
+  const {step,attempt,ordinal}=selected;
   const source = props.result;
-  expandable.value.forEach(parent => expanded.value.add(parent.key));
+  expandable.value.forEach(parent => {
+    if(step===parent || step.key.startsWith(parent.key+"c") || step.key.startsWith(parent.key+"p"))expanded.value.add(parent.key);
+  });
+  if(attempt!==undefined && ordinal!==undefined)expanded.value.add(step.key+"-"+attempt+"-"+ordinal);
   void nextTick(() => {
     if (!props.open || source !== props.result) return;
     const target = Array.from(root.value?.querySelectorAll<HTMLElement>("[data-step]") ?? []).find(item => item.dataset.step === step.key);
-    if (target) focusReportTarget(target);
+    const attemptRow=attempt!==undefined?Array.from(target?.querySelectorAll<HTMLElement>("[data-ai-attempt]")??[])
+      .find(node=>node.closest("[data-step]")===target && node.dataset.aiAttempt===String(attempt)
+        && (ordinal===undefined||node.dataset.aiOrdinal===String(ordinal))):undefined;
+    if (target) focusReportTarget(attemptRow??target);
   });
   return true;
 }

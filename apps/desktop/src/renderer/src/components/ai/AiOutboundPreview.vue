@@ -4,14 +4,16 @@ import { InfoCircleOutlined, SendOutlined, WarningOutlined } from '@ant-design/i
 import type { AiContextPreviewDto } from '../../../../shared/ai/contract.js';
 import AiSourceSummary from './AiSourceSummary.vue';
 import type { AiDisplayConnection } from '../../stores/ai.js';
-const props = defineProps<{ preview: AiContextPreviewDto; connection?: AiDisplayConnection | null }>();
+const props = defineProps<{ preview: AiContextPreviewDto; connection?: AiDisplayConnection | null; inspectOnly?: boolean;
+  sent?: boolean; reportLocation?: 'local'|'agent' }>();
 const emit = defineEmits<{ confirm: []; exclude: [fields:string[]] }>();
-const fields=['path','query','headers','cookies','examples','documentation','cases','instruction'];
+const fields=['path','query','headers','examples','documentation','cases','instruction'];
 function exclude(field:string) {
   const current=props.preview.outbound?.excludeFields??[];
   emit('exclude',current.includes(field)?current.filter(key=>key!==field):[...current,field]);
 }
-const { t } = useI18n();
+const { t,locale } = useI18n();
+const tr = (zh:string,en:string)=>locale.value.startsWith("en") ? en : zh;
 const itemKeys: Record<string, string> = {
   contract: 'contract', scripts: 'scripts', 'dataset-rows': 'datasetRows', 'secrets-attachments-absolute-paths': 'restricted',
   'contract:request-body': 'requestBody', 'related-models-and-components': 'relatedAssets', 'existing-case-names': 'caseNames',
@@ -28,8 +30,13 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
 
 <template>
   <section data-testid="ai-outbound-preview" class="outbound-preview ai-preview">
-    <p class="ai-note is-info"><InfoCircleOutlined />{{ t('ai.previewPrepared') }}</p>
+    <p v-if="!sent" class="ai-note is-info"><InfoCircleOutlined />{{ t('ai.previewPrepared') }}</p>
+    <h3 v-else>{{tr("本次生成 · 已发送","Generation · Sent")}}</h3>
     <dl class="ai-kv" data-testid="ai-outbound-scope">
+      <template v-if="preview.purpose==='report-analysis'">
+        <dt>{{tr('报告执行位置','Report executed on')}}</dt>
+        <dd>{{reportLocation==='local' ? tr("本机","This device") : reportLocation==='agent' ? tr("代理","Agent") : tr("未采集","Unavailable")}}</dd>
+      </template>
       <dt>{{ t('ai.baseUrl') }}</dt><dd class="ai-mono ai-long">{{ preview.destination.baseUrl }}</dd>
       <dt>{{ t('ai.model') }}</dt><dd><template v-if="connection?.displayName">{{ connection.displayName }} · </template>{{ preview.destination.modelId }} · {{ t('ai.dispatch.'+(preview.outbound?.mode??'personal')) }} {{ preview.outbound?.target }}</dd>
       <dt>{{ t('ai.selectedSource') }}</dt>
@@ -41,7 +48,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
       <dt>{{ t('ai.purpose') }}</dt><dd><span class="ai-capsule is-accent">{{ t(preview.generation?'generation.'+preview.generation.task.kind:'ai.purposes.'+preview.purpose) }}</span></dd>
       <dt>{{ t('ai.dispatch.body') }}</dt>
       <dd>{{ preview.outbound?.bodies.length?preview.outbound.bodies.map(itemLabel).join(' · '):t('ai.dispatch.noBody') }}</dd>
-      <dt>{{ t('ai.estimatedBytes') }}</dt><dd class="ai-num">{{ preview.bytes }} {{ t('ai.bytes') }}</dd>
+      <dt>{{ sent ? tr('确认时内容大小','Reviewed content size') : t('ai.estimatedBytes') }}</dt><dd class="ai-num">{{ preview.bytes }} {{ t('ai.bytes') }}</dd>
     </dl>
     <p class="ai-hint">{{ t('ai.heuristicRedaction') }}</p>
     <template v-if="preview.outbound">
@@ -49,7 +56,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
         <dt>{{t('generation.mapping')}}</dt><dd>{{preview.generation.fields.map(f=>f.id).join(' · ')}}</dd>
         <template v-if="preview.generation.columns.length"><dt>{{t('generation.column')}}</dt><dd>{{preview.generation.columns.join(' · ')}}</dd></template>
       </dl>
-      <fieldset v-if="preview.generation?.task.kind!=='extract'" class="ai-exclusions">
+      <fieldset v-if="!inspectOnly && preview.generation?.task.kind!=='extract'" class="ai-exclusions">
         <legend>{{ t('ai.dispatch.exclude') }}</legend>
         <template v-for="field in preview.generation?fields.slice(0,3):fields" :key="field">
           <label v-if="preview.purpose!=='report-analysis'||!['cases','examples','documentation'].includes(field)">
@@ -59,7 +66,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
         </template>
       </fieldset>
       <details data-testid="ai-content">
-        <summary>{{ t('ai.dispatch.content') }}</summary>
+        <summary>{{ sent ? tr("已发送的用户内容","Sent user content") : t('ai.dispatch.content') }}</summary>
         <code class="ai-content" tabindex="0">{{ preview.outbound.content }}</code>
       </details>
     </template>
@@ -74,12 +81,14 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
     <div class="ai-card">
       <h4>{{ t('aiSettings.effective') }} · {{ t('aiSettings.budgets') }}</h4>
       <p class="ai-capability-line">{{ t('aiSettings.capabilities') }}: <span class="ai-capsule" :class="preview.capabilityStatus === 'confirmed' ? 'is-pass' : 'is-warn'">{{ t(`aiSettings.confirmation.${preview.capabilityStatus}`) }}</span></p>
-      <p class="ai-hint">{{ t('aiSettings.budgetNotice') }}</p>
+      <p class="ai-hint">{{ t('aiSettings.budgetNotice') }}<template v-if="preview.budgets.maxInputTokens !== undefined"> {{ t('aiSettings.inputReserve') }}</template></p>
       <div class="ai-table-wrap"><table><thead><tr><th>{{ t('aiSettings.name') }}</th><th>{{ t('aiSettings.effective') }}</th><th>{{ t('aiSettings.source') }}</th></tr></thead>
         <tbody><tr v-for="key in budgetFields" :key="key"><td>{{ t(`aiSettings.fields.${key}`) }}</td><td class="ai-col-num ai-mono">{{ preview.budgets[key] ?? t('aiSettings.unknown') }} {{ unit(key) }}</td>
           <td><span class="ai-capsule is-muted">{{ preview.budgetSources[key] ? t(`aiSettings.sourceLabels.${preview.budgetSources[key].source}`) : t('aiSettings.unknown') }}</span><span v-if="preview.budgetSources[key]?.limitedBy" class="ai-capsule is-warn"> · {{ t('aiSettings.limited') }}</span></td></tr></tbody>
       </table></div>
-      <p v-for="warning in preview.warnings" :key="warning" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.requestCostWarning') }}</p>
+      <template v-if="!sent">
+        <p v-for="warning in preview.warnings" :key="warning" role="note" class="ai-note is-warn"><WarningOutlined />{{ t('aiSettings.requestCostWarning') }}</p>
+      </template>
     </div>
     <div class="ai-inclusion">
       <div class="ai-card">
@@ -92,7 +101,7 @@ const unit = (field: string) => t(`aiSettings.units.${itemUnits[field] ?? (field
       </div>
     </div>
     </details>
-    <div class="ai-btn-row">
+    <div v-if="!inspectOnly" class="ai-btn-row">
       <button type="button" class="ai-btn-primary" data-testid="ai-confirm-send" @click="$emit('confirm')"><SendOutlined />{{ t('ai.confirmSend') }}</button>
     </div>
   </section>

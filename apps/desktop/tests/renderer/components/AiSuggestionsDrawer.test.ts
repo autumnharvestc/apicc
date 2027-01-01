@@ -15,6 +15,8 @@ import { createAiStore } from "../../../src/renderer/src/stores/ai.js";
 import type { LocalTreeNodeDTO } from "../../../src/shared/tree-dto.js";
 import AiSuggestionsDrawer from "../../../src/renderer/src/components/AiSuggestionsDrawer.vue";
 import { createAiBusinessFixture, seedAiBusinessFixture } from '../fixtures/aiBusiness.js';
+import { generationCatalog } from "../../../src/shared/ai/generation.js";
+import type { ApiContract } from "@apitern/core";
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -110,6 +112,198 @@ async function mountDrawer({ suggestions = false, open = true }: { suggestions?:
 }
 
 describe("AiSuggestionsDrawer", () => {
+  const element=(id:string)=>expectBody(id).element as HTMLElement;
+  const find=(selector:string)=>document.body.querySelector<HTMLElement>(selector)!;
+  const pressEscape=async(target:HTMLElement)=>{
+    target.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",keyCode:27,bubbles:true,cancelable:true}));
+    await flushPromises();
+  };
+  const click=async(target:HTMLElement)=>{
+    target.focus();
+    target.click();
+    await flushPromises();
+  };
+  async function review(kind:"case"|"assertion"|"report"|"dataset") {
+    const {ai,editor,started}=await seedAiBusinessFixture();
+    if(kind==="report"){
+      const {workspaceId,groupId,projectId}=editor.locator!;
+      await ai.prepareReportAnalysis({source:{kind:"local",project:{workspaceId,groupId,projectId}},
+        report:{kind:"current",expectedReportDigest:"a".repeat(64)}});
+    }else if(kind==="assertion"){
+      const item=editor.api!.cases[0]!;
+      item.assertions=[];
+      await ai.prepareAssertions({caseId:item.id,scope:item.scope});
+    }else await ai.fetchSuggestions();
+    await ai.confirmAssistance();
+    if(kind==="dataset"){
+      const contract={request:{protocol:"http",pathParams:[],headers:[],query:[{kind:"inline",enabled:true,name:"page",
+        schema:{kind:"scalar",type:"integer",minimum:1,maximum:9}}],body:{kind:"none"}}} as unknown as ApiContract;
+      const catalog=generationCatalog(contract,{kind:"dataset"},[]);
+      ai.businessResult!.generation={...catalog,rows:["3","5"].map(value=>({kind:"valid",cells:[{field:"query.page",value}]}))};
+      ai.checkGeneration=vi.fn();
+    }
+    const {i18n}=createI18nInstance();
+    const wrapper=mount(AiSuggestionsDrawer,{props:{ai},global:{plugins:[i18n]}});
+    await flushPromises();
+    return {wrapper,ai,started,editor,body:find(".ar-pane"),viewport:find(".ar-pane").parentElement!};
+  }
+
+  it("BACK-11/12 restores the edited case after a nested check and repeated generation details, including keyboard dismissal",async()=>{
+    const {wrapper,ai,editor,started,body,viewport}=await review("case");
+    const item=ai.suggestions![1]!;
+    await bodyFindAll("ai-suggest-item")[1]!.get("button").trigger("click");
+    await bodyFindAll("ai-suggest-check")[1]!.setValue(true);
+    await click(find(".case-title button"));
+    const edit="ai-case-name-"+item.id;
+    await expectBody(edit).setValue("手动修改的名称");
+    const discard=vi.spyOn(window,"confirm").mockReturnValue(false);
+    try{
+      const list=find(".ar-list"), detail=find(".ar-detail");
+      viewport.scrollTop=647;list.scrollTop=120;detail.scrollTop=276;
+      await click(element("ai-adopt-btn"));
+      expect(viewport.scrollTop).toBe(0);
+      expect(document.activeElement).toBe(body);
+      list.scrollTop=0;detail.scrollTop=0;
+      for(const [offset,via] of [[242,"Escape"],[413,"header"],[51,"close"]] as const){
+        viewport.scrollTop=offset;
+        await click(element("ai-generation-detail"));
+        expect(expectBody("ai-generation-detail").text()).toContain("返回核对");
+        expect(viewport.scrollTop).toBe(0);
+        viewport.scrollTop=773;
+        if(via==="Escape"){
+          await wrapper.setProps({closeReviewOpen:true});
+          await pressEscape(body);
+          expect(bodyHas("ai-confirm-adopt")).toBe(false);
+          expect(viewport.scrollTop).toBe(773);
+          await wrapper.setProps({closeReviewOpen:false});
+          await pressEscape(body);
+        }else await click(via==="header"?element("ai-generation-detail"):find(".ant-drawer-close"));
+        expect(viewport.scrollTop).toBe(offset);
+        expect(document.activeElement).toBe(element("ai-generation-detail"));
+        expect(bodyHas("ai-confirm-adopt")).toBe(true);
+      }
+      await click(find(".ar-foot button"));
+      expect(viewport.scrollTop).toBe(647);
+      expect(list.scrollTop).toBe(120);
+      expect(detail.scrollTop).toBe(276);
+      expect(document.activeElement).toBe(element("ai-adopt-btn"));
+      expect((element(edit) as HTMLInputElement).value).toBe("手动修改的名称");
+      expect(ai.selectedIds).toEqual([item.id]);
+      expect(discard).not.toHaveBeenCalled();
+      const input=element(edit) as HTMLInputElement;
+      input.focus();
+      input.setSelectionRange(2,5);
+      await wrapper.setProps({closeReviewOpen:true});
+      await pressEscape(element(edit));
+      await click(find(".ant-drawer-close"));
+      expect(discard).not.toHaveBeenCalled();
+      // ConfirmDialog owns focus until v-if removes its portal. The next
+      // Escape must originate from the restored field, not a stale reference.
+      const cancel=document.body.appendChild(document.createElement("button"));
+      cancel.focus();
+      input.setSelectionRange(0,0);
+      detail.scrollTop=0;
+      viewport.scrollTop=0;
+      cancel.remove();
+      expect(document.activeElement).toBe(document.body);
+      await wrapper.setProps({closeReviewOpen:false});
+      await flushPromises();
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart,input.selectionEnd]).toEqual([2,5]);
+      expect(viewport.scrollTop).toBe(647);
+      expect(detail.scrollTop).toBe(276);
+      await pressEscape(document.activeElement as HTMLElement);
+      expect(discard).toHaveBeenCalledTimes(1);
+      expect(ai.drawerOpen).toBe(true);
+      expect(item.name).toBe("手动修改的名称");
+      expect(started).toHaveLength(1);
+      expect(editor.dirty).toBe(false);
+    }finally{discard.mockRestore();}
+  });
+
+  it("BACK-11 never restores a closed generation's focus over the next editor",async()=>{
+    const {wrapper,ai}=await review("case");
+    element("ai-generation-detail").focus();
+    await wrapper.setProps({closeReviewOpen:true});
+    ai.dismissSuggestions();
+    await flushPromises();
+    const other=document.body.appendChild(document.createElement("input"));
+    try {
+      other.focus();
+      await wrapper.setProps({closeReviewOpen:false});
+      await flushPromises();
+      expect(document.activeElement).toBe(other);
+      expect(ai.drawerOpen).toBe(false);
+    }finally{other.remove();}
+  });
+
+  it("BACK-12 restores the recreated assertion list and gives Escape to the innermost layer",async()=>{
+    const {ai,viewport,body,started}=await review("assertion");
+    const id="ai-assert-select-native-ai-assertion";
+    await expectBody(id).setValue(true);
+    const list=find(".ar-list");
+    list.scrollTop=341;viewport.scrollTop=590;
+    element(id).focus();
+    await expectBody("ai-adopt-btn").trigger("click");
+    await flushPromises();
+    expect(list.isConnected).toBe(false);
+    viewport.scrollTop=85;
+    await click(element("ai-generation-detail"));
+    await click(find(".ar-foot button"));
+    expect(viewport.scrollTop).toBe(85);
+    await pressEscape(body);
+    expect(viewport.scrollTop).toBe(590);
+    expect(find(".ar-list").scrollTop).toBe(341);
+    expect(document.activeElement).toBe(element(id));
+    expect((element(id) as HTMLInputElement).checked).toBe(true);
+    expect(ai.drawerOpen).toBe(true);
+    expect(started).toHaveLength(1);
+  });
+
+  it("BACK-12 restores the field review scroll and the edited cell after closing details and the check",async()=>{
+    const {ai,viewport,body,started}=await review("dataset");
+    const cell=()=>find('.dataset-grid tbody tr:nth-child(2) input[aria-label="query.page"]') as HTMLInputElement;
+    await new DOMWrapper(cell()).setValue("8");
+    const grid=find(".fields-review .wide");
+    viewport.scrollTop=389;grid.scrollLeft=166;
+    cell().focus();
+    await expectBody("ai-fields-adopt").trigger("click");
+    await flushPromises();
+    expect(bodyHas("ai-fields-confirm")).toBe(true);
+    expect(viewport.scrollTop).toBe(0);
+    grid.scrollLeft=10;viewport.scrollTop=97;
+    await click(element("ai-generation-detail"));
+    await pressEscape(body);
+    expect(viewport.scrollTop).toBe(97);
+    await pressEscape(body);
+    expect(viewport.scrollTop).toBe(389);
+    expect(grid.scrollLeft).toBe(166);
+    expect(cell().value).toBe("8");
+    expect(document.activeElement).toBe(cell());
+    expect(ai.drawerOpen).toBe(true);
+    expect(started).toHaveLength(1);
+  });
+
+  it("BACK-11 keeps report evidence ahead of the outer close button and preserves the reading position",async()=>{
+    const {ai,started,wrapper}=await review("report");
+    const reading=find(".report-reader .reading");
+    reading.scrollTop=370;
+    await click(element("ai-primary-evidence"));
+    element("ai-report-detail").scrollTop=161;
+    await click(element("ai-generation-detail"));
+    await click(find(".ant-drawer-close"));
+    expect(element("ai-report-detail").scrollTop).toBe(161);
+    await wrapper.setProps({closeReviewOpen:true});
+    await pressEscape(element("ai-report-detail"));
+    expect(element("ai-report-detail").scrollTop).toBe(161);
+    await wrapper.setProps({closeReviewOpen:false});
+    await click(find(".ant-drawer-close"));
+    expect(bodyHas("ai-report-detail")).toBe(false);
+    expect(ai.drawerOpen).toBe(true);
+    expect(reading.scrollTop).toBe(370);
+    expect(document.activeElement).toBe(element("ai-primary-evidence"));
+    expect(started).toHaveLength(1);
+  });
   it("shows the enforcing AI policy and the safe reason without inferring an unknown source", async () => {
     const { ai } = await mountDrawer();
     ai.businessError = "ai-policy-denied-project-disabled";
@@ -203,6 +397,54 @@ describe("AiSuggestionsDrawer", () => {
       expect(unsubscribed).toBe(1);
     } finally { release(); await pending; clearTimer.mockRestore(); }
   });
+  it("SEND-10 关闭在途操作后显式恢复到待确认页，迟到结果不进入新预览", async () => {
+    const { api, ai, wrapper } = await mountDrawer();
+    await ai.fetchSuggestions();
+    ai.updateRequirement("保留要求");
+    await ai.refreshPreparation();
+    const start = api.aiStart, fired: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve=> {release=resolve;});
+    api.aiStart = async input=>{ fired.push(input.operationId);const result=await start(input);await gate;return result; };
+    api.aiCancel=async()=>({cancelled:true});
+    const pending=ai.confirmAssistance();
+    await flushPromises();
+    try {
+      await new DOMWrapper(document.body.querySelector('.ant-drawer-close')!).trigger("click");
+      await flushPromises();
+      expect(ai.drawerOpen).toBe(false);
+      await wrapper.get('[data-testid="ai-resume-stopped"]').trigger("click");
+      await flushPromises();
+      expect(ai.drawerOpen).toBe(true);
+      expect(ai.instruction).toBe("保留要求");
+      expect(ai.outboundPreview).not.toBeNull();
+    } finally { release(); await pending; }
+    expect(fired).toHaveLength(1);
+    expect(ai.businessResult).toBeNull();
+  });
+
+  it("SEND-14 换项目后只向原任务通知结束，不接管新项目或复用授权", async () => {
+    const { api, ai } = await mountDrawer();
+    await ai.fetchSuggestions();
+    const start=api.aiStart, ended=vi.fn();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    api.aiStart=async input=>{const result=await start(input);await gate;return result;};
+    api.aiCancel=async()=>({cancelled:false});
+    const pending=ai.confirmAssistance();
+    await flushPromises();
+    ai.leaveRunningSource(ended);
+    expect(ended).not.toHaveBeenCalled();
+    expect(ai.drawerOpen).toBe(false);
+    await ai.fetchSuggestions();
+    const latest=ai.outboundPreview;
+    release(); await pending;
+    expect(ended).toHaveBeenCalledOnce();
+    expect(ai.businessResult).toBeNull();
+    expect(ai.outboundPreview).toBe(latest);
+    expect(ai.canResumeStopped).toBe(false);
+  });
+
   // Catches omitting elapsed time or presenting a local clock as a provider progress percentage.
   it('T11 labels elapsed time as local milliseconds while awaiting real host progress', async () => {
     const { api, ai } = await mountDrawer(); await ai.fetchSuggestions();
@@ -259,6 +501,49 @@ describe("AiSuggestionsDrawer", () => {
     expect(ai.selectedIds).toEqual([]);
     expect(bodyFindAll('ai-suggest-item')).toHaveLength(2);
   });
+  it("resumes the same request after a settings visit and never resends on return", async () => {
+    const { ai,api }=await mountDrawer();
+    await ai.init();
+    const prepare=api.aiPrepareAssistance;
+    const previews=vi.spyOn(api,'aiPrepareAssistance').mockImplementation(async input=>
+      ({...await prepare(input), previewId:crypto.randomUUID()}));
+    const starts=vi.spyOn(api,'aiStart');
+    await ai.fetchSuggestions();
+    ai.updateRequirement("two cases");
+    await ai.selectInvocationModel("model-b");
+    const previous=ai.outboundPreview!.previewId;
+    ai.suspendForSettings(()=>true);
+    expect(ai.drawerOpen).toBe(false);
+    expect(ai.outboundPreview).toBeNull();
+    ai.configDialogOpen=false;
+    ai.finishTaskSettings();
+    await flushPromises();
+    expect(ai.outboundPreview!.previewId).not.toBe(previous);
+    expect(ai.drawerOpen).toBe(true);
+    expect(ai.instruction).toBe("two cases");
+    expect(ai.invocationModel).toBe("model-b");
+    expect(previews.mock.calls.at(-1)?.[0]).toMatchObject({instruction:"two cases",modelProfileId:"model-b"});
+    expect(starts).not.toHaveBeenCalled();
+    ai.suspendForSettings(()=>false);
+    ai.configDialogOpen=false;
+    ai.finishTaskSettings();
+    await flushPromises();
+    expect(ai.drawerOpen).toBe(false);
+    expect(ai.outboundPreview).toBeNull();
+  });
+  it("does not show an inert preview or dispatch action after a stale settings revision", async () => {
+    const { ai,api }=await mountDrawer();
+    await ai.fetchSuggestions();
+    const start=vi.spyOn(api,"aiStart").mockRejectedValueOnce(new Error("ai-configuration-changed"));
+    await ai.confirmAssistance();
+    await flushPromises();
+    expect(ai.businessError).toBe("ai-configuration-changed");
+    expect(bodyHas("ai-repreview-content")).toBe(false);
+    expect(bodyHas("ai-confirm-send")).toBe(false);
+    expect(bodyHas("ai-dismiss-btn")).toBe(true);
+    await ai.confirmAssistance();
+    expect(start).toHaveBeenCalledOnce();
+  });
   it("rebuilds a preview for a one-off model selection without sending or rewriting the default", async () => {
     const { ai, api } = await mountDrawer();
     const settings = await api.aiSettingsRead();
@@ -268,9 +553,10 @@ describe("AiSuggestionsDrawer", () => {
     await ai.fetchSuggestions(); await flushPromises();
     expect(expectBody("ai-outbound-scope").text()).toContain("manual-model-A");
     await expectBody("ai-invocation-model").setValue("model-b"); await flushPromises();
-    expect(bodyHas("ai-confirm-send")).toBe(false);
+    expect(bodyHas("ai-confirm-send")).toBe(true);
+    expect(bodyHas("ai-suggestions-empty")).toBe(false);
     expect(start).not.toHaveBeenCalled();
-    await expectBody("ai-repreview-content").trigger("click"); await flushPromises();
+    expect(ai.outboundPreview?.preview.destination.modelProfileId).toBe("model-b");
     expect(expectBody("ai-outbound-scope").text()).toContain("Second profile · manual-model-B");
     expect((await api.aiSettingsRead()).bindings[0]?.modelProfileId).toBe("model-a");
     expect(start).not.toHaveBeenCalled();
@@ -281,8 +567,10 @@ describe("AiSuggestionsDrawer", () => {
   it('T11 shows the outbound inclusion omission and redaction review before an explicit send decision', async () => {
     const { ai } = await mountDrawer();
     await ai.fetchSuggestions(); await flushPromises();
+    expect(expectBody('ai-show-preview').attributes('aria-expanded')).toBe("false");
+    await expectBody('ai-show-preview').trigger("click");
     const visible = document.body.textContent ?? '';
-    expect(visible).toContain('确认外发');
+    expect(expectBody("ai-confirm-send").text()).toContain('确认发送并生成');
     expect(visible).toContain('1234');
     expect(visible).toContain('manual-model-A');
     expect(visible).toContain('接口契约');
@@ -333,7 +621,7 @@ describe("AiSuggestionsDrawer", () => {
     ];
     ai.suggestions![0]!.assertions = structuredClone(conditions);
     await flushPromises();
-    const lines = () => Array.from(bodyFindAll("ai-suggest-item")[0]!.element.querySelectorAll(".ai-assertion-line"), el => el.textContent);
+    const lines = () => Array.from(document.querySelectorAll(".ar-detail .ai-assertion-line"), el => el.textContent);
     expect(lines()).toEqual(["状态码 等于 201", "状态码 等于 200", "响应头 X-Region tenant-match north"]);
     i18n.global.locale.value = "en"; await flushPromises();
     expect(lines()).toEqual(["Status code Equals 201", "Status code Equals 200", "Response header X-Region tenant-match north"]);
@@ -354,12 +642,15 @@ describe("AiSuggestionsDrawer", () => {
     expect(document.body.textContent).toMatch(/受信|信任/);
   });
 
-  it("drawerOpen=false 不渲染；打开显示标题 + 「AI 生成」来源标注（裁定④）", async () => {
+  it("closed stays unmounted and preparation never claims generation before results", async () => {
     const { ai } = await mountDrawer({ open: false });
     expect(bodyHas("ai-suggestions-drawer")).toBe(false);
     ai.drawerOpen = true;
     await flushPromises();
-    expect(document.body.textContent).toContain("AI 建议用例");
+    expect(document.body.textContent).toContain("生成用例");
+    expect(bodyHas("ai-source-tag")).toBe(false);
+    expect(bodyHas("ai-adopt-btn")).toBe(false);
+    await ai.fetchSuggestions(); await ai.confirmAssistance(); await flushPromises();
     expect(expectBody("ai-source-tag").text()).toContain("AI 生成");
   });
 
@@ -427,6 +718,10 @@ describe("AiSuggestionsDrawer", () => {
     expect(expectBody("ai-adopt-btn").attributes("disabled")).toBeUndefined();
     await expectBody("ai-adopt-btn").trigger("click");
     await flushPromises();
+    expect(editor.api!.cases.length).toBe(before);
+    expect(saveCalls).toBe(0);
+    expect(document.querySelector(".ar-check")?.textContent).toContain(AI_FIXTURE_SUGGESTIONS[1]!.name);
+    await expectBody("ai-confirm-adopt").trigger("click"); await flushPromises();
     expect(editor.api!.cases.length).toBe(before + 1);
     expect(editor.api!.cases[before]!.name).toBe(AI_FIXTURE_SUGGESTIONS[1]!.name);
     expect(saveCalls).toBe(0); // 采用不落盘：保存由用户显式触发

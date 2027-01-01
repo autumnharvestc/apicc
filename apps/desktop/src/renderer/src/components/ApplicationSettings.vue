@@ -22,6 +22,7 @@ const props = defineProps<{
   tab?: ProjectTab | null;
   ai?: AiStore;
   forSuggestion?: boolean;
+  suggestionTask?: import("../ai/routing.js").AiTask;
   suggestionPurpose?: import("../stores/ai.js").AiStore["businessPurpose"];
 }>();
 const emit = defineEmits<{ closed: [] }>();
@@ -53,6 +54,13 @@ const source = computed<AiSourceRef|undefined>(() => {
     context.scope.workspaceId!==ref.workspaceId || props.online.activeWorkspaceId!==ref.workspaceId) return;
   const verified = props.online.executionContext(tab.projectId);
   if (verified && verified.scope.groupId===context.scope.groupId) return {kind:"online",context};
+});
+const projectContext = computed(() => {
+  const ref = props.tab?.workspaceRef;
+  if (!ref || !source.value) return;
+  const en = locale.value.startsWith("en");
+  return ref.kind === "local" ? [en ? "Local" : "本地", ref.dir].join(" · ") :
+    [en ? "Online" : "在线", ref.name, ref.baseUrl].filter(Boolean).join(" · ");
 });
 function choose(id:Section) {
   if (closing.value) return;
@@ -137,8 +145,8 @@ async function revealPluginHome() {
         <label>{{t('app.theme')}}<select :value="themePreference" @change="savePreference(($event.target as HTMLSelectElement).value as 'system'|'light'|'dark')"><option value="system">{{t('app.themeAuto')}}</option><option value="light">{{t('app.themeLight')}}</option><option value="dark">{{t('app.themeDark')}}</option></select></label>
       </section>
       <div v-if="ai?.configDialogOpen" v-show="section==='ai'" class="ai-panel">
-        <AiConfigDialog ref="aiForm" :ai="ai" embedded :for-suggestion="forSuggestion" :suggestion-purpose="suggestionPurpose"
-          :project-source="source" :project-name="source ? tab?.projectName : undefined" @close="requestClose" />
+        <AiConfigDialog ref="aiForm" :ai="ai" embedded :for-suggestion="forSuggestion" :suggestion-purpose="suggestionPurpose" :suggestion-task="suggestionTask"
+          :project-source="source" :project-context="projectContext" :project-name="source ? tab?.projectName : undefined" @close="requestClose" />
       </div>
       <div v-if="online.execution" v-show="section==='cache'" class="panel">
         <OnlineExecutionCacheSettings ref="cache" :execution="online.execution" :open="visible" />

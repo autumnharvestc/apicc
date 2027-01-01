@@ -2,11 +2,13 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiStore } from "../../stores/ai.js";
+import { copyRoutes, modelImpact, retireModel, routePatch, impactLabel } from "../../ai/routing.js";
+import type { AiPurpose } from "@apitern/core";
 import type { AiSettingsWriteInput } from "../../../../shared/ai/contract.js";
 
 const props = defineProps<{ ai: AiStore; active?: boolean; canLeave: () => boolean; projectKey?: string; projectName?: string }>();
 const emit = defineEmits<{ changed: []; back: []; manage: [id: string]; bindings: [id: string] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const settings = computed(() => props.ai.settings!);
 type Action = "unbound" | "model" | "credential" | "connection";
 const pending = ref<{ action: Action; id: string; label: string; revision: number } | null>(null);
@@ -25,7 +27,10 @@ const impact = computed(() => {
     const model = row.modelProfileId ?? bindings.find(binding => binding.purpose === row.purpose)?.modelProfileId;
     return target.action === "model" ? target.id === model : linked(target.id).some(item => item.id === model);
   };
-  return { bindings: bindings.filter(affected), overrides: projectOverrides.filter(affected) };
+  const ids = !target ? [] : target.action === "model" ? [target.id] : linked(target.id).map(model => model.id);
+  const routes = ids.flatMap(id => modelImpact(settings.value, id)).filter(item =>
+    ["default","extract","dataset","workflow","stress"].includes(item.usage));
+  return { bindings: bindings.filter(affected), overrides: projectOverrides.filter(affected), routes };
 });
 function request(action: Action, id: string, label: string) {
   destination.value = "";
@@ -42,20 +47,22 @@ defineExpose({ review });
 watch(() => props.active, active => { if (!active) pending.value = null; });
 watch(() => settings.value?.revision, () => { if (pending.value) { pending.value = null; emit("back"); } });
 async function confirm() {
-  const target = pending.value, { revision, bindings, projectOverrides, models } = settings.value;
+  const target = pending.value, { revision, models } = settings.value;
   if (blocked.value || !target || target.revision !== revision || !props.canLeave()) return;
   let patch: AiSettingsWriteInput;
   if (target.action === "credential" || target.action === "connection") {
     patch = { operation: target.action === "credential" ? "remove-credential" : "remove-connection", expectedRevision: revision, connectionId: target.id };
   } else {
-    const replacement = target.action === "model" ? destination.value : "";
-    const migrate = <T extends { modelProfileId?: string }>(row: T): T =>
-      replacement && row.modelProfileId === target.id ? { ...row, modelProfileId: replacement } : row;
+    const routes = copyRoutes(settings.value);
+    if (target.action === "unbound") {
+      routes.device.assignments[target.id as AiPurpose] = null;
+      for (const scope of routes.projects) delete scope.assignments[target.id as AiPurpose];
+    }
     patch = {
       operation: "preferences", expectedRevision: revision,
       models: models.filter(model => target.action !== "model" || model.id !== target.id),
-      bindings: bindings.filter(row => replacement || !impact.value.bindings.includes(row)).map(migrate),
-      projectOverrides: projectOverrides.filter(row => replacement || !impact.value.overrides.includes(row)).map(migrate),
+      ...(target.action === "model" ? retireModel(settings.value, target.id, destination.value)
+        : routePatch(settings.value, routes)),
     };
   }
   if (await props.ai.writeSettings(patch)) emit("changed");
@@ -68,19 +75,20 @@ async function confirm() {
       <div class="item" aria-live="polite">
         <strong>{{ t('aiMaintenance.impact') }} · {{ pending.label }}</strong>
         <ul>
+          <li v-for="(row, n) in impact.routes" :key="n">{{ row.projectKey ? (row.projectKey === projectKey ? projectName : row.projectKey.slice(-8)) + " · " : "" }}{{ impactLabel(row.usage, locale.startsWith("en"), !!row.projectKey) }}</li>
           <li v-for="row in impact.bindings" :key="row.purpose">{{ t('aiSettings.purposes.' + row.purpose) }} · {{ pending.action === 'connection' ? ai.settings.models.find(m => m.id === row.modelProfileId)?.modelId : label(row.modelProfileId) }}</li>
           <li v-for="row in impact.overrides" :key="row.projectKey + row.purpose">{{ row.projectKey === projectKey ? projectName : row.projectKey }} · {{ t('aiSettings.purposes.' + row.purpose) }}</li>
         </ul>
-        <p v-if="!impact.bindings.length && !impact.overrides.length">{{ t('aiMaintenance.noLinks') }}</p>
+        <p v-if="!impact.bindings.length && !impact.overrides.length && !impact.routes.length">{{ t('aiMaintenance.noLinks') }}</p>
         <p v-if="pending.action === 'model'">{{ t('aiLibrary.modelBudgets') }}</p>
-        <button v-if="pending.action === 'model' && (impact.bindings.length || impact.overrides.length)" type="button" @click="emit('bindings', pending.id)">{{ t('aiSetup.manageBindings') }}</button>
+        <button v-if="pending.action === 'model' && (impact.bindings.length || impact.overrides.length || impact.routes.length)" type="button" @click="emit('bindings', pending.id)">{{ t('aiSetup.manageBindings') }}</button>
         <p v-if="pending.action === 'credential'">{{ t('aiMaintenance.revoke') }}</p>
         <template v-else-if="pending.action === 'connection' && blocked">
           <p v-if="linked(pending.id).length">{{ t('aiMaintenance.detach') }} · {{ linked(pending.id).length }}</p>
           <ul><li v-for="m in linked(pending.id)" :key="m.id">{{ m.modelId }}</li></ul>
           <p v-if="targetConnection?.credentialState !== 'missing'">{{ t('aiSettings.errorCodes.credential-attached') }}</p>
         </template>
-        <template v-else-if="impact.bindings.length || impact.overrides.length">
+        <template v-else-if="impact.bindings.length || impact.overrides.length || impact.routes.length">
           <label v-if="pending.action === 'model'">{{ t('aiMaintenance.migrate') }}
             <select v-model="destination" data-testid="ai-migrate-to">
               <option value="">{{ t("aiMaintenance.unbound") }}</option>

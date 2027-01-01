@@ -3,6 +3,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
 import { CheckCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined, LoadingOutlined, ReloadOutlined, ApiOutlined, ExperimentOutlined, PartitionOutlined, SlidersOutlined, SafetyOutlined } from "@ant-design/icons-vue";
+import { effectiveModel, aiUses, usageLabel, type AiTask, type AiUse } from "../ai/routing.js";
+import { usageOf } from "@apitern/core/ai/config";
+import { settingsError } from "../ai/settingsErrors.js";
 import type { AiPurpose } from "@apitern/core";
 import type { AiSourceRef } from "../../../shared/ai/contract.js";
 import type { AiStore } from "../stores/ai.js";
@@ -13,7 +16,9 @@ import AiBindings from "./ai/AiBindings.vue";
 import AiMaintenance from "./ai/AiMaintenance.vue";
 import '../styles/ai-presentation.css';
 import '../styles/ai-settings.css';
-const props = defineProps<{ ai: AiStore; forSuggestion?: boolean; suggestionPurpose?: AiPurpose; embedded?: boolean; projectSource?: AiSourceRef; projectName?: string }>();
+import '../styles/ai-model-routing.css';
+import '../styles/ai-model-batch.css';
+const props = defineProps<{ ai: AiStore; forSuggestion?: boolean; suggestionPurpose?: AiPurpose; suggestionTask?: AiTask; embedded?: boolean; projectSource?: AiSourceRef; projectName?: string; projectContext?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const suggestionTarget = computed(() => props.forSuggestion ? props.suggestionPurpose ?? props.ai.businessPurpose : undefined);
 const projectKey = ref<string>();
@@ -25,7 +30,15 @@ watch([() => props.ai, () => JSON.stringify(props.projectSource), () => props.ai
   const key = await props.ai.personalProject(props.projectSource);
   if (generation === projectRequest) projectKey.value = key;
 }, { immediate: true });
-const { t, te } = useI18n();
+const { t, te, locale } = useI18n();
+const task = computed(() => props.forSuggestion ? props.suggestionTask ?? suggestionTarget.value : undefined);
+const taskUse = computed(() => task.value ? usageOf(task.value) : undefined);
+const missing = computed(() => {
+  if (!task.value || !props.ai.settings) return false;
+  const route = effectiveModel(props.ai.settings, task.value, projectKey.value);
+  return !route.modelProfileId && !route.disabled;
+});
+const assigned = computed(() => props.ai.settings ? aiUses.filter(use => effectiveModel(props.ai.settings!, use, projectKey.value).modelProfileId).length : 0);
 const formEpoch = ref(0);
 const connectionsForm = ref<InstanceType<typeof AiConnections>>();
 const modelsForm = ref<InstanceType<typeof AiModels>>();
@@ -40,6 +53,7 @@ const active = ref<Section>("connections");
 const previous = ref<Section>("connections");
 const providerOrigin = ref<Section>();
 const modelOrigin = ref("");
+const managingBindings = ref(false);
 const selectedNav = computed(() => {
   const section = active.value === "maintenance" ? previous.value : active.value;
   return section === "models" && modelsForm.value?.scope ? "connections" : section;
@@ -121,6 +135,7 @@ function jumpTo(section: Section) {
   });
 }
 function navigate(section: Section) {
+  managingBindings.value = false;
   if (section === "models" && !modelsForm.value?.hasDraft()) {
     if (!modelsForm.value?.open()) return;
   } else if (section === "connections" && active.value === "models" && modelsForm.value?.scope) {
@@ -146,9 +161,18 @@ function cancelConnection() {
 }
 function showModels(connectionId?: string, modelId?: string, creating = false) {
   if (!props.ai.settings?.connections.length) return showConnection();
-  if (modelsForm.value?.open(connectionId, modelId, creating || !modelId && !props.ai.settings.models.length)) jumpTo("models");
+  if (modelsForm.value?.open(connectionId, modelId, creating || !modelId && !props.ai.settings.models.length)) {
+    managingBindings.value = active.value === "bindings";
+    jumpTo("models");
+  }
+}
+function resumeBindings() {
+  if (!managingBindings.value || active.value !== "models") return;
+  managingBindings.value = false;
+  jumpTo("bindings");
 }
 function showBindings(id: string) {
+  managingBindings.value = false;
   modelOrigin.value = id;
   jumpTo("bindings");
 }
@@ -158,8 +182,8 @@ function backToModels() {
   jumpTo("models");
   void modelsForm.value?.locate(id);
 }
-function showBudget(id: string, purpose?: AiPurpose) {
-  if (budgetsForm.value?.open(id, purpose)) jumpTo("budgets");
+function showBudget(id: string, purpose?: AiPurpose, task?: AiUse, project?: boolean) {
+  if (budgetsForm.value?.open(id, purpose, task, project)) jumpTo("budgets");
 }
 function startSection() {
   return props.forSuggestion && props.ai.settings?.models.length ? "bindings" : "connections";
@@ -194,7 +218,7 @@ function reload() { if (canLeave()) void refreshSettings(); }
 const issue = computed(() => {
   const value = props.ai.settingsIssue;
   if (!value) return props.ai.error;
-  const reason = te(`aiSettings.errorCodes.${value.code}`) ? t(`aiSettings.errorCodes.${value.code}`) : `${t('aiSettings.invalid')} (${value.code})`;
+  const reason = settingsError(value.code, locale.value.startsWith("en")) ?? (te(`aiSettings.errorCodes.${value.code}`) ? t(`aiSettings.errorCodes.${value.code}`) : `${t('aiSettings.invalid')} (${value.code})`);
   const field = value.field === "baseUrl" ? t('ai.baseUrl') : !value.field ? "" : te(`aiSettings.fields.${value.field}`) ? t(`aiSettings.fields.${value.field}`) : te(`aiSettings.${value.field}`) ? t(`aiSettings.${value.field}`) : value.field;
   const unit = value.field?.endsWith('Tokens') ? 'Token' : value.field?.endsWith('Bytes') ? t('aiSettings.units.bytes') : value.field?.endsWith('Ms') ? t('aiSettings.units.ms') : '';
   const allowed = value.allowed === undefined ? '' : typeof value.allowed === 'number' || /^[\d≤≥–. -]+$/.test(value.allowed) ? `${value.allowed} ${unit}` : '';
@@ -224,7 +248,7 @@ watch([() => props.ai, () => props.ai.configDialogOpen], ([ai, open]) => {
             <component :is="icons[section]" aria-hidden="true" />
             <span>{{ t(section === "models" ? 'aiSetup.allModels' : 'aiSetup.nav.' + section) }}</span>
             <span v-if="dirty(section)" class="ai-nav-dirty" :title="t('ai.unsavedDraft')" :aria-label="t('ai.unsavedDraft')">●</span>
-            <small v-else-if="index < 3">{{ section === 'bindings' ? ai.settings.bindings.length + '/3' : ai.settings[section === 'connections' ? 'connections' : 'models'].length }}</small>
+            <small v-else-if="index < 3">{{ section === 'bindings' ? assigned + '/' + aiUses.length : ai.settings[section === 'connections' ? 'connections' : 'models'].length }}</small>
           </button>
         </template>
         <span class="ai-head-spacer"></span>
@@ -232,7 +256,7 @@ watch([() => props.ai, () => props.ai.configDialogOpen], ([ai, open]) => {
       </nav>
       <div class="ai-main-panel">
         <div class="ai-status-stack">
-          <p v-if="forSuggestion" role="status" data-testid="ai-settings-for-suggestion" class="ai-note is-info"><InfoCircleOutlined />{{ t("aiReview.configure", { purpose: t('aiSettings.purposes.' + suggestionTarget) }) }}</p>
+          <p v-if="forSuggestion && missing" role="status" data-testid="ai-settings-for-suggestion" class="ai-note is-info"><InfoCircleOutlined />{{ t("aiReview.configure", { purpose: taskUse ? usageLabel(taskUse, locale.startsWith('en')) : '' }) }}</p>
           <p v-if="ai.migrationStatus" role="status" class="ai-note is-info"><InfoCircleOutlined />{{ te(`aiSettings.migration.${ai.migrationStatus}`) ? t(`aiSettings.migration.${ai.migrationStatus}`) : ai.migrationStatus }}</p>
           <p v-if="ai.configLoading" role="status" class="ai-note"><LoadingOutlined />{{ t('aiSettings.loading') }}</p>
           <div v-if="issue" class="ai-alert is-fail"><ExclamationCircleOutlined /><p role="alert" data-testid="ai-save-error">{{ issue }}</p></div>
@@ -246,10 +270,10 @@ watch([() => props.ai, () => props.ai.configDialogOpen], ([ai, open]) => {
         <fieldset v-if="settingsReady && ai.settings" :key="formEpoch" :disabled="ai.configLoading || ai.savingConfig || busy" class="ai-config-sections">
           <AiConnections v-show="active === 'connections'" ref="connectionsForm" :ai="ai"
             @models="(id, creating) => showModels(id, undefined, creating)" @remove="id => remove('connection', id)" @cancel="cancelConnection" />
-          <AiModels v-show="active === 'models'" ref="modelsForm" :ai="ai" :pending-connection="connectionsForm?.blockedId" :suggested-purpose="suggestionTarget"
+          <AiModels v-show="active === 'models'" ref="modelsForm" :return-bindings="managingBindings" @resume-bindings="resumeBindings" :ai="ai" :pending-connection="connectionsForm?.blockedId" :suggested-purpose="suggestionTarget" :suggestion-task="task"
             :project-key="projectKey" :project-name="projectName" @connection="showConnection" @bindings="showBindings" @back="showProviders" @budget="showBudget" @remove="remove" />
-          <AiBindings v-show="active === 'bindings'" ref="bindingsForm" :ai="ai" :suggested-purpose="suggestionTarget"
-            :model-origin="modelOrigin" :project-key="projectKey" :project-name="projectName" :project-source="projectSource"
+          <AiBindings v-show="active === 'bindings'" ref="bindingsForm" :ai="ai" :suggested-purpose="taskUse" :suggestion-task="task"
+            :model-origin="modelOrigin" :project-key="projectKey" :project-name="projectName" :project-source="projectSource" :project-context="projectContext"
             @model="id => showModels(undefined, id)" @connection="showConnection" @budget="showBudget" @back="backToModels" @unbind="purpose => remove('unbound', purpose)" />
           <AiBudgets v-show="active === 'budgets' || active === 'protection'" ref="budgetsForm" :ai="ai"
             :project-key="projectKey" :protection-only="active === 'protection'" :suggested-purpose="ai.settings.models.length ? suggestionTarget : undefined" />

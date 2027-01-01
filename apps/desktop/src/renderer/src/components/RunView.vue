@@ -1,3 +1,8 @@
+<script lang="ts">
+// The return hint belongs to one live result. It cannot transfer to a newer
+// run, and keeping it does not retain response data after the run is gone.
+const observationRows = new WeakMap<object, number>();
+</script>
 <script setup lang="ts">
 import { useReportGuard } from "../ai/reportGuard.js";
 import RunElapsed from "./RunElapsed.vue";
@@ -19,8 +24,8 @@ import RunSummaryView from "./RunSummaryView.vue";
 import type { EvidenceIdentity } from "@apitern/core";
 import { reportingUnits, reportEntryEvidence } from "@apitern/core/report/units";
 import type { AiStore } from '../stores/ai.js';
-import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
-import { observationLocator } from "../ai/observationLocator.js";
+import { focusReportTarget, reportCaseIndex } from '../ai/evidenceNavigation.js';
+import { observationLocator, observationReady } from "../ai/observationLocator.js";
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
 const emit = defineEmits<{ (event: "open-debug-record", id: string): void; (event: "locate-evidence", identity: EvidenceIdentity): void; (event: 'collaboration', source: import('../../../shared/online/collaboration.js').CollaborationLocalSource): void }>();
 
@@ -87,15 +92,27 @@ function formatMs(ms: number): string {
 // 摘要里的失败项定位到结果行：滚动到该行并高亮（纯展示反馈，不改业务状态）。
 const root = ref<HTMLElement>();
 const locatedCase = ref(-1);
-watch(() => props.run.result, () => { locatedCase.value = -1; });
+const resultExpanded = ref(false);
+const archived = computed(() => {
+  const result = props.run.result;
+  return result && 'archiveFile' in result && typeof result.archiveFile==="string" ? result.archiveFile : "";
+});
+watch(() => props.run.result, result => {
+  locatedCase.value = -1;
+  const index = result && observationRows.get(result);
+  resultExpanded.value = index != null;
+  if (index != null) locateCase(index);
+}, {immediate:true});
+function toggleResult(event: Event) {
+  resultExpanded.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (!resultExpanded.value && props.run.result) observationRows.delete(props.run.result);
+}
 function locateCase(index: number) {
   locatedCase.value = index;
   void nextTick(() => {
     const row = root.value?.querySelector<HTMLElement>('[data-testid="run-table"] tr.row-located');
     if (!row) return;
-    row.tabIndex = -1;
-    row.scrollIntoView?.({ block: "center" });
-    row.focus({ preventScroll: true });
+    focusReportTarget(row);
   });
 }
 function rowClass(_record: unknown, index: number): string {
@@ -108,20 +125,30 @@ function analyzeReport() {
   const key = collectionValue(locator);
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project: projectOfCollection(locator) }, displayed,
     isCurrent: guardReport(() => props.run.result === displayed && props.workspace.root === root && collectionValue(selectedCollectionLocator.value) === key),
-    canLocateEvidence: (evidence, authorised) => !!caseEvidenceIdentity(evidence, authorised, displayed.cases),
+    canLocateEvidence: (evidence, authorised) => reportCaseIndex(evidence, authorised, displayed.cases)!==undefined,
     locateEvidence: (evidence, authorised) => {
-      const identity = caseEvidenceIdentity(evidence, authorised, displayed.cases);
-      if (identity) emit('locate-evidence', identity);
+      const index=reportCaseIndex(evidence,authorised,displayed.cases);
+      if (index===undefined || !props.ai)return;
+      props.ai.drawerOpen=false;
+      locateCase(index);
     } });
 }
 
 async function selectObservation(record: Record<string, any>) {
   const displayed = props.run.result!, collection = selectedCollectionLocator.value!, root = props.workspace.root;
+  if (!displayed || !collection || !props.ai || !observationReady(record) || props.workspace.readOnly) return;
   const proof = observationLocator(record)!;
+  const index=displayed.cases.indexOf(record as CaseOutcome);
+  const current=()=>props.run.result===displayed && props.workspace.root===root &&
+    collectionValue(selectedCollectionLocator.value)===collectionValue(collection);
+  if (index<0) return;
   const expectedReportDigest = await aiReportDigest(displayed);
+  if (!current()) return;
+  observationRows.set(displayed,index);
   props.ai!.selectAssertionObservation({ target: { ...projectOfCollection(collection), ...proof, folderIds: [...proof.folderIds] },
-    basis: { kind: 'observation', report: { kind: 'current', expectedReportDigest }, caseIndex: displayed.cases.indexOf(record as CaseOutcome) },
+    basis: { kind: 'observation', report: { kind: 'current', expectedReportDigest }, caseIndex:index },
     isCurrent: () => props.run.result === displayed && props.workspace.root === root });
+  emit("locate-evidence", {...record.evidence.identity,locator:proof});
 }
 </script>
 
@@ -149,10 +176,13 @@ async function selectObservation(record: Record<string, any>) {
       <LocalRunRecords @open-debug-record="id => emit('open-debug-record', id)" v-if="pane === 'records' && props.projectLocator" :run="run" :workspace="workspace" :project="props.projectLocator"  :file="file" @opened="file = ''"
         :ai="ai" :report-error="reportError" @launch="pane = 'launch'" @locate-evidence="emit('locate-evidence', $event)" @collaboration="emit('collaboration', $event)" />
       <template v-if="pane === 'launch' && matchingResultEnvironment && selectedCollectionLocator && previewModule !== null && (!position.launchTarget || previewModule === selectedCollectionLocator.collectionId)">
-      <details v-if="run.result && !('archiveFile' in run.result && run.result.archiveFile) && !run.running" class="run-result" :key="run.result.startedAt">
+      <details v-if="run.result && (!archived || ai) && !run.running" class="run-result" :key="run.result.startedAt"
+        :open="resultExpanded" @toggle="toggleResult">
         <summary>{{ t('runImprovements.moduleReport') }} · {{ run.result.collectionName }} · {{ run.result.moduleStopped ? t('runImprovements.cancelled') : label('caseOutcome', { passed:run.result.passed, failed:run.result.failed }) }}</summary>
+      <template v-if="!archived || resultExpanded">
       <div class="summary" data-testid="run-summary">
         <div class="summary-actions">
+          <a-button v-if="archived" data-testid="current-open-archive" @click="openRecord(archived)">{{ t('nav.records') }}</a-button>
           <a-button v-if="ai && selectedCollectionLocator" data-testid="ai-analyze-report" :disabled="ai.suggestLoading" @click="analyzeReport">{{ t('ai.analyzeReport') }}</a-button>
           <a-button v-if="selectedCollectionLocator" data-testid="collaboration-publish-current" @click="shareReport">{{ t('collaboration.publishToProject') }}</a-button>
         </div>
@@ -189,8 +219,9 @@ async function selectObservation(record: Record<string, any>) {
           </template>
           <template v-else-if="column.key === 'durationMs'"><span class="num">{{ formatMs(record.durationMs) }}</span></template>
           <template v-else-if="column.key === 'observation'">
-            <button type="button" data-testid="ai-select-observation" :disabled="!observationLocator(record)" @click="selectObservation(record)">{{ t('ai.selectObservation') }}</button>
+            <button type="button" data-testid="ai-select-observation" :disabled="workspace.readOnly || !observationReady(record)" @click="selectObservation(record)">{{ t('ai.selectObservation') }}</button>
             <span v-if="!observationLocator(record)">{{ t('ai.observationLocatorMissing') }}</span>
+            <span v-else-if="!observationReady(record)">{{t('ai.errors.evidence-unavailable')}}</span>
           </template>
         </template>
         <template #expandedRowRender="{ record }">
@@ -211,6 +242,7 @@ async function selectObservation(record: Record<string, any>) {
         </template>
       </a-table>
       </div>
+      </template>
       </details>
       </template>
     </RunWorkbench>

@@ -33,6 +33,22 @@ const props = defineProps<{ report: DesktopStressReport | StressReportV2 | null;
   running?: boolean }>();
 const reportRoot = ref<HTMLElement>();
 function evidenceTarget(evidence: AiEvidence,index?:number) {
+  if(evidence.kind==="stress-scenario" || evidence.kind==="stress-endpoint") {
+    if(evidence.purpose!=="report-analysis" || evidence.state!=="collected" || index!==undefined)return;
+    const detail=evidence.value as {index?:number;started?:number;failed?:number;requests?:{eligibleCompleted?:number;failed?:number}} | null;
+    const i=detail?.index;
+    if(!detail || typeof i!=="number" || !Number.isSafeInteger(i) || i<0)return;
+    const scenario=evidence.kind==="stress-scenario";
+    if(evidence.location!==(scenario?"scenarios[":"endpoints[")+i+"]")return;
+    if(scenario) {
+      const row=v2.value?.scenarios?.[i];
+      if(!row || row.started!==detail.started || row.failed!==detail.failed)return;
+    } else {
+      const row=props.report?.endpoints?.[i];
+      if(!row || row.requests.eligibleCompleted!==detail.requests?.eligibleCompleted || row.requests.failed!==detail.requests.failed)return;
+    }
+    return reportRoot.value?.querySelector<HTMLElement>('[data-ai-'+(scenario?'scenario':'endpoint')+'="'+i+'"]');
+  }
   if(index!==undefined) {
     const entry=stressRows(evidence).find(item=>item.index===index);
     if(!entry || !v2.value)return;
@@ -54,6 +70,9 @@ function evidenceTarget(evidence: AiEvidence,index?:number) {
 function revealEvidence(evidence: AiEvidence,index?:number) {
   const target = evidenceTarget(evidence,index);
   if (!target) return false;
+  for (let node=target.parentElement;node && node!==reportRoot.value;node=node.parentElement) {
+    if(node instanceof HTMLDetailsElement)node.open=true;
+  }
   if (target instanceof HTMLButtonElement && target.hasAttribute("data-ai-scenario")) target.click();
   focusReportTarget(target);
   return true;
@@ -429,7 +448,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
           <h4>{{t('stressPresentation.measurementPopulation')}}</h4>
           <p class="population-lead"><strong>{{v2.requests.eligibleCompleted}}</strong> {{t('stressPresentation.eligible')}} · {{ t('stress.workbench.requestFailures') }} {{v2.requests.failed}}</p>
           <p data-testid="stress-request-counts">{{ t('stress.workbench.requests') }}: {{t('stressPresentation.started')}} {{ v2.requests.started }} · {{t('stressPresentation.completed')}} {{ v2.requests.completed }} · {{t('stressPresentation.eligible')}} {{ v2.requests.eligibleCompleted }} · {{ t('stress.workbench.requestFailures') }} {{ v2.requests.failed }} · {{ t('stress.workbench.httpRps') }} {{ metric(v2.rps) }} · p95 {{ latencyMetric(v2.latency) }}</p>
-          <p>{{t('stressPresentation.caseRows')}} {{ v2.caseRows.total }} ({{t('stressPresentation.failed')}} {{ v2.caseRows.failed }}) · {{t('stressPresentation.httpHops')}} {{ v2.httpExchanges.started }}/{{ v2.httpExchanges.completed }}</p>
+          <p data-testid="stress-case-counts">{{t('stressPresentation.caseRows')}} {{ v2.caseRows.total }} ({{t('stressPresentation.failed')}} {{ v2.caseRows.failed }}) · {{t('stressPresentation.httpHops')}} {{ v2.httpExchanges.started }}/{{ v2.httpExchanges.completed }}</p>
         </section>
       </div>
       <p class="population-note">{{t('stressPresentation.lifecyclePopulation')}}</p>
@@ -464,6 +483,23 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
         <p v-for="notice in stressArrivalWindowNotices(v2)" :key="notice.code" data-testid="stress-arrival-window-notice"><strong v-if="notice.scenarioNames">{{ notice.scenarioNames.join(" / ") }} · </strong>{{ t(`stress.workbench.arrivalWindow.${notice.code}`) }}</p>
       </section>
       <StressEndpointView :key="v2.runId" :rows="v2.endpoints" :code="code" />
+      <details class="ai-distribution">
+        <summary>{{t('ai.reportMetrics.distribution')}}</summary>
+        <div data-testid="stress-measured-distribution" class="field-grid">
+          <div v-for="(rows, group) in {statusDist:statusRows,errorKinds:errorRows}" :key="group">
+            <h4>{{ t('ai.reportMetrics.'+group) }}</h4>
+            <span v-if="!rows.length">{{ t('ai.none') }}</span>
+            <dl v-else class="field-grid"><div v-for="row in rows" :key="row.label"><dt>{{code(row.label)}}</dt><dd>{{row.count}}</dd></div></dl>
+          </div>
+        </div>
+        <div v-if="v2.thresholds || v2.plan.thresholds" data-testid="stress-measured-thresholds">
+          <h4>{{t('ai.reportMetrics.thresholds')}}</h4>
+          <dl class="field-grid"><template v-for="(val, key) in (v2.thresholds ?? v2.plan.thresholds)" :key="key"><div v-if="typeof val==='number'">
+            <dt>{{t('ai.reportMetrics.'+key)}}</dt>
+            <dd>{{thresholdValue(key==='maxP95Ms'?'p95':key==='minRps'?'rps':key==='maxAssertionFailureRate'?'assertionFailureRate':'errorRate',val)}}</dd>
+          </div></template></dl>
+        </div>
+      </details>
       <section class="fact-section stress-console" data-testid="stress-console" :key="'console-' + v2.runId">
         <h4>{{ t(v2.load.trial ? 'stressConsole.trial' : 'stressConsole.sampled') }}</h4>
         <p v-if="!v2.consoleSamples" class="section-hint">{{ t('stressPresentation.notCollected') }}</p>
@@ -616,7 +652,7 @@ const bottlenecks = computed<BottleneckItem[]>(() => {
 </template>
 
 <style scoped>
-[data-ai-scenario]:focus { outline: 2px solid var(--accent, #4276cf); outline-offset:-2px; }
+[data-ai-scenario]:focus, :deep([data-ai-endpoint]:focus), [data-testid]:focus { outline: 2px solid var(--accent, #4276cf); outline-offset:-2px; }
 .stress-report {
   display: flex;
   flex-direction: column;

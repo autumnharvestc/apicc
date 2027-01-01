@@ -68,5 +68,5 @@ it('T11 shows independent assertion conditions and their basis in the existing d
 it('T11 exposes independent assertion assistance on the selected CasePanel case', async () => {
   const { ai, api, editor } = await seedAiBusinessFixture(); const cases = useCasesStore(api, editor);
   const panel = mount(CasePanel, { props: { editor, cases, ai } as never, global: { plugins: [createI18nInstance().i18n] } });
-  expect(panel.text()).toContain('AI 建议断言');
+  expect(panel.text()).toContain('AI 生成断言');
 });

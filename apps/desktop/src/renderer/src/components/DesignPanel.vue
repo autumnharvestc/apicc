@@ -236,6 +236,7 @@ function exportSessionIdentity(session: NonNullable<ReturnType<typeof useEditorS
         <a-button size="small" type="primary" data-testid="design-save" :disabled="readOnly" @click="onSave">{{ t("design.save") }}</a-button>
         <a-button size="small" data-testid="design-export" @click="onExport">{{ t("design.export") }}</a-button>
         <a-button v-if="suggestCases" size="small" data-testid="ai-suggest-btn" :disabled="readOnly" :loading="suggestingCases"
+          :title="readOnly ? t('aiReview.readOnly') : undefined"
           :aria-disabled="readOnly || suggestingCases" @click="!suggestingCases && suggestCases($event.currentTarget as HTMLElement)">{{ t("ai.suggestBtn") }}</a-button>
         <span class="toolbar-spacer"></span>
         <span v-if="saved" class="chip chip-pass" data-testid="design-saved"><CheckCircleOutlined /> {{ t("design.saved") }}</span>

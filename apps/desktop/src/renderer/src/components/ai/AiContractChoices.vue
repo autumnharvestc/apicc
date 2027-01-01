@@ -3,7 +3,7 @@ import { useI18n } from "vue-i18n";
 import type { AiSuggestedCase } from "@apitern/core";
 import type { AiStore } from "../../stores/ai.js";
 
-const props = defineProps<{ ai: AiStore; row: AiSuggestedCase }>();
+const props = defineProps<{ ai: AiStore; row: AiSuggestedCase; hiddenKeys?: Set<string> }>();
 const { locale } = useI18n();
 const tr = (zh: string, en: string) => locale.value === "zh-CN" ? zh : en;
 function choose(event: Event) {
@@ -34,7 +34,10 @@ function choose(event: Event) {
       <label v-if="row.assertions.length"><input v-model="ai.ruleSelections[row.id]!.keepAssertions" type="checkbox" />
         {{ tr("已核对并保留建议断言", "I reviewed and want to keep the suggested assertions") }}</label>
     </template>
-    <label v-for="(_, key) in row.parameters" :key="key">{{ key }} <input v-model="row.parameters[key]" /></label>
+    <label v-for="(_, key) in row.parameters" :key="key">{{ key }}
+      <span v-if="hiddenKeys?.has(key)">•••</span>
+      <input v-else v-model="row.parameters[key]" :aria-label="key" autocomplete="off"/>
+    </label>
   </div>
 </template>
 <style scoped>

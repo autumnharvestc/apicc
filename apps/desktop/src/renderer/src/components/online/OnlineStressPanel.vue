@@ -388,6 +388,7 @@ async function run() {
         <p v-if="writeIssue" role="alert" class="field-error">{{ writeIssue }}</p>
         <StressPlanConfig :ai="ai" :key="selected" online v-show="pane!=='report'" :pane="pane" @create="$event==='case'?emit('cases'):emit('workflow')" :plan="plan" :targets="targets" :disabled="!!readOnly || execution.running" :new-plan="!saved && !baseline && !copy" :vu-limit="vuLimit"
           :environment-id="execution.environmentId" :workflows="project?.workflows ?? []" :envs="project?.environments ?? []"
+          :plan-name="name" :location-key="JSON.stringify(execution.location)" :dirty="dirty"
           @target="target" @environment="environment" @valid="valid = $event" @editing-invalid="editingInvalid = $event" />
         <template v-if="pane==='report'">
           <p>{{ t("stressHistory.receipts") }} <button class="btn-quiet" data-testid="all-stress-records" @click="emit('records')">{{ t("stressHistory.records") }}</button></p>

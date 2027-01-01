@@ -278,7 +278,7 @@ function applyEnterprise(value?:import("@apitern/core").EnterpriseProtocol){
   enterpriseOpen.value=false;
 }
 const moreItems = computed(() => [
-  ...(props.suggestCases && props.compactSuggest && !isFreeRequest.value ? [{ key: "suggest-cases", label: t("ai.suggestBtn"),
+  ...(props.suggestCases && props.compactSuggest && !isFreeRequest.value ? [{ key: "suggest-cases", label: props.editor.readOnly ? t("ai.suggestBtn")+" · "+t("workspace.readonlyBadge") : t("ai.suggestBtn"),
     disabled: props.editor.readOnly || props.suggestingCases, testId: "ai-suggest-btn" }] : []),
   ...(!isFreeRequest.value ? [{ key: "save-request", label: t("requestWorkbench.saveRequestOnly"),
     disabled: savingCurrent.value || invalidAddress.value || invalidRequest.value || props.editor.readOnly || props.refreshingDisk || !!diskConflict.value?.request || pendingRestoreFields.value.length > 0, testId: "save-request-btn" }] : []),
@@ -818,6 +818,7 @@ async function saveRequest(requestOnly: boolean) {
           :tab-state="tabDebugState" :environment="environment" :project-environment-id="projectEnvironment?.value"
           :refreshing-disk="refreshingDisk" :capture-response-expansion="captureResponseExpansion" @close="closeLinkedCases" />
         <a-button v-if="metadata && suggestCases && !compactSuggest" size="small" data-testid="ai-suggest-btn"
+          :title="editor.readOnly ? t('aiReview.readOnly') : undefined"
           :aria-disabled="editor.readOnly || suggestingCases" :disabled="editor.readOnly"
           @click="!suggestingCases && suggestCases($event.currentTarget as HTMLElement)">{{ t("ai.suggestBtn") }}</a-button>
       </div>

@@ -365,8 +365,11 @@ it('final B UI report-row selection reaches exact saved observation in CasePanel
   const { apiId: _api, folderIds: _folders, ...collection } = locator;
   const panel = mount(RunView, { props: { ...localLaunchProps(api, workspace, collection), run, workspace, selectedCollectionLocator: collection, reportError() {}, ai }, global: { plugins: [createI18nInstance().i18n] } });
   run.result = { collectionId: collection.collectionId, collectionName: 'saved report', total: 1, passed: 0, failed: 1, startedAt: '2026-11-01T00:00:00Z', finishedAt: '2026-11-01T00:00:01Z',
-    cases: [{ apiId: locator.apiId, apiName: 'API', caseId: saved.id, caseName: saved.name, locator: { ...locator, caseId: saved.id, scope: saved.scope }, passed: false, durationMs: 1, assertions: [] }] };
+    cases: [{ apiId: locator.apiId, apiName: 'API', caseId: saved.id, caseName: saved.name, locator: { ...locator, caseId: saved.id, scope: saved.scope }, passed: false, durationMs: 1, assertions: [],
+      evidence:{identity:{projectId:locator.projectId,definitionRevision:"snapshot",locator:{...locator,caseId:saved.id,scope:saved.scope}},
+        state:"collected",truncated:false,scriptDiagnostics:"not-collected",response:{status:409,headers:{text:"",truncated:false},body:{text:"",truncated:false}}} }] };
   await flushPromises(); await panel.find('[data-testid="ai-select-observation"]').trigger('click'); await flushPromises();
+  expect(panel.emitted("locate-evidence")?.[0]?.[0]).toMatchObject({projectId:locator.projectId,locator:{apiId:locator.apiId,caseId:saved.id}});
   const casePanel = mount(CasePanel, { props: { editor, cases: useCasesStore(api, editor), ai }, global: { plugins: [createI18nInstance().i18n] } }); await flushPromises();
   await casePanel.find('[data-testid="ai-assertion-basis"]').setValue('observation');
   await casePanel.find('[data-testid="ai-suggest-assertions"]').trigger('click'); await flushPromises();
@@ -770,6 +773,34 @@ it('prioritizes failed cases in a bounded first preview and leaves explicit choi
   expect(ai.contentEvidenceIds).toEqual(['logical-summary','failed']);
   await ai.prepareReportAnalysis({...input,evidenceSelection:['passed']});
   expect(prepared.at(-1)?.evidenceSelection).toEqual(['passed']);
+});
+
+it.each(['current','baseline'] as const)('preserves the exact report selection across refresh and rejects a stale %s even with implicit selection', async side=>{
+  const {ai,api,editor,prepared,started}=await seedAiBusinessFixture();
+  const locator=editor.locator!, inspect=api.aiInspectChoices;
+  let changed=false;
+  api.aiInspectChoices=async input=>{
+    const value=await inspect(input);
+    const meta=(role:'current'|'baseline')=>({reportId:role+(changed && role===side?'-changed':''),definitionRevision:null,
+      formatVersion:2,startedAt:0,finishedAt:1,summary:{}});
+    return {...value,source:{...value.source,report:meta('current'),comparison:{baseline:meta('baseline'),candidate:meta('current')}}};
+  };
+  const source={kind:'local' as const,project:{workspaceId:locator.workspaceId,groupId:locator.groupId,projectId:locator.projectId}};
+  await ai.prepareReportAnalysis({source,report:{kind:'stress',file:'stress-current.json'},baseline:{kind:'stress',file:'stress-base.json'}});
+  expect(ai.contentEvidenceIds).toBeNull();
+  ai.instruction='Compare total requests.';
+  await ai.refreshPreparation();
+  expect(prepared.at(-1)?.instruction).toBe('Compare total requests.');
+  expect(ai.outboundPreview).not.toBeNull();
+  const count=prepared.length;
+  ai.suspendForSettings(()=>true);
+  changed=true;
+  ai.finishTaskSettings();
+  await flushPromises();
+  expect(ai.businessError).toBe('ai-source-changed');
+  expect(ai.outboundPreview).toBeNull();
+  expect(prepared).toHaveLength(count);
+  expect(started).toEqual([]);
 });
 
 it.each([2, 3])('narrows a ranked preview of %i items after byte rejection without expanding an explicit selection',async total=>{

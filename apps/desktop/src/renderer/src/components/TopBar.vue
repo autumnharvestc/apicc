@@ -165,7 +165,7 @@ function restoreDrawerFocus(open: boolean, trigger: HTMLButtonElement | undefine
         </li>
       </ul>
     </a-drawer>
-    <ApplicationSettings ref="settings" :api="api" :online="online" :plugins="plugins" :ai="ai" :for-suggestion="forSuggestion" :suggestion-purpose="suggestionPurpose"
+    <ApplicationSettings ref="settings" :api="api" :online="online" :plugins="plugins" :ai="ai" :for-suggestion="forSuggestion" :suggestion-purpose="suggestionPurpose" :suggestion-task="ai?.taskSettings"
       :tab="tabs.activeTab" @closed="settingsTrigger?.focus({preventScroll:true})" />
     <a-drawer v-model:open="networkOpen" :z-index="1250" width="min(840px, 100vw)" :mask-closable="false"
       @after-open-change="restoreNetworkOrigin">

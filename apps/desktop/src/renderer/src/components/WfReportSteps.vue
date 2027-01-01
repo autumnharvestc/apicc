@@ -160,11 +160,11 @@ function canView(row:CaseOutcome) { return props.canLocate && (row.locator || ro
               <span>{{ t("wf.report.attempts") }}</span><span>{{ t("wf.report.httpCode") }}</span><span>{{ t("wf.report.outcome") }}</span><span>{{ t("wf.report.requestDuration") }}</span><span/>
             </div>
             <template v-for="group in attempts(step)" :key="group.n">
-              <div v-if="!group.rows.length" class="aw-attempt" data-testid="wf-attempt">
+              <div v-if="!group.rows.length" class="aw-attempt" data-testid="wf-attempt" :data-ai-attempt="group.n">
                 <b>{{ t("wf.report.attempt",{n:group.n}) }}</b><span>{{ label(group.attempt?.state) }}</span><span>{{ group.attempt?.error?.message }}</span>
               </div>
               <template v-for="(row,i) in group.rows" :key="i">
-                <div v-if="step.rows.length>1 || step.attempts>1" class="aw-attempt" data-testid="wf-attempt">
+                <div v-if="step.rows.length>1 || step.attempts>1" class="aw-attempt" data-testid="wf-attempt" :data-ai-attempt="group.n" :data-ai-ordinal="i">
                   <b>{{ step.attempts>1 ? t("wf.report.attempt",{n:group.n}) : row.caseName }}<template v-if="group.n>1"> · {{ t('wf.report.retry') }}</template>
                     <template v-if="row.row!==undefined"> · {{ t('run.row') }} {{ row.row+1 }}</template></b>
                   <span><small>HTTP </small>{{ row.evidence?.response?.status ?? '—' }}</span>

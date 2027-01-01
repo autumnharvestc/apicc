@@ -1,238 +1,282 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { Modal as AModal, Button as AButton } from "ant-design-vue";
-import { useI18n } from "vue-i18n";
+import { ArrowLeftOutlined, ArrowRightOutlined, CloseOutlined, FileTextOutlined, SafetyOutlined, SyncOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
 import type { Workflow, StressPlan } from "@apitern/core";
-import type { AiStore } from "../../stores/ai.js";
-import type { ProjectLocator } from "../../../../shared/locations.js";
-import type { AiContextPreviewDto, AiPrepareInput } from "../../../../shared/ai/contract.js";
-import { PlanningSchema, planSelection, type AiPlanResult, type PlanFact, type PlanLimits } from "../../../../shared/ai/plan.js";
+import { useI18n } from "vue-i18n";
 import { stressKey, type StressChoice } from "../../execution/stressTargets.js";
-import { copy } from "../../execution/scenarioLoad.js";
-import { compilePlan, defaultLimits } from "../../ai/planCompiler.js";
+import { usePlanSession, type PlanSessionProps } from "../../ai/usePlanSession.js";
+import { trackPlanReviewChanges } from "../../ai/reviewExit.js";
+import { modelSourceLabel } from "../../ai/routing.js";
+import AiInvocationModel from "./AiInvocationModel.vue";
+import AiFlowReview from "./AiFlowReview.vue";
+import AiLoadReview from "./AiLoadReview.vue";
+import AiPlanChanges from "./AiPlanChanges.vue";
+import "../../styles/ai-planning.css";
 
-const props = defineProps<{ ai: AiStore; project?: ProjectLocator | null; workflow?: Workflow; plan?: StressPlan;
-  vuLimit?: number; targets: StressChoice[]; disabled: boolean }>();
+const props = defineProps<PlanSessionProps>();
 const emit = defineEmits<{ workflow: [flow: Workflow]; stress: [plan: StressPlan] }>();
-const { locale } = useI18n();
-const tr = (zh: string, en: string) => locale.value.startsWith("zh") ? zh : en;
-const tooFew = computed(() => props.targets.length < 2 ? tr("至少需要两个可用目标", "At least two eligible targets required") : undefined);
-const title = computed(() => props.workflow ? tr("AI 编排工作流", "AI workflow") : tr("AI 编排压测", "AI traffic plan"));
-const format = (n: number) => Number(n.toFixed(2));
-const opened = ref(false), instruction = ref(""), chosen = ref<string[]>([]), busy = ref(false), error = ref("");
-const limits = ref<PlanLimits>(), result = ref<AiPlanResult>();
-const active = computed(() => props.ai.planContext(props.project));
-const prepared = shallowRef<{ previewId: string; preview: AiContextPreviewDto; input: AiPrepareInput }>();
-const preview = computed(() => prepared.value?.preview);
-const outbound = computed(() => preview.value?.outbound && JSON.parse(preview.value.outbound.content) as { facts: PlanFact[]; instruction: string });
-const retained = computed(() => props.plan?.scenarios?.map(row => stressKey(row.target)) ?? (props.plan ? [stressKey(props.plan.target)] : []));
-const rows = computed(() => chosen.value.map(key => props.targets.find(row => stressKey(row.target) === key)).filter(row => !!row));
-const planSpec = computed(() => PlanningSchema.safeParse({
-  kind: props.workflow ? "workflow" : "stress", ...(props.plan ? { limits: limits.value } : {}),
-  targets: rows.value.map(({ target }) => target.kind === "case" ? target : { kind: target.kind, workflowId: target.workflowId }),
-}));
-const steps = computed(() => result.value && "steps" in result.value.draft ? result.value.draft.steps : undefined);
-const load = computed(() => result.value && "mode" in result.value.draft ? result.value.draft : undefined);
-const weights = computed(() => load.value?.targets.reduce((n, item) => n + Number(item.weight), 0) ?? 0);
-const computedDraft = computed(() => {
-  if (!result.value || props.disabled) return;
-  try {
-    return { approved: compilePlan(result.value, rows.value, { workflow: props.workflow, plan: props.plan, limits: limits.value, vuLimit: props.vuLimit }) };
-  } catch (issue) { return { blocked: issue instanceof Error ? issue.message : "reference" }; }
+const { t, te, locale } = useI18n();
+const en = computed(() => locale.value.startsWith("en"));
+const tr = (zh: string, english: string) => en.value ? english : zh;
+const {
+  opened, suspended, instruction, chosen, busy, error, limits, model, resolved, hardLimits, task, preview, outbound,
+  result, load, inspection, singleCall, retained, rows, unsupported, selectionIssue, allowed, reviewing, details,
+  omit, authorized, switching, changed, risky, candidate, open, close, reuse, reset, perform, updateLoad, settings, changeModel,
+} = usePlanSession(props, next => {
+  if (next.workflow) emit("workflow", next.workflow);
+  if (next.stress) emit("stress", next.stress);
 });
-function label(id: string) {
-  const row = result.value?.facts.find(item => item.ref === id);
-  return row ? row.ref + " · " + row.name : id;
+trackPlanReviewChanges(changed);
+const loadReview = ref<InstanceType<typeof AiLoadReview>>();
+const flowReview = ref<InstanceType<typeof AiFlowReview>>();
+const title = computed(() => props.workflow ? tr("工作流编排", "Workflow design") : tr("压测编排", "Load planning"));
+const filter = ref("");
+const ambiguousLabels = computed(() => {
+  const seen = new Set<string>(), repeat = new Set<string>();
+  for (const row of props.targets) {
+    if (seen.has(row.label)) repeat.add(row.label);
+    seen.add(row.label);
+  }
+  return repeat;
+});
+const labelFor = (row: StressChoice) => {
+  if (!ambiguousLabels.value.has(row.label)) return row.label;
+  const target = row.target;
+  return row.label + " · " + (target.kind === "case" ? target.caseId + " / " + target.apiId : target.workflowId);
+};
+const filtered = computed(() => {
+  const words = filter.value.trim().toLowerCase().split(/\s+/);
+  return words[0] ? props.targets.filter(row => {
+    const text = (row.label+" "+stressKey(row.target)).toLowerCase();
+    return words.every(word => text.includes(word));
+  }) : props.targets;
+});
+const action = computed(() => props.workflow ? tr("AI 编排工作流", "AI workflow") : tr("AI 编排压测", "AI traffic plan"));
+const name = computed(() => props.workflow?.name || props.planName || tr("新压测计划", "New plan"));
+const path = computed(() => (props.workflow ? tr("工作流", "Workflows") : tr("测试 / 压测计划", "Tests / Load plans")) + " / " + name.value);
+const names = computed(() => rows.value.map((row, i) => props.plan?.scenarios?.[i]?.name ?? row.label));
+const heading = computed(() => load.value ? load.value.mode === "weighted" ? tr("权重分配", "Weighted") : tr("独立负载", "Independent")
+  : inspection.value ? tr("新增节点与连线", "Proposed nodes and edges")
+  : preview.value ? tr("确认外发", "Confirm request") : tr("编排范围", "Scope"));
+const add = computed(() => candidate.value.approved?.workflow?.nodes.slice(props.workflow?.nodes.length ?? 0));
+const blocked = computed(() => candidate.value.blocked);
+const problem = (code: string) => {
+  switch (code) {
+    case "terminal": return tr("请选择有唯一入口、唯一非条件末端的工作流。","Select a workflow with one entry and one non-conditional end.");
+    case "tooFew": return tr("至少选择两个已保存目标。可在原编辑器继续手动编排。","Select two or more saved targets, or use the manual editor.");
+    case "partition": return tr("分区计划请继续使用原编辑器。","Use the editor to configure partitions.");
+    case "phased": return tr("分阶段计划按 Key 编排，请在原编辑器调整。","Use the editor for key-based phases.");
+    case "policy": return tr("计划已设置数据策略，请在原编辑器调整。","The plan uses a data policy. Continue in the editor.");
+    case "mapped": return tr("准备步骤有输出映射，请在原编辑器调整。","Setup outputs must be edited manually.");
+    case "existing": return tr("请保留已有节点并选择可追加的目标。","Keep existing nodes and select a new target.");
+    case "disabled": return tr("该用途已停用，请核对用途设置。","This use is disabled. Check its assignment.");
+    case "ai-plan-target": return tr("请核对已保存用例或已发布工作流。","Review saved cases and published workflows.");
+    case "traffic": return tr("请核对速率、并发、时长和迭代上限。","Review rate, duration, capacity and iteration limits.");
+    case "uncertain": return tr("模型无法确认依赖或负载，请修订要求。","Resolve ambiguity in the instructions and generate again.");
+    case "missing": return tr("有依赖未解决","Unresolved dependencies");
+    case "ai-plan-ambiguous-scope": return tr("不同环境的用例定义不一致，请核对目标。","Case variants differ across environments.");
+    case "ai-plan-invalid-output": return tr("没有可用编排，请修订描述后重试。","No valid proposal. Revise the request and retry.");
+    case "stale": return tr("项目、位置或外发内容已变化，请重新预览。","The source, location or payload changed. Preview again.");
+    case "blocked": case "reference": case "cleanup": return tr("请修订顺序、引用或参数。","Review order, references or parameters.");
+  }
+  if (code.startsWith("ai-policy")) return tr("在线策略阻止请求，请检查授权和配额。","Check online permissions and quota.");
+  if (code.includes("budget")) return tr("超过 AI 预算，请减少目标或缩短描述。","Reduce targets or instructions to fit the budget.");
+  const key = "ai.errors." + code;
+  if (te(key)) return t(key);
+  return tr("无法生成，请核对当前模型、目标及连接。","Cannot generate. Check model, targets and connection.");
+};
+const warning = computed(() => error.value ? problem(error.value)
+  : !result.value && selectionIssue.value && (chosen.value.length>=2 || selectionIssue.value!=="tooFew") ? problem(selectionIssue.value) : "");
+const pending = ref<"revise" | "close">();
+const timer = ref(0);
+let tick: ReturnType<typeof setInterval> | undefined;
+watch(busy, value => {
+  clearInterval(tick);
+  if (value==="generate") {
+    const since = Date.now();
+    timer.value = 0;
+    tick = setInterval(() => timer.value = Math.floor((Date.now()-since)/1000), 1000);
+  }
+});
+onBeforeUnmount(() => clearInterval(tick));
+const page = ref<HTMLElement>();
+let position = 0, lastFocus: HTMLElement | undefined;
+function review() {
+  if (!candidate.value.approved || switching.value) return;
+  remember(); reviewing.value = true;
 }
-function problem(code: string) {
-  if (code === "terminal") return tr("请选择有唯一末端的工作流。", "Choose a workflow with one terminal node.");
-  if (code === "ai-plan-target") return tr("目标不可用，请核对已保存用例或已发布工作流。", "Review saved cases and published workflows.");
-  if (code === "traffic") return tr("请修订速率、并发、时长和迭代上限。各场景的峰值之和不得超限。", "Review rates, capacity, duration and iterations. Combined peaks must fit.");
-  if (code === "uncertain") return tr("模型未确认依赖或负载。请补充要求，重新生成。", "Resolve ambiguity in the instructions and generate again.");
-  if (code === "missing") return tr("每步仅支持一个已核实的路径或查询变量。请检查来源是否缺失、被覆盖或来自可选分支。", "Each step supports one proven path or query binding. Check for missing, overwritten or conditional sources.");
-  if (code === "ai-plan-ambiguous-scope") return tr("环境覆盖的用例定义不同，请选择一致的目标。", "Case variants differ across environments.");
-  if (code === "ai-plan-invalid-output") return tr("模型没有返回可用编排，请修订描述后重试。", "No valid proposal returned. Revise the request and retry.");
-  if (code.startsWith("ai-policy")) return tr("在线策略阻止请求，请检查授权和配额。", "Check online permissions and quota.");
-  if (code.includes("budget")) return tr("超过 AI 预算，请减少目标或缩短描述。", "Reduce targets or instructions to fit the AI budget.");
-  if (code === "stale") return tr("项目或外发内容已变化，请重新预览。", "Source or preview changed. Prepare again.");
-  if (code === "blocked") return tr("请核对顺序、引用与负载参数，修订后再采纳。", "Review order, references and load settings before adoption.");
-  return tr("请核对目标和设置中的 AI 用例建议模型。", "Review targets and the case suggestion model in settings.") + " (" + code + ")";
+function remember() {
+  position = page.value?.scrollTop ?? 0;
+  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  void nextTick(() => { if (page.value) page.value.scrollTop = 0; });
 }
-
-let serial = 0, operationId = "";
-function reset() {
-  serial++;
-  if (operationId) void props.ai.planCancel(operationId).catch(() => {});
-  operationId = "";
-  busy.value = false; error.value = ""; prepared.value = undefined; result.value = undefined;
+function resume() {
+  void nextTick(() => {
+    if (page.value) page.value.scrollTop = position;
+    lastFocus?.focus({ preventScroll: true });
+  });
 }
-function close() { reset(); opened.value = false; instruction.value = ""; chosen.value = []; }
-function open() {
-  if (props.disabled) return;
-  reset();
-  chosen.value = [...retained.value];
-  limits.value = props.plan ? defaultLimits(props.plan, props.vuLimit) : undefined;
-  opened.value = true;
+function back() {
+  if (details.value) details.value = false;
+  else { reviewing.value = false; authorized.value = false; }
+  resume();
 }
-watch(() => [props.workflow, props.plan, props.targets, props.disabled, props.vuLimit, active.value?.stamp], () => {
-  if (opened.value) close();
-}, { deep: true });
-onBeforeUnmount(close);
-async function perform(action: "preview" | "generate" | "adopt") {
-  if (props.disabled || !opened.value || busy.value || !planSpec.value.success || !instruction.value.trim()) return;
-  const stamp = active.value?.stamp, source = active.value?.source, id = ++serial;
-  if (!source) { error.value = problem("stale"); return; }
-  const current = () => serial === id && opened.value && !props.disabled && stamp === active.value?.stamp;
-  busy.value = true; error.value = "";
-  try {
-    if (action === "preview") {
-      const planning = planSpec.value.data;
-      const input = copy({ selection: planSelection(source, planning), bodySelection: [], planning, instruction: instruction.value });
-      const answer = await props.ai.planPreview(input);
-      if (!answer.preview.outbound) throw Error("stale");
-      if (current()) prepared.value = { ...answer, input };
-      return;
-    }
-    const request = prepared.value;
-    if (!request) return;
-    if (action === "generate") {
-      operationId = crypto.randomUUID();
-      const answer = await props.ai.planGenerate({ operationId, previewId: request.previewId, selection: copy(request.input.selection) });
-      if (!current()) return;
-      if (answer.bindingId !== request.preview.source.bindingId || !answer.plan) throw Error("stale");
-      result.value = copy(answer.plan);
-      return;
-    }
-    const proposal = computedDraft.value?.approved;
-    if (!proposal) return;
-    // Re-read the saved snapshot and online policy. This does not invoke the provider.
-    const fresh = await props.ai.planPreview(copy(request.input));
-    if (!current()) return;
-    const before = request.preview, after = fresh.preview;
-    if (before.source.definitionRevision !== after.source.definitionRevision || before.source.projectId !== after.source.projectId
-      || before.source.projectVersion !== after.source.projectVersion || before.source.editRevision !== after.source.editRevision
-      || JSON.stringify(before.outbound) !== JSON.stringify(after.outbound) || JSON.stringify(before.destination) !== JSON.stringify(after.destination))
-      throw Error("stale");
-    if (proposal.workflow) emit("workflow", proposal.workflow);
-    if (proposal.stress) emit("stress", proposal.stress);
-    close();
-  } catch (issue) {
-    if (!current()) return;
-    reset();
-    error.value = problem(issue instanceof Error && issue.message === "stale" ? "stale" : props.ai.planError(issue));
-  } finally { if (id === serial) { busy.value = false; operationId = ""; } }
+function confirmLeave() {
+  if (pending.value === "close") close();
+  else reset();
+  pending.value = undefined;
 }
-const allowed = computed(() => !!instruction.value.trim() && planSpec.value.success && rows.value.length === chosen.value.length
-  && (limits.value?.maxRps ?? 0) <= (props.plan?.maxRps ?? Infinity) && (limits.value?.maxVus ?? 0) <= (props.vuLimit ?? 1000));
+function leave(next: "revise" | "close") {
+  if (busy.value === "generate") { reset(); return; }
+  if (changed.value) { pending.value = next; return; }
+  if (next === "close") close();
+  else reset();
+}
+function escape() {
+  if (pending.value) { pending.value = undefined; return; }
+  if (details.value || reviewing.value) { back(); return; }
+  if (loadReview.value?.escape() || flowReview.value?.escape()) return;
+  leave("close");
+}
+function openDetails() { remember(); details.value = true; }
+watch(opened, () => { pending.value = undefined; lastFocus = undefined; position = 0; filter.value = ""; });
 </script>
 <template>
-  <a-button size="small" data-testid="ai-model-plan-open" :title="tooFew" :disabled="disabled || !!tooFew" @click="open">{{ title }}</a-button>
-  <a-modal :open="opened" :title="title" :width="810" :mask-closable="false" @cancel="close">
-    <div class="plan-body">
-      <template v-if="!preview">
-        <label>{{ tr("业务要求","Business goal") }}
-          <textarea v-model="instruction" data-testid="ai-model-plan-instruction" :disabled="busy" rows="2" maxlength="4096"
-            :placeholder="plan ? tr('例如，浏览和下单按 3 比 1 分配','For example, browse and buy in a 3:1 ratio') : tr('例如，创建订单后按订单号查询，最后删除','Create an order, query it by ID, then delete it')" />
-        </label>
-        <div v-if="limits" class="fields">
-          <label>{{ tr("速率上限","Max requests/s") }} <input v-model.number="limits.maxRps" :disabled="busy" type="number" min="0" :max="plan?.maxRps"/> RPS</label>
-          <label>{{ tr("并发上限","Capacity") }} <input v-model.number="limits.maxVus" :disabled="busy" type="number" min="1" :max="vuLimit"/> VU</label>
-          <label>{{ tr("时长上限","Max duration") }} <input v-model.number="limits.seconds" :disabled="busy" type="number" min="1"/> s</label>
-          <label>{{ tr("总迭代上限","Iterations") }} <input v-model.number="limits.iterations" :disabled="busy" type="number" min="1"/></label>
-        </div>
-        <h4>{{ tr("允许模型分析的目标","Targets for analysis") }} · {{ chosen.length }} / 16</h4>
-        <div class="options">
-          <label v-for="row in targets" :key="stressKey(row.target)">
-            <input v-model="chosen" type="checkbox" data-testid="ai-model-plan-target" :value="stressKey(row.target)"
-              :disabled="busy || retained.includes(stressKey(row.target)) || (chosen.length >= 16 && !chosen.includes(stressKey(row.target)))" />
-            {{ row.label }} <small>{{ row.target.kind === 'case' ? row.target.apiId.slice(-8) : row.target.workflowId.slice(-8) }}</small>
+  <a-button size="small" data-testid="ai-model-plan-open" :title="unsupported ? problem(unsupported) : action"
+    :disabled="disabled || !!unsupported" @click="open">{{ action }}</a-button>
+  <small v-if="unsupported && plan" class="ai-plan-why">{{ problem(unsupported) }}</small>
+  <a-modal :open="opened && !suspended" :width="'100%'" :footer="null" :closable="false" wrap-class-name="ai-plan-wrap"
+    :mask-closable="false" :mask-style="{ background: 'transparent' }" @cancel="escape">
+    <div class="ai-plan" :aria-label="title">
+      <div class="plan-header">
+        <span class="plan-symbol"><ThunderboltOutlined/></span>
+        <div class="plan-heading"><h3>{{ title }}</h3><small :title="name">{{ name }}　·　{{ heading }}</small></div>
+        <button v-if="result && !details && !reviewing" type="button" class="text-link" data-testid="ai-plan-details" @click="openDetails"><FileTextOutlined/> {{ tr('生成详情','Generation details') }}</button>
+        <small v-if="preview" class="plan-model" :title="preview.destination.modelId">{{ preview.destination.modelId }}</small>
+        <button type="button" class="text-link close-plan" :aria-label="tr('关闭','Close')" @click="leave('close')"><CloseOutlined/></button>
+      </div>
+      <div v-if="pending" role="alert" class="plan-callout warn plan-leave">
+        {{ tr('将放弃本次审阅中的修改，原草稿不变。','Edits to this proposal will be discarded. Your original draft is unchanged.') }}
+        <button type="button" class="text-link" @click="pending=undefined">{{ tr('继续编辑','Keep editing') }}</button>
+        <button type="button" class="text-link" data-testid="ai-confirm-discard" @click="confirmLeave">{{ tr('放弃修改','Discard edits') }}</button>
+      </div>
+      <main ref="page" :class="{ 'is-flow': inspection && !reviewing && !details }" :inert="pending ? true : undefined">
+        <section v-if="busy==='generate'" class="plan-loading" role="status">
+          <SyncOutlined spin/> {{ tr('正在生成编排','Generating') }} · {{ timer }} {{ tr('秒','s') }}
+        </section>
+        <section v-else-if="!preview" class="plan-form">
+          <label>{{ tr("业务要求","Business goal") }}
+            <textarea v-model="instruction" data-testid="ai-model-plan-instruction" :disabled="!!busy" rows="2" maxlength="4096"
+              :placeholder="plan ? tr('例如，浏览和下单按 3 比 1 分配','Browse and buy in a 3:1 ratio') : tr('例如，创建订单后按订单号查询，最后删除','Create, query by order ID, then delete')" />
           </label>
-        </div>
-        <p v-if="chosen.length < 2">{{ tr("至少选两项，使用保存的定义。","Choose at least two saved targets.") }}</p>
-        <p v-else-if="instruction.trim() && !allowed">{{ tr("请核对目标及流量限制。","Review targets and traffic limits.") }}</p>
-      </template>
-      <template v-else-if="outbound && !result">
-        <h4>{{ tr("确认外发","Confirm outbound data") }}</h4>
-        <p>{{ preview.destination.modelId }} · {{ preview.outbound?.target || preview.destination.baseUrl }} · {{ preview.bytes }} B</p>
-        <p>{{ outbound.instruction }}</p>
-        <p v-if="limits">{{ limits.maxRps }} RPS · {{ limits.maxVus }} VU · {{ limits.seconds }} s · {{ limits.iterations }} {{ tr("次迭代","iterations") }}</p>
-        <ol>
-          <li v-for="fact in outbound.facts" :key="fact.ref">
-            <strong>{{ fact.ref }} · {{ fact.method }}</strong> {{ fact.name }}
-            <div v-if="fact.inputs.length">{{ tr("变量","Inputs") }} · {{ fact.inputs.join(", ") }}</div>
-            <div v-if="fact.outputs.length">{{ tr("提取","Extractions") }} · {{ fact.outputs.map(x => x.name + (x.required ? tr("（必需）", " (required)") : tr("（可选）", " (optional)"))).join(", ") }}</div>
-          </li>
-        </ol>
-        <details><summary>{{ tr("外发原文","Outbound payload") }}</summary><code>{{ preview.outbound?.content }}</code></details>
-        <p>{{ tr("不含请求正文、认证或脚本。请检查描述与名称中有无隐私信息。","No request bodies, authentication or scripts. Check the instructions and names for private data.") }}</p>
-      </template>
-      <template v-else-if="result">
-        <template v-if="steps && workflow">
-          <h4>{{ tr("新增编排","Proposed sequence") }}
-            <span v-if="computedDraft?.approved?.workflow"> · +{{ computedDraft.approved.workflow.nodes.length - workflow.nodes.length }} {{ tr("节点","nodes") }}
-              · +{{ computedDraft.approved.workflow.edges.length - workflow.edges.length }} {{ tr("连线","edges") }}</span></h4>
-          <ol>
-            <li v-for="(step,i) in steps" :key="i">
-              <strong>{{ label(step.target) }}</strong> <span v-if="step.cleanup"> · {{ tr("正常路径清理","Normal-path cleanup") }}</span>
-              <div v-if="step.source">{{ step.source }}.{{ step.output }} → {{ step.target }}.{{ step.input }}</div>
-              <div v-if="step.when !== 'always'">{{ step.output }} {{ step.when === 'exists' ? tr("存在","exists") : "= " + step.equals }}
-                · {{ tr("否则跳至","else") }} {{ steps[i+1]?.target ?? tr("结束","end") }}</div>
-              <small class="evidence">{{ step.certainty === 'supported' ? tr("模型依据","Model rationale") : tr("待核实","Uncertain") }} · {{ step.reason }}</small>
-            </li>
-          </ol>
-          <p>{{ tr("按已保存的用例提取并传值。分支跳过仍可进入清理，执行失败或取消会中止后续步骤。","Saved case extractions supply variables. Skipped branches rejoin. Failure or cancellation stops later steps.") }}</p>
-        </template>
-        <template v-if="load && plan">
-          <h4>{{ load.mode === "weighted" ? tr("按权重分配","Weighted traffic") : tr("独立负载","Independent loads") }} ·
-            {{ tr("场景","Scenarios") }} {{ retained.length }} → {{ load.targets.length }}</h4>
-          <p>{{ load.assumption }}</p>
-          <p v-if="limits">{{ tr("允许上限","Limits") }} · {{ limits.maxRps }} RPS · {{ limits.maxVus }} VU · {{ limits.seconds }} s · {{ limits.iterations }} {{ tr("次迭代","iterations") }}</p>
-          <p v-if="computedDraft?.approved">{{ plan.maxVus }} → {{ computedDraft.approved.stress?.maxVus }} VU ·
-            {{ tr("预计迭代","Estimated iterations") }} {{ computedDraft.approved.iterations }} ·
-            {{ tr("测量期预计请求","Estimated measured requests") }} {{ computedDraft.approved.requests ?? tr("取决于数据行与工作流分支","Depends on data and branches") }}</p>
-          <label>{{ tr("速率上限","Rate limit") }} <input v-model.number="load.maxRps" :disabled="busy" type="number" min="0"/> RPS</label>
-          <ol v-if="load.mode==='weighted'"><li v-for="(item,i) in load.targets" :key="i">{{ label(item.target) }}
-            <label>{{ tr("权重","Weight") }}
-              <input v-model.number="item.weight" :disabled="busy" type="number" min="1" max="100"/> {{ weights ? format(item.weight * 100 / weights) : 0 }}%</label>
-          </li></ol>
-          <div class="schedule" v-for="(schedule,i) in load.schedules" :key="i">
-            <strong>{{ load.mode==='weighted' ? tr("共享负载","Shared schedule") : label(load.targets[i]?.target ?? '') }}</strong>
-            <div class="fields">
-              <label>{{ tr("初始速率","Initial rate") }} <input v-model.number="schedule.startRate" :disabled="busy" type="number" min="0"/> /s</label>
-              <label>VU <input v-model.number="schedule.maxVus" :disabled="busy" type="number" min="1"/></label>
-              <label>{{ tr("迭代上限","Iteration cap") }} <input v-model.number="schedule.iterations" :disabled="busy" type="number" min="1"/></label>
-              <label v-if="load.mode==='independent'">{{ tr("延迟","Delay") }} <input v-model.number="schedule.delaySeconds" :disabled="busy" type="number" min="0"/> s</label>
+          <AiInvocationModel :ai="ai" :task="task" :disabled="!!busy" :inactive="resolved?.disabled" :model-value="model" :origin="resolved?.source"
+            :resolved-id="resolved?.modelProfileId" @update:model-value="changeModel" @settings="settings"/>
+          <template v-if="limits && hardLimits">
+            <h4>{{ tr("本次限制","Limits for this proposal") }} <small>{{ tr("受计划与执行位置限制","Subject to plan and location limits") }}</small></h4>
+            <div class="plan-inputs">
+              <label>{{ tr("请求上限 · 次/秒","Request cap · req/s") }}
+                <input v-model.number="limits.maxRps" :disabled="!!busy" type="number" min="0" step="any" :max="hardLimits.maxRps" :aria-invalid="limits.maxRps>hardLimits.maxRps || !limits.maxRps"/>
+                <small>≤ {{ hardLimits.maxRps }}</small>
+              </label>
+              <label>{{ tr("并发上限 · VU","Capacity · VU") }}
+                <input v-model.number="limits.maxVus" :disabled="!!busy" type="number" min="1" :max="hardLimits.maxVus" :aria-invalid="limits.maxVus>hardLimits.maxVus || !limits.maxVus"/>
+                <small>≤ {{ hardLimits.maxVus }}</small>
+              </label>
+              <label>{{ tr("时长上限 · 秒","Max duration · s") }}
+                <input v-model.number="limits.seconds" :disabled="!!busy" type="number" min="1" :max="hardLimits.seconds" :aria-invalid="limits.seconds>hardLimits.seconds || !limits.seconds"/>
+                <small>≤ {{ hardLimits.seconds }}</small>
+              </label>
+              <label>{{ tr("总迭代上限 · 次","Iteration cap") }}
+                <input v-model.number="limits.iterations" :disabled="!!busy" type="number" min="1" :max="hardLimits.iterations" :aria-invalid="limits.iterations>hardLimits.iterations || !limits.iterations"/>
+                <small>≤ {{ hardLimits.iterations }}</small>
+              </label>
             </div>
-            <div v-for="(stage,j) in schedule.stages" :key="j" class="fields">
-              <label>{{ tr("阶段","Stage") }} {{ j+1 }} · {{ tr("时长","Duration") }} <input v-model.number="stage.seconds" :disabled="busy" type="number" min="1"/> s</label>
-              <label>{{ tr("目标速率","Target rate") }} <input v-model.number="stage.rate" :disabled="busy" type="number" min="0"/> /s</label>
-            </div>
+          </template>
+          <div class="plan-row"><h4>{{ tr("允许模型分析的目标","Targets for analysis") }} · {{ chosen.length }} / 16</h4>
+            <small>{{ tr('至少选择两个已保存目标','Select at least two saved targets') }}</small>
           </div>
+          <input v-if="targets.length>6" v-model="filter" type="search" class="plan-search"
+            :placeholder="tr('搜索模块、接口、用例或工作流','Find module, API, case or workflow')"
+            :aria-label="tr('筛选可选目标','Filter targets')"/>
+          <div class="plan-targets">
+            <label v-for="row in filtered" :key="stressKey(row.target)">
+              <input v-model="chosen" type="checkbox" data-testid="ai-model-plan-target" :value="stressKey(row.target)"
+                :disabled="!!busy || retained.includes(stressKey(row.target)) || (chosen.length>=16 && !chosen.includes(stressKey(row.target)))" />
+              <span>{{ labelFor(row) }}</span><small v-if="reuse(row)">{{ tr('已有节点 · 复用','Existing · reuse') }}</small>
+              <small v-else-if="retained.includes(stressKey(row.target))">{{ tr('保留','Retained') }}</small>
+              <small v-else-if="row.target.kind==='workflow'">{{ tr('工作流','Workflow') }}</small>
+            </label>
+            <div v-if="!filtered.length" class="plan-callout">{{ tr('没有匹配的目标','No matching targets') }}</div>
+          </div>
+        </section>
+        <section v-if="preview && outbound && (!result || details) && busy!=='generate'" class="plan-form">
+          <h4>{{ details ? tr("生成详情","Generation details") : tr("确认外发","Confirm outbound data") }}</h4>
+          <AiInvocationModel v-if="!details" :ai="ai" :task="task" :disabled="!!busy" :model-value="model" :origin="preview.destination.modelSource"
+            :resolved-id="preview.destination.modelProfileId" @update:model-value="changeModel" @settings="settings"/>
+          <div class="plan-callout">
+            <template v-if="details">{{ modelSourceLabel(preview.destination.modelSource,en) }} · </template>
+            {{ preview.destination.modelId }} · {{ preview.outbound?.target || preview.destination.baseUrl }} · {{ preview.bytes }} B
+          </div>
+          <p>{{ outbound.instruction }}</p>
+          <p v-if="limits">{{ limits.maxRps }} {{ tr('请求/秒','req/s') }} · {{ limits.maxVus }} VU · {{ limits.seconds }} s · {{ limits.iterations }} {{ tr('次迭代','iterations') }}</p>
+          <div v-if="load" class="plan-callout">{{ tr("模型依据与假设","Model assumptions") }} · {{ load.assumption }}</div>
+          <div class="plan-table">
+            <table><thead><tr><th>{{ tr("目标","Target") }}</th><th>{{ tr("输入","Inputs") }}</th><th>{{ tr("提取","Extractions") }}</th></tr></thead>
+              <tbody><tr v-for="(fact,i) in outbound.facts" :key="fact.ref">
+                <th>{{ fact.ref }} · {{ fact.method }} · {{ fact.name }} <small v-if="fact.retained">{{ tr("已有节点","Existing") }}</small>
+                  <small v-if="rows[i] && ambiguousLabels.has(rows[i]!.label)" class="local-ref">{{ tr('仅本地核对','Local reference') }} · {{ labelFor(rows[i]!) }}</small>
+                </th>
+                <td>{{ fact.inputs.join(", ") || "—" }} <small v-if="fact.blockedInput">{{ tr('需手动核对','Needs review') }}</small></td>
+                <td>{{ fact.outputs.map(x => x.name + (x.required ? tr("（必需）", " (required)") : tr("（可选）"," (optional)"))).join(", ") || "—" }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+          <details><summary>{{ tr("外发原文","Outbound payload") }}</summary><code>{{ preview.outbound?.content }}</code></details>
+          <small>{{ tr("不含请求正文、认证或脚本。请检查描述与名称中有无隐私信息。","No request bodies, authentication or scripts. Check instructions and names for private data.") }}</small>
+        </section>
+        <template v-if="result">
+          <div v-show="!reviewing && !details" :class="{ 'graph-slot': inspection }">
+            <AiLoadReview v-if="load && limits" ref="loadReview" :en="en" :limits="limits" :draft="load" :names="names"
+              :single-call="singleCall" @pending="switching=$event" @replace="updateLoad" @revise="leave('revise')"/>
+            <AiFlowReview v-if="inspection && workflow" ref="flowReview" :flow="workflow" :items="inspection.items" :en="en"
+              :omit="omit" @omit="omit=$event" @edit="authorized=false"/>
+          </div>
+          <AiPlanChanges v-if="reviewing" :en="en" :steps="inspection?.items" :workflow="workflow" :plan="plan"
+            :next="candidate.approved?.stress" :choices="rows" :title="path" :omit-cleanup="omit" :risky="risky"
+            :estimate="candidate.approved?.iterations" :environment-name="environmentName" v-model="authorized"/>
         </template>
-        <p v-if="computedDraft?.blocked" role="alert">{{ problem(['uncertain','traffic','terminal','missing'].includes(computedDraft.blocked) ? computedDraft.blocked : 'blocked') }}</p>
-      </template>
-      <p v-if="error" role="alert">{{ error }}</p>
+      </main>
+      <div class="plan-footer" :inert="pending ? true : undefined">
+        <span v-if="warning" class="failed" role="alert">{{ warning }}</span>
+        <span v-else-if="blocked && !details" class="failed" role="alert">
+          <button v-if="inspection?.items.some(item=>item.issue)" type="button" class="failed text-link" @click="flowReview?.showIssue()">
+            {{ problem(blocked) }}
+          </button>
+          <button v-else-if="loadReview?.hasIssue()" type="button" class="failed text-link" @click="loadReview.showIssue()">
+            {{ tr('检查负载限制','Check load limits') }}
+          </button>
+          <template v-else>{{ problem(['uncertain','traffic','terminal','missing','existing','cleanup'].includes(blocked) ? blocked : 'blocked') }}</template>
+        </span>
+        <span v-else-if="load && !reviewing && !details && candidate.approved" class="passed"><SafetyOutlined/> {{ tr('限制校验通过','Limits verified') }}</span>
+        <span v-else-if="add && !reviewing && !details">{{ tr('新增','Added') }} {{ add.length }} {{ tr('个节点','nodes') }} · {{ add.filter(n=>n.kind==='condition').length }} {{ tr('个条件','conditions') }}</span>
+        <button v-if="details || reviewing" type="button" class="text-link" data-testid="ai-plan-back" :disabled="!!busy" @click="back">
+          <ArrowLeftOutlined/> {{ details ? tr('返回审阅','Back to review') : tr('继续编辑','Continue editing') }}
+        </button>
+        <div class="plan-actions">
+          <a-button v-if="busy==='generate'" data-testid="ai-model-plan-stop" @click="reset">{{ tr('停止生成','Stop') }}</a-button>
+          <template v-else-if="!details">
+            <a-button v-if="!result || reviewing" data-testid="ai-model-plan-cancel" @click="leave('close')">{{ tr("取消","Cancel") }}</a-button>
+            <a-button v-if="preview && !reviewing" type="text" :disabled="!!busy" @click="leave('revise')"><SyncOutlined/>{{ tr("修订要求","Revise") }}</a-button>
+            <a-button v-if="!preview" type="primary" data-testid="ai-model-plan-preview" :loading="!!busy" :disabled="!allowed" @click="perform('preview')">{{ tr("预览外发","Preview") }}</a-button>
+            <a-button v-else-if="!result" type="primary" data-testid="ai-model-plan-generate" :loading="!!busy" :disabled="!allowed" @click="perform('generate')">{{ tr("确认发送并生成","Send and generate") }}</a-button>
+            <a-button v-else-if="!reviewing" type="primary" data-testid="ai-model-plan-review" :disabled="!candidate.approved || switching" @click="review">{{ tr('核对变更','Review changes') }}<ArrowRightOutlined/></a-button>
+            <a-button v-else type="primary" data-testid="ai-model-plan-adopt" :loading="!!busy" :disabled="!candidate.approved || (risky && !authorized)" @click="perform('adopt')">
+              {{ plan ? tr("更新压测草稿","Update load draft") : tr("更新工作流草稿","Update workflow draft") }}
+            </a-button>
+          </template>
+        </div>
+      </div>
     </div>
-    <template #footer>
-      <a-button data-testid="ai-model-plan-cancel" @click="close">{{ tr("取消","Cancel") }}</a-button>
-      <a-button v-if="preview" :disabled="busy" @click="reset">{{ tr("修订要求","Revise") }}</a-button>
-      <a-button v-if="!preview" type="primary" data-testid="ai-model-plan-preview" :loading="busy" :disabled="!allowed" @click="perform('preview')">{{ tr("预览外发","Preview") }}</a-button>
-      <a-button v-else-if="!result" type="primary" data-testid="ai-model-plan-generate" :loading="busy" @click="perform('generate')">{{ tr("确认生成","Generate") }}</a-button>
-      <a-button v-else type="primary" data-testid="ai-model-plan-adopt" :loading="busy" :disabled="!computedDraft?.approved" @click="perform('adopt')">{{ tr("应用到草稿","Apply to draft") }}</a-button>
-    </template>
   </a-modal>
 </template>
-<style scoped>
-.plan-body { max-height: 58vh; overflow-y: auto; padding-inline-end: .5rem; overflow-wrap: anywhere; }
-.options { max-height: 32vh; overflow-y: auto; }
-.options label, .plan-body li, .schedule { display: block; padding: .45rem; border-bottom: 1px solid var(--border-color, #8883); }
-.plan-body ol { padding-left: 0; }
-.plan-body small { opacity: .82; }
-.plan-body .evidence { display: block; font-size: .93em; margin-top: .2rem; }
-.plan-body textarea, .plan-body input[type=number] { color: inherit; background: transparent; border: 1px solid var(--border-color, #8887); padding: .32rem; border-radius: .3rem; }
-.plan-body input[type=number] { width: 5rem; }
-.plan-body textarea { display: block; width: 100%; margin-block: .5rem; }
-.fields { display: flex; gap: .7rem; flex-wrap: wrap; padding-block: .3rem; }
-.plan-body h4 { margin-block: .7rem; }
-.plan-body [role=alert] { color: var(--color-error, #ce3c2d); }
-</style>

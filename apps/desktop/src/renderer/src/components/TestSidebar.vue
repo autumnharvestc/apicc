@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiDatasetSource from "./ai/AiDatasetSource.vue";
 import { CloseOutlined, DatabaseOutlined, DeploymentUnitOutlined, DownOutlined, FileTextOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons-vue";
 import { computed, ref, watch, nextTick } from "vue";
 import { useWorkbenchPosition } from "../stores/workbenchPosition.js";
@@ -117,6 +118,7 @@ async function editAsset(action: () => unknown | Promise<unknown>) { try { await
         <h2 class="side-label">{{ t(titleKey) }}</h2>
         <span class="side-count" data-testid="test-side-count">{{ visibleCount }}</span>
       </div>
+      <AiDatasetSource v-if="pane==='datasets' && testingCurrent && !testing?.readOnly" compact :disabled="testing?.busy" />
       <button v-if="isAssetPane" class="new-asset" type="button" :disabled="!testingCurrent || testing?.readOnly"
         @click="editAsset(() => pane === 'datasets' ? testing?.newDataset(t('testing.newDataset')) : testing?.newSuite(t('testing.newSuite')))"><PlusOutlined /> {{ t('testPresentation.newAsset') }}</button>
     </div>

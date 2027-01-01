@@ -1,0 +1,42 @@
+.ai-settings .ai-route-page { display: flex; flex-direction: column; gap: 10px; container-type: inline-size; }
+.ai-settings .ai-route-page h3, .ai-settings .ai-adding h3 { font-size: 18px; margin: 0; }
+.ai-settings .ai-scope-switch { display: inline-flex; gap: 3px; background: var(--subtle); border: 1px solid var(--border); padding: 2px; border-radius: var(--radius-md); }
+.ai-settings .ai-scope-switch button:not(.ant-btn) { background: transparent; color: var(--text-muted); border-color: transparent; gap: 5px; box-shadow: none; }
+.ai-settings .ai-scope-switch button:not(.ant-btn)[aria-pressed=true] { color: var(--accent); background: var(--bg); font-weight: 600; box-shadow: 0 1px 3px rgb(28 32 48 / 9%); }
+.ai-route-default { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.35fr); align-items: center; gap: 10px; border: 1px solid var(--accent-border); background: color-mix(in srgb,var(--accent) 5%, var(--bg)); border-radius: 9px; padding: 12px 16px; }
+.ai-route-scope { min-width: 0; display: grid; gap: 4px; }
+.ai-scope-personal { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.ai-scope-identity { display: flex; align-items: center; gap: 8px; }
+.ai-scope-identity span { overflow: hidden; text-overflow: ellipsis; }
+.ai-scope-identity span:first-child { flex-shrink: 0; max-width: 46%; }
+.ai-scope-identity span + span { border-left: 1px solid var(--border); padding-left: 8px; }
+.ai-route-scope small, .ai-route-model span:not(.anticon) { color: var(--text-muted); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ai-route-model span:not(.anticon) { color: var(--text); }
+.ai-route-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; background: var(--bg); color: var(--accent); border: 1px solid var(--accent-border); }
+.ai-route-table { border: 1px solid var(--border); border-radius: 9px; }
+.ai-route-row { display: grid; grid-template-columns: minmax(142px,1fr) minmax(150px,1.3fr) minmax(158px,1.2fr); align-items: center; gap: 10px 16px; padding: 6px 14px; min-height: 32px; }
+.ai-route-row + .ai-route-row { border-top: 1px solid var(--divider); }
+.ai-route-row.is-target { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
+.ai-route-row.ai-route-labels { min-height: 18px; background: var(--subtle); color: var(--text-muted); font-size: var(--font-size-sm); border-radius: 9px 9px 0 0; }
+.ai-settings .ai-route-row .ai-route-label, .ai-route-actual, .ai-route-model, .ai-route-choice, .ai-route-footer, .ai-route-split { display: flex; align-items: center; min-width: 0; flex-direction: row; gap: 6px; }
+.ai-settings .ai-route-row .ai-route-label { color: var(--text); }
+.ai-settings .ai-route-row .anticon { color: var(--text-muted); font-size: 15px; }
+.ai-route-default select, .ai-route-choice select { min-width: 0; width: 100%; flex: 1; }
+.ai-route-model small { font-size: var(--font-size-sm); color: var(--text-muted); white-space: nowrap; }
+.ai-route-split { grid-column: 1/-1; flex-wrap: wrap; color: var(--warn); }
+.ai-route-menu { position: relative; margin-inline-start: auto; }
+.ai-route-menu summary { cursor: pointer; color: var(--text-muted); padding: 4px; list-style: none; }
+.ai-route-menu > div { min-width: max-content; padding: 5px; background: var(--bg); border-radius: 6px; border: 1px solid var(--border); display: grid; position: absolute; inset: 100% 0 auto auto; z-index: 1; box-shadow: 0 3px 12px rgb(28 32 48 / 12%); }
+.ai-route-row:nth-last-child(-n+2) .ai-route-menu > div { inset: auto 0 100% auto; }
+.ai-settings .ai-route-footer { margin-block-start: auto; position: sticky; bottom: -18px; background: var(--bg); padding: 8px 0; border-top: 1px solid var(--border); }
+@container (max-width: 620px) {
+  .ai-route-row { grid-template-columns: minmax(125px, 1fr) minmax(140px, 1fr); gap: 4px 10px; }
+  .ai-route-actual { grid-column: 1/-1; }
+  .ai-route-row.ai-route-labels { display: none; }
+  .ai-route-default { grid-template-columns: auto minmax(0, 1fr); padding: 10px; }
+  .ai-route-default select { grid-column: 1/-1; }
+}
+@container (max-width: 370px) {
+  .ai-route-row { grid-template-columns: minmax(0,1fr); }
+  .ai-route-section-head, .ai-route-footer { flex-wrap: wrap; }
+}

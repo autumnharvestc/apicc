@@ -2344,6 +2344,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
   });
 
   it("R7 后续 AI 建议从标题、窄窗请求菜单和设计进入，缺模型时明确点击设置并回焦", async () => {
+    const fixture = createAiBusinessFixture();
+    const settings = vi.spyOn(failingApi, "aiSettingsRead").mockImplementation(async () =>
+      ({ ...fixture.read(), models: [], connections: [], bindings: [] }));
+    const catalog = vi.spyOn(failingApi, "aiCatalogReload").mockImplementation(fixture.api.aiCatalogReload);
     const inspect = vi.spyOn(failingApi, "aiInspectChoices").mockRejectedValue(
       new Error("Error invoking remote method 'ai:inspectChoices': Error: missing-model"),
     );
@@ -2363,6 +2367,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       }) }));
       await expectBody("settings-close").trigger("click");
       await flushPromises();
+      await vi.waitFor(() => expect(bodyFind("ai-open-case-settings")).not.toBeNull());
+      expect(bodyFind("ai-confirm-send")).toBeNull();
+      await expectBody("ai-dismiss-btn").trigger("click");
+      await flushPromises();
       expect(document.activeElement).toBe(title.element);
 
       vi.stubGlobal("innerWidth", 640);
@@ -2378,6 +2386,10 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(bodyFind("ai-settings-for-suggestion")).not.toBeNull());
       await expectBody("settings-close").trigger("click");
       await flushPromises();
+      await vi.waitFor(() => expect(bodyFind("ai-open-case-settings")).not.toBeNull());
+      expect(bodyFind("ai-confirm-send")).toBeNull();
+      await expectBody("ai-dismiss-btn").trigger("click");
+      await flushPromises();
       expect(document.activeElement).toBe(more.element);
 
       await subRadio(wrapper, "design").setValue(true);
@@ -2390,8 +2402,12 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
       await vi.waitFor(() => expect(bodyFind("ai-settings-for-suggestion")).not.toBeNull());
       await expectBody("settings-close").trigger("click");
       await flushPromises();
+      await vi.waitFor(() => expect(bodyFind("ai-open-case-settings")).not.toBeNull());
+      expect(bodyFind("ai-confirm-send")).toBeNull();
+      await expectBody("ai-dismiss-btn").trigger("click");
+      await flushPromises();
       expect(document.activeElement).toBe(designTrigger.element);
-      expect(inspect).toHaveBeenCalledTimes(3);
+      expect(inspect).toHaveBeenCalledTimes(6);
 
       await wrapper.get('[data-testid="settings-toggle"]').trigger("click");
       await expectBody("settings-ai").trigger("click");
@@ -2403,6 +2419,8 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     } finally {
       vi.unstubAllGlobals();
       inspect.mockRestore();
+      catalog.mockRestore();
+      settings.mockRestore();
     }
   });
 
@@ -5113,6 +5131,28 @@ describe("App 布局（M8 模块化：rail + 树面板 + 内容区）", () => {
     }
   });
 
+  it("DATA-16 从用例建立 AI 数据草稿只新增一次导航，往返保留原名和手改", async () => {
+    const wrapper = await mountApp();
+    await openLocalDir(wrapper);
+    await clickApiAndWait(wrapper);
+    await wrapper.get('[data-testid="rail-test"]').trigger("click");
+    await vi.waitFor(()=>expect(wrapper.find('[data-testid="case-name"]').exists()).toBe(true));
+    const currentName = () => (wrapper.get('[data-testid="case-name"]').element as HTMLInputElement).value;
+    const name = currentName();
+    const parent = wrapper.getComponent(TestView).vm.$.parent!;
+    const createDraft = Reflect.get(Reflect.get(parent, "provides"), "aiDatasetDraft");
+    expect(createDraft).toBeTypeOf("function");
+    expect(await createDraft({columns:["orderId"],rows:[{orderId:55}]})).toBe(true);
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="dataset-row"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="dataset-name"]').setValue("未保存的目标");
+    await wrapper.get('[data-testid="nav-back"]').trigger("click");
+    await vi.waitFor(()=>expect(currentName()).toBe(name));
+    await wrapper.get('[data-testid="nav-forward"]').trigger("click");
+    await vi.waitFor(()=>expect((wrapper.get('[data-testid="dataset-name"]').element as HTMLInputElement).value).toBe("未保存的目标"));
+    wrapper.unmount();
+  });
+
   it("切换工作区待回执时保护测试草稿，目标失败后恢复编辑", async () => {
     const wrapper = await mountApp();
     await openLocalDir(wrapper);
@@ -6600,6 +6640,8 @@ describe("App 测试模块装配（M9-D）", () => {
         await wrapper.get('[data-testid="rail-run"]').trigger("click"); await flushPromises();
         resume(); await flushPromises();
         expect(ai.drawerOpen).toBe(false);
+        expect(wrapper.find('[data-testid="ai-return-analysis"]').exists()).toBe(false);
+        expect(ai.businessResult).toBeNull();
         expect(wrapper.findComponent(RunView).exists()).toBe(true);
         expect(fixture.started).toHaveLength(1);
         return;
@@ -7026,6 +7068,27 @@ describe("App 测试模块装配（M9-D）", () => {
       finish!();
       await vi.waitFor(() => expect(wrapper.find('[data-testid="stress-report"]').exists()).toBe(true));
     } finally { finish?.(); failingApi.stressRun = original; }
+  });
+
+  it("BACK-13 includes edited AI suggestions in quit review even when the source is clean", async () => {
+    const registration = vi.spyOn(failingApi, "onDirtyCheck");
+    try {
+      const wrapper = await mountApp();
+      const [dirty, review] = registration.mock.calls.at(-1)!;
+      const ai = wrapper.getComponent(AiSuggestionsDrawer).props("ai");
+      expect(dirty()).toBe(false);
+      ai.userEdited = true;
+      expect(dirty()).toBe(true);
+      expect(review?.(dirty())).toBe(true);
+      await vi.waitFor(() => expect(expectBody("quit-ai-review").text()).toContain("AI"));
+      expect(review?.(dirty())).toBe("still-reviewing");
+      await expectBody("dialog-cancel").trigger("click");
+      await flushPromises();
+      expect(ai.userEdited).toBe(true);
+      expect(dirty()).toBe(true);
+      await ai.cancelAssistance();
+      expect(dirty()).toBe(false);
+    } finally { registration.mockRestore(); }
   });
 
   it("keeps a pending local plan save protected even on Home",async()=>{

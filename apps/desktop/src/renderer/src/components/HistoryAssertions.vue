@@ -25,7 +25,7 @@ const rows = computed(() => props.outcomes.flatMap((outcome, outcomeIndex) => {
   <section v-if="rows.length" class="history-assertions" data-testid="history-assertions">
     <h4>{{ t("response.assertions") }}</h4>
     <ul>
-      <li v-for="(item,i) in rows" :key="i" :data-outcome="item.outcomeIndex">
+      <li v-for="(item,i) in rows" :key="i" :data-outcome="item.outcomeIndex" :data-failed="!item.pass && !item.unknown">
         <strong :class="item.pass ? 'pass' : item.unknown ? 'unknown' : 'failed'">{{ item.verdict }}</strong>
         <span v-if="outcomes.length > 1">
           {{ item.name }}<template v-if="item.row !== undefined"> · {{ t("quality.oneRow", { n: item.row + 1 }) }}</template>

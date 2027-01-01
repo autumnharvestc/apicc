@@ -976,6 +976,13 @@ function renameNode() {
   hide();
   void nextTick(()=>canvas.value?.parentElement?.querySelector<HTMLInputElement>('[data-testid="wf-node-label"]')?.select());
 }
+function adoptWorkflow(next: import("@apitern/core").Workflow) {
+  if (!wf.value || !editable.value || design.value.invalidProperties) return;
+  const old = new Set(wf.value.nodes.map(node => node.id));
+  const added = next.nodes.find(node => !old.has(node.id) && node.kind === "request");
+  design.value.update(next);
+  if (added) void nextTick(() => reveal(added.id));
+}
 function travel(forward=false) {
   hide();
   if (!editable.value || design.value.invalidProperties) return;
@@ -1158,7 +1165,8 @@ const dirtyHint = computed(() => (design.value.dirty ? t("wf.dirtySaveFirst") : 
           <div class="wf-group">
             <a-button size="small" data-testid="wf-add-node" :disabled="!editable" @click="openMenu($event)"><PlusOutlined /> {{ t('wf.control.addNode') }}</a-button>
             <AiModelPlan v-if="ai?.planContext" :ai="ai" :project="externalRun ? undefined : designProjectLocator"
-              :workflow="wf" :targets="sequenceChoices" :disabled="!editable || sequenceChoices.length < 2" @workflow="flow => editable && design.update(flow)" />
+              :workflow="wf" :targets="sequenceChoices" :disabled="!editable || design.invalidProperties"
+              :environment-id="effectiveEnvironment.name" :location-key="externalScope" @workflow="adoptWorkflow" />
             <AiDraftPlans :workflow="wf" :targets="sequenceChoices" :disabled="!editable" @workflow="flow => editable && design.update(flow)" />
             <a-button type="text" size="small" data-testid="wf-undo" :aria-label="t('wf.canvas.undo')" :title="t('wf.canvas.undo')+' (Ctrl+Z)'" :disabled="!editable || design.invalidProperties || !design.past.length" @click="travel()"><UndoOutlined /></a-button>
             <a-button type="text" size="small" data-testid="wf-redo" :aria-label="t('wf.canvas.redo')" :title="t('wf.canvas.redo')+' (Ctrl+Y)'" :disabled="!editable || design.invalidProperties || !design.future.length" @click="travel(true)"><RedoOutlined /></a-button>

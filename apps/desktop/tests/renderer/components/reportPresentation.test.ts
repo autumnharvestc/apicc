@@ -52,6 +52,26 @@ const preview = (text: string) => ({ text, truncated: false });
 const proof = (): SafeExecutionEvidence => ({ identity: { projectId: 'p', definitionRevision: '1234567890abcdef'.repeat(4), rowIndex: 0, entryId: 'checkout', nodeId: 'pay' }, state: 'collected', truncated: false, scriptDiagnostics: 'existing-assertions-only', assertions: [{ id: preview('assert-1'), op: preview('equals'), selector: preview('$.status'), code: preview('ASSERT_MISMATCH'), message: preview('业务原文 <b>失败</b>'), pass: false, actual: preview('"pending"'), expected: preview('"paid"'), differencePath: preview('$.status') }], extractions: [{ id: preview('e1'), name: preview('订单编号'), selector: preview('$.id'), code: preview('CUSTOM'), message: preview('未发布原因'), status: 'custom-v9', published: false, sensitive: true, value: preview('[REDACTED]') }] });
 
 describe('P3 report presentation', () => {
+  it.each(['zh-CN','en'] as const)('localizes extractor failures and keeps only the safe original in a closed disclosure (%s)', async lang=>{
+    const evidence=proof(), i18n=language();
+    i18n.global.locale.value=lang;
+    const original='Extracted value does not match the declared type: integer';
+    const rejected=evidence.extractions![0]!;
+    evidence.extractions=[
+      {...rejected,status:'failed',code:preview('EXTRACTION_TYPE'),message:preview(original)},
+      {...rejected,status:'failed',code:preview('EXTRACTION_MISSING'),message:preview('Required extraction value is absent')},
+      {...rejected,status:'failed',code:preview('CUSTOM'),message:preview('User rule')},
+    ];
+    const panel=mount(CaseEvidencePanel,{props:{evidence,workflowRow:{}},global:{plugins:[i18n]}});
+    const [wrong,missing,custom]=panel.findAll('[data-testid="extraction-evidence"]');
+    expect(wrong!.get('.business-text').text()).toContain(lang==='zh-CN'?'整数':'integer');
+    expect(missing!.get('.business-text').text()).toContain(lang==='zh-CN'?'必需':'required');
+    expect(wrong!.get('details').attributes('open')).toBeUndefined();
+    expect(wrong!.get('details').text()).toContain(original);
+    expect(custom!.get('.business-text').text()).toBe('User rule');
+    expect(custom!.find('details').exists()).toBe(false);
+    panel.unmount();
+  });
   it('preserves scope environment names even when they resemble application categories', async () => {
     const evidence = proof(), i18n = language();
     const locator = { collectionId: 'c', folderIds: [], apiId: 'a', caseId: 'case', scope: 'project' };

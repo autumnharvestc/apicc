@@ -312,7 +312,9 @@ describe("personal AI setup journey", () => {
     expect(JSON.stringify(ai.$state)).not.toContain('synthetic-only');
     expect(expectBody('model-id').isVisible()).toBe(true);
     expect(input('model-id')).toBe('deepseek-flash');
+    await click('model-advanced-0');
     expect(input('model-protocol')).toBe('openai-chat-completions');
+    await click('model-choose-uses');
     await expectBody('model-use-report-analysis').setValue(false);
     await click('model-save');
     expect(read().models).toMatchObject([{ connectionId: read().connections[0]!.id, modelId: 'deepseek-flash', structuredOutput: 'json-object', chatCompletionTokenParameter: 'max_tokens', capabilities: { status: 'unconfirmed' } }]);
@@ -363,6 +365,8 @@ describe("personal AI setup journey", () => {
     await expectBody('connection-key').setValue('synthetic-only');
     await click('connection-save');
     expect(input('model-connection')).toBe(read().connections[1]!.id);
+    await click('model-advanced-0');
+    expect(bodyHas('model-discover')).toBe(false);
     expect(input('model-protocol')).toBe('anthropic-messages');
     expect(expectBody('model-format').find('option[value="json-object"]').exists()).toBe(false);
     expect(bodyHas('model-use-case-suggestion')).toBe(false);
@@ -380,7 +384,9 @@ describe("personal AI setup journey", () => {
     await click('model-discover');
     await expectBody('model-pick-0').setValue(true);
     expect(input('model-pick-0')).toBe('discovered-2');
-    expect(expectBody('model-save').text()).toContain('1');
+    expect(expectBody('model-enqueue').attributes('disabled')).toBeUndefined();
+    expect(expectBody('model-enqueue').element.parentElement!.textContent).toContain('1');
+    expect(bodyHas('model-save')).toBe(false);
     expect(bodyHas('model-pick-0')).toBe(true);
     await click('model-cancel');
     expect(read()).toEqual(before);
@@ -504,7 +510,7 @@ describe("personal AI setup journey", () => {
     await expectBody("connection-url").setValue("https://internal.example.test/v1");
     await expectBody("connection-key").setValue("synthetic-only");
     await click("connection-save");
-    expect(bodyHas("model-discover")).toBe(false);
+    expect(expectBody("model-discover").isVisible()).toBe(true);
     expect(input("model-id")).toBe("");
     await expectBody("model-id").setValue("internal-model");
     await click("model-save");
@@ -524,7 +530,8 @@ describe("personal AI setup journey", () => {
     const {read,networkActions} = await mountSafeDialog({empty:true});
     await click("ai-preset-deepseek");
     await click("connection-save");
-    expect(input("model-id")).toBe("deepseek-flash");
+    expect(read().connections[0]?.baseUrl).toBe("https://api.deepseek.com");
+    expect(read().models).toEqual([]);
     await expectBody("connection-url").setValue("https://custom.example.test/v1");
     await click("connection-save");
     await expectBody("connection-key").setValue("synthetic-only");
@@ -532,8 +539,9 @@ describe("personal AI setup journey", () => {
     expect(read().models).toEqual([]);
     expect(expectBody("model-id").isVisible()).toBe(true);
     expect(input("model-id")).toBe("");
+    await click("model-advanced-0");
     expect(input("model-format")).toBe("prompt-json");
-    expect(bodyHas("model-discover")).toBe(false);
+    expect(expectBody("model-discover").isVisible()).toBe(true);
     expect(networkActions).toEqual([]);
   });
   it("clears a preview on close and refresh before another import can be applied", async () => {
@@ -775,6 +783,7 @@ describe("F7e T10 batch4 independent model budgets", () => {
     await expectBody("model-new").trigger("click");
     expect((expectBody("model-id").element as HTMLInputElement).value).toBe("");
     await expectBody("model-id").setValue("user-selected-reasoner");
+    await expectBody("model-advanced-0").trigger("click");
     await expectBody("capability-status").setValue("confirmed");
     await expectBody("capability-maxOutputTokens").setValue("65536");
     await expectBody("capability-outputIncludesReasoning").setValue("true");

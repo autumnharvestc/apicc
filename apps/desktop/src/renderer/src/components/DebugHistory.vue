@@ -127,7 +127,9 @@ function analyzeReport() {
     locateEvidence: evidence => {
       const target = debugEvidence(evidence, selected.result);
       if (target?.panel === "assertions") {
-        const row = detailPane.value?.querySelector<HTMLElement>('[data-outcome="' + target.index + '"]');
+        const selector = '[data-outcome="' + target.index + '"]';
+        const row = detailPane.value?.querySelector<HTMLElement>(selector+'[data-failed="true"]')
+          ?? detailPane.value?.querySelector<HTMLElement>(selector);
         if (row && props.ai) { props.ai.drawerOpen = false; focusAfterAnalysis(row); }
       } else if (target) {
         selectedExchangeOrder.value = target.order;

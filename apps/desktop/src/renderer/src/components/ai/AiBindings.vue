@@ -1,138 +1,184 @@
 <script setup lang="ts">
-import { reactive, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { AiPurposeSchema } from "@apitern/core/schema";
+import { AppstoreOutlined, ApiOutlined, CheckCircleOutlined, DatabaseOutlined, DesktopOutlined, ExperimentOutlined, FileSearchOutlined, FolderOutlined, PartitionOutlined, ReloadOutlined, ThunderboltOutlined } from "@ant-design/icons-vue";
+import { sameProjectSaveValue } from "@apitern/core/collaboration/project-save";
+import { wirePurpose, type AiRouting } from "@apitern/core/ai/config";
 import type { AiPurpose } from "@apitern/core";
-import type { AiSourceRef } from "../../../../shared/ai/contract.js";
 import type { AiStore } from "../../stores/ai.js";
-
+import type { AiSourceRef } from "../../../../shared/ai/contract.js";
 import { hasCredential, modelLabel } from "../../ai/settings.js";
-const props = defineProps<{ ai: AiStore; suggestedPurpose?: AiPurpose; modelOrigin?: string; projectSource?: AiSourceRef; projectName?: string; projectKey?: string }>();
-const emit = defineEmits<{ model: [id?: string]; unbind: [purpose: AiPurpose]; back: []; connection: [id: string]; budget: [id: string, purpose: AiPurpose] }>();
-const connection = (purpose: AiPurpose) => {
-  const model = props.ai.settings?.models.find(item => item.id === selected[purpose]);
-  return props.ai.settings?.connections.find(item => item.id === model?.connectionId);
+import { aiUses, usageLabel, effectiveModel, modelSourceLabel, routePatch, copyRoutes, editScope, type AiTask, type AiUse } from "../../ai/routing.js";
+
+const props = defineProps<{ ai: AiStore; suggestedPurpose?: AiUse; suggestionTask?: AiTask; modelOrigin?: string;
+  projectSource?: AiSourceRef; projectName?: string; projectContext?: string; projectKey?: string }>();
+const emit = defineEmits<{ model: [id?: string]; unbind: [purpose: AiPurpose]; back: []; connection: [id: string]; budget: [id: string, purpose?: AiPurpose, task?: AiUse, project?: boolean] }>();
+const { t, locale } = useI18n();
+const en = computed(() => locale.value.startsWith("en"));
+const tr = (zh: string, english: string) => en.value ? english : zh;
+const scopeLabel = computed(() => {
+  const context = props.projectContext;
+  if (props.projectSource?.kind === "online") return context?.replace(/ · https?:\/\/\S+$/, "") || tr("在线","Online");
+  const folder = context && /[\\/]/.test(context) ? context.split(/[\\/]/).filter(Boolean).at(-1) : undefined;
+  return folder ? tr("本地","Local") + " · " + folder : context || tr("本地","Local");
+});
+const icons = { "case-suggestion": ApiOutlined, "assertion-suggestion": ExperimentOutlined, dataset: DatabaseOutlined, workflow: PartitionOutlined, stress: ThunderboltOutlined, "report-analysis": FileSearchOutlined };
+const settings = computed(() => props.ai.settings!);
+const project = ref(false);
+const key = computed(() => project.value ? props.projectKey : undefined);
+const draft = ref<AiRouting>(copyRoutes(settings.value));
+const base = ref<AiRouting>(copyRoutes(settings.value));
+const stale = ref(false);
+const dirty = computed(() => !sameProjectSaveValue(draft.value, base.value));
+const current = computed(() => key.value ? draft.value.projects.find(p => p.projectKey === key.value) : draft.value.device);
+const preview = computed(() => ({...settings.value, application:{...settings.value.application,routing:draft.value}}));
+const inherited = computed(() => project.value && !current.value?.defaultModelProfileId ? tr("继承应用","Inherit app") : tr("跟随默认","Use default"));
+const selected = (use: AiUse) => current.value?.assignments[use];
+const applied = (task: AiTask) => effectiveModel(preview.value, task, key.value);
+const byId = (id?: string) => settings.value.models.find(m => m.id === id);
+const connection = (id?: string) => settings.value.connections.find(c => c.id === byId(id)?.connectionId);
+const name = (id?: string) => byId(id) ? modelLabel(settings.value, byId(id)!) : t("aiReview.unbound");
+const short = (id?: string) => byId(id)?.displayName || byId(id)?.modelId || t("aiReview.unbound");
+const active = computed(() => aiUses.map(use => {
+  const route = applied(use), c = connection(route.modelProfileId);
+  return { use, ...route, missing: c && !hasCredential(c) ? c : undefined, sourceName: modelSourceLabel(route.source,en.value) };
+}));
+const changed = (use: AiUse) => {
+  const old = key.value ? base.value.projects.find(row => row.projectKey === key.value) : base.value.device;
+  return old?.assignments[use] !== selected(use);
 };
-function missingKey(purpose: AiPurpose) {
-  const c = connection(purpose);
-  return !!c && !hasCredential(c);
+const saveSelector = computed(() => {
+  const changedUses = aiUses.filter(changed);
+  return changedUses.length === 1 ? (project.value ? "ai-project-save-" : "ai-bind-") + changedUses[0] : "ai-bindings-save";
+});
+const scope = () => editScope(draft.value, key.value);
+function choose(use: AiUse, value?: string) {
+  const row = scope();
+  if (value) row.assignments[use] = value;
+  else delete row.assignments[use];
 }
-const { t } = useI18n();
-const selected = reactive<Partial<Record<AiPurpose, string>>>({});
-const changed = reactive(new Set<AiPurpose>());
-const purposes = AiPurposeSchema.options;
-const bound = (purpose: AiPurpose) => props.ai.settings?.bindings.find(row => row.purpose === purpose);
-function reset(purpose: AiPurpose) {
-  const models = props.ai.settings!.models;
-  selected[purpose] = bound(purpose)?.modelProfileId ?? (models.length === 1 ? models[0]!.id : "");
-  changed.delete(purpose);
+function chooseDefault(value: string) {
+  const row = scope();
+  if (value) row.defaultModelProfileId = value;
+  else delete row.defaultModelProfileId;
 }
-function choose(purpose: AiPurpose, value: string) {
-  selected[purpose] = value;
-  if (selected[purpose] === bound(purpose)?.modelProfileId) changed.delete(purpose);
-  else changed.add(purpose);
+function resetGroup() {
+  const row = scope();
+  for (const use of aiUses) if (row.assignments[use] !== null) delete row.assignments[use];
 }
-watch(() => props.ai.settings, settings => {
-  for (const purpose of purposes) {
-    if (settings && (!changed.has(purpose) || !settings.models.some(item => item.id === selected[purpose])
-      || selected[purpose] === bound(purpose)?.modelProfileId)) reset(purpose);
+function discard() {
+  draft.value = copyRoutes(settings.value);
+  base.value = copyRoutes(settings.value);
+  stale.value = false;
+}
+watch(settings, value => {
+  const routes = copyRoutes(value);
+  if (!dirty.value || sameProjectSaveValue(draft.value, routes)) discard();
+  else if (!sameProjectSaveValue(routes, base.value)) stale.value = true;
+});
+watch(() => props.projectKey, (next, old) => {
+  if (old && next !== old) {
+    if (dirty.value) stale.value = true;
+    project.value = false;
   }
-}, { immediate: true });
-async function save(purpose: AiPurpose) {
-  const settings = props.ai.settings, modelProfileId = selected[purpose];
-  if (!settings || !modelProfileId) return;
-  const bindings = settings.bindings.filter(row => row.purpose !== purpose);
-  bindings.push({ purpose, modelProfileId, budgets: bound(purpose)?.budgets ?? {} });
-  if (await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, bindings }) && selected[purpose] === modelProfileId) {
-    reset(purpose);
+});
+async function saveDrafts() {
+  if (!dirty.value || stale.value) return;
+  const submitted = routePatch(settings.value, draft.value);
+  if (await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.value.revision, ...submitted })) {
+    discard();
     if (props.modelOrigin) emit("back");
   }
 }
-const projectDraft = reactive<Partial<Record<AiPurpose, string>>>({});
-const projectRow = (purpose: AiPurpose) => props.ai.settings?.projectOverrides.find(o => o.projectKey === props.projectKey && o.purpose === purpose);
-const projectValue = (purpose: AiPurpose) => projectDraft[purpose] ?? projectRow(purpose)?.modelProfileId ?? "";
-const projectDirty = (purpose: AiPurpose) => projectValue(purpose) !== (projectRow(purpose)?.modelProfileId ?? "");
-const modelLabelFor = (id?: string) => {
-  const model = props.ai.settings?.models.find(m => m.id === id);
-  return model ? modelLabel(props.ai.settings!, model) : t("aiReview.unbound");
-};
-watch(() => props.projectKey, () => { for (const purpose of purposes) delete projectDraft[purpose]; });
-async function saveProject(purpose: AiPurpose) {
-  const settings = props.ai.settings, projectKey = props.projectKey, modelProfileId = projectValue(purpose);
-  if (!settings || !projectKey || !projectDirty(purpose)) return;
-  const row = projectRow(purpose), budgets = row?.budgets ?? {};
-  const projectOverrides = settings.projectOverrides.filter(item => item !== row);
-  if (modelProfileId || Object.keys(budgets).length) projectOverrides.push({ projectKey, purpose, ...(modelProfileId ? { modelProfileId } : {}), budgets });
-  if (await props.ai.writeSettings({ operation: "preferences", expectedRevision: settings.revision, projectOverrides }) &&
-    props.projectKey === projectKey && projectValue(purpose) === modelProfileId) delete projectDraft[purpose];
-}
-async function saveDrafts() {
-  for (const purpose of purposes) {
-    if (changed.has(purpose)) await save(purpose);
-    if (changed.has(purpose)) return;
-    if (projectDirty(purpose)) await saveProject(purpose);
-    if (projectDirty(purpose)) return;
-  }
-}
-const hasDraft = () => !!changed.size || purposes.some(projectDirty);
-function discard() { for (const p of purposes) { reset(p); delete projectDraft[p]; } }
+const hasDraft = () => dirty.value;
 defineExpose({ hasDraft, discard, saveDrafts });
 </script>
 <template>
-  <section class="ai-section" aria-labelledby="ai-bindings-title">
+  <section class="ai-section ai-route-page" aria-labelledby="ai-bindings-title">
     <div class="ai-section-head">
       <button v-if="modelOrigin" type="button" class="ai-btn-ghost" data-testid="ai-bindings-return" @click="emit('back')">{{ t('aiLibrary.returnModels') }}</button>
       <h3 id="ai-bindings-title" tabindex="-1">{{ t('aiSetup.nav.bindings') }}</h3>
       <span class="ai-head-spacer"></span>
-      <button type="button" class="ai-btn-accent" data-testid="ai-bindings-models" @click="emit('model')">{{ t(ai.settings?.connections.length ? 'aiSetup.nav.models' : 'aiSetup.nav.connections') }}</button>
+      <div v-if="projectKey" class="ai-scope-switch">
+        <button type="button" data-testid="ai-scope-app" :aria-pressed="!project" @click="project=false"><DesktopOutlined />{{ tr('应用默认','App defaults') }}</button>
+        <button type="button" data-testid="ai-scope-project" :aria-pressed="project" @click="project=true"><FolderOutlined />{{ tr('当前项目','Current project') }}</button>
+      </div>
     </div>
-    <div v-if="!ai.settings?.models.length" class="ai-blank">
-      <p>{{ t(ai.settings?.connections.length ? 'aiSetup.needModel' : 'aiSetup.needConnection') }}</p>
-      <button type="button" class="ai-btn-primary" @click="emit('model')">{{ t(ai.settings?.connections.length ? 'aiSettings.newModel' : 'aiSettings.newConnection') }}</button>
+    <div v-if="!settings.models.length" class="ai-blank">
+      <p>{{ t(settings.connections.length ? 'aiSetup.needModel' : 'aiSetup.needConnection') }}</p>
+      <button type="button" class="ai-btn-primary" data-testid="ai-bindings-models" @click="emit('model')">{{ t(settings.connections.length ? 'aiSettings.newModel' : 'aiSettings.newConnection') }}</button>
     </div>
     <template v-else>
-      <p v-if="modelOrigin" class="ai-note is-info">{{ t('aiLibrary.assign') }} · {{ modelLabelFor(modelOrigin) }}</p>
-      <p v-if="projectSource?.kind === 'online'" class="ai-note">{{ t('aiLibrary.policy') }}</p>
+      <div class="ai-route-default">
+        <AppstoreOutlined class="ai-route-mark" />
+        <div class="ai-route-scope">
+          <strong>{{ project ? tr("项目默认模型","Project default") : tr("应用默认模型","App default") }}<span v-if="project" class="ai-scope-personal"> · {{ tr("仅我使用","Personal") }}</span></strong>
+          <small v-if="project" class="ai-scope-identity" :title="[projectName,projectContext].filter(Boolean).join(' · ')">
+            <span>{{ scopeLabel }}</span>
+            <span>{{ projectName }}</span>
+          </small>
+          <small v-else>{{ tr('个人设置 · 所有项目','Personal · All projects') }}</small>
+        </div>
+        <select data-testid="ai-scope-default" :aria-label="tr('默认模型','Default model')" :value="current?.defaultModelProfileId ?? ''" @change="chooseDefault(($event.target as HTMLSelectElement).value)">
+          <option value="">{{ project ? tr('继承应用设置','Use app settings') : tr('不设默认模型','No default') }}</option>
+          <option v-for="item in settings.models" :key="item.id" :value="item.id">{{ name(item.id) }}</option>
+        </select>
+      </div>
+      <p v-if="modelOrigin" class="ai-note is-info">{{ t('aiLibrary.assign') }} · {{ name(modelOrigin) }}</p>
+      <p v-if="project && projectSource?.kind === 'online'" class="ai-note">{{ t('aiLibrary.policy') }}</p>
       <p v-if="projectSource && !projectKey" class="ai-note is-warn">{{ t('aiLibrary.projectUnavailable') }}</p>
-      <div v-for="purpose in purposes" :key="purpose" class="ai-card ai-binding" :class="{ 'is-target': purpose === suggestedPurpose }">
-        <div class="ai-card-head">
-          <h4>{{ t('aiSettings.purposes.' + purpose) }}</h4>
-          <span v-if="changed.has(purpose)" class="ai-capsule is-warn">{{ t('ai.unsavedDraft') }}</span>
-          <span v-else-if="!bound(purpose)" class="ai-capsule is-muted">{{ t('aiReview.unbound') }}</span>
-          <span v-else-if="!missingKey(purpose)" class="ai-capsule is-pass">{{ t('aiReview.bound') }}</span>
-          <span v-if="missingKey(purpose)" class="ai-capsule is-warn">{{ t('aiSettings.credential.' + connection(purpose)?.credentialState) }}</span>
-          <small v-else-if="connection(purpose)?.auth.kind !== 'none' && connection(purpose)" class="ai-muted">{{ t('aiSettings.credential.' + connection(purpose)?.credentialState) }}</small>
-          <span class="ai-head-spacer"></span>
-          <button v-if="missingKey(purpose)" type="button" class="ai-btn-ghost" :data-testid="'ai-key-' + purpose" @click="emit('connection', connection(purpose)!.id)">{{ t('aiSetup.editConnection') }}</button>
-          <button v-if="selected[purpose]" type="button" class="ai-btn-ghost" :data-testid="'ai-go-model-' + purpose" @click="emit('model', selected[purpose])">{{ t('aiSetup.viewModel') }}</button>
-          <button v-if="bound(purpose) && !changed.has(purpose)" type="button" class="ai-btn-ghost" :data-testid="'ai-budget-' + purpose" @click="emit('budget', bound(purpose)!.modelProfileId, purpose)">{{ t('aiSetup.nav.budgets') }}</button>
+      <p v-if="stale" class="ai-note is-warn">{{ t("aiLibrary.changed") }}</p>
+      <div class="ai-card-head">
+        <strong>{{ tr('按用途指定','By feature') }}</strong><span class="ai-head-spacer"></span>
+        <button type="button" data-testid="ai-reset-assignments" class="ai-btn-ghost" @click="resetGroup"><ReloadOutlined />{{ project ? tr('全部继承','Reset all') : tr('全部跟随默认','Use default for all') }}</button>
+      </div>
+      <div class="ai-route-table">
+        <div class="ai-route-row ai-route-labels">
+          <span>{{ t('aiSettings.purpose') }}</span><span>{{ project ? tr('项目设置','Project assignment') : tr('模型选择','Model selection') }}</span>
+          <span>{{ tr('生效模型','Effective model') }}</span>
         </div>
-        <div class="ai-inline">
-          <select :aria-label="t('aiSettings.purposes.' + purpose)" :value="selected[purpose]" :data-testid="'ai-binding-' + purpose" :disabled="ai.savingConfig" @change="choose(purpose, ($event.target as HTMLSelectElement).value)">
-            <option disabled value="">{{ t('aiReview.selectModel') }}</option>
-            <option v-for="model in ai.settings.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings, model) }}</option>
-          </select>
-          <button v-if="modelOrigin && selected[purpose] !== modelOrigin" type="button" :data-testid="'ai-assign-' + purpose" @click="choose(purpose, modelOrigin)">{{ t('aiLibrary.assign') }}</button>
-          <button v-if="bound(purpose) && !changed.has(purpose)" type="button" class="ai-btn-ghost" :data-testid="'ai-unbind-' + purpose" @click="emit('unbind', purpose)">{{ t("aiMaintenance.unbound") }}</button>
-          <button v-if="changed.has(purpose)" type="button" @click="reset(purpose); if (modelOrigin) emit('back')">{{ t("common.cancel") }}</button>
-          <button type="button" :aria-label="t('aiReview.savePurpose', { purpose: t('aiSettings.purposes.' + purpose) })"
-            :class="{ 'ai-btn-primary': changed.has(purpose) || !bound(purpose) && selected[purpose] }"
-            :data-testid="'ai-bind-' + purpose" :disabled="ai.savingConfig || !selected[purpose] || selected[purpose] === bound(purpose)?.modelProfileId"
-            @click="save(purpose)">{{ t("aiSettings.saveModel") }}</button>
-        </div>
-        <div v-if="projectKey" class="ai-project-binding">
-          <label>{{ t("aiLibrary.project") }} · {{ t("aiLibrary.projectScope", { name: projectName }) }}
-            <select :value="projectValue(purpose)" :data-testid="'ai-project-' + purpose" @change="projectDraft[purpose] = ($event.target as HTMLSelectElement).value">
-              <option value="">{{ t("aiLibrary.inheritProject") }}</option>
-              <option v-for="model in ai.settings.models" :key="model.id" :value="model.id">{{ modelLabel(ai.settings, model) }}</option>
+        <div v-for="row in active" :key="row.use" class="ai-route-row ai-binding" :class="{ 'is-target': row.use === suggestedPurpose }">
+          <label :for="'use-' + row.use" class="ai-route-label"><component :is="icons[row.use]" />{{ usageLabel(row.use,en) }}</label>
+          <div class="ai-route-choice">
+            <select :id="'use-' + row.use" :value="selected(row.use) ?? ''" :data-testid="(project ? 'ai-project-' : 'ai-binding-') + row.use"
+              :disabled="project && draft.device.assignments[row.use] === null"
+              @change="choose(row.use, ($event.target as HTMLSelectElement).value)">
+              <option value="">{{ selected(row.use) === null ? tr('已停用','Disabled') : inherited }}</option>
+              <option v-for="item in settings.models" :key="item.id" :value="item.id">{{ name(item.id) }}</option>
             </select>
-          </label>
-          <span v-if="projectDirty(purpose)" class="ai-btn-row">
-            <button type="button" @click="delete projectDraft[purpose]">{{ t("common.cancel") }}</button>
-            <button type="button" class="ai-btn-primary" :aria-label="t('aiLibrary.project') + ' · ' + t('aiSettings.purposes.' + purpose)" :data-testid="'ai-project-save-' + purpose" @click="saveProject(purpose)">{{ t("aiSettings.saveModel") }}</button>
-          </span>
-          <small>{{ t('aiLibrary.projectSource') }} · {{ t(projectRow(purpose)?.modelProfileId ? 'aiLibrary.project' : 'aiLibrary.device') }} · {{ modelLabelFor(projectRow(purpose)?.modelProfileId ?? bound(purpose)?.modelProfileId) }}</small>
+            <button v-if="modelOrigin && selected(row.use)!==modelOrigin" type="button" :data-testid="'ai-assign-'+row.use" @click="choose(row.use,modelOrigin)">{{ t('aiLibrary.assign') }}</button>
+          </div>
+          <div class="ai-route-actual">
+            <div class="ai-route-model" :title="name(row.modelProfileId) + ' · ' + row.sourceName">
+              <CheckCircleOutlined v-if="selected(row.use) && !row.disabled" />
+              <PartitionOutlined v-else-if="row.modelProfileId" />
+              <span>{{ row.disabled ? tr('已停用','Disabled') : short(row.modelProfileId) }}</span>
+              <small v-if="row.modelProfileId">{{ row.sourceName }}</small>
+            </div>
+            <button v-if="row.missing" type="button" class="ai-btn-ghost" :data-testid="'ai-key-'+row.use" @click="emit('connection',row.missing.id)">{{ t('aiSettings.credential.'+row.missing.credentialState) }}</button>
+            <details class="ai-route-menu">
+              <summary :aria-label="usageLabel(row.use,en)+' · '+t('aiLibrary.more')">•••</summary>
+              <div>
+                <button v-if="row.modelProfileId" type="button" :data-testid="'ai-go-model-'+row.use" @click="emit('model',row.modelProfileId)">{{ t('aiSetup.viewModel') }}</button>
+                <button v-if="row.modelProfileId" type="button" :data-testid="'ai-budget-'+row.use" :disabled="dirty" @click="emit('budget',row.modelProfileId,wirePurpose(row.use),row.use,project)">{{ t('aiSetup.nav.budgets') }}</button>
+                <button v-if="selected(row.use)===null" type="button" @click="choose(row.use)">{{ inherited }}</button>
+                <button v-else-if="!project && !dirty && row.modelProfileId && wirePurpose(row.use)===row.use" type="button" :data-testid="'ai-unbind-'+row.use" @click="emit('unbind',wirePurpose(row.use))">{{ t("aiMaintenance.unbound") }}</button>
+                <button v-else-if="!project && row.modelProfileId" type="button" @click="scope().assignments[row.use]=null">{{ tr('停用','Disable') }}</button>
+              </div>
+            </details>
+          </div>
+          <div v-if="row.use==='assertion-suggestion' && current?.extraction" class="ai-route-split">
+            {{ tr('响应提取保留旧配置','Previous extraction setting') }} · {{ name(applied('extract').modelProfileId) }}
+            <button type="button" class="ai-btn-ghost" data-testid="ai-merge-extraction" @click="delete scope().extraction">{{ tr('改用断言模型','Use assertion model') }}</button>
+          </div>
         </div>
+      </div>
+      <div class="ai-route-footer">
+        <span v-if="dirty" class="ai-capsule is-warn">{{ t("ai.unsavedDraft") }}</span>
+        <span class="ai-head-spacer"></span>
+        <button type="button" class="ai-btn-ghost" data-testid="ai-bindings-models" @click="emit('model')">{{ tr('管理模型','Manage models') }}</button>
+        <button v-if="dirty" type="button" data-testid="ai-bindings-cancel" @click="discard">{{ t('common.cancel') }}</button>
+        <button v-if="dirty" type="button" class="ai-btn-primary" :data-testid="saveSelector" :disabled="stale" @click="saveDrafts">{{ t('aiSettings.saveModel') }}</button>
       </div>
     </template>
   </section>

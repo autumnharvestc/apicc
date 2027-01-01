@@ -6,10 +6,22 @@ export interface AiFactRow { label: string; value: string }
 export const aiSafeFact = (fact: AiEvidence) => !['body', 'body-text'].includes(fact.kind) && !/\.body(?:$|\.)/.test(fact.location);
 /** Program truth is independent of which evidence the model happened to cite. */
 export function aiProgramFacts(evidence: readonly AiEvidence[], cited: readonly AiEvidence[]): AiEvidence[] {
-  return [...new Map([...evidence, ...cited].filter(aiSafeFact).map(item => [item.id, item])).values()];
+  const facts=new Map(evidence.filter(aiSafeFact).map(item=>[item.id,item]));
+  const known=new Set(evidence.map(item=>item.id));
+  for(const item of cited)if(!known.has(item.id) && aiSafeFact(item))facts.set(item.id,item);
+  return [...facts.values()];
 }
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+/** The root invocation is already named in the report header. Keep the
+ * nested control path readable without exposing internal branch IDs. */
+export function reportControlPath(value: unknown, t: Translate): string[] {
+  return list(value).slice(1).map(item => {
+    const step = record(item);
+    return typeof step.iteration === 'number' ? t('wf.control.kinds.loop') + ' ' + (step.iteration + 1)
+      : step.branchId !== undefined ? t('wf.control.kinds.parallel') : t('wf.control.kinds.subflow');
+  });
+}
 const codeLabel = (value: string, t: Translate) => {
   if (value === 'environment-definition-not-compared') return t('stressPresentation.environmentNotice');
   if (Object.hasOwn(metricUnavailableCodes, value)) return t(`stressFinal.codes.${metricUnavailableCodes[value as keyof typeof metricUnavailableCodes]}`);
@@ -59,13 +71,21 @@ const titles: Record<string, string> = {
   'evidence-state': 'evidence', 'execution-identity': 'identity', request: 'request', 'response-status': 'response', 'response-headers': 'response',
   timings: 'timings', suite: 'suite', workflow: 'workflow', 'workflow-units': 'workflow', comparison: 'comparison', 'body-text': 'bodyOmitted',
 };
-export function aiFactTitle(evidence: AiEvidence, t: Translate): string { return titles[evidence.kind] ? t(`ai.factKinds.${titles[evidence.kind]}`) : evidence.kind; }
+export function aiFactTitle(evidence: AiEvidence, t: Translate): string {
+  const group = /^stress-(scenario|endpoint|distribution|thresholds)$/.exec(evidence.kind);
+  if (group) {
+    const index = /^(?:scenarios|endpoints)\[(\d+)\]$/.exec(evidence.location)?.[1];
+    return t('ai.reportMetrics.'+group[1]) + (index === undefined ? '' : ' #' + (Number(index)+1));
+  }
+  return titles[evidence.kind] ? t('ai.factKinds.'+titles[evidence.kind]) : evidence.kind;
+}
 const identityLabels: Record<string, string> = {
   projectId: 'ai.identityFields.projectId', definitionRevision: 'ai.identityFields.definitionRevision', suiteRunId: 'ai.identityFields.suiteRunId',
   entryId: 'ai.identityFields.entryId', suiteRow: 'ai.identityFields.suiteRow', rowIndex: 'ai.identityFields.rowIndex', dataDigest: 'ai.identityFields.dataDigest', locator: 'ai.identityFields.locator',
   collectionId: 'ai.sourceFields.collectionId', folderIds: 'ai.sourceFields.folderIds', apiId: 'ai.sourceFields.apiId', caseId: 'ai.sourceFields.caseId', scope: 'ai.sourceFields.scope',
 };
 const labels: Record<string, string> = {
+  statusAssertion: 'status', actual:'actual', expected:'expected',
   entryDiagnostics: 'entryDiagnostics', visitRecovered: 'visitRecovered', failedExtraction: 'failedExtraction', index: 'index', code: 'code',
   total: 'total', passed: 'passed', failed: 'failed', skipped: 'skipped', requestStarted: 'requestStarted', requestCompleted: 'requestCompleted', httpExchanges: 'httpExchanges',
   failureKind: 'failureKind', errorName: 'errorName', error: 'error', warning: 'warning', execution: 'execution', metrics: 'metrics', load: 'load',
@@ -113,6 +133,71 @@ function stressFactRows(evidence: AiEvidence, t: Translate): AiFactRow[] {
     if ('rps' in data) metric(data.rps, `${path} · ${label('rps')}`, t('stressPresentation.rpsUnit'));
   };
   switch (evidence.kind) {
+    case 'stress-scenario':
+    case 'stress-endpoint': {
+      const scenario=evidence.kind==='stress-scenario';
+      const metricName=(key:string)=>t('ai.reportMetrics.'+key);
+      const observation=record(value.observation);
+      const measured=record(scenario ? observation.requests : value.requests);
+      if(scenario) {
+        fields(value,'',['name']);
+        fields(value,t('ai.factKinds.iterations'),['started','passed','failed','aborted']);
+        metric(value.iterationLatency,label('iterationLatency'),'ms');
+        fields(observation,'',['startOffsetMs','endOffsetMs','dropped']);
+        if('peakActiveVus' in observation)rows.push({label:metricName('peakActiveVus'),value:String(observation.peakActiveVus)});
+        if('actualStartRate' in observation)metric(observation.actualStartRate,'actualStartRate',t('stressPresentation.iterationUnit'));
+        if('stopReason' in observation){
+          const key=String(observation.stopReason).replace(/-([a-z])/g,(_,ch:string)=>ch.toUpperCase());
+          const known=['iterationBudget','dataExhausted','autoStop','duration','user','rootAbort'].includes(key);
+          rows.push({label:metricName('stopReason'),value:known?metricName(key):codeLabel(String(observation.stopReason),t)});
+        }
+        list(observation.trend).forEach((point,i)=>{
+          const window=record(point), path=metricName('trend')+' #'+(i+1);
+          fields(window,path,['startOffsetMs','endOffsetMs','started']);
+          rows.push({label:path+' · '+metricName('peakActiveVus'),value:String(window.peakActiveVus)});
+        });
+      } else {
+        const contract=record(value.contract);
+        rows.push({label:metricName('endpoint'),value:value.endpoint===null ? metricName('other') :
+          ['#'+value.endpoint,value.label].filter(Boolean).join(' · ')});
+        if(contract.method && contract.path)rows.push({label:metricName('contract'),value:contract.method+' '+String(contract.path)});
+        metric(value.latency,label('latency'),'ms');
+        for(const key of ['caseFailures','ungroupedFailures'])if(key in value)rows.push({label:metricName(key),value:String(value[key])});
+        for (const raw of list(value.errors)){
+          const error=record(raw), name=[codeLabel(String(error.kind),t),error.status===null?metricName('error'):'HTTP '+error.status].join(' · ');
+          rows.push({label:name+' · '+metricName('caseFailures'),value:String(error.count)},
+            {label:name+' · '+metricName('requestFailures'),value:String(error.requestFailures)});
+        }
+      }
+      counts(measured,t('ai.requestFacts'),'requests');
+      const n=measured.eligibleCompleted;
+      rows.push({label:metricName('errorRate'),value:
+        typeof n!=='number'?t('ai.notCollected'):n>0 && typeof measured.failed==='number'?
+          (100*measured.failed/n).toFixed(2)+'%':t('ai.notComputable')});
+      const compared=record(record(value.comparison).metrics);
+      for(const key of ['p95Ms','iterationP95Ms','errorRate','requestFailures','failedIterations'])if(key in compared) {
+        const change=record(compared[key]), title=['requestFailures','failedIterations'].includes(key)?metricName(key):t('stressPresentation.metrics.'+key);
+        for(const field of ['base','candidate','absolute','relative']){
+          const val=change[field];
+          if(key==='errorRate' && field==='absolute' && typeof val==='number') {
+            rows.push({label:title+' · '+label(field),value:(val*100).toFixed(2)+' '+metricName('deltaPoints')});
+          } else add(title,field,val,field==='relative'||key==='errorRate'?'%':key.endsWith('Ms')?'ms':'');
+        }
+      }
+      break;
+    }
+    case 'stress-distribution':
+      fields(value,'',['eligibleCompleted']);
+      for(const key of ['statusDist','errorKinds','eligibleFailureCounts'])for(const [kind,n] of Object.entries(record(value[key]))){
+        rows.push({label:t('ai.reportMetrics.'+key)+' · '+codeLabel(kind,t),value:String(n)});
+      }
+      break;
+    case 'stress-thresholds':
+      for(const [key,val] of Object.entries(record(value.thresholds))) if(typeof val==='number'){
+        const unit=key.endsWith('Rate')?'%':key.endsWith('Ms')?' ms':' '+t('stressPresentation.rpsUnit');
+        rows.push({label:t('ai.reportMetrics.'+key),value:String(Number((unit==='%'?val*100:val).toFixed(4)))+unit});
+      }
+      break;
     case 'stress-iterations': counts(value, '', 'iterations'); metric(value.latency, label('iterationLatency'), 'ms'); metric(value.startDelay, label('startDelay'), 'ms'); break;
     case 'stress-requests': counts(value, '', 'requests'); break;
     case 'stress-http-exchanges': counts(value, '', 'exchanges'); break;
@@ -167,7 +252,11 @@ function stressFactRows(evidence: AiEvidence, t: Translate): AiFactRow[] {
       fields(value, '', ['directlyComparable']); for (const key of ['mismatches', 'notices']) for (const item of list(value[key])) add('', 'reason', item);
       for (const key of ['rps', 'p95Ms', 'errorRate', 'iterationsCompleted', 'iterationP95Ms', 'dropped']) {
         const data = record(record(value.metrics)[key]), path = t(`stressPresentation.metrics.${key}`);
-        for (const field of ['base', 'candidate', 'absolute', 'relative']) add(path, field, data[field], field === 'relative' || key === 'errorRate' ? '%' : key.endsWith('Ms') ? 'ms' : key === 'rps' ? t('stressPresentation.rpsUnit') : '');
+        for (const field of ['base', 'candidate', 'absolute', 'relative']) {
+          if (key==='errorRate' && field==='absolute' && typeof data[field]==='number') {
+            rows.push({label:path+' · '+label(field),value:(data[field]*100).toFixed(2)+' '+t('ai.reportMetrics.deltaPoints')});
+          } else add(path, field, data[field], field === 'relative' || key === 'errorRate' ? '%' : key.endsWith('Ms') ? 'ms' : key === 'rps' ? t('stressPresentation.rpsUnit') : '');
+        }
       } break;
   }
   return rows.length ? rows : [{ label: t('ai.availability'), value: t('ai.none') }];
@@ -178,6 +267,11 @@ export function aiFactRows(evidence: AiEvidence, t: Translate): AiFactRow[] {
   if (evidence.kind.startsWith('stress-') || evidence.kind === 'comparison') return stressFactRows(evidence, t);
   const rows: AiFactRow[] = [];
   const walk = (value: unknown, path: string[], key: string) => {
+    if (key === 'invocationPath' && (evidence.kind === 'case-outcome' || evidence.kind === 'debug-outcome')) {
+      const steps = reportControlPath(value, t);
+      if (steps.length) rows.push({ label: t('wf.control.trace'), value: steps.join(' / ') });
+      return;
+    }
     const identityLabel = evidence.kind === 'execution-identity' ? identityLabels[key] : undefined;
     const label = identityLabel ? t(identityLabel) : labels[key] ? t(`ai.factFields.${labels[key]}`) : key;
     const next = label ? [...path, label] : path;
@@ -189,7 +283,7 @@ export function aiFactRows(evidence: AiEvidence, t: Translate): AiFactRow[] {
     } else {
       let text = value === null || value === undefined ? t('ai.notComputable') : typeof value === 'boolean' ? t(value ? 'ai.yes' : 'ai.no') : String(value);
       if (typeof value === 'string' && ['state', 'status', 'reason', 'reasons', 'phase', 'role', 'failureKind'].includes(key)) text = codeLabel(value, t);
-      if (typeof value === 'number' && (key.endsWith('Ms') || ['min', 'max', 'mean', 'p50', 'p90', 'p95', 'p99'].includes(key))) text += ' ms';
+      if (typeof value === 'number' && (key.endsWith('Ms') || ['min', 'max', 'mean', 'p50', 'p90', 'p95', 'p99'].includes(key))) text = Number(value.toFixed(3))+' ms';
       if ((key === 'startedAt' || key === 'finishedAt') && Number.isFinite(new Date(value as string | number).getTime())) text = `${new Date(value as string | number).toISOString()} (UTC)`;
       rows.push({ label: next.join(' · '), value: text });
     }

@@ -2,6 +2,7 @@
 import { debugVerdict } from "../execution/debugVerdict.js";
 import { recordTime, useRecordMessages } from "../execution/recordMessages.js";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { focusReportTarget } from "../ai/evidenceNavigation.js";
 import { useI18n } from "vue-i18n";
 import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect, TabPane as ATabPane, Tabs as ATabs, Table as ATable, Tag as ATag } from "ant-design-vue";
 import { recordedAssertions, debugFailureText, debugHeaderFailure } from "../contractAssertionText.js";
@@ -153,8 +154,8 @@ const projectedBodyText = computed(() => projectionNotes.value.length
 const outcomes = computed(() => debugResult.value?.outcomes ?? (legacyResult.value ? [legacyResult.value.outcome] : []));
 const syntheticName = computed(() => debugResult.value?.mode === "free" ? t("debugLoop.freeSource")
   : debugResult.value?.mode === "request" ? (zh.value ? "调试请求" : "Debug request") : "");
-const assertionRows = computed(() => outcomes.value.flatMap((outcome) => recordedAssertions(outcome, locale.value).map((assertion) => ({
-  ...assertion, caseName: syntheticName.value || outcome.caseName,
+const assertionRows = computed(() => outcomes.value.flatMap((outcome, outcomeIndex) => recordedAssertions(outcome, locale.value).map((assertion) => ({
+  ...assertion, outcomeIndex, caseName: syntheticName.value || outcome.caseName,
 }))));
 const failedIndex = computed(() => outcomes.value.findIndex(row => !row.skipped && !row.passed));
 const failedOutcome = computed(() => outcomes.value[failedIndex.value]);
@@ -362,7 +363,10 @@ function captureResponseScroll(event: Event) {
 
 function headerRowKey(_record: unknown, index?: number): number { return index ?? 0; }
 function assertionRowKey(_record: unknown, index?: number): number { return index ?? 0; }
-function assertionRowProps(): Record<string, string> { return { "data-testid": "assertion-row" }; }
+function assertionRowProps(row: Record<string, unknown>): Record<string, string> {
+  return { "data-testid": "assertion-row", "data-outcome": String(row.outcomeIndex),
+    "data-failed": String(row.pass === false && !row.unknown) };
+}
 
 function exchangeLabel(exchange: NonNullable<typeof selectedExchange.value>): string {
   const cause = [exchange.failureStage ? labelCode("stage", exchange.failureStage) : "", exchange.failureCode].filter(Boolean).join(" / ");
@@ -466,16 +470,31 @@ function prettyXml(source: string): string | null {
 const actualResponse = computed(() => props.exampleTarget && debugResult.value && selectedExchange.value
   && !props.error && !busyLabel.value && !props.cancelled
   ? { target:props.exampleTarget, result:debugResult.value, exchange:selectedExchange.value, stale:props.stale } : undefined);
-function revealEvidence(target: { panel: "exchanges"; order: number } | { panel: "assertions"; index: number }) {
+function revealEvidence(target: { panel: "exchanges"; order: number } | { panel: "assertions"; index: number }): boolean {
+  const displayed = props.result;
+  let selector: string;
   if (target.panel === "exchanges") {
     if (!exchanges.value.some(item => item.order === target.order)) return false;
     selectExchange(target.order);
+    selector = `[data-testid="response-exchange-${target.order}"]`;
   } else {
     if (!outcomes.value[target.index]) return false;
+    if (!assertionRows.value.some(row => row.outcomeIndex === target.index)) {
+      // A debug request may have no assertions. Prefer its recorded exchange
+      // over an empty assertion table, never an exchange from a different row.
+      const exchange = exchanges.value.find(item => item.rowIndex === target.index);
+      if (exchange) return revealEvidence({panel: "exchanges", order: exchange.order});
+    }
     evidenceIndex.value = target.index;
+    selector = `[data-testid="assertion-row"][data-outcome="${target.index}"]`;
   }
   tab.value = target.panel;
-  viewerRoot.value?.scrollIntoView?.({ block: "center" });
+  void nextTick(() => {
+    const root = viewerRoot.value;
+    if (!root?.isConnected || displayed !== props.result || tab.value !== target.panel) return;
+    const exact = root.querySelector<HTMLElement>(selector+'[data-failed="true"]') ?? root.querySelector<HTMLElement>(selector);
+    if (exact) focusReportTarget(exact);
+  });
   return true;
 }
 defineExpose({actualResponse, revealEvidence});

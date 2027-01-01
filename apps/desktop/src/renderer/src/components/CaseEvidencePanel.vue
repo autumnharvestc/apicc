@@ -5,7 +5,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { DebugResult, EvidenceIdentity, SafeExecutionEvidence } from "@apitern/core";
 import type { EvidenceTarget } from "../../../shared/testing.js";
-import { addressPreview, evidenceMilliseconds, headerPreview, selectorPreview } from "./evidencePresentation.js";
+import { addressPreview, evidenceMilliseconds, extractionPreview, headerPreview, selectorPreview } from "./evidencePresentation.js";
 
 const props = defineProps<{
   evidence?: SafeExecutionEvidence;
@@ -25,6 +25,9 @@ const { t, te, locale } = useI18n();
 function label(code: string, group = 'executionLabels') { const key = `${group}.${code}`; return te(key) ? t(key) : code; }
 function selector(text: string) { return selectorPreview(text, label, t("caseEvidence.unavailable")); }
 const zh = computed(() => locale.value.startsWith("zh"));
+const extractions = computed(() => props.evidence?.extractions?.map(row => ({
+  ...row, summary: extractionPreview(row.code, row.message, zh.value),
+})));
 const requestOnly = computed(() => props.mode === "request" || props.mode === "free");
 const identity = computed(() => props.evidence?.identity);
 const apiLabel = computed(() => props.apiName || identity.value?.locator?.apiId);
@@ -162,13 +165,20 @@ const rawJson = computed(() => JSON.stringify(props.evidence ?? null, null, 2));
 
       <section v-if="evidence.extractions?.length" class="timeline-item">
         <h4 class="block-title">{{ t('caseEvidence.extraction') }}</h4>
-        <article v-for="(extraction,index) in evidence.extractions" :key="index" class="proof-card" data-testid="extraction-evidence">
+        <article v-for="(extraction,index) in extractions" :key="index" class="proof-card" data-testid="extraction-evidence">
           <header>
             <strong>{{ extraction.name.text }}</strong>
             <span class="verdict" :class="extraction.status === 'failed' ? 'is-fail' : 'is-idle'">{{ workflowRow && te("wf.report."+extraction.status) ? t("wf.report."+extraction.status) : label(extraction.status) }}</span>
             <span class="verdict is-idle">{{ t(extraction.published ? 'caseEvidence.published' : 'caseEvidence.unpublished') }}</span>
           </header>
-          <p v-if="!workflowRow || extraction.status==='failed'" class="business-text">{{ extraction.message.text }}</p>
+          <template v-if="!workflowRow || extraction.status==='failed'">
+            <p class="business-text">{{ extraction.summary ?? extraction.message.text }}</p>
+            <details v-if="extraction.summary && extraction.message.text" class="raw-data">
+              <summary>{{ zh ? '原始诊断' : 'Original diagnostic' }}</summary>
+              <span v-if="workflowRow" class="mono">{{ extraction.code.text }}</span>
+              <p class="business-text">{{ extraction.message.text }}</p>
+            </details>
+          </template>
           <dl class="proof-fields">
             <div><dt>{{ t('caseEvidence.selector') }}</dt><dd>{{ selector(extraction.selector.text) }}</dd></div>
             <div v-if="!workflowRow"><dt>{{ t('reportPresentation.diagnosticCode') }}</dt><dd>{{ extraction.code.text }}</dd></div>

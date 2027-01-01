@@ -430,6 +430,26 @@ describe("RunView", () => {
     expect(JSON.parse(writeText.mock.calls.at(-1)![0]!)).toEqual(panel.props("evidence"));
     panel.unmount();
   });
+  it("归档成功仍能按需分析刚执行的模块，保留任务记录入口", async () => {
+    const ai = { prepareReportAnalysis: vi.fn(), suggestLoading: false };
+    const { wrapper, run, collectionNode } = await mountRunView({ai});
+    await chooseModule(wrapper, collectionNode.id);
+    await flushPromises();
+    await wrapper.get('[data-testid="run-btn"]').trigger("click");
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(true));
+    const result = wrapper.get("details.run-result");
+    expect(wrapper.find('[data-testid="run-table"]').exists()).toBe(false);
+    (result.element as HTMLDetailsElement).open = true;
+    await result.trigger("toggle");
+    await wrapper.get('[data-testid="ai-analyze-report"]').trigger("click");
+    expect(ai.prepareReportAnalysis).toHaveBeenCalledTimes(1);
+    expect(ai.prepareReportAnalysis.mock.calls[0]![0].displayed).toBe(run.result);
+    expect(wrapper.find('[data-testid="launch-open-record"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="current-open-archive"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".record-detail .record-heading h2").text()).toContain(run.result!.collectionName);
+    wrapper.unmount();
+  });
   it("未选模块时禁用，执行后在任务记录打开本次用例和汇总", async () => {
     const { wrapper, run, collectionNode } = await mountRunView();
     const runBtn = wrapper.find('[data-testid="run-btn"]');

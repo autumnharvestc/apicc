@@ -4,7 +4,7 @@ import OnlineTestingDraftNotice from "./OnlineTestingDraftNotice.vue";
 import { useReportGuard } from "../ai/reportGuard.js";
 import { EllipsisOutlined, FileOutlined, LoadingOutlined, PlusOutlined, PlayCircleOutlined } from "@ant-design/icons-vue";
 import ActionMenu from "./ActionMenu.vue";
-import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { selectEffectiveCases } from "@apitern/core/domain/execution-selection";
 import type { SuiteEntry } from "@apitern/core";
@@ -20,7 +20,7 @@ import { LocalWorkspaceError } from "../../../shared/workspace-refresh.js";
 import CaseEvidencePanel from "./CaseEvidencePanel.vue";
 import type { EvidenceIdentity } from "@apitern/core";
 import { reportEntryEvidence } from "@apitern/core/report/units";
-import { caseEvidenceIdentity } from '../ai/evidenceNavigation.js';
+import { focusReportTarget, reportCaseIndex } from '../ai/evidenceNavigation.js';
 import type { LocalRunRecordTarget } from "../execution/localLaunch.js";
 import { launchError, useLaunchMessages } from "../execution/launchMessages.js";
 function runOverrides() {
@@ -299,15 +299,23 @@ function entryEvidence(entry: ResultEntry): import("@apitern/core").SafeExecutio
   return reportEntryEvidence(props.testing.result!.result, entry);
 }
 const guardReport = useReportGuard([() => props.testing.result, resourceKey]);
+const resultRegion=ref<HTMLElement>();
 function analyzeReport() {
   const displayed = props.testing.result, context = props.testing.view?.context, key = resourceKey.value;
   if (!displayed || !context || !props.ai) return;
   void props.ai.prepareReportAnalysis({ source: { kind: 'local', project: context.project }, displayed,
     isCurrent: guardReport(() => props.testing.result === displayed && resourceKey.value === key),
-    canLocateEvidence: (evidence, authorised) => !!caseEvidenceIdentity(evidence, authorised, displayed.result.cases),
+    canLocateEvidence: (evidence, authorised) => reportCaseIndex(evidence, authorised, displayed.result.cases)!==undefined,
     locateEvidence: (evidence, authorised) => {
-      const identity = caseEvidenceIdentity(evidence, authorised, displayed.result.cases);
-      if (identity) emit('locate-evidence', identity);
+      const index=reportCaseIndex(evidence,authorised,displayed.result.cases);
+      if(index===undefined || !props.ai)return;
+      const detail=resultRegion.value?.querySelector<HTMLDetailsElement>('[data-result-row="'+index+'"]');
+      if(!detail)return;
+      props.ai.drawerOpen=false;
+      detail.open=true;
+      void nextTick(()=>{
+        if(props.testing.result===displayed && detail.isConnected)focusReportTarget(detail.querySelector<HTMLElement>('summary')??detail);
+      });
     } });
 }
 </script>
@@ -421,7 +429,7 @@ function analyzeReport() {
         <p v-if="rerun.result">{{ t('caseEvidence.rerunCounts',{ total:rerun.result.cases.length, passed:rerun.result.passed, failed:rerun.result.failed }) }}</p>
         <p v-for="warning in rerun.result?.warnings" :key="warning">{{ warning }}</p>
       </section>
-      <div v-if="testing.result" class="asset-region result-region">
+      <div v-if="testing.result" ref="resultRegion" class="asset-region result-region">
         <div class="region-head">
           <span class="region-label">{{ t('testingUi.runResult') }}</span>
           <span class="region-count">{{ resultCount }}</span>
@@ -431,7 +439,7 @@ function analyzeReport() {
           </div>
         </div>
         <div class="result-scroll">
-        <div v-if="testing.result"><p>{{ t('run.reportingUnits', { total: testing.result.result.reportingUnits?.total ?? '—', failed: testing.result.result.reportingUnits?.failed ?? '—', diagnostics: testing.result.result.reportingUnits?.entryDiagnostics ?? '—' }) }}</p><details v-for="(row,index) in testing.result.result.cases" :key="JSON.stringify([row.locator,row.scope,row.entryId,row.suiteRow,row.row,row.nodeId,index])"><summary :title="row.entryId">{{ row.apiName }} / {{ row.caseName }} · {{ stateLabel(row.passed ? 'passed' : 'failed') }} · {{ t('run.row') }}={{ row.row === undefined ? '—' : row.row + 1 }}</summary><CaseEvidencePanel :evidence="row.evidence" :disabled="testing.running || testing.transitioning || testing.dirty" :inspect="testing.inspectEvidence" :rerun="testing.rerunEvidence" @locate="emit('locate-evidence', $event)" /></details></div>
+        <div v-if="testing.result"><p>{{ t('run.reportingUnits', { total: testing.result.result.reportingUnits?.total ?? '—', failed: testing.result.result.reportingUnits?.failed ?? '—', diagnostics: testing.result.result.reportingUnits?.entryDiagnostics ?? '—' }) }}</p><details v-for="(row,index) in testing.result.result.cases" :data-result-row="index" :key="JSON.stringify([row.locator,row.scope,row.entryId,row.suiteRow,row.row,row.nodeId,index])"><summary :title="row.entryId">{{ row.apiName }} / {{ row.caseName }} · {{ stateLabel(row.passed ? 'passed' : 'failed') }} · {{ t('run.row') }}={{ row.row === undefined ? '—' : row.row + 1 }}</summary><CaseEvidencePanel :evidence="row.evidence" :disabled="testing.running || testing.transitioning || testing.dirty" :inspect="testing.inspectEvidence" :rerun="testing.rerunEvidence" @locate="emit('locate-evidence', $event)" /></details></div>
         <div v-if="testing.result" data-testid="suite-result"><h4>{{ testing.result.result.collectionName }} · {{ stateLabel(testing.result.result.suite?.verdict) }}</h4><p>{{ t('testing.entryCounts', testing.result.result.suite ?? {}) }}</p><p>{{ t('testing.caseCounts', testing.result.result) }}</p><div class="table-scroll"><table data-testid="suite-result-table"><thead><tr><th>{{ t('caseEvidence.entry') }}</th><th>{{ t('testingUi.outerRow') }}</th><th>{{ t('testingUi.state') }}</th><th>{{ t('testingUi.reason') }}</th></tr></thead><tbody><tr v-for="(entry,index) in testing.result.result.suite?.entries" :key="index"><th :title="entry.entryId">{{ resultEntryName(entry) }}</th><td>{{ entry.suiteRow === undefined ? '—' : entry.suiteRow + 1 }}</td><td>{{ stateLabel(entry.status) }}</td><td><p v-if="entry.error" class="error">{{ entry.error }}</p><p v-if="entry.skipReason">{{ stateLabel(entry.skipReason) }}</p><span v-if="!entry.error && !entry.skipReason">—</span></td></tr></tbody></table></div><p v-for="warning in testing.result.result.warnings" :key="warning">{{ warning }}</p></div>
         <CaseEvidencePanel v-for="(attachment, i) in testing.result?.result.containerEvidence" :key="'container-' + i" :evidence="attachment" />
         <template v-for="entry in testing.result?.result.suite?.entries" :key="JSON.stringify([entry.entryId,entry.suiteRow])"><CaseEvidencePanel v-if="entry.status === 'failed' || entry.status === 'aborted'" :evidence="entryEvidence(entry)" :disabled="testing.running || testing.transitioning || testing.dirty" :inspect="testing.inspectEvidence" :rerun="testing.rerunEvidence" @locate="emit('locate-evidence', $event)" /></template>

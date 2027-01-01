@@ -1,3 +1,4 @@
+import type { AiTask } from "../ai/routing.js";
 import { createPinia, defineStore } from "pinia";
 import { resolveAiInvocation } from "@apitern/core/ai/config";
 import type { AiSuggestedCase, AiConfigDocument, AiResolvedInvocation, AiPurpose, AiEvidence } from "@apitern/core";
@@ -6,18 +7,22 @@ import type { ApiLocator } from "../../../shared/locations.js";
 import type { useEditorStore } from "./editor.js";
 import { AiSettingsWriteSchema, type AiSettingsWriteInput, type AiSettingsView, type AiCatalogDto, type AiDiscoverResultDto, type AiCatalogImportInput, type AiMigrationResultDto, type AiPrepareInput, type AiContextPreviewDto, type AiProgressDto, type AiBusinessResultDto, type AiSourceRef, type AiReportRef, type AiChoicesDto, type AiChoicesPageDto } from "../../../shared/ai/contract.js";
 import { aiReportDigest } from '../../../shared/ai/reportDigest.js';
-import { aiFactRows, aiFactTitle, aiProgramFacts, aiSourceSections } from '../ai/presentation.js';
+import { aiSourceSections } from '../ai/presentation.js';
+import { appendReportExport } from '../ai/analysisReading.js';
+import { reportPriority } from '../../../shared/ai/reportPriority.js';
 import { initI18n } from '../i18n/bridge.js';
 import { validatePreferences } from "../../../shared/ai/modelChanges.js";
 import { requestInputKey, type ApiTestCase, type ContractRow } from "@apitern/core/schema";
 import { adoptionRow, adoptionRows, onlineScriptAccess, reviewedCase, type Adoption } from "../ai/adoption.js";
 import { mergeAssertions, reviewAssertion } from "../ai/assertionReview.js";
+import { caseIssue, type CaseIssue } from "../ai/caseReview.js";
+import { caseDisplayParameters } from "../ai/caseParameters.js";
 import { withoutAuthentication } from "../ai/contractDifferences.js";
 
 type Editor = ReturnType<typeof useEditorStore>;
 type ContractReview = { savedContractRows: ContractRow[]; review?: string; labels?: string[]; validate?: () => Promise<boolean> };
 type RuleSelection = { index: number; keepAssertions: boolean; disableAuth?: boolean };
-import {applyGeneration, previousGenerationValue, materialize, type GenerationRow, type GenerationTask} from "../../../shared/ai/generation.js";
+import {applyGeneration, previousGenerationValue, materialize, type GenerationRow, type GenerationEdits, type GenerationTask} from "../../../shared/ai/generation.js";
 import type { DatasetAsset } from "@apitern/core";
 type GenerationEntry={task:GenerationTask;identity:{caseId:string;scope:string};getDataset:()=>DatasetAsset|undefined};
 export interface AiDisplayConnection { id: string; name: string; revision: number; providerId?: string; displayName?: string }
@@ -25,11 +30,11 @@ export interface AiDisplayConnection { id: string; name: string; revision: numbe
 function initialReportSelection(preview: AiContextPreviewDto): string[] | undefined {
   const max = Math.min(preview.budgets?.evidenceCount ?? 200, 200);
   if (!max || !preview.evidence || preview.evidence.length <= max) return;
-  const summary = new Set(['logical-summary', 'request-summary', 'workflow-units', 'comparison', 'stress-verdict', 'stress-completeness']);
   const priority = (item: AiContextPreviewDto['evidence'][number]) => {
-    if (item.state !== 'collected') return 6;
-    if (summary.has(item.kind)) return 0;
-    if (item.kind === 'case-outcome' && (item.value as { passed?: boolean } | null)?.passed === false) return 1;
+    const row=item.value as { passed?:boolean; visitRecovered?:boolean; skipped?:boolean; failed?:number; caseFailures?:number; observation?:{requests?:{failed?:number}} }|null;
+    const rank=reportPriority(item.kind,item.state,!!(row?.failed||row?.caseFailures||row?.observation?.requests?.failed));
+    if(rank!==undefined)return rank;
+    if (item.kind === 'case-outcome' && row?.passed === false && !row.skipped && !row.visitRecovered) return 1;
     if (['workflow', 'suite', 'stress-metrics', 'trace-summary', 'debug-failure'].includes(item.kind)) return 2;
     if (['case-outcome', 'response-status', 'debug-outcome'].includes(item.kind)) return 3;
     return item.kind === 'trace-event' ? 5 : 4;
@@ -63,6 +68,7 @@ interface SuggestionTarget {
   settingsRevision: number | null;
   source: AiSourceRef;
   sourceVersion: string | number | null;
+  apiRevision: string;
   caseIdentity?: { caseId: string; scope: string };
 }
 
@@ -101,6 +107,8 @@ export function createAiStore(deps: {
   getSource?: () => AiSourceRef | null;
   getSourceVersion?: () => string | number | null;
   canEditScripts?: () => boolean;
+  beforeReviewWrite?: (target: Pick<SuggestionTarget, "locator" | "source"> & { apiRevision?: string; datasetId?: string }) => Promise<boolean>;
+  beforeAdoptCases?: () => Promise<boolean>;
   onAdoptCases?: (item: { caseId: string; scope: string }) => void;
 }) {
   const api = deps.api;
@@ -119,19 +127,24 @@ export function createAiStore(deps: {
     }
     return draft;
   }
-  const overlap = (candidate: ApiTestCase, previous: ApiTestCase[] = []) => {
+  const caseContract = () => {
+    const owner = currentEditor();
+    const saved = owner.snapshot ? JSON.parse(owner.snapshot) as { contract?: import("@apitern/core/schema").ApiContract } : undefined;
+    return saved?.contract ?? owner.api?.contract;
+  };
+  const overlap = (candidate: ApiTestCase, previous: ApiTestCase[] = [], contract = caseContract()) => {
     const asset = currentEditor().api;
     if (!asset) return "";
     const wire = (item: ApiTestCase) => {
-      const request = item.requestOverride ?? asset.contract.request;
+      const request = item.requestOverride ?? (contract ?? asset.contract).request;
       return request.protocol === "http" ? requestInputKey(request) : JSON.stringify(request);
     };
     const inputs = (item: ApiTestCase) => JSON.stringify([wire(item), Object.entries(item.parameters).sort(([a],[b]) => a.localeCompare(b)), item.dataDriver, item.requestSettingsOverride]);
-    const behavior = (item: ApiTestCase) => JSON.stringify([item.scope, item.assertions.map(({id, ...rest}) => rest),
-      item.preOperations.map(op => op.content), item.postOperations.map(op => op.content), item.extractors ?? []]);
+    const behavior = (item: ApiTestCase) => [item.scope, item.assertions.map(({ id, match = "first", ...rest }) => ({ match, ...rest })),
+      item.preOperations.map(op => op.content), item.postOperations.map(op => op.content), item.extractors ?? []];
     const key = inputs(candidate);
     const same = [...asset.cases, ...previous].filter(c => inputs(c) === key);
-    if (same.some(c => behavior(c) === behavior(candidate))) return "duplicate";
+    if (same.some(c => samePublicValue(behavior(c), behavior(candidate)))) return "duplicate";
     if (ruleRows.some(r => requestInputKey(r.request) === wire(candidate) ||
       (r.input !== undefined && Object.hasOwn(candidate.parameters, r.field.split(".").at(-1)!)
         && candidate.parameters[r.field.split(".").at(-1)!] === String(r.input)))) return "rule";
@@ -142,6 +155,11 @@ export function createAiStore(deps: {
     readOnly: false,
   }));
   let suggestionGeneration = 0;
+  let resumeTask: (() => void) | undefined;
+  let resumeRevision: (() => void) | undefined;
+  let retainedEvidence: string[] | null = null;
+  let retainedRequest: AiPrepareInput | null = null;
+  let datasetSource: Pick<SuggestionTarget, "locator" | "source"> | null = null;
   let settingsRead: Promise<void> | null = null;
   let suggestionTarget: SuggestionTarget | null = null;
   let generationEntry:GenerationEntry|undefined;
@@ -153,8 +171,12 @@ export function createAiStore(deps: {
   let preparedInput: AiPrepareInput | null = null;
   let choiceInput: AiPrepareInput | null = null;
   let releaseBusinessProgress: (() => void) | null = null;
+  const detached = new Map<string, () => void>();
   let assistanceIsCurrent: (() => boolean) | null = null;
   let reportSourceCurrent: (() => boolean) | undefined;
+  // An implicit "all" still belongs to the exact evidence shown on entry.
+  // A fresh choice ticket cannot replace the report underneath that selection.
+  let reportSelectionProof: { current: string; baseline?: string } | undefined;
   let analysisReturn: { evidenceId: string; current: () => boolean } | undefined;
   let returnRequest = 0;
   let authorisedEvidence: readonly AiEvidence[] = [];
@@ -179,6 +201,7 @@ export function createAiStore(deps: {
       settingsRevision,
       source: JSON.parse(JSON.stringify(source)),
       sourceVersion: deps.getSourceVersion?.() ?? null,
+      apiRevision: session.sourceApiRevision,
       locator: {
         ...session.locator,
         folderIds: [...session.locator.folderIds],
@@ -196,10 +219,23 @@ export function createAiStore(deps: {
       && current.editor === target.editor
       && samePublicValue(current.source, target.source)
       && current.sourceVersion === target.sourceVersion
+      && current.apiRevision === target.apiRevision
       && sameLocator(current.locator, target.locator);
   };
   const clearSuggestions = (state: { suggestions: AiSuggestedCase[] | null; selectedIds: string[]; drawerOpen: boolean; outboundPreview: unknown; businessResult: AiBusinessResultDto | null; contentChoices: AiChoicesDto | null; reviewedScripts: string[]; includedScripts: string[]; replacements: string[]; onlineScripts: boolean; returnedEvidenceId: string }): void => {
+    resumeRevision = undefined;
+    retainedRequest = null;
+    datasetSource = null;
+    retainedEvidence = null;
+    assistanceIsCurrent = null;
+    preparedInput = null;
+    authorisedEvidence = [];
+    Object.assign(state, { instruction: "", invocationModel: undefined, taskSettings: undefined, stoppedReview: false,
+      reportReturnHost: undefined, nativeReportOwner: undefined,
+      lastPreview: null, contentEvidenceIds: null, requestedTask: undefined, businessProgress:null,
+      outboundConnection: null, fieldsDirty: false, userEdited: false });
     reportSourceCurrent = undefined;
+    reportSelectionProof = undefined;
     analysisReturn = undefined;
     state.returnedEvidenceId = "";
     state.suggestions = null;
@@ -215,6 +251,14 @@ export function createAiStore(deps: {
   return defineStore("ai", {
     state: () => ({
       returnedEvidenceId: "",
+      stoppedReview: false,
+      taskSettings: undefined as AiTask | undefined,
+      requestedTask: undefined as AiTask | undefined,
+      invocationModel: undefined as string | undefined,
+      instruction: "",
+      fieldsDirty: false,
+      userEdited: false,
+      lastPreview: null as AiContextPreviewDto | null,
       // —— 配置（对话框）——
       configDialogOpen: false,
       settings: null as AiSettingsView | null,
@@ -235,6 +279,7 @@ export function createAiStore(deps: {
       testing: false,
       activeOperationId: null as string | null,
       discovery: null as AiDiscoverResultDto | null,
+      probeEmpty: false,
       testResult: null as null | "success" | "failure",
       // —— 建议（抽屉）——
       drawerOpen: false,
@@ -246,6 +291,8 @@ export function createAiStore(deps: {
       businessOperationId: null as string | null,
       businessPurpose: 'case-suggestion' as AiPurpose,
       reportLocation: undefined as "local" | "agent" | undefined,
+      reportReturnHost: undefined as "native" | undefined,
+      nativeReportOwner: undefined as string | undefined,
       businessError: null as string | null,
       businessProgress: null as AiProgressDto | null,
       businessResult: null as AiBusinessResultDto | null,
@@ -265,6 +312,23 @@ export function createAiStore(deps: {
       error: null as string | null,
     }),
     getters: {
+      generationDataset(state) { return state.drawerOpen && state.requestedTask==="bind" ? generationEntry?.getDataset() : undefined; },
+      extractionContract(state) {
+        if (!state.drawerOpen || state.requestedTask !== "extract" || generationEntry?.task.kind !== "extract" || !assistanceIsCurrent?.()) return;
+        return choiceInput?.currentDraft?.contract ?? currentEditor().api?.contract;
+      },
+      reviewApi(state) { return state.drawerOpen && state.businessPurpose !== "report-analysis" && !datasetSource ? currentEditor().api : null; },
+      canResumeStopped(state): boolean {
+        return state.stoppedReview && !state.drawerOpen && !state.suggestLoading &&
+          !!choiceInput && !!assistanceIsCurrent?.();
+      },
+      reviewRequest(state) {
+        if (!state.drawerOpen || state.businessPurpose==="report-analysis" || datasetSource) return;
+        const owner=currentEditor(), snapshot=owner.snapshot && JSON.parse(owner.snapshot) as {contract?:{request?:import("@apitern/core").ApiRequest}};
+        return { current:choiceInput?.currentDraft?.contract.request ?? owner.api?.contract.request,
+          saved:snapshot ? snapshot.contract?.request : undefined };
+      },
+      reviewTarget(state) { return state.drawerOpen && state.businessPurpose !== "report-analysis" ? assertionTarget() : undefined; },
       adoption(state) {
         const editor = currentEditor();
         return editor.activeKey ? adoptionRows(editor, state.adoptions[editor.activeKey]) : [];
@@ -296,9 +360,35 @@ export function createAiStore(deps: {
             c.parameters[row.field.split(".").at(-1)!] === String(row.input)).map(c => c.id),
         }));
       },
+      caseEdits(state): Record<string, boolean> {
+        // The result is the original host reply. The editable rows are independent structured clones.
+        const originals = state.businessResult?.purpose === "case-suggestion" ? state.businessResult.cases : [];
+        return Object.fromEntries((state.suggestions ?? []).map(row => {
+          const original = originals.find(c => c.id === row.id);
+          return [row.id, !!state.ruleSelections[row.id] || !!original && !samePublicValue(original, row)];
+        }));
+      },
+      caseIssues(state): Record<string, CaseIssue | undefined> {
+        if (!state.suggestions) return {};
+        const contract = caseContract();
+        const scripts = this.scriptsAllowed ? state.includedScripts.filter(key => state.reviewedScripts.includes(key)) : [];
+        return Object.fromEntries(state.suggestions.map(row => {
+          const pick = state.ruleSelections[row.id];
+          const issue: CaseIssue | undefined = pick && (!ruleRows[pick.index] || ruleRows[pick.index]!.duplicate)
+            ? { kind: "override" } : !contract ? { kind: "structure" }
+              : caseIssue(mergedCase(row, pick, scripts), contract);
+          return [row.id, issue];
+        }));
+      },
       caseOverlap(state): Record<string, string> {
-        const list = (state.suggestions ?? []).map(row => mergedCase(row, state.ruleSelections[row.id], state.includedScripts));
-        return Object.fromEntries(list.map((c, index) => [c.id, overlap(c, list.slice(0,index))]));
+        if (!state.suggestions?.length) return {};
+        const contract = caseContract();
+        const scripts = this.scriptsAllowed ? state.includedScripts.filter(key => state.reviewedScripts.includes(key)) : [];
+        const list = (state.suggestions ?? []).map(row => mergedCase(row, state.ruleSelections[row.id], scripts));
+        const selected = new Set(state.selectedIds);
+        // Preserve a stable first choice for an already-selected pair; compare other rows to every active choice.
+        return Object.fromEntries(list.map((c, index) =>
+          [c.id, overlap(c, list.filter((row, i) => selected.has(row.id) && (!selected.has(c.id) || i < index)), contract)]));
       },
       canAdopt(state): boolean {
         return !getContext().readOnly
@@ -306,12 +396,62 @@ export function createAiStore(deps: {
           && currentEditor().api !== null
           && (state.suggestions !== null || state.businessResult?.purpose === 'assertion-suggestion')
           && state.selectedIds.length > 0
-          && !state.suggestions?.some(row => state.selectedIds.includes(row.id) && !row.name.trim())
+          && new Set(state.selectedIds).size === state.selectedIds.length
+          && (!state.suggestions || state.selectedIds.every(id => {
+            return state.suggestions!.filter(item => item.id === id).length === 1
+              && !this.caseIssues[id] && this.caseOverlap[id] !== "duplicate"
+              && !currentEditor().api?.cases.some(item=>item.id===id);
+          }))
+          && (state.businessResult?.purpose!=="assertion-suggestion" ||
+            state.selectedIds.every(id=>{
+              const review=this.assertionReviews[id];
+              return review && !review.duplicate && !review.blocked &&
+                (!review.conflicts.length || state.replacements.includes(id));
+            }))
           && suggestionTarget !== null && !!assistanceIsCurrent?.()
           && targetIsCurrent(suggestionTarget, state.settings?.revision ?? null);
       },
     },
     actions: {
+      openTaskSettings(task: AiTask, back: () => void) {
+        if (this.businessOperationId || this.configDialogOpen) return;
+        resumeTask = back;
+        this.taskSettings = task;
+        this.configDialogOpen = true;
+      },
+      forgetTaskSettings() { this.taskSettings = undefined; resumeTask = undefined; },
+      finishTaskSettings() {
+        const back = resumeTask;
+        this.forgetTaskSettings();
+        back?.();
+      },
+      suspendForSettings(check: () => boolean) {
+        if (this.suggestLoading || this.businessOperationId || this.businessResult || !this.drawerOpen) return;
+        const ticket = ++suggestionGeneration;
+        retainedRequest = choiceInput;
+        retainedEvidence = this.contentEvidenceIds && [...this.contentEvidenceIds];
+        this.outboundPreview = null; preparedInput = null;
+        this.openTaskSettings(this.requestedTask ?? this.businessPurpose, () => {
+          if (ticket !== suggestionGeneration) return;
+          if (!check()) { this.dismissSuggestions(); return; }
+          resumeRevision?.();
+          if (!assistanceIsCurrent?.() || !retainedRequest) {
+            clearSuggestions(this); this.drawerOpen = true; this.businessFailure(new Error("ai-source-changed")); return;
+          }
+          choiceInput = retainedRequest;
+          this.contentEvidenceIds = retainedEvidence;
+          retainedRequest = null; retainedEvidence = null;
+          this.drawerOpen = true;
+          const chosen = this.invocationModel;
+          if (chosen && !this.settings?.models.some(m => m.id === chosen)) {
+            this.contentChoices = null;
+            this.businessFailure(new Error("missing-model"));
+            return;
+          }
+          void this.refreshPreparation();
+        });
+        this.drawerOpen = false;
+      },
       planContext(project?: import("../../../shared/locations.js").ProjectLocator | null) {
         const current = deps.getSource?.();
         const context = getContext();
@@ -355,9 +495,9 @@ export function createAiStore(deps: {
         try { return (await api.aiSettingsRead(source)).projectKey; }
         catch { return undefined; }
       },
-      resolveSettings(modelProfileId: string, purpose: AiPurpose, projectKey?: string): AiResolvedInvocation {
+      resolveSettings(modelProfileId: string, purpose: AiPurpose, projectKey?: string, task?: AiTask): AiResolvedInvocation {
         if (!this.settings) throw new Error("invalid-configuration");
-        return resolveAiInvocation({ document: aiPublicDocument(this.settings), modelProfileId, purpose, projectKey });
+        return resolveAiInvocation({ document: aiPublicDocument(this.settings), modelProfileId, purpose, projectKey, task });
       },
       settingsFailure(error: unknown): void {
         const code = aiErrorCode(error);
@@ -374,6 +514,7 @@ export function createAiStore(deps: {
         if (this.businessError === "ai-configuration-changed") {
           // The host also invalidates the choices token. Keep the explanation visible.
           this.contentChoices = null; this.contentEvidenceIds = null; choiceInput = null;
+          this.requestedTask = undefined;
           this.outboundPreview = null; preparedInput = null;
         }
       },
@@ -421,30 +562,29 @@ export function createAiStore(deps: {
       },
 
 
-      /**
-       * 连接测试（任务 2 真探测）：本地护栏（未保存 baseUrl/model 不发 IPC）→
-       * ai:test-config 轻量探测——resolve → success；reject（provider 归一化错误）→
-       * failure + 可读 error。
-       */
-      async runAuxiliary(kind: "probe" | "discover", id: string): Promise<void> {
-        if (this.activeOperationId) return;
-        const operationId = crypto.randomUUID(); this.activeOperationId = operationId;
-        this.testing = true; this.testResult = null; this.discovery = null; this.error = null; this.settingsIssue = null;
+      async runAuxiliary(kind: "probe" | "discover" | "connection", id: string): Promise<void> {
+        if (this.activeOperationId || this.savingConfig || this.configLoading) return;
+        const operationId = crypto.randomUUID(), expectedRevision = this.settings?.revision;
+        this.activeOperationId = operationId;
+        this.testing = true; this.testResult = null; this.discovery = null; this.probeEmpty = false; this.error = null; this.settingsIssue = null;
+        const current = () => this.activeOperationId === operationId && this.settings?.revision === expectedRevision;
         try {
           if (kind === "probe") {
-            await api.aiConnectionTest({ operationId, modelProfileId: id });
-            if (this.activeOperationId === operationId) this.testResult = "success";
+            await api.aiConnectionTest({ operationId, modelProfileId: id, expectedRevision });
+            if (current()) this.testResult = "success";
           } else {
-            const result = await api.aiDiscover({ operationId, connectionId: id });
-            if (this.activeOperationId === operationId) this.discovery = result;
+            const result = await api.aiDiscover({ operationId, connectionId: id, expectedRevision, ...(kind === "connection" ? { probe: true as const } : {}) });
+            if (!current()) return;
+            if (kind === "discover") this.discovery = result;
+            else if (result.status !== "available") throw new Error("ai-directory-unavailable");
+            else { this.testResult = "success"; this.probeEmpty = result.reason === "empty-directory"; }
           }
-        } catch (error) { if (this.activeOperationId === operationId) { this.testResult = "failure"; this.settingsFailure(error); } }
+        } catch (error) { if (current()) { this.testResult = "failure"; this.settingsFailure(error); } }
         finally { if (this.activeOperationId === operationId) { this.activeOperationId = null; this.testing = false; } }
       },
       async testConnection(modelProfileId?: string): Promise<void> {
-        const id = modelProfileId ?? this.settings?.bindings[0]?.modelProfileId;
-        if (!id) { this.testResult = "failure"; this.settingsFailure(new Error("missing-model")); return; }
-        await this.runAuxiliary("probe", id);
+        if (!modelProfileId) { this.testResult = "failure"; this.settingsFailure(new Error("missing-model")); return; }
+        await this.runAuxiliary("probe", modelProfileId);
       },
       async cancelAuxiliary(): Promise<void> {
         const operationId = this.activeOperationId; if (!operationId) return;
@@ -466,6 +606,9 @@ export function createAiStore(deps: {
         if (caseIdentity) target.caseIdentity = { ...caseIdentity };
         if (entry) target.caseIdentity={...entry.identity};
         const { workspaceId, groupId, projectId, collectionId, folderIds, apiId } = target.locator;
+        const contractCase=caseIdentity && basis.kind==="contract" ? session.api.cases.find(row=>
+          row.id===caseIdentity.caseId && row.scope===caseIdentity.scope) : undefined;
+        const assertionContract=contractCase ? JSON.parse(session.snapshot).contract : undefined;
         const input: AiPrepareInput = {
           selection: { source: target.source, editGeneration: target.generation,
             business: caseIdentity
@@ -477,7 +620,11 @@ export function createAiStore(deps: {
           // The contract plan uses the host's saved source even when it has zero candidates.
           // Only the separate editor actions explicitly ask to overlay current edits.
           ...(plan ? {} : { currentDraft: draft ?? { sourceApiRevision: session.sourceApiRevision,
-            contract: JSON.parse(JSON.stringify(session.api.contract)), documentation: session.api.documentation } }),
+            contract: JSON.parse(JSON.stringify(contractCase?.requestOverride
+              ? {...assertionContract,request:contractCase.requestOverride} : assertionContract ?? session.api.contract)), documentation: session.api.documentation,
+            ...(contractCase ? {assertionCase: JSON.parse(JSON.stringify({id:contractCase.id, scope:contractCase.scope,
+              name:contractCase.name, parameters:contractCase.parameters, assertions:contractCase.assertions})),
+              requestCase:{caseId:contractCase.id, scope:contractCase.scope, override:!!contractCase.requestOverride}} : {}) } }),
         };
         const requestGeneration = ++suggestionGeneration;
         clearSuggestions(this);
@@ -487,6 +634,11 @@ export function createAiStore(deps: {
         this.outboundPreview = null;
         this.businessResult = null;
         this.drawerOpen = true;
+        suggestionTarget = target;
+        generationEntry = entry;
+        choiceInput = input;
+        this.requestedTask = entry?.task.kind ?? this.businessPurpose;
+        resumeRevision = () => { target.settingsRevision = this.settings?.revision ?? null; };
         const isCurrent = () => entryIsCurrent() && targetIsCurrent(target, this.settings?.revision ?? null);
         try {
           assistanceIsCurrent = isCurrent;
@@ -523,6 +675,22 @@ export function createAiStore(deps: {
         }
       },
 
+      async prepareDataset(locator: ApiLocator, source: AiSourceRef, current: () => boolean) {
+        if (this.suggestLoading || this.businessOperationId || !current() || getContext().readOnly) return;
+        suggestionGeneration++; clearSuggestions(this);
+        const {collectionId, folderIds, apiId} = locator;
+        const sourceVersion=deps.getSourceVersion?.();
+        let revision=this.settings?.revision;
+        resumeRevision=()=>{revision=this.settings?.revision;};
+        choiceInput={ selection:{source:JSON.parse(JSON.stringify(source)),editGeneration:0,
+          business:{purpose:"case-suggestion", target:{collectionId, folderIds:[...folderIds], apiId}}},
+          bodySelection:[],generation:{kind:"dataset"} };
+        assistanceIsCurrent=()=>current() && !getContext().readOnly && sourceVersion===deps.getSourceVersion?.()
+          && revision===this.settings?.revision;
+        datasetSource={locator: JSON.parse(JSON.stringify(locator)), source: JSON.parse(JSON.stringify(source))};
+        this.businessPurpose="case-suggestion"; this.requestedTask="dataset"; this.drawerOpen=true;
+        await this.refreshPreparation();
+      },
       async prepareAssertions(identity: { caseId: string; scope: string }, basis?: Extract<AiPrepareInput['selection']['business'], { purpose: 'assertion-suggestion' }>['basis']): Promise<void> {
         await this.fetchSuggestions(identity, basis);
       },
@@ -531,8 +699,9 @@ export function createAiStore(deps: {
         this.assertionObservation = selection;
       },
 
-      async prepareReportAnalysis(input: { source: AiSourceRef; displayed?: unknown; report?: AiReportRef; baseline?: AiReportRef; isCurrent?: () => boolean; locateEvidence?: typeof locateReportEvidence; canLocateEvidence?: typeof canLocateReportEvidence; evidenceSelection?: string[] }): Promise<void> {
-        const capturedRoot = getContext().root, revision = this.settings?.revision ?? null;
+      async prepareReportAnalysis(input: { source: AiSourceRef; displayed?: unknown; report?: AiReportRef; baseline?: AiReportRef; location?: "local" | "agent"; nativeReportOwner?: string; isCurrent?: () => boolean; locateEvidence?: typeof locateReportEvidence; canLocateEvidence?: typeof canLocateReportEvidence; evidenceSelection?: string[] }): Promise<void> {
+        const capturedRoot = getContext().root;
+        let revision = this.settings?.revision ?? null;
         const source: AiSourceRef = JSON.parse(JSON.stringify(input.source));
         const sourceVersion = deps.getSourceVersion?.() ?? null;
         const content = JSON.stringify(input.displayed);
@@ -545,22 +714,34 @@ export function createAiStore(deps: {
         clearSuggestions(this);
         if (!current()) { this.staleReport(); return; }
         reportSourceCurrent = sameSource;
+        if (input.nativeReportOwner) {
+          this.reportReturnHost = "native";
+          this.nativeReportOwner = input.nativeReportOwner;
+        }
+        this.requestedTask = 'report-analysis';
+        resumeRevision = () => { revision = this.settings?.revision ?? null; };
         locateReportEvidence = input.locateEvidence; canLocateReportEvidence = input.canLocateEvidence;
         this.suggestLoading = true; this.error = null; this.outboundPreview = null; this.businessResult = null; this.suggestions = null; this.selectedIds = []; this.drawerOpen = true;
         this.businessError = null; this.businessPurpose = 'report-analysis';
         try {
           const report = input.report ?? { kind: 'current' as const, expectedReportDigest: await aiReportDigest(input.displayed) };
           if (requestGeneration !== suggestionGeneration) return;
-          this.reportLocation = report.kind === "online" ? report.location.kind : "local";
+          // Online debug history can outlive its submission. Never infer the
+          // historical host from today's selection in the project footer.
+          this.reportLocation = report.kind === "online" ? report.location.kind : source.kind==="local" ? "local" : input.location;
           if (!current()) { this.staleReport(); return; }
           const prepared: AiPrepareInput = { selection: { source, editGeneration: 0,
             business: { purpose: 'report-analysis', report, ...(input.baseline ? { baseline: input.baseline } : {}) } }, bodySelection: [], ...(input.evidenceSelection ? { evidenceSelection: [...input.evidenceSelection] } : {}) };
           assistanceIsCurrent = current;
+          choiceInput = prepared;
           const { bodySelection: _body, evidenceSelection: _evidence, ...captureInput } = prepared;
           const choices = await api.aiInspectChoices({ operation: 'capture', input: captureInput });
           if (requestGeneration !== suggestionGeneration) return;
           if (!current()) { this.staleReport(); return; }
           this.contentChoices = choices; this.contentEvidenceIds = input.evidenceSelection ? [...input.evidenceSelection] : null; choiceInput = prepared;
+          if (choices.source.report) reportSelectionProof = {
+            current: choices.source.report.reportId, baseline: choices.source.comparison?.baseline.reportId,
+          };
           prepared.choicesId = choices.choicesId;
           const suggested = input.evidenceSelection === undefined ? choices.suggestedEvidenceIds : undefined;
           if (suggested && suggested.length < choices.evidence.total) this.contentEvidenceIds = prepared.evidenceSelection = [...suggested];
@@ -609,6 +790,7 @@ export function createAiStore(deps: {
         if (generation !== suggestionGeneration) return false;
         if (assistanceIsCurrent?.()) return true;
         if (this.businessPurpose === "report-analysis") this.staleReport();
+        else { clearSuggestions(this); this.drawerOpen = true; this.businessFailure(new Error("ai-source-changed")); }
         return false;
       },
       reviewFailure(error: unknown) {
@@ -660,38 +842,75 @@ export function createAiStore(deps: {
           this.contentChoices = changed; choiceInput = { ...choiceInput!, bodySelection: [...changed.bodySelection], choicesId: changed.choicesId };
         } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
       },
+      async restrictBindingColumns(columns: string[]): Promise<void> {
+        if (this.businessOperationId || this.businessResult || this.suggestLoading || !choiceInput ||
+          !columns.length || generationEntry?.task.kind !== "bind" || !assistanceIsCurrent?.()) return;
+        generationEntry.task = { ...generationEntry.task, columns: [...columns] };
+        choiceInput = { ...choiceInput, generation:generationEntry.task };
+        await this.refreshPreparation();
+      },
       async excludeFields(fields: string[]): Promise<void> {
         if (this.businessOperationId || !this.outboundPreview || !choiceInput || !this.contentChoices) return;
         choiceInput = { ...choiceInput, excludeFields: [...fields] };
         await this.repreviewContent();
       },
-      async selectInvocationModel(modelProfileId: string): Promise<void> {
-        const previous = this.contentChoices;
-        if (!previous || !choiceInput || this.businessOperationId || this.suggestLoading ||
-            !this.settings?.models.some(m => m.id === modelProfileId) || previous.destination.modelProfileId === modelProfileId) return;
-        const generation = ++suggestionGeneration;
-        const { bodySelection: _body, evidenceSelection: _evidence, choicesId: _id, ...base } = choiceInput;
-        const input = { ...base, modelProfileId };
+      updateRequirement(value: string) {
+        if (this.businessOperationId || this.businessResult || !choiceInput || value === this.instruction) return;
+        this.instruction = value;
+        this.fieldsDirty = true;
+        suggestionGeneration++;
+        this.suggestLoading = false;
         this.outboundPreview = null;
-        this.outboundConnection = null;
-        this.contentChoices = null;
         preparedInput = null;
+      },
+      async selectInvocationModel(modelProfileId?: string): Promise<void> {
+        if (!choiceInput || this.businessOperationId || this.suggestLoading || this.businessResult ||
+            (modelProfileId && !this.settings?.models.some(m => m.id === modelProfileId))) return;
+        this.invocationModel = modelProfileId;
+        await this.refreshPreparation();
+      },
+      async refreshPreparation(): Promise<void> {
+        if (!choiceInput || this.businessOperationId || this.suggestLoading) return;
+        const generation = ++suggestionGeneration;
+        const { bodySelection, choicesId: _id, instruction: _previous, modelProfileId: _old,
+          excludeFields, evidenceSelection: _ids, ...base } = choiceInput;
+        const input = { ...base, ...(this.invocationModel ? {modelProfileId:this.invocationModel} : {}),
+          ...(this.instruction.trim() ? {instruction:this.instruction.trim()} : {}) };
+        this.outboundPreview = null; this.outboundConnection = null; this.contentChoices = null;
+        this.fieldsDirty = false; this.lastPreview = null; this.businessResult = null;
+        this.suggestions = null; this.selectedIds = []; this.ruleSelections = {};
+        this.includedScripts = []; this.reviewedScripts = []; this.replacements = [];
+        this.userEdited = false; this.onlineScripts = false;
         this.error = this.businessError = null;
         this.suggestLoading = true;
+        preparedInput = null;
         try {
           if (!this.reviewCurrent(generation)) return;
           let choices = await api.aiInspectChoices({ operation: "capture", input });
           if (!this.reviewCurrent(generation)) return;
-          if (previous.bodySelection.length) {
-            choices = await api.aiInspectChoices({ operation: "bodies", choicesId: choices.choicesId, bodySelection: [...previous.bodySelection] });
+          if (input.selection.business.purpose === "report-analysis" && reportSelectionProof &&
+              (choices.source.report?.reportId !== reportSelectionProof.current ||
+               choices.source.comparison?.baseline.reportId !== reportSelectionProof.baseline)) {
+            this.staleReport();
+            return;
+          }
+          if (bodySelection.length) {
+            choices = await api.aiInspectChoices({ operation: "bodies", choicesId: choices.choicesId, bodySelection: [...bodySelection] });
             if (!this.reviewCurrent(generation)) return;
           }
           this.contentChoices = choices;
-          choiceInput = { ...input, bodySelection: [...choices.bodySelection], choicesId: choices.choicesId };
-        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); }
+          choiceInput = { ...input, bodySelection: [...choices.bodySelection], choicesId: choices.choicesId,
+            ...(excludeFields ? {excludeFields} : {}) };
+          if (this.contentEvidenceIds === null && choices.suggestedEvidenceIds && choices.suggestedEvidenceIds.length < choices.evidence.total) {
+            this.contentEvidenceIds = [...choices.suggestedEvidenceIds];
+          }
+        } catch (error) { if (generation === suggestionGeneration) this.reviewFailure(error); return; }
         finally { if (generation === suggestionGeneration) this.suggestLoading = false; }
+        if (this.contentEvidenceIds?.length !== 0) await this.repreviewContent();
       },
       async repreviewContent(): Promise<void> {
+        if (this.businessOperationId || this.suggestLoading || !choiceInput || this.businessResult) return;
+        if (!this.contentChoices || this.fieldsDirty) return this.refreshPreparation();
         const choices = this.contentChoices!, generation = ++suggestionGeneration;
         this.outboundPreview = null; preparedInput = null; this.error = null; this.businessError = null; this.suggestLoading = true;
         const input: AiPrepareInput = { ...choiceInput!, choicesId: choices.choicesId, bodySelection: [...choices.bodySelection], ...(this.contentEvidenceIds === null ? {} : { evidenceSelection: [...this.contentEvidenceIds] }) };
@@ -737,6 +956,7 @@ export function createAiStore(deps: {
             if (!current()) { clearSuggestions(this); return; }
             this.onlineScripts = allowed;
           }
+          this.lastPreview = prepared.preview;
           this.businessResult = result;
           this.suggestions = result.purpose === 'case-suggestion' ? result.cases.map(candidate => structuredClone(candidate)) : null;
           this.selectedIds = []; this.outboundPreview = null; preparedInput = null;
@@ -752,9 +972,36 @@ export function createAiStore(deps: {
           if (releaseBusinessProgress === cleanup) releaseBusinessProgress = null;
           if (this.businessOperationId === operationId) this.businessOperationId = null;
           if (requestGeneration === suggestionGeneration) this.suggestLoading = false;
+          const notify = detached.get(operationId);
+          detached.delete(operationId);
+          notify?.();
         }
       },
 
+      leaveRunningSource(notify: () => void) {
+        const operationId = this.businessOperationId;
+        if (operationId) detached.set(operationId,notify);
+        if (operationId || this.stoppedReview) void this.cancelAssistance();
+      },
+      async resumeStopped() {
+        if (!this.canResumeStopped) { this.dismissSuggestions(); return; }
+        this.stoppedReview=false;
+        this.drawerOpen=true;
+        await this.refreshPreparation();
+      },
+      async stopGeneration(hide=false): Promise<void> {
+        const operationId = this.businessOperationId;
+        if (!operationId) return;
+        const ticket = ++suggestionGeneration;
+        releaseBusinessProgress?.(); releaseBusinessProgress = null;
+        this.outboundPreview = null; preparedInput = null;
+        this.businessOperationId = null; this.businessProgress = null;
+        if (hide) { this.stoppedReview=true; this.drawerOpen=false; }
+        try { await api.aiCancel({operationId}); }
+        catch (error) { if (ticket === suggestionGeneration) this.reviewFailure(error); return; }
+        finally { if (ticket === suggestionGeneration) this.suggestLoading = false; }
+        if (ticket === suggestionGeneration && !hide) await this.refreshPreparation();
+      },
       async cancelAssistance(): Promise<void> {
         const operationId = this.businessOperationId;
         this.businessOperationId = null;
@@ -768,7 +1015,7 @@ export function createAiStore(deps: {
         }
       },
 
-      dispose(): void { void this.cancelAssistance(); },
+      dispose(): void { detached.clear(); this.forgetTaskSettings(); void this.cancelAssistance(); },
 
       canLocateEvidence(id: string, index?:number): boolean {
         if (this.businessResult?.purpose !== 'report-analysis' || !assistanceIsCurrent?.() || !locateReportEvidence) return false;
@@ -794,6 +1041,10 @@ export function createAiStore(deps: {
         } };
       },
       interruptAnalysisReturn() { returnRequest++; },
+      canReturnAnalysis(): boolean {
+        return this.businessResult?.purpose === "report-analysis" &&
+          (analysisReturn ? analysisReturn.current() : !!assistanceIsCurrent?.());
+      },
       async returnToAnalysis(stillHere: () => boolean = () => true) {
         const result = this.businessResult, visit = analysisReturn, generation = suggestionGeneration;
         if (result?.purpose !== "report-analysis") return;
@@ -830,13 +1081,7 @@ export function createAiStore(deps: {
           `${t('ai.connectionIdentity')}: ${result.model.connectionId}${this.outboundConnection?.id === result.model.connectionId ? ` · ${this.outboundConnection.name}` : ''}`,
           `${t('ai.generatedAt')}: ${new Date(result.generatedAt).toISOString()} (${result.timeZone})`];
         for (const section of aiSourceSections(result.source, t)) lines.push(section.label, ...section.rows.map(row => `${row.label}: ${row.value}`));
-        lines.push('', t('ai.conclusion'), result.analysis.conclusion, '', t('ai.observedFacts'));
-        for (const fact of aiProgramFacts(result.evidence, result.analysis.observedFacts)) {
-          lines.push(aiFactTitle(fact, t), ...aiFactRows(fact, t).map(row => `${row.label}: ${row.value}`));
-        }
-        lines.push(`${t('ai.modelReferences')}: ${result.analysis.observedFacts.map(fact => fact.id).join(', ') || t('ai.none')}`);
-        lines.push('', t('ai.possibleCauses'), ...result.analysis.possibleCauses.map(cause => `${cause.text} (${t('ai.possibleOnly')}; ${cause.evidenceIds.join(', ')})`),
-          '', t('ai.checks'), ...result.analysis.checks.map(check => `${check.text} (${check.evidenceIds.join(', ')})`), '', t('ai.limitations'), ...result.analysis.limitations, t('ai.bodyOmitted'));
+        appendReportExport(lines,result,t,this.reportLocation);
         return { filename: `ai-analysis-${Date.parse(result.generatedAt)}.txt`, content: lines.join('\n') };
       },
 
@@ -846,9 +1091,21 @@ export function createAiStore(deps: {
         else this.selectedIds.push(id);
       },
 
+      selectedDraft(row: AiSuggestedCase) {
+        const scripts = this.scriptsAllowed ? this.includedScripts.filter(key => this.reviewedScripts.includes(key)) : [];
+        return mergedCase(row, this.ruleSelections[row.id], scripts);
+      },
       async adoptReviewed(): Promise<number> {
         const target = suggestionTarget;
         if (!target || !this.canAdopt) return 0;
+        if (deps.beforeReviewWrite && !await deps.beforeReviewWrite(target)) {
+          if (target === suggestionTarget) this.businessError = "ai-source-changed";
+          return 0;
+        }
+        if (target !== suggestionTarget || !this.canAdopt) return 0;
+        if (this.suggestions && deps.beforeAdoptCases) {
+          if (!await deps.beforeAdoptCases() || target !== suggestionTarget || !this.canAdopt) return 0;
+        }
         const plan = validatedPlan;
         if (plan?.validate) {
           if (!await plan.validate()) {
@@ -877,18 +1134,42 @@ export function createAiStore(deps: {
       priorGenerationValue(field:string) {
         const editor=currentEditor(),item=assertionTarget();
         if(!editor.api||!item||!assistanceIsCurrent?.())return;
-        return previousGenerationValue(editor.api.contract,item,field);
+        return previousGenerationValue(choiceInput?.currentDraft?.contract ?? editor.api.contract,item,field);
       },
-      async adoptGeneration(rows:GenerationRow[], createDataset?:(data:ReturnType<typeof materialize>)=>Promise<boolean>):Promise<boolean> {
+      checkGeneration(rows:GenerationRow[], decisions:GenerationEdits={}) {
+        const info = this.businessResult?.generation, item=assertionTarget(), api=currentEditor().api;
+        if(info?.task.kind==="dataset" && datasetSource && assistanceIsCurrent?.())return materialize(info,rows);
+        if(!info || !generationEntry || !assistanceIsCurrent?.() || !api || !item) throw Error("ai-source-changed");
+        if(info.task.kind==="dataset")return materialize(info,rows);
+        return applyGeneration(choiceInput?.currentDraft?.contract ?? api.contract,item,info,rows,generationEntry.getDataset(),decisions);
+      },
+      async adoptGeneration(rows:GenerationRow[], createDataset?:(data:ReturnType<typeof materialize>)=>Promise<boolean>,decisions:GenerationEdits={}):Promise<boolean> {
+        const original = suggestionGeneration;
+        const subject = suggestionTarget ?? datasetSource;
+        const task = generationEntry?.task;
+        if (!subject || !assistanceIsCurrent?.() ||
+            (deps.beforeReviewWrite && !await deps.beforeReviewWrite(task?.kind === "bind" ? {...subject, datasetId: task.datasetId} : subject)) ||
+            original !== suggestionGeneration || !assistanceIsCurrent?.()) return false;
         const target=suggestionTarget, info=this.businessResult?.generation, editor=currentEditor(), item=assertionTarget();
+        if (datasetSource && info?.task.kind==="dataset" && assistanceIsCurrent?.() && createDataset) {
+          const generation=suggestionGeneration;
+          if (!await createDataset(materialize(info,rows))) return false;
+          if (generation===suggestionGeneration) clearSuggestions(this);
+          return true;
+        }
         if(!target||!info||!generationEntry||!item||!editor.api||!assistanceIsCurrent?.()
           ||!samePublicValue(info.task,generationEntry.task)||!targetIsCurrent(target,this.settings?.revision??null))return false;
         if(info.task.kind==="dataset"){
           if(!createDataset||!await createDataset(materialize(info,rows)))return false;
         }else{
-          const draft=applyGeneration(editor.api.contract,item,info,rows,generationEntry.getDataset());
+          const draft=applyGeneration(choiceInput?.currentDraft?.contract ?? editor.api.contract,item,info,rows,generationEntry.getDataset(),decisions);
           const saved=(JSON.parse(editor.snapshot) as {cases:ApiTestCase[]}).cases.find(c=>c.id===item.id&&c.scope===item.scope);
-          const receipt={...adoptionRow(draft,saved),beforeCase:JSON.parse(JSON.stringify(item))};
+          const receipt={...adoptionRow(draft,saved),beforeCase:JSON.parse(JSON.stringify(item)),
+            detail: { model:this.businessResult?.model?.modelId, reasons:[], basis:info.task.kind,
+              fields: rows.flatMap(row=>row.cells.map(cell=>({
+                name:cell.field, after:cell.value, action:decisions[cell.field],
+                before: info.task.kind==="request" ? this.priorGenerationValue(cell.field) : undefined
+              }))) }};
           editor.api.cases.splice(editor.api.cases.indexOf(item),1,draft);
           this.adoptions[target.activeKey]={key:target.activeKey,generation:target.generation,rows:[receipt]};
         }
@@ -918,7 +1199,7 @@ export function createAiStore(deps: {
           for (const row of receipt.rows) {
             if (currentEditor() !== editor || editor.activeKey !== key || getContext().readOnly ||
                 !available() || receipt !== this.adoptions[key]) return;
-            const state = this.adoption.find(item => item.caseId === row.caseId)?.state;
+            const state = this.adoption.find(item => item.caseId === row.caseId && item.scope === row.scope)?.state;
             if (state !== "pending" && state !== "failed") continue;
             row.failed = false;
             try {
@@ -946,6 +1227,9 @@ export function createAiStore(deps: {
           return 0;
         }
         const selected = new Set(this.selectedIds);
+        // Direct calls and delayed permission checks must not commit an invalid or partially valid batch.
+        if (this.suggestions && (selected.size !== this.selectedIds.length || this.selectedIds.some(id =>
+          this.caseIssues[id] || this.suggestions!.filter(row => row.id === id).length !== 1))) return 0;
         const receipt: Adoption = { key: suggestionTarget.activeKey, generation: suggestionTarget.generation, rows: [] };
         let count = 0;
         if (this.businessResult?.purpose === 'assertion-suggestion') {
@@ -956,20 +1240,39 @@ export function createAiStore(deps: {
           if (!merged.count || merged.next.length > 256) return 0;
           const saved = (JSON.parse(currentEditor().snapshot) as { cases: ApiTestCase[] }).cases.find(item => item.id === testCase.id && item.scope === testCase.scope);
           testCase.assertions = JSON.parse(JSON.stringify(merged.next));
-          receipt.rows.push(adoptionRow(testCase, saved, previous));
+          const applied=this.businessResult.assertions.filter(item => selected.has(item.assertion.id)
+            && merged.next.some(a=>a.id === item.assertion.id));
+          receipt.rows.push({ ...adoptionRow(testCase, saved, previous), detail:{
+            model:this.businessResult.model?.modelId, reasons:applied.map(a=>a.reason),
+            assertions: JSON.parse(JSON.stringify(applied.map(a=>a.assertion))), basis:applied[0]?.basis } });
           count = merged.count;
         }
         const scripts = (deps.canEditScripts?.() ?? true) && (suggestionTarget.source.kind !== "online" || checkedOnlineScripts)
           ? this.includedScripts.filter(key => this.reviewedScripts.includes(key)) : [];
+        const batch: ApiTestCase[] = [];
+        const contract = this.suggestions ? caseContract() : undefined;
         for (const row of this.suggestions ?? []) {
-          if (!selected.has(row.id) || target.cases.some(c => c.id === row.id)) continue;
+          if (!selected.has(row.id)) continue;
+          if (target.cases.some(c => c.id === row.id)) return 0;
           const draft = mergedCase(row, this.ruleSelections[row.id], scripts);
-          if (overlap(draft) === "duplicate") continue;
-          target.cases.push(draft);
-          receipt.rows.push(adoptionRow(draft, undefined));
-          count += 1;
+          if (overlap(draft, batch, contract) === "duplicate") return 0;
+          batch.push(draft);
+          const result=this.businessResult;
+          const why=result?.purpose==="case-suggestion" ? result.explanations?.find(e=>e.caseId===row.id)?.reason : undefined;
+          receipt.rows.push({ ...adoptionRow(draft, undefined), detail: {
+            ...(this.caseEdits[row.id]
+              ? { reasons: [], editedFrom: { model: result?.model?.modelId, reason: why } }
+              : { model: result?.model?.modelId, reasons: why ? [why] : [] }),
+            assertions: JSON.parse(JSON.stringify(draft.assertions)),
+            scripts:draft.preOperations.length+draft.postOperations.length,
+            fields:Object.entries(caseDisplayParameters(draft.parameters,draft.requestOverride ?? contract?.request))
+              .map(([name,after]) => ({name,after}))
+          } });
         }
-        if (count) this.adoptions[receipt.key] = receipt;
+        if (batch.length) target.cases.push(...batch);
+        count += batch.length;
+        if (!count) return 0;
+        this.adoptions[receipt.key] = receipt;
         const first = receipt.rows[0];
         clearSuggestions(this);
         if (first && !first.previous) deps.onAdoptCases?.({ caseId: first.caseId, scope: first.scope });
